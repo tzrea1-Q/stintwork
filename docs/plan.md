@@ -308,6 +308,7 @@ The maintainer closed the v0.3 UI round on 2026-11-28. The remaining human walk-
 ### M24 · Sidebar and Pipeline overview · M
 
 - Group sidebar work items by stage, show Needs you as badges, keep Pipeline as an overview and retire the old drawer.
+- A start window: when no project is open (first launch, or the last project is missing), the desktop app shows recent projects and **Open Project…** instead of going straight to the system folder chooser, and cancelling the chooser no longer quits. The sidebar offers the same project switch. This replaces the first-launch behaviour of [ADR 0027](adr/0027-the-desktop-app-owns-the-project-server.md) and needs a decision record that supersedes that part.
 
 **Exit test:** the browser suite passes in `en` and `zh-CN` and both colour schemes; the maintainer accepts the walk-through.
 
