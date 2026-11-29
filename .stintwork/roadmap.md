@@ -118,7 +118,7 @@ Status: shipped
 
 ## M20 · Baseline and reference
 Id: m20
-Status: planned
+Status: shipped
 
 ## M21 · Desktop shell
 Id: m21
