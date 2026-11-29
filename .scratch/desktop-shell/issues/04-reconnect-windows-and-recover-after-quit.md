@@ -1,6 +1,6 @@
 # 04 — Reconnect a closed window and recover a stint after Quit
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03
 
 ## What to build
@@ -9,9 +9,9 @@ A developer can close every project window while a stint runs, return to it, and
 
 ## Acceptance criteria
 
-- [ ] With two fixture projects and a running fake ACP stint, close its window and reopen the project. Verify the same server still answers and the same stint ID produces further output. Repeat after closing the **last** window. Reopening starts neither a second server for that project nor a replacement stint.
-- [ ] Use **Quit Stintwork** with both servers running and an eligible unfinished stint. Verify both app-owned servers stop, including one whose window is closed. The shared shutdown path suspends the unfinished stint.
-- [ ] Relaunch the app and verify the last project's board reopens. When the affected project opens, observe the existing recovery flow resume the same stint and ACP session from its verified warm cache. The shared server retains its interrupted/checkpoint fallback when recovery fails.
+- [x] With two fixture projects and a running fake ACP stint, close its window and reopen the project. Verify the same server still answers and the same stint ID produces further output. Repeat after closing the **last** window. Reopening starts neither a second server for that project nor a replacement stint.
+- [x] Use **Quit Stintwork** with both servers running and an eligible unfinished stint. Verify both app-owned servers stop, including one whose window is closed. The shared shutdown path suspends the unfinished stint.
+- [x] Relaunch the app and verify the last project's board reopens. When the affected project opens, observe the existing recovery flow resume the same stint and ACP session from its verified warm cache. The shared server retains its interrupted/checkpoint fallback when recovery fails.
 
 ## Comments
 
@@ -22,3 +22,5 @@ Checks: `pnpm typecheck`, `pnpm lint` (15 warnings, 8 infos), `pnpm format:check
 **Codex, 2026-11-29 (follow-up):** Raised the graceful quit timeout to 30 seconds and tested the default timeout and SIGKILL escalation with fake timers. The harness now captures each Electron process's stdout and stderr and prints log tails on failure. The quit scenario checks the interruption and checkpoint in the log as the app exits, verifies that commit on the work item branch, checks both server exit codes, and verifies the same interrupted stint and checkpoint after relaunch without a replacement. `pnpm exec vitest run packages/desktop` (6/6), `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` passed. Coordinator: rebuild and rerun `pnpm desktop:e2e` outside the sandbox; verify actual suspension and ADR 0012 recovery with a prepared real Codex stint.
 
 **Coordinator, 2026-11-29:** Outside the sandbox after `pnpm desktop:build`, `pnpm desktop:e2e` passed all five scenarios in 3 of 4 consecutive runs, including close/reopen on the same port and stint, Dock activation with every window closed, both servers exiting 0 on quit, and the fake stint's interrupted checkpoint surviving relaunch with no replacement stint. The one failure was scenario 1's file watcher missing a new ticket for 30 s while a Codex run and a build were loading the machine (the same load-sensitive watcher behaviour the unit suite shows). Status stays open until a prepared real Codex stint is suspended at quit and recovered on relaunch (criterion 3).
+
+**Coordinator, 2026-11-29 (criterion 3):** Real-agent run on the maintainer's Mac (built app's `app.asar` under the pinned Electron, launched with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, real `HOME` and Codex login, an empty `STINTWORK_AGENT_CACHE`, `npm_config_registry=https://registry.npmjs.org/`, fixture project with one ticket: write `notes/first.md`, `sleep 90`, write `notes/second.md`). The brief preview found the Installed Codex 0.172.0 in `~/.local/bin` through the login-shell PATH; **Prepare and start** prepared adapter 2.1.1 with the developer's nvm npm and streamed stint `18d69c26-5db9-40df-9c25-76e078460280` (source `installed`, ACP session `01a2280a-d36d-7c91-ad5f-eb6baee8ad5c`). During `sleep 90`, `app.quit()` finished in 3.9 s with exit 0; the log recorded `resume: suspending`, `cleanup`, `resume: suspended`, and no server or adapter process remained. Relaunch reopened the last project without the chooser; the server logged `resuming`, a new attempt, the **same** session ID and `resumed`; no second stint log was created. Codex wrote `notes/second.md`, committed `1d1635c` on `stintwork/hello`, and the stint ended `finished` with a parsed handoff and `checkpointCommit` `1d1635cb…`. With this, all three criteria are met; the fake-agent e2e covers the interrupted/checkpoint fallback.
