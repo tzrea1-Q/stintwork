@@ -16,7 +16,14 @@ const extensions = new Set([
   ".css",
   ".html",
 ]);
-const excludedDirectories = new Set(["node_modules", "dist", "coverage", "prototype", "spikes"]);
+const excludedDirectories = new Set([
+  "node_modules",
+  "dist",
+  "coverage",
+  "release",
+  "prototype",
+  "spikes",
+]);
 const missing = [];
 let checked = 0;
 
