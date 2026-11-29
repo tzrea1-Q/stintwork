@@ -1,6 +1,6 @@
 title: Desktop shell
 workflow: feature
-stage: spec
+stage: tickets
 intent: "Ship Stintwork as an Electron desktop app, macOS first, per ADR 0024:
   the main process starts the existing server and loads the existing web UI.
   Keep `npx stintwork` working. Add THIRD_PARTY_NOTICES.md and the licence-check
@@ -13,3 +13,8 @@ stages:
       by: tzrea1-Q
       at: 2026-11-29T07:51:10.763Z
       commit: 98d2b0a1b61bb9ea60a80a8bc993b541c1ce15af
+  spec:
+    approved:
+      by: tzrea1-Q
+      at: 2026-11-29T07:54:54.308Z
+      commit: 41b931f802d1b0554da5c7819a010dbc97e4daf2
