@@ -86,6 +86,8 @@ export const en = {
     pipeline: "Pipeline",
   },
   topBar: {
+    branchReadOnly: (branch: string) =>
+      `Checked-out branch: ${branch}. Read-only; switch branches with git.`,
     appearance: "Appearance",
     themes: { system: "System", light: "Light", dark: "Dark" },
     motion: "Motion",

@@ -49,6 +49,10 @@ test("layout helper rejects clipped text and incomplete markers but allows local
     .locator("p")
     .evaluate((element) => element.setAttribute("title", "完整标题 Full title"));
   await assertLayout(page);
+  await page
+    .locator("p")
+    .evaluate((element) => element.setAttribute("title", "Description: 完整标题 Full title."));
+  await assertLayout(page);
   await page.setContent(
     `<pre style="width:100px;overflow:auto">${"long-code-line".repeat(30)}</pre>`,
   );
