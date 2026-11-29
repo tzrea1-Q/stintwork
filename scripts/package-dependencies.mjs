@@ -17,6 +17,7 @@ export async function checkInstalledDependencies(nodeModules) {
       (basename(parent).startsWith("@") && basename(dirname(parent)) === "node_modules");
     if (installed && existsSync(manifestPath)) {
       const dependency = JSON.parse(await readFile(manifestPath, "utf8"));
+      assert.notEqual(dependency.name, "electron", "The browser CLI installed Electron.");
       assert(
         !/(?:claude-agent-(?:acp|sdk)|codex(?:-acp)?)(?:$|-)/.test(dependency.name ?? ""),
         `Eager agent dependency: ${dependency.name}`,

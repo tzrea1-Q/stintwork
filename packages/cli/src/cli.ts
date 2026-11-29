@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createProjectServer } from "@stintwork/server";
 import { parseCliArguments, usage } from "./arguments.js";
-import { listenOnAvailablePort } from "./port.js";
+import { startProject } from "./start-project.js";
 import { findGitRoot } from "./project.js";
 
 async function start(open: boolean, webRoot?: string) {
   const repoRoot = findGitRoot(process.env.INIT_CWD ?? process.cwd());
-  const project = createProjectServer(repoRoot, webRoot);
-  let port: number;
-  try {
-    const server = await project.start();
-    port = await listenOnAvailablePort(server);
-  } catch (error) {
-    await project.stop();
-    throw error;
-  }
-  const url = `http://localhost:${port}`;
+  const { url: loopbackUrl, close } = await startProject(repoRoot, webRoot);
+  const url = loopbackUrl.replace("127.0.0.1", "localhost");
   console.log(`Stintwork: ${url}`);
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
-      project.stop().catch((error) => {
+      close().catch((error) => {
         console.error(`Stintwork: ${String(error)}`);
         process.exitCode = 1;
       });

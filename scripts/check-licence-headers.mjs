@@ -16,9 +16,39 @@ const extensions = new Set([
   ".css",
   ".html",
 ]);
-const excludedDirectories = new Set(["node_modules", "dist", "coverage", "prototype", "spikes"]);
+const excludedDirectories = new Set([
+  "node_modules",
+  "dist",
+  "coverage",
+  "release",
+  "prototype",
+  "spikes",
+]);
 const missing = [];
 let checked = 0;
+
+function hasLicenceHeader(source, extension) {
+  const block = source.match(
+    extension === ".html" ? /^\s*<!--([\s\S]*?)-->/ : /^\s*\/\*([\s\S]*?)\*\//,
+  );
+  let comment = block?.[1].replace(/^[ \t]*\*[ \t]?/gm, "");
+  if (!block && extension !== ".html" && extension !== ".css") {
+    const leadingLines = source.trimStart().match(/^\/\/[^\r\n]*(?:\r?\n[ \t]*\/\/[^\r\n]*)*/);
+    comment = leadingLines?.[0].replace(/^[ \t]*\/\//gm, "");
+  }
+  if (!comment) return false;
+  const lines = comment
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  const [licence, copyright, origin = ""] = lines;
+  const apache = "SPDX-License-Identifier: Apache-2.0";
+  if (licence !== `${apache} AND MIT`) return block ? lines.includes(apache) : licence === apache;
+  return (
+    copyright === "SPDX-FileCopyrightText: 2026 T3 Tools Inc." &&
+    /^Adapted from pingdotgg\/t3code (?!\/)[^<>\r\n]*[^/<>\s] @ [0-9a-f]{40}$/.test(origin)
+  );
+}
 
 function checkDirectory(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
@@ -35,19 +65,7 @@ function checkDirectory(directory) {
     const source = readFileSync(path, "utf8")
       .replace(/^\uFEFF/, "")
       .replace(/^#![^\r\n]*(?:\r?\n|$)/, "");
-    const comment = source.match(
-      extension === ".html"
-        ? /^\s*<!--([\s\S]*?)-->/
-        : extension === ".css"
-          ? /^\s*\/\*([\s\S]*?)\*\//
-          : /^\s*(?:\/\/([^\r\n]*)|\/\*([\s\S]*?)\*\/)/,
-    );
-    if (
-      !/^\s*(?:\*\s*)?SPDX-License-Identifier: Apache-2\.0\s*$/m.test(
-        comment?.[1] ?? comment?.[2] ?? "",
-      )
-    )
-      missing.push(relative(root, path));
+    if (!hasLicenceHeader(source, extension)) missing.push(relative(root, path));
   }
 }
 
@@ -55,7 +73,7 @@ checkDirectory(join(root, "packages"));
 if (missing.length || !checked) {
   console.error(
     missing.length
-      ? `Missing Apache-2.0 SPDX header:\n${missing.join("\n")}`
+      ? `Missing or invalid licence header (see ADR 0026):\n${missing.join("\n")}`
       : "No package source files found.",
   );
   process.exitCode = 1;

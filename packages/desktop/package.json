@@ -1,0 +1,14 @@
+{
+  "name": "@stintwork/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "electron": "44.10.1",
+    "electron-builder": "26.16.1",
+    "playwright": "1.62.1"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

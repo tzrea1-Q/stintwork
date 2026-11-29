@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import { execFile } from "node:child_process";
 import { access, lstat, readdir, realpath } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { CoreTextError } from "@stintwork/core";
 
 export async function npmEntry(
   env: NodeJS.ProcessEnv,
@@ -32,7 +34,7 @@ export async function npmEntry(
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  throw new Error("Cannot find npm-cli.js; put npm on PATH or set npm_execpath to its JS entry.");
+  throw new CoreTextError({ code: "agent.npmMissing" });
 }
 
 export type NpmOptions = {

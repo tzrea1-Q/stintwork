@@ -288,9 +288,10 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 ### M21 · Desktop shell · M
 
 - Bundle the server in an Electron app, macOS first; keep `npx stintwork` working.
+- **Open Project…** opens the chosen project in a new window with its own server. The current project stays open and its active stints keep running. [ADR 0027](adr/0027-the-desktop-app-owns-the-project-server.md)
 - Add `THIRD_PARTY_NOTICES.md` and the licence-check change per ADR 0026.
 
-**Exit test:** double-clicking the app opens this repository and runs a stint.
+**Exit test:** double-click the app, open this repository and start a stint. While it runs, open a second project and verify the stint continues in the first window.
 
 ### M22 · Conversation surface · L
 
@@ -309,6 +310,7 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 ### M24 · Sidebar and Pipeline overview · M
 
 - Group sidebar work items by stage, show Needs you as badges, keep Pipeline as an overview and retire the old drawer.
+- A start window: when no project is open (first launch, or the last project is missing), the desktop app shows recent projects and **Open Project…** instead of going straight to the system folder chooser, and cancelling the chooser no longer quits. The sidebar offers the same project switch. This replaces the first-launch behaviour of [ADR 0027](adr/0027-the-desktop-app-owns-the-project-server.md) and needs a decision record that supersedes that part.
 
 **Exit test:** the browser suite passes in `en` and `zh-CN` and both colour schemes; the maintainer accepts the walk-through.
 

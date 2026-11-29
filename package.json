@@ -19,7 +19,8 @@
     "dist/",
     "README.md",
     "README.zh-CN.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "packageManager": "pnpm@11.21.0",
   "engines": {
@@ -37,7 +38,10 @@
     "build": "pnpm --config.verify-deps-before-run=false -r build && node scripts/build-package.mjs",
     "prepack": "pnpm --config.verify-deps-before-run=false build",
     "smoke:package": "node scripts/package-smoke.mjs",
-    "test:acp-contract": "node spikes/acp-probe/contract-selftest.mjs"
+    "test:acp-contract": "node spikes/acp-probe/contract-selftest.mjs",
+    "desktop:build": "node packages/desktop/scripts/build-app.mjs",
+    "desktop:check": "node packages/desktop/scripts/check-app.mjs",
+    "desktop:e2e": "node packages/desktop/e2e/desktop.e2e.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.7.0",

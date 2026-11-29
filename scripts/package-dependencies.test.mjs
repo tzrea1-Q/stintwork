@@ -26,6 +26,8 @@ test("shipped unresolved profile manifests are assets; installed dependencies ar
       JSON.stringify({ name: "@agentclientprotocol/codex-acp" }),
     );
     await assert.rejects(checkInstalledDependencies(modules), /Eager agent dependency/);
+    await writeFile(join(nested, "package.json"), JSON.stringify({ name: "electron" }));
+    await assert.rejects(checkInstalledDependencies(modules), /Electron/);
     await writeFile(
       join(nested, "package.json"),
       JSON.stringify({ name: "other", scripts: { install: "node install.js" } }),

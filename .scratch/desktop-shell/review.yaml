@@ -1,0 +1,19 @@
+decisions:
+  - id: memory-proposal:["ea8e2bd1-651f-4109-b9bd-9142552e9d07","docs/adr/0027-the-desktop-app-owns-the-project-server.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-11-29T07:50:50.263Z
+  - id: memory-proposal:["ea8e2bd1-651f-4109-b9bd-9142552e9d07","GLOSSARY.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-11-29T07:50:57.590Z
+  - id: memory-proposal:["a1754ed0-7740-4c7a-a472-96aa242fe04e","docs/adr/0027-the-desktop-app-owns-the-project-server.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-11-29T07:51:04.188Z

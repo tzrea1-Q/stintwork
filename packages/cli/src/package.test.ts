@@ -14,7 +14,7 @@ test("only the root stintwork package is publishable, at 0.2.0 on Node 22.12 or 
     type: "module",
     engines: { node: ">=22.12.0" },
     bin: { stintwork: "dist/bin.js" },
-    files: ["dist/", "README.md", "README.zh-CN.md", "LICENSE"],
+    files: ["dist/", "README.md", "README.zh-CN.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
   });
   expect(manifest.private).toBeUndefined();
   for (const directory of readdirSync(new URL("packages/", root))) {

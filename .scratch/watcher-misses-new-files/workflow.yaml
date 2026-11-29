@@ -1,0 +1,7 @@
+title: Watcher misses new ticket files
+workflow: bug
+stage: diagnose
+intent: >-
+  Diagnose and fix missed additions of ticket files under existing work item
+  directories so the shared project server reliably updates its project snapshot
+  and live clients on macOS, while preserving existing file edit detection.
