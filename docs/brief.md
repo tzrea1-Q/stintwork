@@ -1,10 +1,10 @@
-# Stintwork — v1 brief
+# Stintwork — v0.4 brief
 
-Draft for discussion · 2026-10-08 · Name decided 2026-10-09: **Stintwork** — agents work in stints and hand over; the work continues.
+Updated 2026-11-28 · Originally drafted 2026-10-08 · Name decided 2026-10-09: **Stintwork** — agents work in stints and hand over; the work continues.
 
 ## 1. One line
 
-Open any repo, see what you're building and what's next, and take each piece of work through a guided workflow with whichever coding agent you choose, without re-explaining the project.
+Open a project, state what you want, and let agents carry each work item through its workflow while you decide at gates.
 
 ## 2. Who v1 is for
 
@@ -15,10 +15,11 @@ You first: a solo developer maintaining a real application over weeks, using Cla
 | Question | Decision |
 |---|---|
 | Where durable state lives | Markdown in the repo, committed |
-| Form | Local web app started with `npx` in a repo |
-| Interacting with agents | Structured UI over ACP, with a real terminal as fallback. ACP confirmed for Claude Code, Codex and Grok Build (see `docs/research/2026-10-09-spikes.md`) |
+| Form | Desktop app, macOS first; `npx stintwork` remains for developers and CI |
+| Interacting with agents | Conversation UI over ACP; a terminal fallback becomes viable in the desktop app |
 | First workflow method | mattpocock/skills |
-| Primary view | **B · Pipeline**: a board whose columns are workflow stages, with a large work-item drawer. A (Lists) and C (Cockpit) stay on the roadmap as alternative views users can choose (see `prototype/`) |
+| Primary view | The work item conversation; Pipeline stays as an overview |
+| Implementation reference | T3 Code, [ADR 0026](adr/0026-adapting-t3-code-source.md) |
 | Name | **Stintwork** |
 
 ## 4. Principles
@@ -29,6 +30,7 @@ You first: a solo developer maintaining a real application over weeks, using Cla
 4. **Derive state; don't duplicate it.** Status comes from files, `git` and `gh`. The app stores only what nothing else records.
 5. **Useful with one agent.** Using several agents is a choice per stage, not a system to configure.
 6. **Stay thin over agents.** Drive the official CLIs. Never read or store credentials.
+7. **The workflow runs itself; you decide at gates.** The next stage starts after approval.
 
 ## 5. Concepts
 
@@ -38,7 +40,7 @@ You first: a solo developer maintaining a real application over weeks, using Cla
 | **Work item** | A feature or bug going through a workflow | `.scratch/<slug>/` |
 | **Stint** | One agent's turn on one stage of a work item, optionally on one ticket | `.stintwork/local/stints/` (gitignored) |
 
-Tickets (`issues/NN-*.md`) appear inside a work item as its task list, not as a fourth top-level concept. Agents are detected on your PATH and picked from a dropdown, with nothing to configure.
+Tickets (`issues/NN-*.md`) appear inside a work item as its task list, not as a fourth top-level concept. Agents are detected on your PATH. Each stage has a default agent, which the developer can override in the composer.
 
 ## 6. On-disk format: adopt mattpocock's conventions
 
@@ -74,9 +76,9 @@ docs/agents/issue-tracker.md        # says "local markdown"    ← setup-matt-po
 | Clarify | `/grill-with-docs` | Resolved questions; GLOSSARY and ADR updates | You mark it done | Claude |
 | Spec | `/to-spec` | `spec.md` | Approve | Claude |
 | Tickets | `/to-tickets` | `issues/NN-*.md` with blocking order | Approve | Claude |
-| Implement | `/implement` per ticket | Commits on a worktree branch; ticket `Status:` | Checks pass | Any (e.g. Grok) |
-| Review | `/code-review` | Findings on Standards and Spec axes | Resolve or accept | Codex |
-| Ship | `/pr` + `gh` | PR with CI status | Merge | — |
+| Implement | `/implement` per ticket | Commits on a worktree branch; ticket `Status:` | Checks pass and you approve | Any (e.g. Grok) |
+| Review | `/code-review` | Findings on Standards and Spec axes | Resolve or accept and approve | Codex |
+| Ship | `/pr` + `gh` | PR with CI status | You approve merge | — |
 
 **Bug:** Diagnose (`/diagnosing-bugs`) → Fix (`/tdd`) → Review → Ship.
 **Quick task:** Do → Review → Ship, with no spec. Small changes need a short path.
@@ -89,10 +91,9 @@ Notes:
 
 ## 8. Stints: brief in, handoff out
 
-- **Start.** Create a worktree (for Implement stages). Compose the prompt: the stage's skill command, pointers to the work item's files, the last handoff, and what changed since it was written. The brief is a list of pointers, not copied text.
-- **During.** The ACP event stream drives the UI: messages, tool calls, plans and permission requests. Questions and approvals go to **Needs you**.
-- **End.** Stintwork makes a checkpoint commit (ADR 0004), then asks the agent for a handoff: where it stopped, what's unresolved, and which skill should come next. Proposed durable changes (ticket status, ADRs, glossary) appear as diffs for you to accept.
-- **Switching agents** starts a new stint on the same work item with the same brief. No transcript is transferred.
+The deterministic server orchestrator follows the workflow YAML. It starts a stint with the stage's default agent and a brief containing the skill, file pointers and last handoff. The developer can override the agent in the composer. Implement creates a worktree and runs tickets in blocking order, one stint at a time, each with a checkpoint.
+
+Messages, tool calls, plans and permission requests appear in the conversation. When a stint ends with its handoff and stage output, a gate card asks for the developer's approval. Text sent at the gate is a change request to that stage's agent. Approval is recorded in `workflow.yaml` and starts the next stage automatically. Review findings return to a fix stint. Every stage retains a developer gate; a workflow file may later mark a gate automatic. Switching agents starts a new stint from the brief and handoff, without transferring a transcript.
 
 ## 9. Agent integration
 
@@ -101,6 +102,7 @@ Notes:
 | Claude Code | `@agentclientprotocol/claude-agent-acp` | Built on the Claude Agent SDK; can point at your installed Claude Code |
 | Codex | `@agentclientprotocol/codex-acp` | ChatGPT login or API key |
 | Grok Build | Native ACP (reported) | `xai-org/grok-build`, Apache-2.0, beta since May 2026 |
+| Antigravity CLI | ACP adapter | Uses the developer's own CLI and login |
 | Any CLI | Real terminal (`node-pty` + `xterm.js`) | Fallback; the app still tracks files and git, but not the conversation |
 
 - The client side uses `@agentclientprotocol/sdk` (`ClientSideConnection` over stdio).
@@ -108,33 +110,30 @@ Notes:
 
 ## 10. Screens
 
-v1 builds these as view B (Pipeline): Project is the stage board, Work item and Review open as a drawer and a full-screen overlay, and Needs you is a slide-over queue. Keep the data layer independent of views so A and C can be added later.
+Opening a work item shows its conversation. The sidebar groups work items by stage and shows Needs you as badges. The conversation shows stints, permission requests and gate cards in order; the composer messages the running agent. A right panel holds the spec, tickets and diff. Pipeline remains an overview of the project's work by stage. Review and checks remain accessible from the work item. Views stay independent of project state (ADR 0006).
 
-| Screen | Question it answers |
-|---|---|
-| **Needs you** (home) | What's waiting on me: questions, approvals, reviews |
-| **Project** | Milestones → features with a stage pill each; what's in progress; what's blocked |
-| **Work item** | Stage rail; spec and tickets in blocking order; stints; one "next action" button |
-| **Review** | Diff; findings pinned to lines; checks for that exact commit; accept or request changes |
-
-Throughout: a ⌘K command palette, `c` to create, `j`/`k` to move, and a stable localhost URL for everything. Lists are as dense as Linear's. No dependency graph by default.
+Throughout: a ⌘K command palette, `c` to create and `j`/`k` to move.
 
 ## 11. Architecture
 
-`npx stintwork` in a repo starts a Node server on localhost and opens the browser.
+The Electron main process starts the existing Node server and loads the web UI over localhost HTTP and WebSocket. `npx stintwork` still starts the server and opens a browser.
 
-- **Server:** Node 20+, TypeScript, Hono (HTTP and WebSocket).
+- **Server:** Node, TypeScript, Hono (HTTP and WebSocket).
 - **UI:** React + Vite, Tailwind + Radix primitives, cmdk.
 - **Files:** a chokidar watcher feeds an in-memory index; parse with gray-matter/remark. No database in v1.
 - **Git:** shell out to `git` (worktrees) and `gh` (PRs, checks).
 - **Stints:** JSONL event logs in `.stintwork/local/stints/`.
-- **Packaging:** one npm package. Wrap in Tauri or Electron later if needed.
+- **Packaging:** a pinned Electron shell and bundled server for macOS first, plus the npm package. The engine keeps its ACP adapters, brief and handoff, checkpoints, `.scratch/` index and GitHub tracker.
 
-## 12. Not in v1
+## 12. Not in v0.4
 
 Teams and accounts, cloud runners, scheduled automations, a visual workflow editor, two-way GitHub Issues sync, mobile, autonomous swarms, more than one active stint per work item (parallel stints across work items are fine).
 
-v0.2 scope is in `docs/plan.md`: repo preparation in M7, UI foundations in M8, a fast first run in M9, stints surviving restarts in M10, reading GitHub Issues in M11 and a fourth agent, Antigravity CLI, in M12. M13 releases v0.2 and makes the repo public. Outside-developer feedback follows the public release and sets later scope. Further agent support follows the plan.
+v0.2 shipped with repo preparation, UI foundations, fast first run, stint resume, GitHub tracker support and Antigravity CLI. The v0.4 milestones and release scope are in `docs/plan.md`. Outside-developer feedback and further agent support follow the plan.
+
+## Why v0.4 changes course
+
+Using v0.3 daily, the maintainer found that one requirement takes dozens of clicks to schedule stints, handle permissions and handoffs, accept changes, pass gates and advance stages. The developer became the scheduler, contrary to the original goal of following a standard workflow with little effort and tracking progress on a board. T3 Code's agent-driven conversation felt better: state intent, let the agent drive and stop when the developer is needed. v0.4 brings that interaction to Stintwork while retaining its gates and board.
 
 ## 13. First milestone: acceptance scenario
 

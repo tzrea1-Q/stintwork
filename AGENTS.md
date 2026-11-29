@@ -27,6 +27,7 @@ Any change under `packages/web/` follows `docs/agents/frontend.md`.
 
 ## Reference material
 
+- `pingdotgg/t3code` (MIT): v0.4 reference implementation; adapt code only under ADR 0026; never use its name or branding.
 - `prototype/` (tag `prototype-ui-v1`): the earlier throwaway UI prototype with fake data. Its visual language is superseded by `prototype-visual/`.
 - `prototype-visual/` (branch `prototype/visual-direction`, tag `prototype-visual-v1`): Variant D is the chosen visual reference. Rebuild from it; never import its code.
 - `spikes/acp-probe/`: probe of what each agent supports over ACP. Rerun it when adapter versions change.

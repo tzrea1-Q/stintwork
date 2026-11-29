@@ -60,6 +60,10 @@ _Avoid_: Agent version (a version does not identify its source)
 One agent's turn on one stage of a work item, optionally on one ticket. It starts from a brief and ends with a handoff.
 _Avoid_: Run, session, job, task
 
+**Conversation**:
+A work item's stints shown in order as one exchange between the developer and its agents, with gate cards between stages.
+_Avoid_: Thread, chat, session
+
 **Brief**:
 What Stintwork gives an agent at the start of a stint: the skill to invoke, pointers to the files to read, the last handoff, and what changed since.
 _Avoid_: Context, prompt (the prompt is the brief's rendered text)
