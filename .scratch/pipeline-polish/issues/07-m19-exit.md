@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 07 — M19 exit
 
-Status: ready-for-human
+Status: resolved
 Blocked by: 01, 02, 03, 04, 05, 06, 08, 09, 10, 11
 
 ## What to build
@@ -22,3 +22,5 @@ Scope: fixes needed for acceptance and exit evidence.
 - [ ] Comments record the maintainer's acceptance.
 
 ## Comments
+
+**Coordinator, 2026-11-28:** The maintainer closed the v0.3 UI round on 2026-11-28. This exit walk-through was not run and is dropped, because v0.4 rebuilds these surfaces (docs/plan.md, ADR 0025). Resolved by maintainer decision, not by acceptance.

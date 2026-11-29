@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Work surfaces drop page titles, and work item detail can go full screen
 
-Status: accepted 2026-11-23 by the maintainer.
+Status: accepted 2026-11-23 by the maintainer; partly superseded by [ADR 0025](0025-the-work-item-conversation-is-the-primary-surface.md) (the docked detail panel).
 
 On 2026-11-23 the maintainer reviewed the M15 build on this repository's real data at 1440px. The Overview and Pipeline page headers (breadcrumb, 39px title, count, subtitle and connection status) took about 140px and repeated the top bar's pill navigation. The 432px detail panel showed a 4,850px single column holding the gate, the full spec, every ticket body and stint history.
 

@@ -1,6 +1,6 @@
 # Stintwork: production plan
 
-Status: draft for discussion · 2026-10-17. Vocabulary follows [`GLOSSARY.md`](../GLOSSARY.md). Decisions are recorded in [`docs/adr/`](adr/). The product is described in [`docs/brief.md`](brief.md).
+Status: updated 2026-11-28. Vocabulary follows [`GLOSSARY.md`](../GLOSSARY.md). Decisions are recorded in [`docs/adr/`](adr/). The product is described in [`docs/brief.md`](brief.md).
 
 ## Goal
 
@@ -266,6 +266,56 @@ Spec: `.scratch/pipeline-polish/spec.md`.
 
 **Exit test:** the browser suite passes at 1440, 1024, 768, 390 and 360px in `en` and `zh-CN` and both colour schemes. The maintainer walks Pipeline, the detail panel and its overlays on this repository's real data at 1440, 768 and 390px in both languages and accepts the result.
 
+The maintainer closed the v0.3 UI round on 2026-11-28. The remaining human walk-throughs for M15–M19 were not run and are dropped because v0.4 rebuilds these surfaces.
+
+## v0.4
+
+**Goal:** Make the work item conversation the primary surface of an agent-driven desktop app, with the workflow advancing itself between developer gates.
+
+**Current state:** v0.3 has the server, ACP adapters, work item state and Pipeline. Stage changes and stints require repeated developer actions. The maintainer closed the v0.3 UI round; the remaining walk-throughs were not run.
+
+**Order:** M20 establishes the baseline and reference; M21–M24 build the shell, conversation, orchestration and overview; M25 releases them.
+
+### M20 · Baseline and reference · S
+
+- Count developer interactions needed to take one feature from creation to merge on this repository in v0.3; record the baseline in `docs/research/`.
+- Pin a T3 Code reference checkout at a commit outside the repo and record the research.
+
+**Exit test:** the baseline is recorded in `docs/research/`.
+
+### M21 · Desktop shell · M
+
+- Bundle the server in an Electron app, macOS first; keep `npx stintwork` working.
+- Add `THIRD_PARTY_NOTICES.md` and the licence-check change per ADR 0026.
+
+**Exit test:** double-clicking the app opens this repository and runs a stint.
+
+### M22 · Conversation surface · L
+
+- Build the T3-style layout. Open a work item as its conversation, with stints as segments and messages to the running agent.
+- Show permission requests inline and provide a right panel for spec, tickets and diff.
+
+**Exit test:** one stage is completed entirely inside the conversation.
+
+### M23 · The workflow runs itself · L
+
+- Add the orchestrator and gate cards; start the next stage with its default agent after approval.
+- Loop through Implement tickets and return review findings to a fix stint.
+
+**Exit test:** take one feature from creation to merge with one developer interaction per gate plus Clarify answers, compared against the M20 baseline.
+
+### M24 · Sidebar and Pipeline overview · M
+
+- Group sidebar work items by stage, show Needs you as badges, keep Pipeline as an overview and retire the old drawer.
+
+**Exit test:** the browser suite passes in `en` and `zh-CN` and both colour schemes; the maintainer accepts the walk-through.
+
+### M25 · v0.4 release · S
+
+- Publish a macOS desktop build and npm release.
+
+**Exit test:** the maintainer installs the build on a clean account and runs the M23 scenario.
+
 ### Open questions for v0.2
 
 1. **GitHub tracker files — decided.** The parent issue body is the spec; the issue-keyed committed workflow file holds revision-bound approvals. See ADR 0013 and `.scratch/github-tracker/spec.md`.
@@ -278,11 +328,10 @@ Spec: `.scratch/pipeline-polish/spec.md`.
 - **Open issue: Grok Build is unverified end to end.** Every real Grok stint and most contract scenarios returned HTTP 429 (included usage exhausted) on the maintainer's account, so v0.2 shipped with Grok experimental and its contract as an accepted limitation. Reopen [agent-polish 04](../.scratch/agent-polish/issues/04-grok-end-to-end.md) on an account with available usage: one real stint with a parsed handoff and a full contract run, including Ask with a non-always-approve config.
 - Antigravity CLI native restart ([more-agents 07](../.scratch/more-agents/issues/07-antigravity-native-restart.md)): the v0.2 contract showed new-process `session/load` works.
 
-### Later (not in v0.2)
+### Later (not in v0.4)
 
-- The terminal fallback for agents without ACP (moved from M5: it needs a native module, `node-pty`, that would make `npx` installs fragile, and every v0.1 agent works over ACP). Revisit if Claude's ACP billing risk materialises.
+- The terminal fallback for agents without ACP becomes viable under Electron through the native module `node-pty`; it remains later work.
 - The Lists and Cockpit views.
-- A desktop wrapper.
 - Parallel stints on one work item.
 - A visual workflow editor.
 - Teams.

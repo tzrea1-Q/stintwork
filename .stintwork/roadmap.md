@@ -88,30 +88,54 @@ Status: shipped
 
 ## M15 · Visual fidelity
 Id: m15
-Status: active
+Status: shipped
 
 - visual-fidelity
 
 ## M16 · Board and detail polish
 Id: m16
-Status: active
+Status: shipped
 
 - board-polish
 
 ## M17 · Motion
 Id: m17
-Status: planned
+Status: shipped
 
 - motion
 
 ## M18 · Overview polish
 Id: m18
-Status: active
+Status: shipped
 
 - overview-polish
 
 ## M19 · Pipeline polish
 Id: m19
-Status: active
+Status: shipped
 
 - pipeline-polish
+
+## M20 · Baseline and reference
+Id: m20
+Status: planned
+
+## M21 · Desktop shell
+Id: m21
+Status: planned
+
+## M22 · Conversation surface
+Id: m22
+Status: planned
+
+## M23 · The workflow runs itself
+Id: m23
+Status: planned
+
+## M24 · Sidebar and Pipeline overview
+Id: m24
+Status: planned
+
+## M25 · v0.4 release
+Id: m25
+Status: planned
