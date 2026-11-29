@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { _electron as electron } from "playwright";
+
+const desktop = fileURLToPath(new URL("../", import.meta.url));
+const root = join(desktop, "../..");
+const resources = join(desktop, "release/mac-arm64/Stintwork.app/Contents/Resources");
+const temp = await realpath(await mkdtemp(join(tmpdir(), "stintwork-desktop-e2e-")));
+const userData = join(temp, "user-data");
+const cache = join(temp, "cache");
+const projectA = join(temp, "project-a");
+const projectB = join(temp, "project-b");
+const invalid = join(temp, "not-git");
+const executablePath = join(
+  desktop,
+  "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+);
+let app;
+const timeout = 30000;
+async function waitFor(predicate, label) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+async function fixture(path, slug, title) {
+  await mkdir(join(path, `.scratch/${slug}/issues`), { recursive: true });
+  await writeFile(join(path, `.scratch/${slug}/spec.md`), `# ${title}\n`);
+  await writeFile(
+    join(path, `.scratch/${slug}/issues/01-first.md`),
+    "# First ticket\n\nStatus: ready-for-agent\nBlocked by: none\n",
+  );
+  await writeFile(join(path, ".gitignore"), ".stintwork/local/\n");
+  const git = (...args) =>
+    execFileSync("git", ["-C", path, ...args], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  git("init", "-q", "--initial-branch=main");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Desktop test",
+    "-c",
+    "user.email=desktop@example.invalid",
+    "commit",
+    "-qm",
+    "Fixture",
+  );
+}
+function launchOptions(answers) {
+  return {
+    args: ["-r", join(desktop, "e2e/stub.cjs"), join(resources, "app.asar")],
+    env: {
+      ...process.env,
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      HOME: temp,
+      STINTWORK_AGENT_CACHE: cache,
+      STINTWORK_SKIP_AGENT_DETECTION: "1",
+      STINTWORK_DESKTOP_SERVER: join(temp, "server.mjs"),
+      STINTWORK_E2E_RUNTIME: join(resources, "runtime"),
+      STINTWORK_E2E_USER_DATA: userData,
+      STINTWORK_E2E_CALLS: join(temp, "calls.json"),
+      STINTWORK_E2E_ANSWERS: JSON.stringify(answers),
+    },
+  };
+}
+async function launch(answers) {
+  return electron.launch({ executablePath, ...launchOptions(answers), timeout });
+}
+async function menu() {
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("open-project").click(),
+  );
+}
+async function state() {
+  return app.evaluate(() => globalThis.desktopTest);
+}
+async function windowFor(title) {
+  await waitFor(
+    async () =>
+      (await Promise.all(app.windows().map((w) => w.title()))).some((t) => t.startsWith(title)),
+    `window ${title}`,
+  );
+  return (await Promise.all(app.windows().map(async (w) => [w, await w.title()]))).find(([, t]) =>
+    t.startsWith(title),
+  )[0];
+}
+async function close() {
+  if (app) {
+    await app.close();
+    app = undefined;
+  }
+}
+try {
+  await Promise.all([
+    mkdir(userData),
+    mkdir(invalid),
+    mkdir(cache),
+    fixture(projectA, "first", "Project A work item"),
+    fixture(projectB, "second", "Project B work item"),
+  ]);
+  const common = {
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    conditions: ["development"],
+    banner: {
+      js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+    },
+  };
+  await build({
+    ...common,
+    entryPoints: [join(desktop, "e2e/server.ts")],
+    outfile: join(temp, "server.mjs"),
+  });
+  await build({
+    ...common,
+    entryPoints: [join(root, "packages/agents/src/fake-agent.ts")],
+    outfile: join(temp, "fake-agent.js"),
+  });
+  await writeFile(join(temp, "package.json"), '{"type":"module"}');
+  app = await launch([invalid, projectA, projectB, "cancel", invalid, "cancel"]);
+  const a = await windowFor("project-a");
+  await a.getByText("Project A work item").first().waitFor({ timeout });
+  assert.match(a.url(), /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  const originA = new URL(a.url()).origin;
+  assert.deepEqual(await a.evaluate(() => [typeof globalThis.require, typeof globalThis.process]), [
+    "undefined",
+    "undefined",
+  ]);
+  assert.equal((await state()).chooser, 2);
+  assert.match((await state()).messages[0], /Git/);
+  assert.equal((await readdir(cache)).length, 0);
+  await writeFile(
+    join(projectA, ".scratch/first/issues/02-live.md"),
+    "# Live added ticket\n\nStatus: ready-for-agent\nBlocked by: none\n",
+  );
+  await waitFor(
+    async () =>
+      JSON.stringify(await (await a.request.get(`${originA}/api/project`)).json()).includes(
+        "Live added ticket",
+      ),
+    "live ticket API",
+  );
+  await a.getByText("0/2", { exact: true }).first().waitFor({ timeout });
+  console.log("Passed ticket 02: chooser retry, secure board, empty cache, live ticket update.");
+  const response = await a.request.post(`${originA}/api/stints`, {
+    data: { workItem: "first", ticket: 1, agent: "codex" },
+    timeout,
+  });
+  assert.equal(response.status(), 201, await response.text());
+  const { stint } = await response.json();
+  const history = async () =>
+    (await (await a.request.get(`${originA}/api/stints/${stint.id}`)).json()).stint;
+  const running = a.locator('[data-slot="card"]').filter({ hasText: "Running now" });
+  await running.waitFor({ timeout });
+  await running.getByText("Codex · Implement").click({ timeout });
+  await a.getByText("Before opening B").first().waitFor({ timeout });
+  await menu();
+  const b = await windowFor("project-b");
+  await b.getByText("Project B work item").first().waitFor({ timeout });
+  const originB = new URL(b.url()).origin;
+  assert.notEqual(new URL(originA).port, new URL(originB).port);
+  const boardA = JSON.stringify(await (await a.request.get(`${originA}/api/project`)).json());
+  const boardB = JSON.stringify(await (await b.request.get(`${originB}/api/project`)).json());
+  assert(boardA.includes("Project A work item") && !boardA.includes("Project B work item"));
+  assert(boardB.includes("Project B work item") && !boardB.includes("Project A work item"));
+  assert.equal(await b.getByText("Project A work item").count(), 0);
+  await a.getByText("After opening B").first().waitFor({ timeout });
+  assert.equal((await history()).id, stint.id);
+  await waitFor(
+    async () => existsSync(join(projectA, `.stintwork/local/stints/${stint.id}.jsonl`)),
+    "local stint log",
+  );
+  console.log("Passed side by side: separate boards and ports, continued stint and local log.");
+  const prefs = join(userData, "preferences.json");
+  await waitFor(
+    async () => JSON.parse(await readFile(prefs, "utf8")).lastProject === projectB,
+    "remember B",
+  );
+  const saved = await readFile(prefs, "utf8");
+  await menu();
+  await waitFor(async () => (await state()).chooser === 4, "cancel");
+  await menu();
+  await waitFor(async () => (await state()).chooser === 6, "invalid then cancel");
+  assert.equal(app.windows().length, 2);
+  assert.equal(await readFile(prefs, "utf8"), saved);
+  assert.equal((await state()).messages.length, 2);
+  await close();
+  app = await launch([]);
+  await windowFor("project-b");
+  assert.equal((await state()).chooser, 0);
+  console.log("Passed relaunch and cancellation: B reopened and preferences unchanged.");
+  await close();
+  const missing = join(temp, "deleted");
+  const missingPreferences = JSON.stringify({ lastProject: missing });
+  await writeFile(prefs, missingPreferences);
+  const { args, env } = launchOptions(["cancel"]);
+  const child = spawn(executablePath, args, { env });
+  const exitCode = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("Timed out waiting for cancelled launch to quit"));
+    }, timeout);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  assert.equal(exitCode, 0);
+  assert.equal(JSON.parse(await readFile(join(temp, "calls.json"), "utf8")).chooser, 1);
+  assert.equal(await readFile(prefs, "utf8"), missingPreferences);
+  app = await launch([projectA]);
+  await windowFor("project-a");
+  assert.equal((await state()).chooser, 1);
+  await waitFor(
+    async () => JSON.parse(await readFile(prefs, "utf8")).lastProject === projectA,
+    "remember replacement",
+  );
+  console.log("Passed missing project: cancel preserved preference and replacement saved A.");
+} finally {
+  await close();
+  await rm(temp, { recursive: true, force: true });
+}

@@ -37,7 +37,12 @@ await build({
 });
 await writeFile(
   join(staging, "package.json"),
-  JSON.stringify({ name: "stintwork-desktop", version: "0.2.0", main: "main.cjs" }),
+  JSON.stringify({
+    name: "stintwork-desktop",
+    productName: "Stintwork",
+    version: "0.2.0",
+    main: "main.cjs",
+  }),
 );
 await buildApp({
   targets: Platform.MAC.createTarget("dir", Arch.arm64),

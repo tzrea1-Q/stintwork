@@ -40,7 +40,8 @@
     "smoke:package": "node scripts/package-smoke.mjs",
     "test:acp-contract": "node spikes/acp-probe/contract-selftest.mjs",
     "desktop:build": "node packages/desktop/scripts/build-app.mjs",
-    "desktop:check": "node packages/desktop/scripts/check-app.mjs"
+    "desktop:check": "node packages/desktop/scripts/check-app.mjs",
+    "desktop:e2e": "node packages/desktop/e2e/desktop.e2e.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.7.0",

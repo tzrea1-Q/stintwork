@@ -2,8 +2,12 @@
 import { createProjectServer } from "@stintwork/server";
 import { listenOnAvailablePort } from "./port.js";
 
-export async function startProject(root: string, webRoot?: string) {
-  const project = createProjectServer(root, webRoot);
+export async function startProject(
+  root: string,
+  webRoot?: string,
+  options?: Parameters<typeof createProjectServer>[2],
+) {
+  const project = createProjectServer(root, webRoot, options);
   try {
     const server = await project.start();
     const port = await listenOnAvailablePort(server);
