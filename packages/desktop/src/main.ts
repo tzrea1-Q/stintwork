@@ -5,9 +5,12 @@ import { basename, dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, shell } from "electron";
 import { findGitRoot } from "../../cli/src/project.js";
 import { chooseProject } from "./choose-project.js";
+import { loginPath } from "./login-path.js";
 import { lastProject, rememberProject } from "./preferences.js";
 import { projectRegistry } from "./projects.js";
 
+// Finder starts apps with a minimal PATH; servers need the developer's npm and agent CLIs.
+let desktopPath = process.env.PATH ?? "";
 const preferences = () => join(app.getPath("userData"), "preferences.json");
 
 async function choose() {
@@ -34,7 +37,7 @@ const projects = projectRegistry<BrowserWindow>({
         ? process.env.STINTWORK_DESKTOP_SERVER
         : join(runtime, "server.mjs");
     const child = spawn(process.execPath, [entry, root], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env: { ...process.env, PATH: desktopPath, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const ready = new Promise<string>((resolve, reject) => {
@@ -104,6 +107,7 @@ function report(error: unknown) {
 app
   .whenReady()
   .then(async () => {
+    desktopPath = await loginPath(process.env);
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         { role: "appMenu" },

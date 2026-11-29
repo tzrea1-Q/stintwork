@@ -20,7 +20,9 @@ const project = await startProject(
   process.argv[2],
   join(process.env.STINTWORK_E2E_RUNTIME ?? "", "web"),
   {
-    agentRegistry: createAgentRegistry([{ ...fakeAgentProfiles.codex, launch }]),
+    ...(process.env.STINTWORK_E2E_REAL_AGENTS
+      ? {}
+      : { agentRegistry: createAgentRegistry([{ ...fakeAgentProfiles.codex, launch }]) }),
   },
 );
 process.on("exit", (code) =>

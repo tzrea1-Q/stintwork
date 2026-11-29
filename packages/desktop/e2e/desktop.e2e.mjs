@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,8 +84,14 @@ function launchOptions(answers) {
     },
   };
 }
-async function launch(answers) {
-  const instance = await electron.launch({ executablePath, ...launchOptions(answers), timeout });
+async function launch(answers, overrides = {}) {
+  const options = launchOptions(answers);
+  const instance = await electron.launch({
+    executablePath,
+    ...options,
+    env: { ...options.env, ...overrides },
+    timeout,
+  });
   capture(instance.process());
   return instance;
 }
@@ -139,6 +145,9 @@ try {
     ...common,
     entryPoints: [join(root, "packages/agents/src/fake-agent.ts")],
     outfile: join(temp, "fake-agent.js"),
+  });
+  await cp(join(resources, "runtime/agent-profiles"), join(temp, "agent-profiles"), {
+    recursive: true,
   });
   await writeFile(join(temp, "package.json"), '{"type":"module"}');
   app = await launch([invalid, projectA, projectB, "cancel", invalid, "cancel"]);
@@ -379,6 +388,83 @@ try {
       "Passed close/reopen, Dock activation, graceful shutdown and checkpoint persistence.",
     );
   }
+  const bin = join(temp, "fixture-bin");
+  const npmLog = join(temp, "npm-invocations.json");
+  const npmEntry = join(bin, "node_modules/npm/bin/npm-cli.js");
+  const shellPath = join(temp, "login-shell");
+  await mkdir(join(bin, "node_modules/npm/bin"), { recursive: true });
+  await writeFile(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(
+    npmEntry,
+    `require("node:fs").writeFileSync(${JSON.stringify(npmLog)}, JSON.stringify(process.argv.slice(2))); process.exit(1);`,
+  );
+  // The fixture shell receives -ilc and a command; set its PATH as a real profile would.
+  await writeFile(
+    shellPath,
+    `#!/bin/sh\nPATH=${bin}:/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\neval "$2"\n`,
+    { mode: 0o755 },
+  );
+  const realEnv = {
+    SHELL: shellPath,
+    npm_execpath: "",
+    STINTWORK_SKIP_AGENT_DETECTION: "",
+    STINTWORK_E2E_REAL_AGENTS: "1",
+  };
+  async function prepareFromBoard(page) {
+    return page.evaluate(async () => {
+      const response = await fetch("/api/stints", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+        body: JSON.stringify({ workItem: "first", ticket: 1, agent: "codex" }),
+      });
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = "";
+      const events = [];
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return events;
+        pending += decoder.decode(value, { stream: true });
+        const lines = pending.split("\n");
+        pending = lines.pop();
+        for (const line of lines.filter(Boolean)) {
+          const event = JSON.parse(line);
+          events.push(event);
+          if (event.type === "preparation" && event.progress?.phase === "confirm")
+            await fetch(`/api/stints/${event.stintId}/confirm-agent`, { method: "POST" });
+        }
+      }
+    });
+  }
+  app = await launch([], realEnv);
+  const finder = await windowFor("project-a");
+  await finder.getByText("Project A work item").first().waitFor({ timeout });
+  await finder.request.get(`${new URL(finder.url()).origin}/api/agents?refresh=true`);
+  assert.equal(existsSync(npmLog), false);
+  const failedInstall = await prepareFromBoard(finder);
+  assert(failedInstall.some((event) => event.progress?.phase === "installing"));
+  const npmArgs = JSON.parse(await readFile(npmLog, "utf8"));
+  assert.equal(npmArgs[0], "ci");
+  assert(npmArgs.includes("--ignore-scripts") && npmArgs.includes("--package-lock=true"));
+  await close();
+  await writeFile(
+    shellPath,
+    `#!/bin/sh\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\neval "$2"\n`,
+    { mode: 0o755 },
+  );
+  app = await launch([], realEnv);
+  const missingNpm = await windowFor("project-a");
+  const failure = await prepareFromBoard(missingNpm);
+  assert(JSON.stringify(failure).includes("agent.npmMissing"));
+  assert(JSON.stringify(failure).includes("Install Node.js with npm"));
+  await missingNpm.getByText("Project A work item").first().waitFor({ timeout });
+  assert.equal(
+    (await missingNpm.request.get(`${new URL(missingNpm.url()).origin}/api/project`)).status(),
+    200,
+  );
+  console.log(
+    "Passed Finder PATH: read-only board, frozen npm invocation and missing-npm recovery.",
+  );
 } catch (error) {
   await close().catch(() => {});
   for (const path of logs) {

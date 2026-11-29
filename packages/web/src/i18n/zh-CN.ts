@@ -1121,6 +1121,7 @@ export const zhCN: Catalog = {
     "agent.preparation.ready": "包已准备；正在检查 Stint 就绪状态",
     "agent.downloadSizeUnavailable":
       "发布包的下载大小缺失或已过期。请让维护者提供匹配的 Agent 配置文件，然后重试。",
+    "agent.npmMissing": "请安装包含 npm 的 Node.js，或将 npm 加入登录 shell 的 PATH，然后重试。",
     "agent.preparationCancelled": "Agent 准备已取消，可以重试。",
     "agent.executableDetails": ({ path, version, adapter }) =>
       `可执行文件：${path} · 版本：${version}${adapter ? ` · 适配器：${adapter}` : ""}`,
