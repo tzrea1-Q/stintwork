@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The desktop app owns the project server
 
-On first launch from Finder, Stintwork asks the developer to choose a project folder. On later launches it reopens the last project. **Open Project…** lets the developer switch. The last project's path is a preference local to this Mac. Work items and their history still belong to the project.
+On first launch from Finder, Stintwork asks the developer to choose a project folder. On later launches it reopens the last project. The last project's path is a preference local to this Mac. Work items and their history still belong to the project.
 
-Closing the window leaves the project server running so an active stint can continue. Reopening the window shows the same project. **Quit Stintwork** shuts down the server. When the project next opens, the server applies its existing recovery rules to unfinished stints. [ADR 0012](0012-resume-unfinished-stints-after-server-restart.md)
+**Open Project…** opens the chosen project in a new window with its own server and makes it the last project. The current project stays open and its active stints keep running.
+
+Closing a project window leaves its server and active stints running. Reopening that window reconnects to the same server. **Quit Stintwork** shuts down all the app's project servers. When a project next opens, its server applies the existing recovery rules to unfinished stints. [ADR 0012](0012-resume-unfinished-stints-after-server-restart.md)
 
 The macOS app bundles the runtime needed to start the server and open the board. Only when the developer starts a stint that needs adapter preparation does the app need to find their installed npm, including when launched from Finder. Agents use the developer's own logins. The desktop app and `npx stintwork` share the existing server and web UI. [ADR 0011](0011-prepare-pinned-agent-adapters-on-first-use.md) · [ADR 0024](0024-stintwork-is-a-desktop-app.md)
 
