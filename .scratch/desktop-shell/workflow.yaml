@@ -1,0 +1,8 @@
+title: Desktop shell
+workflow: feature
+stage: clarify
+intent: "Ship Stintwork as an Electron desktop app, macOS first, per ADR 0024:
+  the main process starts the existing server and loads the existing web UI.
+  Keep `npx stintwork` working. Add THIRD_PARTY_NOTICES.md and the licence-check
+  change per ADR 0026. Exit: double-clicking the app opens this repository and
+  runs a stint."

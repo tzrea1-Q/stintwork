@@ -283,6 +283,8 @@ The maintainer closed the v0.3 UI round on 2026-11-28. The remaining human walk-
 
 **Exit test:** the baseline is recorded in `docs/research/`.
 
+Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 55 developer actions to take M21 from creation through ticket 01; about 12 needed judgement.
+
 ### M21 · Desktop shell · M
 
 - Bundle the server in an Electron app, macOS first; keep `npx stintwork` working.
