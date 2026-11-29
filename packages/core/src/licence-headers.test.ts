@@ -12,6 +12,11 @@ const root = fileURLToPath(new URL("../../..", import.meta.url));
 const script = join(root, "scripts/check-licence-headers.mjs");
 const fixtures: string[] = [];
 const identifier = "SPDX-License-Identifier: Apache-2.0";
+const adapted = `${identifier} AND MIT`;
+const copyright = "SPDX-FileCopyrightText: 2026 T3 Tools Inc.";
+const upstreamPath = "apps/desktop/scripts/electron-launcher.mjs";
+const revision = "f98130d9b5518d36d789b0c718ba7e96a55c4397";
+const origin = `Adapted from pingdotgg/t3code ${upstreamPath} @ ${revision}`;
 const extensions = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "css", "html"];
 
 function fixture(files: Record<string, string>) {
@@ -66,7 +71,32 @@ test.each(extensions)("rejects a fixture source without its header: %s", (extens
   const path = `packages/example/src/missing.${extension}`;
   const result = check(fixture({ [path]: "no header\n" }));
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain("Missing Apache-2.0 SPDX header");
+  expect(result.stderr).toContain("Missing or invalid licence header");
+  expect(result.stderr).toContain(path);
+});
+
+test("accepts the complete adapted header in line, block and HTML comments", () => {
+  const htmlPath =
+    ".repos/alchemy-effect/packages/integration-tests/test/Prisma/fixtures/compute-static-build/public/docs #1.html";
+  const result = check(
+    fixture({
+      "packages/bin.mjs": `#!/usr/bin/env node\r\n// ${adapted}\r\n// ${copyright}\r\n// ${origin}\r\n`,
+      "packages/style.css": `/**\n * ${adapted}\n * ${copyright}\n * ${origin}\n */\n`,
+      "packages/index.html": `<!-- ${adapted}\n${copyright}\nAdapted from pingdotgg/t3code ${htmlPath} @ ${revision} -->\n`,
+    }),
+  );
+  expect(result.status, result.stderr).toBe(0);
+});
+
+test.each([
+  ["copyright", [adapted, origin]],
+  ["upstream path", [adapted, copyright, `Adapted from pingdotgg/t3code @ ${revision}`]],
+  ["revision", [adapted, copyright, `Adapted from pingdotgg/t3code ${upstreamPath}`]],
+  ["pinned commit", [adapted, copyright, `Adapted from pingdotgg/t3code ${upstreamPath} @ main`]],
+])("rejects an adapted header missing its %s", (_name, lines) => {
+  const path = "packages/adapted.ts";
+  const result = check(fixture({ [path]: lines.map((line) => `// ${line}\n`).join("") }));
+  expect(result.status).toBe(1);
   expect(result.stderr).toContain(path);
 });
 

@@ -36,9 +36,6 @@ for (const key of Object.keys(env)) {
     delete env[key];
 }
 const options = { env, timeout: 300_000, maxBuffer: 8 * 1024 * 1024 };
-let child;
-let closed;
-let output = "";
 
 try {
   const consumer = join(temporary, "consumer");
@@ -66,6 +63,7 @@ try {
         "package/README.md",
         "package/README.zh-CN.md",
         "package/LICENSE",
+        "package/THIRD_PARTY_NOTICES.md",
       ].includes(entry) || entry.startsWith("package/dist/"),
       `Unexpected tarball file: ${entry}`,
     );
@@ -83,6 +81,11 @@ try {
     "package/LICENSE",
   ])
     assert(entries.includes(entry), `Missing tarball file: ${entry}`);
+  const notices = await execute("tar", ["-xOzf", tarball, "package/THIRD_PARTY_NOTICES.md"], {
+    ...options,
+    encoding: "buffer",
+  });
+  assert.deepEqual(notices.stdout, await readFile(join(root, "THIRD_PARTY_NOTICES.md")));
   const { stdout: manifestText } = await execute(
     "tar",
     ["-xOzf", tarball, "package/package.json"],
@@ -218,7 +221,7 @@ try {
     const path = join(browserDirectory, name);
     await writeFile(
       path,
-      `#!${process.execPath}\n// SPDX-License-Identifier: Apache-2.0\nrequire("node:fs").writeFileSync(${JSON.stringify(browserOpened)}, "opened");\n`,
+      `#!${process.execPath}\n// SPDX-License-Identifier: Apache-2.0\nrequire("node:fs").writeFileSync(${JSON.stringify(browserOpened)}, JSON.stringify(process.argv.slice(2)));\n`,
     );
     await chmod(path, 0o755);
   }
@@ -236,101 +239,110 @@ try {
     `#!${process.execPath}\nif (process.argv[2] === "--version") process.stdout.write("1.5.3\\n"); else require("node:fs").writeFileSync(${JSON.stringify(agentLaunched)}, "launched");\n`,
   );
   await chmod(join(browserDirectory, "agy"), 0o755);
-  child = spawn(executable, ["--no-open"], {
-    cwd: project,
-    env: {
-      ...projectEnv,
-      STINTWORK_AGENT_CACHE: join(temporary, "agent-cache"),
-      CLAUDE_CODE_EXECUTABLE: join(browserDirectory, "claude"),
-      CODEX_PATH: join(browserDirectory, "codex"),
-      PATH: `${browserDirectory}${delimiter}${env.PATH ?? ""}`,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  closed = new Promise((resolve) => child.once("close", resolve));
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  child.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
-  const url = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Startup timed out:\n${output}`)), 30_000);
-    function address() {
-      const match = /Stintwork: (http:\/\/localhost:\d+)/.exec(output);
-      if (match) {
+  async function checkBoard(args) {
+    const child = spawn(executable, args, {
+      cwd: project,
+      env: {
+        ...projectEnv,
+        STINTWORK_AGENT_CACHE: join(temporary, "agent-cache"),
+        CLAUDE_CODE_EXECUTABLE: join(browserDirectory, "claude"),
+        CODEX_PATH: join(browserDirectory, "codex"),
+        PATH: `${browserDirectory}${delimiter}${env.PATH ?? ""}`,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    let output = "";
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+    try {
+      const url = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Startup timed out:\n${output}`)), 30_000);
+        function address() {
+          const match = /Stintwork: (http:\/\/localhost:\d+)/.exec(output);
+          if (match) {
+            clearTimeout(timer);
+            resolve(match[1]);
+          }
+        }
+        child.stdout.on("data", address);
+        child.once("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.once("close", (code, signal) => {
+          clearTimeout(timer);
+          reject(new Error(`CLI exited (${code ?? signal}):\n${output}`));
+        });
+      });
+      const health = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5000) });
+      assert.equal(health.status, 200);
+      assert.deepEqual(await health.json(), { ok: true, repo: basename(project) });
+      const snapshot = await fetch(`${url}/api/project`, { signal: AbortSignal.timeout(5000) });
+      assert.equal(snapshot.status, 200);
+      const state = await snapshot.json();
+      assert.equal(state.name, basename(project));
+      assert.equal(state.branch, "smoke");
+      assert.deepEqual(state.workItems, []);
+      assert.deepEqual(state.warnings, []);
+      assert.deepEqual(Object.keys(state.workflows).sort(), ["bug", "feature", "quick"]);
+      const page = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert(html.includes('<div id="root">'));
+      const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"\s]+)"/g)];
+      assert(assets.length >= 2, "Missing built JS/CSS assets.");
+      for (const [, asset] of assets) {
+        const response = await fetch(`${url}${asset}`, { signal: AbortSignal.timeout(5000) });
+        assert.equal(response.status, 200);
+        assert((await response.arrayBuffer()).byteLength > 0);
+      }
+      const availability = await fetch(`${url}/api/agents?refresh=true`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(availability.status, 200);
+      const agents = (await availability.json()).agents;
+      assert.deepEqual(agents.map((agent) => agent.id).sort(), [
+        "antigravity",
+        "claude",
+        "codex",
+        "grok",
+      ]);
+      assert(
+        agents.every(
+          (agent) => !agent.availability.available && agent.availability.kind === "not-prepared",
+        ),
+      );
+      assert(agents.every((agent) => agent.availability.canStart));
+      assert.equal(
+        agents.find((agent) => agent.id === "antigravity").availability.selection.reason,
+        "native",
+      );
+      return url;
+    } catch (error) {
+      if (output) console.error(output);
+      throw error;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+        const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+        await closed;
         clearTimeout(timer);
-        resolve(match[1]);
       }
     }
-    child.stdout.on("data", address);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      reject(new Error(`CLI exited (${code ?? signal}):\n${output}`));
-    });
-  });
-  const health = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5000) });
-  assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: true, repo: basename(project) });
-  const snapshot = await fetch(`${url}/api/project`, { signal: AbortSignal.timeout(5000) });
-  assert.equal(snapshot.status, 200);
-  const state = await snapshot.json();
-  assert.equal(state.name, basename(project));
-  assert.equal(state.branch, "smoke");
-  assert.deepEqual(state.workItems, []);
-  assert.deepEqual(state.warnings, []);
-  assert.deepEqual(Object.keys(state.workflows).sort(), ["bug", "feature", "quick"]);
-  const page = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  assert.equal(page.status, 200);
-  const html = await page.text();
-  assert(html.includes('<div id="root">'));
-  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"\s]+)"/g)];
-  assert(assets.length >= 2, "Missing built JS/CSS assets.");
-  for (const [, asset] of assets) {
-    const response = await fetch(`${url}${asset}`, { signal: AbortSignal.timeout(5000) });
-    assert.equal(response.status, 200);
-    assert((await response.arrayBuffer()).byteLength > 0);
   }
-  const availability = await fetch(`${url}/api/agents?refresh=true`, {
-    signal: AbortSignal.timeout(5000),
-  });
-  assert.equal(availability.status, 200);
-  const agents = (await availability.json()).agents;
-  assert.deepEqual(agents.map((agent) => agent.id).sort(), [
-    "antigravity",
-    "claude",
-    "codex",
-    "grok",
-  ]);
-  assert(
-    agents.every(
-      (agent) => !agent.availability.available && agent.availability.kind === "not-prepared",
-    ),
-  );
-  assert(agents.every((agent) => agent.availability.canStart));
-  assert.equal(
-    agents.find((agent) => agent.id === "antigravity").availability.selection.reason,
-    "native",
-  );
+
+  await checkBoard(["--no-open"]);
+  assert(!existsSync(browserOpened), "--no-open launched a browser.");
+  const url = await checkBoard([]);
+  assert.deepEqual(JSON.parse(await readFile(browserOpened, "utf8")), [url]);
   assert(!existsSync(agentLaunched), "Board/refresh launched an agent.");
   assert(!existsSync(join(temporary, "agent-cache")), "Board/refresh prepared an adapter.");
-  assert(!existsSync(browserOpened), "--no-open launched a browser.");
-  console.log(
-    "Packed package smoke passed: version, help, health, project, web assets and no browser.",
-  );
-} catch (error) {
-  if (output) console.error(output);
-  throw error;
+  console.log("Packed CLI passed: notices match and both launch modes serve the fixture board.");
 } finally {
-  if (child && child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    await closed;
-    clearTimeout(timer);
-  }
   await rm(temporary, { recursive: true, force: true });
 }
