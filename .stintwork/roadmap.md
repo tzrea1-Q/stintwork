@@ -124,6 +124,8 @@ Status: planned
 Id: m21
 Status: planned
 
+- desktop-shell
+
 ## M22 · Conversation surface
 Id: m22
 Status: planned
