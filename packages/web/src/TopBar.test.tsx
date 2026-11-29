@@ -39,6 +39,39 @@ function renderTopBar(project = snapshot) {
   };
 }
 
+test.each([
+  ["en", "Checked-out branch: main. Read-only; switch branches with git."],
+  ["zh-CN", "当前检出的分支：main。只读，请用 git 切换分支。"],
+] as const)("branch is described as read-only (%s)", async (language, description) => {
+  localStorage.setItem(languageStorageKey, language);
+  const user = userEvent.setup();
+  renderTopBar();
+  const chip = screen.getByText("Project").parentElement as HTMLElement;
+  expect(chip.tagName).toBe("DIV");
+  expect(chip).toHaveAttribute("title", `Project · ${description}`);
+  expect(within(chip).getByText(description)).toHaveClass("sr-only");
+  expect(within(chip).getByText("main")).toBeVisible();
+  expect(within(chip).getByText("main")).toHaveAttribute("title", description);
+  expect(chip.querySelector("svg.lucide-git-branch")).toHaveAttribute("aria-hidden", "true");
+  expect(chip.querySelector("svg.lucide-git-branch")).toHaveClass("size-icon-sm", "shrink-0");
+  expect(chip).toHaveClass("cursor-default");
+  expect(chip).not.toHaveAttribute("tabindex");
+  expect(chip).not.toHaveAttribute("role");
+  chip.focus();
+  expect(chip).not.toHaveFocus();
+  await user.tab();
+  expect(chip).not.toHaveFocus();
+});
+
+test.each(["en", "zh-CN"] as const)("no branch has no icon or description (%s)", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  renderTopBar({ ...snapshot, branch: undefined });
+  const chip = screen.getByText("Project").parentElement as HTMLElement;
+  expect(chip).toHaveAttribute("title", "Project");
+  expect(chip.querySelector("svg")).not.toBeInTheDocument();
+  expect(chip.querySelector(".sr-only")).not.toBeInTheDocument();
+});
+
 test.each(["en", "zh-CN"] as const)(
   "Settings persists keyboard and pointer language choices (%s)",
   async (language) => {
@@ -348,7 +381,7 @@ test("shows the wordmark and project identity and hides an empty badge", () => {
   const branch = screen.getByText("main");
   expect(branch).toBeVisible();
   expect(branch).toHaveAttribute("data-truncate");
-  expect(branch).toHaveAttribute("title", "main");
+  expect(branch).toHaveAttribute("title", en.topBar.branchReadOnly("main"));
   expect(branch).not.toHaveClass("hidden");
   expect(branch).not.toHaveClass("flex-[1_1_0%]");
   expect(screen.getByRole("button", { name: /^Needs you 0/ })).not.toHaveTextContent("0");

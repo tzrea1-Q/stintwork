@@ -95,6 +95,7 @@ export const zhCN: Catalog = {
     pipeline: "流水线",
   },
   topBar: {
+    branchReadOnly: (branch: string) => `当前检出的分支：${branch}。只读，请用 git 切换分支。`,
     appearance: "外观",
     themes: { system: "跟随系统", light: "浅色", dark: "深色" },
     motion: "动效",

@@ -50,7 +50,8 @@ export function collectLayoutIssues({ region = "body", checkDocument = true } = 
       continue;
     const marked = element.closest<HTMLElement>("[data-truncate]");
     const fullText = marked?.textContent?.replace(/\s+/g, " ").trim();
-    const deliberate = !!marked && marked.title.replace(/\s+/g, " ").trim() === fullText;
+    const deliberate =
+      !!marked && !!fullText && marked.title.replace(/\s+/g, " ").includes(fullText);
     if (element.hasAttribute("data-truncate") && !deliberate)
       issues.push(`Truncation marker missing full title: ${text}`);
     const clips = (overflow: string) => overflow === "hidden" || overflow === "clip";

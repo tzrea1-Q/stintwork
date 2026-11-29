@@ -177,7 +177,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await expect(header.getByText(branchName, { exact: true })).toHaveAttribute(
           "title",
-          branchName,
+          t.topBar.branchReadOnly(branchName),
         );
         const branch = header.getByText(branchName, { exact: true });
         await expect(branch).toBeVisible();

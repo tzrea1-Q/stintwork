@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ProjectSnapshot } from "@stintwork/core";
-import { Inbox, Search, Settings } from "lucide-react";
+import { GitBranch, Inbox, Search, Settings } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { animate, m, useMotionValue } from "motion/react";
 import { spring, useReducedMotionSafe } from "./ui/motion";
@@ -78,20 +78,29 @@ export function TopBar({
         </span>
         <strong className="hidden font-bold tracking-tight sm:inline">Stintwork</strong>
         <div
-          title={[snapshot.name, snapshot.branch].filter(Boolean).join(" · ")}
-          className="flex min-w-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-2 text-xs sm:gap-2 sm:px-3"
+          title={
+            snapshot.branch
+              ? `${snapshot.name} · ${t.topBar.branchReadOnly(snapshot.branch)}`
+              : snapshot.name
+          }
+          className="flex min-w-0 cursor-default items-center gap-1 rounded-full border border-border bg-card px-2 py-2 text-xs sm:gap-2 sm:px-3"
         >
           <strong className="min-w-[6ch] shrink truncate" data-truncate title={snapshot.name}>
             {snapshot.name}
           </strong>
           {snapshot.branch && (
-            <span
-              className="min-w-[2ch] max-w-40 shrink-[4] truncate font-mono text-muted-foreground"
-              data-truncate
-              title={snapshot.branch}
-            >
-              {snapshot.branch}
-            </span>
+            <>
+              <GitBranch className="size-icon-sm shrink-0" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className="min-w-[2ch] max-w-40 shrink-[4] truncate font-mono text-muted-foreground"
+                data-truncate
+                title={t.topBar.branchReadOnly(snapshot.branch)}
+              >
+                {snapshot.branch}
+              </span>
+              <span className="sr-only">{t.topBar.branchReadOnly(snapshot.branch)}</span>
+            </>
           )}
         </div>
       </div>
