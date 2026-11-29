@@ -8,6 +8,9 @@ A local workbench where one developer takes software work through guided workflo
 One git repository opened in Stintwork, together with its project memory and work items.
 _Avoid_: Workspace, repo (when the product concept is meant)
 
+**Last project**:
+The project the desktop app will reopen on its next launch. Choosing a project with **Open Project…** makes it the last project on this Mac.
+
 **Milestone**:
 A named, dated group of work items that together deliver something worth shipping. The roadmap is the ordered list of milestones.
 _Avoid_: Epic, release, sprint
@@ -115,6 +118,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | English | 简体中文 |
 |---|---|
 | Project | 项目 |
+| Last project | 上次打开的项目 |
 | Milestone | 里程碑 |
 | Work item | 工作项 |
 | Ticket | 工单 |
