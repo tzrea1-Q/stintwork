@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { join } from "node:path";
 import { createAgentRegistry } from "../../agents/src/index.js";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "../../agents/src/testing.js";
-import { join } from "node:path";
 import { startProject } from "../../cli/src/start-project.js";
 
 const launch = createFakeAgentLauncher([
@@ -14,7 +15,9 @@ const project = await startProject(
   process.argv[2],
   join(process.env.STINTWORK_E2E_RUNTIME ?? "", "web"),
   {
-    agentRegistry: createAgentRegistry([{ ...fakeAgentProfiles.codex, launch }]),
+    ...(process.env.STINTWORK_E2E_REAL_AGENTS
+      ? {}
+      : { agentRegistry: createAgentRegistry([{ ...fakeAgentProfiles.codex, launch }]) }),
   },
 );
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

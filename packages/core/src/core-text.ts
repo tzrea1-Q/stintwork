@@ -52,6 +52,8 @@ export const coreTextEnglish = {
   "agent.preparation.verifying": "Verifying the selected adapter",
   "agent.preparation.smoke": "Checking executable startup",
   "agent.preparation.ready": "Packages prepared; checking stint readiness",
+  "agent.npmMissing":
+    "Install Node.js with npm, or make npm available to your login shell, then retry.",
   "agent.preparationCancelled": "Agent preparation cancelled. You can retry.",
   "agent.downloadSizeUnavailable":
     "Released download size is missing or stale. Ask the maintainer for matching agent profiles, then retry.",

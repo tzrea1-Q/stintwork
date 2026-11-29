@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, shell } from "electron";
 import { findGitRoot } from "../../cli/src/project.js";
 import { chooseProject } from "./choose-project.js";
+import { loginPath } from "./login-path.js";
 import { lastProject, rememberProject } from "./preferences.js";
+
+const desktopPath = loginPath(process.env);
 
 const projects = new Map<string, { child: ChildProcess; window: BrowserWindow; url: string }>();
 const opening = new Map<string, Promise<void>>();
@@ -53,7 +56,7 @@ async function createProject(root: string) {
       ? process.env.STINTWORK_DESKTOP_SERVER
       : join(runtime, "server.mjs");
   const child = spawn(process.execPath, [entry, root], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: { ...process.env, PATH: await desktopPath, ELECTRON_RUN_AS_NODE: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.add(child);
