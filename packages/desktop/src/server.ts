@@ -7,10 +7,13 @@ if (!root) throw new Error("Project path is required.");
 const project = await startProject(root, fileURLToPath(new URL("./web/", import.meta.url)));
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    project.close().catch((error) => {
-      console.error(error);
-      process.exitCode = 1;
-    });
+    project.close().then(
+      () => process.exit(0),
+      (error) => {
+        console.error(error);
+        process.exit(1);
+      },
+    );
   });
 }
 console.log(JSON.stringify({ url: project.url }));

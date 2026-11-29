@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,14 @@ const executablePath = join(
   "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
 );
 let app;
+const logs = [];
+function capture(child) {
+  const path = join(temp, `electron-${logs.length + 1}.log`);
+  logs.push(path);
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on("data", (data) => appendFileSync(path, data));
+  }
+}
 const timeout = 30000;
 async function waitFor(predicate, label) {
   const end = Date.now() + timeout;
@@ -45,6 +53,8 @@ async function fixture(path, slug, title) {
       env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     });
   git("init", "-q", "--initial-branch=main");
+  git("config", "user.name", "Desktop test");
+  git("config", "user.email", "desktop@example.invalid");
   git("add", ".");
   git(
     "-c",
@@ -68,13 +78,16 @@ function launchOptions(answers) {
       STINTWORK_DESKTOP_SERVER: join(temp, "server.mjs"),
       STINTWORK_E2E_RUNTIME: join(resources, "runtime"),
       STINTWORK_E2E_USER_DATA: userData,
+      STINTWORK_E2E_EXITS: join(temp, "exits.jsonl"),
       STINTWORK_E2E_CALLS: join(temp, "calls.json"),
       STINTWORK_E2E_ANSWERS: JSON.stringify(answers),
     },
   };
 }
 async function launch(answers) {
-  return electron.launch({ executablePath, ...launchOptions(answers), timeout });
+  const instance = await electron.launch({ executablePath, ...launchOptions(answers), timeout });
+  capture(instance.process());
+  return instance;
 }
 async function menu() {
   await app.evaluate(({ Menu }) =>
@@ -206,6 +219,7 @@ try {
   await writeFile(prefs, missingPreferences);
   const { args, env } = launchOptions(["cancel"]);
   const child = spawn(executablePath, args, { env });
+  capture(child);
   const exitCode = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
@@ -231,6 +245,147 @@ try {
     "remember replacement",
   );
   console.log("Passed missing project: cancel preserved preference and replacement saved A.");
+  await close();
+  {
+    const projectA = join(temp, "reconnect-a");
+    const projectB = join(temp, "reconnect-b");
+    await Promise.all([
+      fixture(projectA, "first", "Project A work item"),
+      fixture(projectB, "second", "Project B work item"),
+    ]);
+    await writeFile(prefs, JSON.stringify({ lastProject: projectA }));
+    app = await launch([projectB, projectA]);
+    let reopened = await windowFor("reconnect-a");
+    const origin = new URL(reopened.url()).origin;
+    const started = await reopened.request.post(`${origin}/api/stints`, {
+      data: { workItem: "first", ticket: 1, agent: "codex" },
+      timeout,
+    });
+    assert.equal(started.status(), 201, await started.text());
+    const active = (await started.json()).stint;
+    const log = join(projectA, `.stintwork/local/stints/${active.id}.jsonl`);
+    await reopened
+      .locator('[data-slot="card"]')
+      .filter({ hasText: "Running now" })
+      .getByText("Codex · Implement")
+      .click({ timeout });
+    await reopened.getByText("Before opening B").first().waitFor({ timeout });
+    await menu();
+    let other = await windowFor("reconnect-b");
+    const children = () =>
+      execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
+        .split("\n")
+        .filter(
+          (line) =>
+            line.trim().split(/\s+/)[1] === String(app.process().pid) &&
+            line.includes("server.mjs"),
+        );
+    const assertServers = async () => {
+      const processes = children();
+      assert.equal(processes.length, 2);
+      assert.equal(processes.filter((line) => line.endsWith(projectA)).length, 1);
+      assert.equal(processes.filter((line) => line.endsWith(projectB)).length, 1);
+    };
+    await assertServers();
+    await reopened.close();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await menu();
+    reopened = await windowFor("reconnect-a");
+    assert.equal(new URL(reopened.url()).origin, origin);
+    await assertServers();
+    await reopened
+      .locator('[data-slot="card"]')
+      .filter({ hasText: "Running now" })
+      .getByText("Codex · Implement")
+      .click({ timeout });
+    await reopened.getByText("After reopening A").first().waitFor({ timeout });
+    let info = (await (await reopened.request.get(`${origin}/api/stints/${active.id}`)).json())
+      .stint;
+    assert.equal(info.id, active.id);
+    assert.equal(info.status, "running");
+    await reopened.close();
+    await other.close();
+    await app.evaluate(({ app }) => app.emit("activate"));
+    reopened = await windowFor("reconnect-a");
+    assert.equal(new URL(reopened.url()).origin, origin);
+    await assertServers();
+    await reopened
+      .locator('[data-slot="card"]')
+      .filter({ hasText: "Running now" })
+      .getByText("Codex · Implement")
+      .click({ timeout });
+    await reopened.getByText("After Dock activation").first().waitFor({ timeout });
+    info = (await (await reopened.request.get(`${origin}/api/stints/${active.id}`)).json()).stint;
+    assert.equal(info.id, active.id);
+    assert.equal(info.status, "running");
+    // B remains open as a server even though its window is closed.
+    const pids = children().map((line) => Number(line.trim().split(/\s+/)[0]));
+    const exitFile = join(temp, "exits.jsonl");
+    let logAtExit;
+    app.process().once("exit", () => {
+      logAtExit = readFileSync(log, "utf8");
+    });
+    await close();
+    const exits = (await readFile(exitFile, "utf8")).trim().split("\n").map(JSON.parse);
+    assert.deepEqual(
+      exits
+        .filter((entry) => pids.includes(entry.pid))
+        .map((entry) => entry.code)
+        .sort(),
+      [0, 0],
+    );
+    assert.equal(typeof logAtExit, "string");
+    const entries = logAtExit.trim().split("\n").map(JSON.parse);
+    const ended = entries.find((entry) => entry.type === "ended");
+    assert.equal(ended?.status, "interrupted");
+    assert.match(ended.checkpointCommit, /^[a-f0-9]{40,64}$/);
+    const worktree = entries.find((entry) => entry.type === "started").stint.worktree;
+    execFileSync("git", [
+      "-C",
+      worktree.path,
+      "cat-file",
+      "-e",
+      `${ended.checkpointCommit}^{commit}`,
+    ]);
+    execFileSync("git", [
+      "-C",
+      worktree.path,
+      "merge-base",
+      "--is-ancestor",
+      ended.checkpointCommit,
+      worktree.branch,
+    ]);
+    const stintFiles = (await readdir(join(projectA, ".stintwork/local/stints")))
+      .filter((name) => name.endsWith(".jsonl"))
+      .sort();
+    app = await launch([]);
+    reopened = await windowFor("reconnect-a");
+    assert.equal((await state()).chooser, 0);
+    const newOrigin = new URL(reopened.url()).origin;
+    const recovered = (
+      await (await reopened.request.get(`${newOrigin}/api/stints/${active.id}`)).json()
+    ).stint;
+    assert.equal(recovered.id, active.id);
+    assert.equal(recovered.status, "interrupted");
+    assert.equal(recovered.checkpointCommit, ended.checkpointCommit);
+    assert.deepEqual(
+      (await readdir(join(projectA, ".stintwork/local/stints")))
+        .filter((name) => name.endsWith(".jsonl"))
+        .sort(),
+      stintFiles,
+    );
+    assert.deepEqual(stintFiles, [`${active.id}.jsonl`]);
+    console.log(
+      "Passed close/reopen, Dock activation, graceful shutdown and checkpoint persistence.",
+    );
+  }
+} catch (error) {
+  await close().catch(() => {});
+  for (const path of logs) {
+    const output = await readFile(path, "utf8").catch(() => "");
+    console.error(`Electron log ${path} (tail):\n${output.slice(-12000)}`);
+  }
+  throw error;
 } finally {
   await close();
   await rm(temp, { recursive: true, force: true });
