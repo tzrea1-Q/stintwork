@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # 11 — Top bar branch reads as read-only
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -29,11 +29,31 @@ Scope: `TopBar.tsx`, both catalogs, and tests. Follow `docs/agents/frontend.md`,
 
 ## Acceptance criteria
 
-- [ ] jsdom tests in `TopBar.test.tsx` cover:
+- [x] jsdom tests in `TopBar.test.tsx` cover:
   - the branch renders with the icon and the read-only description, in `en` and `zh-CN`;
   - the chip is not focusable and has no interactive role;
   - with no branch, there is no icon and no description.
-- [ ] A browser check at 1440, 768 and 390px in `en` and `zh-CN` finds that the top bar doesn't overflow and the project name still shows. The existing layout checks cover this if they include the top bar.
-- [ ] The existing browser suite still passes.
+- [x] A browser check at 1440, 768 and 390px in `en` and `zh-CN` finds that the top bar doesn't overflow and the project name still shows. The existing layout checks cover this if they include the top bar.
+- [x] The existing browser suite still passes.
 
 ## Comments
+
+**Coordinator, 2026-11-28:** Implemented by Codex in two rounds.
+
+- The branch now has a `GitBranch` icon and the read-only description, both in its `title` and as `sr-only` text.
+- The chip stays a plain, unfocusable `div` with the default cursor.
+- Round 1 left `title={snapshot.branch}` on the branch span, which overrode the description on hover. Round 2 fixed it and updated `e2e/top-bar.spec.ts`.
+- `e2e/layout-check.ts` now accepts a truncation title that contains the full text, instead of requiring an exact match.
+
+Verification on 5598ab6:
+
+- Built app on this repository at 1440, 768 and 390px, in `en` and `zh-CN`:
+  - no top bar or page overflow;
+  - the chip and the branch carry the description;
+  - `tabIndex` −1, no role, default cursor.
+  
+  Screenshots were reviewed. At 390px the branch truncates to its first characters after the icon, as it did before.
+- `pnpm build`, `pnpm typecheck` and `pnpm format:check` pass. `pnpm lint` shows the same 13 warnings and 8 infos as before.
+- `pnpm --dir packages/web test`: 1044 of 1044 passed.
+- Full browser suite (4 workers): 562 of 568 passed. Six tests failed under parallel load: `agent-preparation` dismissal cases, `motion-board` 1440 and `motion-moments` 1440/390. They passed alone with `--workers=1`, together with `top-bar` and `layout-check` (138 of 138).
+
