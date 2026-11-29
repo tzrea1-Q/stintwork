@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +25,9 @@ const executablePath = join(
 );
 let app;
 const logs = [];
+const processes = new Set();
 function capture(child) {
+  processes.add(child);
   const path = join(temp, `electron-${logs.length + 1}.log`);
   logs.push(path);
   for (const stream of [child.stdout, child.stderr]) {
@@ -114,10 +117,28 @@ async function windowFor(title) {
   )[0];
 }
 async function close() {
-  if (app) {
-    await app.close();
-    app = undefined;
+  if (!app) return;
+  const instance = app;
+  app = undefined;
+  const child = instance.process();
+  let timer;
+  try {
+    await Promise.race([
+      instance.close(),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 45_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await killElectron(child);
   }
+}
+async function killElectron(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  if (child.kill("SIGKILL")) console.log(`Killed Electron process ${child.pid}.`);
+  await exited;
 }
 try {
   await Promise.all([
@@ -163,18 +184,28 @@ try {
   assert.match((await state()).messages[0], /Git/);
   assert.equal((await readdir(cache)).length, 0);
   await writeFile(
-    join(projectA, ".scratch/first/issues/02-live.md"),
-    "# Live added ticket\n\nStatus: ready-for-agent\nBlocked by: none\n",
+    join(projectA, ".scratch/first/issues/01-first.md"),
+    "# First ticket\n\nStatus: resolved\nBlocked by: none\n",
   );
-  await waitFor(
-    async () =>
-      JSON.stringify(await (await a.request.get(`${originA}/api/project`)).json()).includes(
-        "Live added ticket",
-      ),
-    "live ticket API",
+  await waitFor(async () => {
+    const snapshot = await (await a.request.get(`${originA}/api/project`)).json();
+    return snapshot.workItems
+      .find((item) => item.slug === "first")
+      ?.tickets.some((ticket) => ticket.number === 1 && ticket.resolved);
+  }, "resolved ticket API");
+  const stages = a.locator('[data-slot="card"]').filter({ hasText: "Where the work is" });
+  await stages
+    .getByText("Review", { exact: true })
+    .locator("..")
+    .getByRole("img", { name: "1", exact: true })
+    .waitFor({ timeout });
+  console.log("Passed ticket 02: chooser retry, secure board, empty cache, live ticket edit.");
+  // Later scenarios start an implementation stint on this ticket.
+  await writeFile(
+    join(projectA, ".scratch/first/issues/01-first.md"),
+    "# First ticket\n\nStatus: ready-for-agent\nBlocked by: none\n",
   );
-  await a.getByText("0/2", { exact: true }).first().waitFor({ timeout });
-  console.log("Passed ticket 02: chooser retry, secure board, empty cache, live ticket update.");
+  await a.getByText("0/1", { exact: true }).first().waitFor({ timeout });
   const response = await a.request.post(`${originA}/api/stints`, {
     data: { workItem: "first", ticket: 1, agent: "codex" },
     timeout,
@@ -436,6 +467,7 @@ try {
       }
     });
   }
+  await writeFile(prefs, JSON.stringify({ lastProject: projectA }));
   app = await launch([], realEnv);
   const finder = await windowFor("project-a");
   await finder.getByText("Project A work item").first().waitFor({ timeout });
@@ -452,6 +484,7 @@ try {
     `#!/bin/sh\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\neval "$2"\n`,
     { mode: 0o755 },
   );
+  await writeFile(prefs, JSON.stringify({ lastProject: projectA }));
   app = await launch([], realEnv);
   const missingNpm = await windowFor("project-a");
   const failure = await prepareFromBoard(missingNpm);
@@ -471,8 +504,20 @@ try {
     const output = await readFile(path, "utf8").catch(() => "");
     console.error(`Electron log ${path} (tail):\n${output.slice(-12000)}`);
   }
-  throw error;
+  console.error(error);
+  process.exitCode = 1;
 } finally {
-  await close();
-  await rm(temp, { recursive: true, force: true });
+  await close().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+  try {
+    await Promise.all([...processes].map(killElectron));
+    await rm(temp, { recursive: true, force: true });
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
 }
+if (process.exitCode) process.exit(1);
+process.exit(0);
