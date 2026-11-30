@@ -1,6 +1,6 @@
 title: Conversation surface
 workflow: feature
-stage: clarify
+stage: spec
 intent: "Open a work item as its conversation per ADR 0025, in the T3-style
   layout: its stints in order as segments with stage dividers, messages to the
   running agent from the composer, permission requests inline, and a right panel
@@ -10,3 +10,7 @@ intent: "Open a work item as its conversation per ADR 0025, in the T3-style
 stages:
   clarify:
     agent: codex
+    approved:
+      by: tzrea1-Q
+      at: 2026-11-30T06:35:58.363Z
+      commit: 48e50888e4999164f89a97b3ad74c8f244732bf1
