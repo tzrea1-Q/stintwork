@@ -14,6 +14,7 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.queued": [[1], [2]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [
     ["Clarify", "Codex"],

@@ -46,8 +46,13 @@ test("conversation replies, finish, stop and failure through project actions", a
   const replyLauncher = createFakeAgentLauncher(turn, [], {
     afterTurnRequests: [
       [
-        { type: "expect-prompt", includes: "Answer" },
+        { type: "expect-prompt", includes: "Early" },
+        { type: "delay", milliseconds: 300 },
         { type: "message", text: "Received" },
+      ],
+      [
+        { type: "expect-prompt", includes: "Answer" },
+        { type: "message", text: "Received again" },
       ],
       handoff,
     ],
@@ -96,9 +101,31 @@ test("conversation replies, finish, stop and failure through project actions", a
   };
   try {
     const stint = await start();
-    const busy = await post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" });
-    expect(busy.status).toBe(409);
-    expect(await busy.json()).toEqual({ code: "agent-working" });
+    const [busy, concurrentDuplicate] = await Promise.all([
+      post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" }),
+      post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" }),
+    ]);
+    expect(busy.status).toBe(202);
+    expect(concurrentDuplicate.status).toBe(202);
+    const conflict = await post(`/api/stints/${stint.id}/replies`, {
+      id: "early",
+      text: "Different",
+    });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ code: "duplicate-id" });
+    expect(
+      (await read(stint.id)).events.filter(
+        (event) => event.type === "developer_message" && event.id === "early",
+      ),
+    ).toEqual([{ type: "developer_message", id: "early", text: "Early", delivery: "queued" }]);
+    const firstReply = await post(`/api/stints/${stint.id}/replies`, { id: "one", text: "Answer" });
+    expect(firstReply.status).toBe(202);
+    expect((await post(`/api/stints/${stint.id}/finish`)).status).toBe(409);
+    expect(
+      (await read(stint.id)).events
+        .filter((event) => event.type === "developer_message")
+        .map((event) => event.delivery),
+    ).toEqual(["queued", "queued"]);
     await expect.poll(async () => (await read(stint.id)).waiting, { timeout: 10000 }).toBe(true);
     await expect
       .poll(async () => {
@@ -107,8 +134,6 @@ test("conversation replies, finish, stop and failure through project actions", a
       })
       .toBe(true);
     const initial = git(stint.worktree.path, "rev-parse", "HEAD");
-    const firstReply = await post(`/api/stints/${stint.id}/replies`, { id: "one", text: "Answer" });
-    expect(firstReply.status).toBe(202);
     const duplicate = await post(`/api/stints/${stint.id}/replies`, { id: "one", text: "Answer" });
     expect(duplicate.status).toBe(202);
     expect(await duplicate.json()).toEqual(await firstReply.json());
@@ -128,7 +153,20 @@ test("conversation replies, finish, stop and failure through project actions", a
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    expect(log.filter((entry) => entry.event?.type === "developer_message")).toHaveLength(1);
+    expect(log.filter((entry) => entry.event?.type === "developer_message")).toHaveLength(2);
+    expect(
+      log.filter(
+        (entry) => entry.event?.type === "developer_message" && entry.event.id === "early",
+      ),
+    ).toHaveLength(1);
+    expect(
+      log.filter(
+        (entry) =>
+          entry.event?.type === "reply_delivery" &&
+          entry.event.id === "early" &&
+          entry.event.delivery === "delivered",
+      ),
+    ).toHaveLength(1);
     expect(log.filter((entry) => entry.type === "ended")).toHaveLength(1);
     const events = (await read(stint.id)).events;
     expect(events.findIndex((event) => event.type === "developer_message")).toBeLessThan(
@@ -167,13 +205,45 @@ test("conversation replies, finish, stop and failure through project actions", a
         { timeout: 10000 },
       )
       .toBe(true);
+    expect(
+      (await post(`/api/stints/${permission.id}/replies`, { id: "pending", text: "Keep this" }))
+        .status,
+    ).toBe(202);
     const blocked = await post(`/api/stints/${permission.id}/finish`);
     expect(blocked.status).toBe(409);
-    expect(await blocked.json()).toEqual({ code: "permission-pending" });
+    expect(await blocked.json()).toEqual({ code: "replies-queued" });
     expect((await post(`/api/stints/${permission.id}/stop`)).status).toBe(202);
     await expect
       .poll(async () => (await read(permission.id)).status, { timeout: 10000 })
       .toBe("stopped");
+    expect((await read(permission.id)).events).toContainEqual({
+      type: "developer_message",
+      id: "pending",
+      text: "Keep this",
+      delivery: "undelivered",
+    });
+    const racing = await start();
+    await expect.poll(async () => (await read(racing.id)).waiting, { timeout: 10000 }).toBe(true);
+    const [submission, finish] = await Promise.all([
+      post(`/api/stints/${racing.id}/replies`, { id: "race", text: "Race reply" }),
+      post(`/api/stints/${racing.id}/finish`),
+    ]);
+    if (submission.status === 202) {
+      expect(finish.status).toBe(409);
+      expect((await read(racing.id)).events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "developer_message", id: "race", text: "Race reply" }),
+        ]),
+      );
+      await post(`/api/stints/${racing.id}/stop`);
+    } else {
+      expect(finish.status).toBe(202);
+      expect(submission.status).toBe(409);
+      expect(["finishing", "ended"]).toContain((await submission.json()).code);
+    }
+    await expect
+      .poll(async () => (await read(racing.id)).status, { timeout: 10000 })
+      .not.toBe("running");
   } finally {
     await project.stop();
     await rm(parent, { recursive: true, force: true });

@@ -144,7 +144,13 @@ export function isCheckpointWarnings(value: unknown): value is CheckpointWarning
 }
 export type StintEvent =
   | RichStintEvent
-  | { type: "developer_message"; id: string; text: string }
+  | {
+      type: "developer_message";
+      id: string;
+      text: string;
+      delivery?: "queued" | "delivered" | "undelivered";
+    }
+  | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" }
   | { type: "conversation_state"; state: "working" | "waiting" | "finishing" }
   | { type: "message"; id: string; text: string; message?: CoreTextMessage }
   | { type: "thought"; id: string; text: string }
@@ -257,6 +263,12 @@ export type StintLiveMessage = {
 };
 
 export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEvent): StintEvent[] {
+  if (event.type === "reply_delivery")
+    return events.map((entry) =>
+      entry.type === "developer_message" && entry.id === event.id
+        ? { ...entry, delivery: event.delivery }
+        : entry,
+    );
   if (
     event.type === "other" ||
     event.type === "developer_message" ||
@@ -378,7 +390,8 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       ...stint,
       ...(entry.event.type === "conversation_state"
         ? { waiting: entry.event.state === "waiting", finishing: entry.event.state === "finishing" }
-        : entry.event.type === "developer_message"
+        : (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
+            (entry.event.type === "developer_message" && entry.event.delivery === undefined)
           ? { waiting: false }
           : {}),
       events: mergeStintEvent(
@@ -443,7 +456,16 @@ export function isStintEvent(value: unknown): value is StintEvent {
   const event = value as Record<string, unknown>;
   if (isRichStintEvent(event)) return true;
   if (event.type === "developer_message")
-    return typeof event.id === "string" && typeof event.text === "string";
+    return (
+      typeof event.id === "string" &&
+      typeof event.text === "string" &&
+      (event.delivery === undefined ||
+        ["queued", "delivered", "undelivered"].includes(String(event.delivery)))
+    );
+  if (event.type === "reply_delivery")
+    return (
+      typeof event.id === "string" && ["delivered", "undelivered"].includes(String(event.delivery))
+    );
   if (event.type === "conversation_state")
     return ["working", "waiting", "finishing"].includes(String(event.state));
   if (event.type === "permission_delivery")

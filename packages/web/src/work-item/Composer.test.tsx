@@ -31,7 +31,7 @@ test("composer explains work, sends a multiline reply and closes on finish", asy
   fetcher.mockRestore();
 });
 
-test("permission blocks both actions and an uncertain reply retains its id across remounts", async () => {
+test("permission blocks finish and an uncertain reply retains its id across remounts", async () => {
   const user = userEvent.setup();
   const stint = { ...recoveryStint("resumed"), events: [], waiting: true };
   const request = {
@@ -60,5 +60,25 @@ test("permission blocks both actions and an uncertain reply retains its id acros
   await user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual(first);
+  fetcher.mockRestore();
+});
+
+test("queued replies block finish while sending remains available", async () => {
+  const user = userEvent.setup();
+  const stint = {
+    ...recoveryStint("resumed"),
+    waiting: false,
+    events: [
+      { type: "developer_message" as const, id: "one", text: "First", delivery: "queued" as const },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  render(<Composer stint={stint} agent="Codex" />);
+  expect(screen.getByText("Replies are queued")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Finish stint" })).toBeDisabled();
+  await user.type(screen.getByRole("textbox"), "Second{Enter}");
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
   fetcher.mockRestore();
 });
