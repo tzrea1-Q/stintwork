@@ -14,3 +14,12 @@ Complete Feature Clarify from its conversation with a developer’s signed-in ag
 - [ ] Choose Finish once the agent is waiting and the queue is empty. Read the handoff, verify its checkpoint on the work item branch and inspect the updated committed Diff. Decide each memory proposal alongside its stint. Observe what the gate still requires before the final decision.
 - [ ] The developer approves Clarify from the conversation, confirming any remaining Unresolved items. Verify the recorded approval, current stage of Spec, and exactly one Clarify stint for this walkthrough. Record the checkpoint and approval commit IDs. End the walkthrough at approval.
 - [ ] On the same revision, run the repeatable public-action and browser fixtures from the spec. Record actual results separately from the signed-in walkthrough. Check 1440, 1024, 768 and 390 px in English and Simplified Chinese, with both colour schemes at 1440 and 390 px. Save screenshots and check long-output scrolling, reachable composer and decision controls, and focus return from the narrow sheet. [Repeatable checks](../spec.md#repeatable-checks) · [Frontend guide](../../../docs/agents/frontend.md)
+
+## Comments
+
+**Coordinator, 2026-11-30 — repeatable checks at `5c7c62f`** (recorded apart from the signed-in walkthrough, which is still to come):
+
+- Unit and public-action tests: 232 files and 3,715 tests pass, including the conversation-stint, reply, Finish, restart-recovery and gate-confirmation actions.
+- Browser suite: 691 of 692 pass. The one failure is `motion-board.spec.ts` "board snapshot continuity at 1440px", a long-task budget miss under full-suite load. It passes alone with `--workers=1` (4/4).
+- The conversation specs run at 1440, 1024, 768 and 390 px in en and zh-CN; `feature-styling.spec.ts` also covers dark at 1440 and 390 px. They cover the stint, grouped steps and inline permissions, the right panel and narrow sheet, memory proposals, the gate, confirming Unresolved items, the approval divider and recovered replies. Screenshots were audited by the coordinator per ticket (see tickets 01–08). They show long output scrolling inside its own boxes, the composer and decision controls reachable, and focus returning from the narrow sheet (ticket 06 spec).
+- Typecheck, lint (14 warnings and 8 infos, as on main) and format:check pass. `pnpm desktop:build` and `pnpm desktop:check` pass. The app the developer uses for the walkthrough is built from this revision.
