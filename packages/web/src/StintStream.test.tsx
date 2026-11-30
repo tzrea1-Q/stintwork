@@ -622,3 +622,27 @@ test.each(["en", "zh-CN"] as const)(
     expect(within(permission).getByRole("status")).toHaveTextContent(t.stints.permissionExpired);
   },
 );
+
+test("uncertain replies can be sent again with a new id and undelivered replies remain visible", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  render(
+    <StintStream
+      conversation
+      stint={stint([
+        { type: "developer_message", id: "old", text: "Retry me", delivery: "uncertain" },
+        { type: "developer_message", id: "lost", text: "Not sent", delivery: "undelivered" },
+      ])}
+    />,
+  );
+  expect(screen.getByText("Delivery uncertain")).toBeInTheDocument();
+  expect(screen.getByText("Undelivered")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Send again" }));
+  expect(fetchMock).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  expect(body.text).toBe("Retry me");
+  expect(body.id).not.toBe("old");
+  fetchMock.mockRestore();
+});

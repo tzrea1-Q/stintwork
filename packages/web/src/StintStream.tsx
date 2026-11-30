@@ -9,7 +9,7 @@ import {
 } from "@stintwork/core";
 import { Check, FileCode2, ListChecks, Wrench } from "lucide-react";
 import { m } from "motion/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
 import { renderCoreText, stintEventKind, useLanguage } from "./i18n/language";
 import { newlyArrived } from "./moments";
@@ -18,10 +18,49 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Disclosure } from "./ui/Disclosure";
 import { Markdown } from "./ui/Markdown";
 import { blur, shift, spring, useReducedMotionSafe } from "./ui/motion";
+
+function SendAgain({ stintId, text }: { stintId: string; text: string }) {
+  const { t } = useLanguage();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const [sent, setSent] = useState(false);
+  const id = useRef(crypto.randomUUID());
+  async function send() {
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id.current, text }),
+      });
+      if (!response.ok) throw new Error();
+      setSent(true);
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={pending || sent}
+        onClick={() => void send()}
+      >
+        {t.conversation.sendAgain}
+      </Button>
+      {error && <p role="alert">{t.conversation.actionFailed}</p>}
+    </div>
+  );
+}
 
 function toolOutput(content: StintToolContent, t: Catalog): string {
   if (content.type === "text") return readableToolOutput(content.text);
@@ -284,8 +323,13 @@ export function StintStream({
                     )
                   : event.delivery === "delivered"
                     ? t.conversation.delivered
-                    : t.conversation.undelivered}
+                    : event.delivery === "uncertain"
+                      ? t.conversation.deliveryUncertain
+                      : t.conversation.undelivered}
               </small>
+            )}
+            {event.delivery === "uncertain" && stint.status === "running" && !stint.finishing && (
+              <SendAgain stintId={stint.id} text={event.text} />
             )}
           </div>
         )}

@@ -792,6 +792,8 @@ export const zhCN: Catalog = {
     repliesQueued: "有回复正在排队",
     queued: (position: number) => `排队中 · ${position}`,
     delivered: "已送达",
+    deliveryUncertain: "送达情况不确定",
+    sendAgain: "再次发送",
     undelivered: "未送达",
     finishing: "正在结束…",
     developer: "你",

@@ -626,15 +626,17 @@ export function createAgentLauncher(
             }
           : {};
         let result = { stopReason: saved?.stopReason ?? "end_turn", ...completed };
-        if (!saved || saved.phase === "work") {
-          onPhase?.("work", {});
-          workTurn = acp.prompt({
-            sessionId: acpId as string,
-            prompt: [{ type: "text", text: resume ? continuationInstruction : prompt }],
-          });
-          result = { ...result, ...(await Promise.race([workTurn, failure])) };
-          if (!suspended) retirePermissions();
-          restoringManualPermission = false;
+        if (!saved || saved.phase === "work" || saved.phase === "waiting") {
+          if (saved?.phase !== "waiting") {
+            onPhase?.("work", resume?.progress.reply ? { reply: resume.progress.reply } : {});
+            workTurn = acp.prompt({
+              sessionId: acpId as string,
+              prompt: [{ type: "text", text: resume ? continuationInstruction : prompt }],
+            });
+            result = { ...result, ...(await Promise.race([workTurn, failure])) };
+            if (!suspended) retirePermissions();
+            restoringManualPermission = false;
+          }
           let turn = 1;
           while (awaitDeveloper && result.stopReason === "end_turn" && !cancelled && !suspended) {
             onPhase?.("waiting", result);
