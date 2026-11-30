@@ -1,0 +1,46 @@
+diff --git a/packages/server/src/index.test.ts b/packages/server/src/index.test.ts
+index aaf8bc3..c261cee 100644
+--- a/packages/server/src/index.test.ts
++++ b/packages/server/src/index.test.ts
+@@ -157,6 +157,41 @@ test("editing a ticket Status line pushes a new snapshot over WebSocket within 1
+   expect((await connectLive(url)).snapshot).toEqual(snapshot);
+ });
+
++test.each([true, false])(
++  "a new ticket reaches the project snapshot after startup (live client: %s)",
++  async (live) => {
++    // With every watch root present, the initial scan finishes before ready.
++    // A late initial add would trigger an unrelated refresh and could hide a missed write.
++    const { root, url } = await servingFixture({
++      ...defaultFiles,
++      "AGENTS.md": "",
++      "CLAUDE.md": "",
++      "GLOSSARY.md": "",
++      ".gitignore": "",
++      ".stintwork/roadmap.md": "",
++      "docs/agents/issue-tracker.md": "",
++      "docs/adr/0001-files.md": "",
++    });
++    const numbers = (snapshot: ProjectSnapshot) =>
++      snapshot.workItems[0].tickets.map((t) => t.number);
++    const http = async () => numbers(await (await fetch(`${url}/api/project`)).json());
++    expect(await http()).toEqual([1]);
++    const client = live ? await connectLive(url) : undefined;
++    if (client) expect(numbers(client.snapshot)).toEqual([1]);
++
++    const pushed = client && nextSnapshot(client.socket, (s) => numbers(s).includes(2), 3000);
++    await write(
++      root,
++      ".scratch/board/issues/02-live.md",
++      "# 02 — Live\nStatus: ready-for-agent\nBlocked by: none\n",
++    );
++    await Promise.all([
++      expect.poll(http, { timeout: 3000 }).toEqual([1, 2]),
++      pushed && expect(pushed.then(numbers)).resolves.toEqual([1, 2]),
++    ]);
++  },
++);
++
+ test("adding a new .scratch directory adds a work item", async () => {
+   const { root, url } = await servingFixture();
+   const { socket } = await connectLive(url);
