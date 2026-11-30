@@ -5,3 +5,6 @@ intent: >-
   Diagnose and fix missed additions of ticket files under existing work item
   directories so the shared project server reliably updates its project snapshot
   and live clients on macOS, while preserving existing file edit detection.
+stages:
+  diagnose:
+    agent: codex
