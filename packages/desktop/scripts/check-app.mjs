@@ -13,6 +13,10 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const app = join(root, "packages/desktop/release/mac-arm64/Stintwork.app");
 const resources = join(app, "Contents/Resources/runtime");
 const electron = join(app, "Contents/MacOS/Stintwork");
+const helper = join(
+  app,
+  "Contents/Frameworks/Stintwork Helper.app/Contents/MacOS/Stintwork Helper",
+);
 assert.match(execFileSync("file", [electron], { encoding: "utf8" }), /arm64/);
 assert.equal(
   execFileSync(electron, ["-p", "process.versions.electron"], {
@@ -62,7 +66,7 @@ try {
     "-qm",
     "Fixture",
   ]);
-  child = spawn(electron, [join(resources, "server.mjs"), project], {
+  child = spawn(helper, [join(resources, "server.mjs"), project], {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
@@ -71,6 +75,10 @@ try {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  assert.equal(
+    execFileSync("ps", ["-p", String(child.pid), "-o", "comm="], { encoding: "utf8" }).trim(),
+    helper,
+  );
   let output = "";
   child.stderr.on("data", (data) => {
     output += data;

@@ -740,19 +740,21 @@ export async function prepareAgent(
     executable: proposedExecutable,
     ...(detected ? { elapsedMs: detected.elapsedMs, success: !!detected.version } : {}),
   });
-  await options.beforePrepare?.(
-    {
-      agent,
-      adapterVersion: adapterPins[agent].version,
-      source,
-      reason,
-      phase: "selected",
-      downloadBytes,
-      executable: proposedExecutable,
-    },
-    signal,
-  );
-  signal.throwIfAborted();
+  const confirm = async () => {
+    await options.beforePrepare?.(
+      {
+        agent,
+        adapterVersion: adapterPins[agent].version,
+        source,
+        reason,
+        phase: "selected",
+        downloadBytes,
+        executable: proposedExecutable,
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+  };
   const cacheKey = digest(
     JSON.stringify({
       agent,
@@ -766,6 +768,16 @@ export async function prepareAgent(
   const project = await realpath(cwd);
   if (inside(project, rootPath))
     throw new Error("Adapter cache must be outside the project and its node_modules.");
+  const candidate = join(rootPath, "entries", cacheKey);
+  let confirmed = false;
+  if (
+    !(await lstat(candidate).catch((error) => {
+      if (!missing(error)) throw error;
+    }))
+  ) {
+    await confirm();
+    confirmed = true;
+  }
   const root = await cacheRoot(rootPath, project);
   const entries = await privateDirectory(join(root, "entries"));
   const locks = await privateDirectory(join(root, "locks"));
@@ -794,6 +806,7 @@ export async function prepareAgent(
           "Adapter cache integrity mismatch. Retain this entry for inspection; retry using a fresh STINTWORK_AGENT_CACHE directory.",
         );
     } else {
+      if (!confirmed) await confirm();
       staging = await mkdtemp(join(entries, `${cacheKey}.staging-`));
       await writeFile(join(staging, "package.json"), profile.manifestBytes, { mode: 0o600 });
       await writeFile(join(staging, "package-lock.json"), profile.lockBytes, { mode: 0o600 });

@@ -424,6 +424,16 @@ test("source confirmation precedes cache writes/downloads and can cancel before 
   await expect(calls()).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+test("only a cold cache asks for preparation confirmation", async () => {
+  const { options, calls } = await fixture();
+  const beforePrepare = vi.fn(async () => {});
+  await prepareAgent({ ...options, beforePrepare });
+  expect(beforePrepare).toHaveBeenCalledTimes(1);
+  await prepareAgent({ ...options, beforePrepare });
+  expect(beforePrepare).toHaveBeenCalledTimes(1);
+  expect(await calls()).toHaveLength(1);
+});
+
 test("every shipped bundled download estimate matches its exact host-profile lock", async () => {
   const directory = adapterProfilesDirectory();
   const estimates = JSON.parse(await readFile(join(directory, "download-sizes.json"), "utf8"));
