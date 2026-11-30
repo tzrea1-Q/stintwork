@@ -814,6 +814,13 @@ export const zhCN: Catalog = {
     checkpoint: "检查点",
   },
   stints: {
+    conversationGate: (name) => joinChinese(name, "关口"),
+    confirmUnresolved: "我已阅读，本阶段无需回答",
+    confirmUnresolvedTitle: "查看未解决事项",
+    cancel: "取消",
+    reviewProposal: "查看提案",
+    approvalDivider: (stage, by, at, commit) => `${stage} 已由 ${by} 批准 · ${at} · ${commit}`,
+    unresolvedConfirmed: "已确认未解决事项",
     copied: "已复制",
     copyPathFailed: "无法复制。请选中路径并手动复制。",
     copyPath: (path) => joinChinese("复制", path),

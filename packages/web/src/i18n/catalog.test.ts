@@ -132,6 +132,8 @@ const samples: Record<string, unknown[][]> = {
   "stints.copyPath": [["/repo/中文"]],
   "stints.stageStint": [["Stage 自定义"]],
   "stints.ticket": [[null], [1]],
+  "stints.conversationGate": [["Stage"]],
+  "stints.approvalDivider": [["Stage", "Developer", "Time", "abc"]],
   "stints.gateApproved": [["Stage 自定义"], ["审查"]],
   "stints.localApprovalStaleAfterApprove": [["Stage 自定义"], ["审查"]],
   "stints.localApprovalStale": [["Stage 自定义"], ["审查"]],

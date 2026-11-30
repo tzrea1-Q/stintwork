@@ -100,6 +100,7 @@ export {
 } from "./attention.js";
 export {
   hasUnresolvedHandoff,
+  stageUnresolvedHandoff,
   pendingDeveloperNotes,
   type DeveloperNote,
 } from "./developer-notes.js";

@@ -39,6 +39,7 @@ export function Footer({
       layout="position"
       className="drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
     >
+      {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto w-full max-w-4xl" : undefined}>
         {conversation && item.activeStint && (
           <Composer

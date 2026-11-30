@@ -24,7 +24,7 @@ async function write(root: string, path: string, content: string) {
   await writeFile(join(root, path), content);
 }
 
-async function fixture(stage: string, script: readonly FakeAgentStep[] = []) {
+async function fixture(stage: string, script: readonly FakeAgentStep[] = [], unresolved = "None") {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-gate-output-"));
   const root = join(parent, "project");
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
@@ -41,7 +41,7 @@ async function fixture(stage: string, script: readonly FakeAgentStep[] = []) {
     launchAgent: createFakeAgentLauncher(script, [
       {
         type: "message",
-        text: "## Where I stopped\nStage finished\n## Unresolved\nNone\n## Suggested next\nApprove",
+        text: `## Where I stopped\nStage finished\n## Unresolved\n${unresolved}\n## Suggested next\nApprove`,
       },
     ]),
   });
@@ -279,3 +279,48 @@ test("Clarify refuses unreadable memory decisions and checkpoint comparisons", a
   expect(response.status).toBe(409);
   expect((await response.json()).reason).toContain("Cannot derive memory proposals");
 });
+
+test.each(["Which format?", "None"])(
+  "Clarify approval confirms unresolved handoff: %s",
+  async (unresolved) => {
+    const { project, stint } = await fixture("clarify", [], unresolved);
+    const path = join(stint.worktree.path, workflowPath);
+    const before = await readFile(path, "utf8");
+    const request = (confirmUnresolved?: boolean) =>
+      project.app.request("/api/work-items/planning/gates/clarify/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmUnresolved }),
+      });
+    if (unresolved !== "None") {
+      const refused = await request();
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        reasonCode: "unresolved-confirmation-required",
+        unresolved,
+      });
+      expect(await readFile(path, "utf8")).toBe(before);
+      expect((await snapshot(project)).attentionItems).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: "handoff-unresolved" })]),
+      );
+    }
+    const result = await request(unresolved !== "None" ? true : undefined);
+    expect(result.status).toBe(200);
+    const body = await result.json();
+    expect(body).toMatchObject({
+      stage: "spec",
+      record: {
+        by: "Developer Tests",
+        at: expect.any(String),
+        commit: expect.any(String),
+        ...(unresolved !== "None" ? { unresolvedConfirmed: true } : {}),
+      },
+    });
+    if (unresolved === "None") expect(body.record).not.toHaveProperty("unresolvedConfirmed");
+    const workflow = await readFile(path, "utf8");
+    expect(workflow.includes("unresolvedConfirmed: true")).toBe(unresolved !== "None");
+    const history = await (await project.app.request(`/api/stints/${stint.id}`)).json();
+    expect(history.stint.handoff.unresolved).toBe(unresolved);
+    expect((await snapshot(project)).workItems[0].stage).toBe("spec");
+  },
+);

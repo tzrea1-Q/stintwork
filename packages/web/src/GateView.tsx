@@ -4,12 +4,13 @@ import {
   builtInWorkflows,
   deriveAttentionItems,
   gateReadiness,
+  stageUnresolvedHandoff,
   type StageId,
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { CheckCircle2, Circle, GitCommitHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { refreshGithubItem } from "./github-refresh";
 import { HandoffAnswer } from "./HandoffAnswer";
@@ -23,6 +24,14 @@ import {
 } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { Button } from "./ui/Button";
+import { Checkbox } from "./ui/Checkbox";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogTitle,
+} from "./ui/AlertDialog";
+import { Markdown } from "./ui/Markdown";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { SegmentedProgress } from "./ui/SegmentedProgress";
 import { StatusChip } from "./ui/StatusChip";
@@ -39,10 +48,19 @@ export function useGateAction(
   const [message, setMessage] = useState("");
   const [error, setError] = useErrorText();
   const [refreshNeeded, setRefreshNeeded] = useState(false);
+  const confirmationCheckboxId = useId();
+  const [confirmation, setConfirmation] = useState<{ stage: StageId; text: string } | null>(null);
+  const [checked, setChecked] = useState(false);
   const github = item.github;
   const stages = workflows[item.workflow].stages;
   const current = stages.find(({ id }) => id === item.stage);
-  async function act(stage: StageId, action: "approve" | "reopen") {
+  async function act(stage: StageId, action: "approve" | "reopen", confirmed = false) {
+    const unresolved = action === "approve" ? stageUnresolvedHandoff(item, stage) : undefined;
+    if (unresolved && !confirmed) {
+      setChecked(false);
+      setConfirmation({ stage, text: unresolved });
+      return;
+    }
     setSaving(true);
     setMessage("");
     setError("");
@@ -58,18 +76,29 @@ export function useGateAction(
             github
               ? {
                   stage,
+                  ...(confirmed ? { confirmUnresolved: true } : {}),
                   reviewedDigest:
                     action === "reopen"
                       ? (github.reviewDigest ?? github.reopenDigest)
                       : github.reviewDigest,
                   reviewedHead: github.reviewHead,
                 }
-              : {},
+              : confirmed
+                ? { confirmUnresolved: true }
+                : {},
           ),
         },
       );
       const result = await readResponseJson(response);
       if (!response.ok) {
+        if (
+          result.reasonCode === "unresolved-confirmation-required" &&
+          typeof result.unresolved === "string"
+        ) {
+          setChecked(false);
+          setConfirmation({ stage, text: result.unresolved });
+          return;
+        }
         if (
           github &&
           ["detail-unavailable", "evidence-changed", "head-changed"].includes(result.code)
@@ -116,6 +145,51 @@ export function useGateAction(
     refreshNeeded,
     setRefreshNeeded,
     act,
+    confirmationDialog: (
+      <AlertDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmation(null);
+            setChecked(false);
+          }
+        }}
+      >
+        <AlertDialogContent aria-describedby={undefined}>
+          <AlertDialogTitle className="mb-3 text-lg font-medium">
+            {t.stints.confirmUnresolvedTitle}
+          </AlertDialogTitle>
+          {confirmation && <Markdown>{confirmation.text}</Markdown>}
+          <label htmlFor={confirmationCheckboxId} className="my-4 flex items-center gap-2">
+            <Checkbox
+              id={confirmationCheckboxId}
+              checked={checked}
+              onChange={(event) => setChecked(event.target.checked)}
+            />
+            {t.stints.confirmUnresolved}
+          </label>
+          <div className="flex gap-2">
+            <AlertDialogCancel asChild>
+              <Button>{t.stints.cancel}</Button>
+            </AlertDialogCancel>
+            <Button
+              variant="primary"
+              disabled={!checked || saving}
+              onClick={() => {
+                if (confirmation) {
+                  const stage = confirmation.stage;
+                  setConfirmation(null);
+                  setChecked(false);
+                  void act(stage, "approve", true);
+                }
+              }}
+            >
+              {t.stints.approve(current ? stageName(workflows[item.workflow], current, t) : "")}
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+    ),
   };
 }
 
@@ -404,6 +478,7 @@ export function GateView({
           {t.stints.githubRefresh}
         </Button>
       )}
+      {!action && localAction.confirmationDialog}
       {message && <p role="status">{message}</p>}
       {error && (
         <p role="alert" className="warning text-attention-foreground">

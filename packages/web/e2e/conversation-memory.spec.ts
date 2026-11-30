@@ -74,7 +74,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(segments).toHaveCount(2);
       for (const [index, path] of ["GLOSSARY.md", "AGENTS.md"].entries()) {
         await expect(segments.nth(index).getByRole("heading", { name: path })).toBeVisible();
-        await expect(segments.nth(index).getByText(t.review.memory.label, { exact: true })).toBeVisible();
+        await expect(
+          segments.nth(index).getByText(t.review.memory.label, { exact: true }),
+        ).toBeVisible();
         await expect(segments.nth(index).locator('[data-diff-kind="added"]')).toHaveClass(
           /bg-success-soft/,
         );
