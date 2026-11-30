@@ -106,7 +106,7 @@ test("the drawer's Stop posts the stint id, prevents duplicate clicks, and shows
   expect(within(history).getByRole("article", { name: "Handoff" })).toHaveTextContent(
     "Partial work",
   );
-  expect(history).toHaveTextContent("Checkpoint commit: checkpo");
+  expect(history).toHaveTextContent("Checkpoint checkpo");
   expect(within(history).getByText("checkpo")).toHaveAttribute("title", "checkpoint");
 });
 
@@ -149,7 +149,7 @@ test("a failed stint shows its error in history and in the stream, with its chec
   expect(history).toHaveTextContent("Codex · Ticket 05 · failed");
   expect(within(history).getByRole("alert")).toHaveTextContent(failed.error as string);
   expect(history).toHaveTextContent("No handoff was given.");
-  expect(history).toHaveTextContent("Checkpoint commit: checkpo");
+  expect(history).toHaveTextContent("Checkpoint checkpo");
   expect(within(history).getByText("checkpo")).toHaveAttribute("title", "checkpoint");
   expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   render(<StintStream stint={failed} />);

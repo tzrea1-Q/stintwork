@@ -141,7 +141,7 @@ for (const language of ["en", "zh-CN"] as const) {
               await route.fulfill({ json: dialogBrief });
             });
             await page.goto("/?item=dialog-item");
-            const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+            const parent = page.getByRole("main", {
               name: dialogItem.title,
               exact: true,
             });
@@ -237,7 +237,7 @@ for (const language of ["en", "zh-CN"] as const) {
             route.fulfill({ json: dialogBrief }),
           );
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });

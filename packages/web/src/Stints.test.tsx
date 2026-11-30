@@ -203,7 +203,7 @@ test("Start posts ticket selection, closes the preview, and the drawer streams c
   expect(handoff).toHaveTextContent("Where I stoppedImplemented code");
   expect(handoff).toHaveTextContent("UnresolvedReview the tests");
   expect(handoff).toHaveTextContent("Suggested nextResume here");
-  expect(handoff).toHaveTextContent("Checkpoint commit: 0123456");
+  expect(handoff).toHaveTextContent("Checkpoint 0123456");
   expect(within(handoff).getByText("0123456")).toHaveAttribute("title", "0123456789abcdef");
   expect(handoff.querySelector("strong")).toHaveTextContent("code");
   expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();

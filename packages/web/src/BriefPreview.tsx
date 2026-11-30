@@ -377,7 +377,7 @@ function BriefPreviewSheet({
     >
       <DialogContent
         onExitComplete={onExitComplete}
-        className="brief-preview-sheet flex h-[calc(100dvh-32px)] w-3xl flex-col p-0"
+        className="brief-preview-sheet flex h-[calc(100dvh-64px)] max-h-[calc(100dvh-64px)] w-3xl max-w-[calc(100vw-64px)] flex-col p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           closeButton.current?.focus();

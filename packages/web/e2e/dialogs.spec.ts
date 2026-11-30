@@ -17,7 +17,8 @@ import { assertLayout } from "./layout-check";
 
 async function capture(page: Page, dialog: Locator, testInfo: TestInfo, state: string) {
   await expect(dialog).toBeVisible();
-  const docked = (await dialog.evaluate((element) => element.tagName)) === "ASIDE";
+  const tag = await dialog.evaluate((element) => element.tagName);
+  const docked = tag === "ASIDE" || tag === "MAIN";
   if (!docked) await expect(dialog).toHaveAttribute("data-state", "open");
   if (await dialog.getAttribute("class").then((value) => value?.includes("command-palette"))) {
     for (const region of [".command-search", "[cmdk-list]", ".command-footer"])
@@ -536,7 +537,7 @@ for (const language of ["en", "zh-CN"] as const) {
             );
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
@@ -663,7 +664,7 @@ for (const language of ["en", "zh-CN"] as const) {
             );
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
@@ -841,7 +842,7 @@ for (const language of ["en", "zh-CN"] as const) {
               });
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });

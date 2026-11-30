@@ -55,7 +55,8 @@ const recorded: Stint = {
 
 async function capture(page: Page, overlay: Locator, info: TestInfo, state: string) {
   await expect(overlay).toBeVisible();
-  const docked = (await overlay.evaluate((element) => element.tagName)) === "ASIDE";
+  const tag = await overlay.evaluate((element) => element.tagName);
+  const docked = tag === "ASIDE" || tag === "MAIN";
   if (!docked) await expect(overlay).toHaveAttribute("data-state", "open");
   const id = await overlay.getAttribute("id");
   await assertLayout(page, { region: docked ? ".work-item-drawer" : `[id="${id}"]` });
@@ -136,10 +137,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -165,10 +167,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -203,10 +206,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -249,7 +253,7 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
@@ -257,6 +261,7 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.tickets),
           });
@@ -294,10 +299,11 @@ for (const language of ["en", "zh-CN"] as const) {
             exact: true,
           });
           await trigger.click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -366,6 +372,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(drawer).toBeFocused();
           await expectNoAddedFocusRing(drawer);
           await expectNoFocusRing(drawer.getByRole("button", { name: t.stints.closeWorkItem }));
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           await expect(approve).toBeDisabled();
           await expect(gate.getByText(t.stints.emptyGateEvidence, { exact: true })).toBeVisible();
           await gate.scrollIntoViewIfNeeded();
@@ -457,13 +464,14 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
           await expect(drawer).toBeFocused();
           await expectNoAddedFocusRing(drawer);
           await expectNoFocusRing(drawer.getByRole("button", { name: t.stints.closeWorkItem }));
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const ship = drawer.getByRole("region", { name: t.review.ship.label, exact: true });
           const publish = drawer.getByRole("button", { name: t.review.ship.openPr });
           await ship.scrollIntoViewIfNeeded();
@@ -567,6 +575,7 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const merge = drawer.getByRole("button", { name: t.review.ship.mergePr });
           await expect(merge).toBeEnabled();
           await merge.click();
@@ -629,6 +638,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await page.reload();
           await expect(drawer).toBeVisible();
           expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           await expect(
             ship.getByRole("heading", { name: t.review.ship.shipped, exact: true }),
           ).toBeVisible();

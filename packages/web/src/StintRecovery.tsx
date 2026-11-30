@@ -35,7 +35,7 @@ export function StintRecovery({
   variant = "card",
 }: {
   stint: StintSummary;
-  variant?: "card" | "inline";
+  variant?: "card" | "inline" | "history";
 }) {
   const { t } = useLanguage();
   const recovery = stint.recovery;
@@ -148,6 +148,17 @@ export function StintRecovery({
     return (
       <div className="my-3">
         {status}
+        {content}
+      </div>
+    );
+  if (variant === "history")
+    return (
+      <div className="my-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground [&_summary]:py-0 [&_summary]:text-xs">
+        {recoveryStatus(stint, t) && (
+          <span>
+            {t.review.visualRefresh07.recovery} · <span>{recoveryStatus(stint, t)}</span>
+          </span>
+        )}
         {content}
       </div>
     );

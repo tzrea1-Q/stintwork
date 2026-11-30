@@ -785,6 +785,14 @@ export const zhCN: Catalog = {
     contents: "目录",
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
+  conversation: {
+    title: "对话",
+    details: "工作项详情",
+    back: "返回对话",
+    startHint: (stage: string, agent: string) =>
+      joinChinese("使用", agent, "开始", stage, "阶段的 Stint"),
+    checkpoint: "检查点",
+  },
   stints: {
     copied: "已复制",
     copyPathFailed: "无法复制。请选中路径并手动复制。",

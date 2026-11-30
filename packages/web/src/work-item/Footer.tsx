@@ -6,7 +6,13 @@ import { stageName } from "../i18n/workflow-names";
 import { MarkShipped } from "../MarkShipped";
 import { Button } from "../ui/Button";
 import type { DrawerState } from "./useDrawerState";
-export function Footer({ state }: { state: DrawerState }) {
+export function Footer({
+  state,
+  conversation = false,
+}: {
+  state: DrawerState;
+  conversation?: boolean;
+}) {
   const {
     item,
     mainHead,
@@ -31,9 +37,9 @@ export function Footer({ state }: { state: DrawerState }) {
       layout="position"
       className="drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
     >
-      <div>
+      <div className={conversation ? "mx-auto w-full max-w-4xl" : undefined}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
-          {showStageAction && (
+          {showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint) && (
             <section
               aria-label={t.stints.stageStintSection}
               className={

@@ -196,7 +196,7 @@ test("Cancel and Escape do not write and restore the drawer action's focus", asy
     expect(
       screen.queryByRole("dialog", { name: "Customise Feature workflow" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Example" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Example" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More actions" })).toHaveFocus();
   }
   expect(fetch.mock.calls.filter(([path]) => path.endsWith("/customise"))).toHaveLength(0);
@@ -308,7 +308,7 @@ test("new workflow ids appear in the create dialog without a built-in copy actio
   expect(create.getByRole("combobox", { name: "Workflow" })).toHaveTextContent("Team");
   await user.click(create.getByRole("button", { name: "Cancel" }));
   await user.click(screen.getByRole("button", { name: "Open example: Example" }));
-  const drawer = screen.getByRole("dialog", { name: "Example" });
+  const drawer = screen.getByRole("main", { name: "Example" });
   expect(within(drawer).getByText(/Team ·/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Customise" })).not.toBeInTheDocument();
 });

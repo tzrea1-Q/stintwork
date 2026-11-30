@@ -782,6 +782,13 @@ export const en = {
     contents: "Contents",
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
+  conversation: {
+    title: "Conversation",
+    details: "Work item details",
+    back: "Back to conversation",
+    startHint: (stage: string, agent: string) => `Start the ${stage} stint with ${agent}`,
+    checkpoint: "Checkpoint",
+  },
   stints: {
     copied: "Copied",
     copyPathFailed: "Could not copy. Select the path to copy it manually.",

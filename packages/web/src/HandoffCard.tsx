@@ -10,9 +10,14 @@ import { shortHash } from "./short-id";
 import { Button } from "./ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 
+export function missingEvidence(stint: StintSummary) {
+  return { handoff: !stint.handoff, checkpoint: !stint.checkpointCommit };
+}
+
 export function HandoffCard({ stint }: { stint: StintSummary }) {
   const { t } = useLanguage();
   const title = useId();
+  const missing = missingEvidence(stint);
   return (
     <article
       className="handoff-card my-3 rounded-2xl border border-border bg-card p-4 [overflow-wrap:anywhere] [&_h4]:font-semibold [&>p]:mt-2"
@@ -20,7 +25,7 @@ export function HandoffCard({ stint }: { stint: StintSummary }) {
     >
       <h4 id={title}>{t.stints.handoff}</h4>
       <CheckpointWarnings warnings={stint.checkpointWarnings} />
-      {stint.handoff ? (
+      {!missing.handoff && stint.handoff ? (
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 py-2">
           {[
             { heading: t.stints.whereIStopped, text: stint.handoff.stoppedAt },
@@ -36,7 +41,7 @@ export function HandoffCard({ stint }: { stint: StintSummary }) {
           ))}
         </dl>
       ) : (
-        <p className="muted text-muted-foreground">
+        <p className="text-sm text-attention-foreground">
           {stint.handoffError
             ? t.stints.noHandoffError(
                 renderCoreText(stint.handoffErrorMessage, stint.handoffError, t),
@@ -44,13 +49,13 @@ export function HandoffCard({ stint }: { stint: StintSummary }) {
             : t.stints.noHandoff}
         </p>
       )}
-      <p>
-        {stint.checkpointCommit ? (
-          <>
-            {t.stints.checkpointLabel}{" "}
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 text-sm">
+        <span className="text-muted-foreground">{t.conversation.checkpoint}</span>{" "}
+        {!missing.checkpoint && stint.checkpointCommit ? (
+          <span className="inline-flex items-center gap-1">
             <code title={stint.checkpointCommit} className="font-mono">
               {shortHash(stint.checkpointCommit)}
-            </code>{" "}
+            </code>
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -69,11 +74,11 @@ export function HandoffCard({ stint }: { stint: StintSummary }) {
                 <TooltipContent>{t.review.diff.copyHash(t.stints.checkpointCommit)}</TooltipContent>
               </Tooltip>
             </TooltipProvider>
-          </>
+          </span>
         ) : (
-          t.stints.noCheckpoint
+          <span className="text-attention-foreground">{t.stints.noCheckpoint}</span>
         )}
-      </p>
+      </div>
     </article>
   );
 }

@@ -144,6 +144,7 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await page.goto("/?view=pipeline&item=rich-implement");
           const panel = page.locator(".work-item-drawer");
+          await panel.getByRole("button", { name: t.conversation.details }).click();
           const gateTitle = t.stints.gate(language === "en" ? "Implement" : "实现");
           const gate = panel.getByRole("region", { name: gateTitle });
           await expect(gate).toBeVisible();

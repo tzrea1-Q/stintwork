@@ -140,7 +140,7 @@ test("selecting the open work item returns focus to the drawer's permission bann
   const user = userEvent.setup();
   render(<Board snapshot={attentionSnapshot()} />);
   await user.click(screen.getByRole("button", { name: /First work item/ }));
-  const drawer = screen.getByRole("dialog", { name: "First work item" });
+  const drawer = screen.getByRole("main", { name: "First work item" });
   const banner = within(drawer).getByRole("button", { name: en.needsYou.pendingPermissions });
   await user.click(banner);
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
@@ -396,7 +396,7 @@ test("the queue spans all work items regardless of the board's milestone filter 
   await user.keyboard("{Enter}{End}{Enter}");
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   await user.click(screen.getByRole("button", { name: "First work item · first" }));
-  expect(screen.getByRole("dialog", { name: "First work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "First work item" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: /Needs you/ })).not.toBeInTheDocument();
 });
 
@@ -917,7 +917,7 @@ test.each(["en", "zh-CN"] as const)(
     expect(document.title).toContain(t.needsYou.pendingPermissions);
     await user.click(screen.getByRole("button", { name: /First work item/ }));
     expect(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(screen.getByRole("main", { name: "First work item" })).getByRole("button", {
         name: t.needsYou.pendingPermissions,
       }),
     ).toBeVisible();

@@ -14,6 +14,10 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.startHint": [
+    ["Clarify", "Codex"],
+    ["澄清", "Codex"],
+  ],
   "topBar.branchReadOnly": [["main"]],
   "review.diff.copyHash": [["head"]],
   "stints.preparation.reasons.native": [["Antigravity CLI"]],

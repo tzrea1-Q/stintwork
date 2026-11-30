@@ -191,8 +191,9 @@ test("Settings persists language and the drawer remains reachable in each langua
   );
   for (const language of ["zh-CN", "en"] as const) {
     await user.click(screen.getByRole("button", { name: /Open example:|打开 example：/ }));
-    const drawer = await screen.findByRole("dialog", { name: "Repo title 中文" });
+    const drawer = await screen.findByRole("main", { name: "Repo title 中文" });
     expect(within(drawer).queryByRole("button", { name: /Language|语言/ })).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: /Work item details|工作项详情/ }));
     await user.click(within(drawer).getByRole("tab", { name: /Tickets|工单/ }));
     await user.click(within(drawer).getByText("01 · Repo ticket 中文"));
     expect(within(drawer).getByText("01 · Repo ticket 中文").closest("button")).toHaveAttribute(
@@ -213,7 +214,10 @@ test("Settings persists language and the drawer remains reachable in each langua
     expect(document.documentElement).toHaveAttribute("lang", language);
     expect(localStorage.getItem(languageStorageKey)).toBe(language);
     await user.click(screen.getByRole("button", { name: /Open example:|打开 example：/ }));
-    const reopened = await screen.findByRole("dialog", { name: "Repo title 中文" });
+    const reopened = await screen.findByRole("main", { name: "Repo title 中文" });
+    await user.click(
+      within(reopened).getByRole("button", { name: /Work item details|工作项详情/ }),
+    );
     await user.click(within(reopened).getByRole("tab", { name: /Tickets|工单/ }));
     expect(within(reopened).getByText("01 · Repo ticket 中文")).toBeInTheDocument();
     expect(new URL(window.location.href).searchParams.get("item")).toBe("example");
@@ -262,7 +266,9 @@ test.each(["team", "feature", "constructor"])(
     const card = within(screen.getByRole("article", { name: "example: Repo title 中文" }));
     expect(card.getByText("Team workflow 自定义:")).toBeInTheDocument();
     await user.click(card.getByRole("button", { name: "打开 example：Repo title 中文" }));
-    const drawer = within(screen.getByRole("dialog", { name: "Repo title 中文" }));
+    await user.click(screen.getByRole("button", { name: "工作项详情" }));
+    const drawer = within(screen.getByRole("main", { name: "Repo title 中文" }));
+    await user.click(drawer.getByText("各阶段 Agent"));
     expect(drawer.getByRole("list", { name: "Team workflow 自定义工作流阶段" })).toHaveTextContent(
       "Design 自定义",
     );

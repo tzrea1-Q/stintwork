@@ -383,7 +383,7 @@ test.each([
     const card = screen.getByRole("article", { name: "fix-login: 修复登录问题" });
     expect(card).toHaveTextContent("修复登录问题");
     await user.click(within(card).getByRole("button"));
-    expect(screen.getByRole("dialog", { name: "修复登录问题" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "修复登录问题" })).toBeInTheDocument();
   },
 );
 

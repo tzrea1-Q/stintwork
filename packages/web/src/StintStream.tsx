@@ -113,10 +113,12 @@ export function StintStream({
   stint,
   replay = false,
   profile,
+  conversation = false,
 }: {
   stint: Stint;
   replay?: boolean;
   profile?: AgentProfile;
+  conversation?: boolean;
 }) {
   const { t } = useLanguage();
   const reduced = useReducedMotionSafe();
@@ -127,64 +129,14 @@ export function StintStream({
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
   return (
     <div className="stint-stream min-w-0 [overflow-wrap:anywhere]">
-      <StintRecovery stint={stint} />
-      {stint.events
-        .filter((event) => event.type === "plan")
-        .map((event) => {
-          const occurrences = new Map<string, number>();
-          return (
-            event.type === "plan" && (
-              <section
-                key={event.id}
-                className="stint-plan rounded-md border border-input bg-muted p-3 [&_h4]:mb-3 [&_h4]:flex [&_h4]:items-center [&_h4]:gap-2 [&_li]:flex [&_li]:items-center [&_li]:gap-2 [&_li]:py-1 [&_ol]:m-0 [&_ol]:list-none [&_ol]:p-0 [&_small]:ml-auto [&_small]:text-muted-foreground"
-                aria-label={t.stints.stintPlan}
-              >
-                <h4>
-                  <ListChecks className="size-icon-sm shrink-0" aria-hidden="true" />
-                  {t.stints.plan}{" "}
-                  <span className="muted text-muted-foreground">
-                    {event.entries.filter((entry) => entry.status === "completed").length}/
-                    {event.entries.length}
-                  </span>
-                </h4>
-                <ol>
-                  {event.entries.map((entry) => {
-                    const occurrence = (occurrences.get(entry.content) ?? 0) + 1;
-                    occurrences.set(entry.content, occurrence);
-                    return (
-                      <li
-                        key={`${entry.content}:${occurrence}`}
-                        className={
-                          entry.status === "completed"
-                            ? "stint-step-completed text-success-foreground"
-                            : ""
-                        }
-                      >
-                        {entry.status === "completed" && (
-                          <Check className="size-icon-sm shrink-0" aria-hidden="true" />
-                        )}
-                        <span>{entry.content}</span>
-                        <small>
-                          <Badge
-                            variant={
-                              entry.status === "completed"
-                                ? "success"
-                                : entry.status === "in_progress"
-                                  ? "accent"
-                                  : "secondary"
-                            }
-                          >
-                            {t.stints.progress[entry.status]}
-                          </Badge>
-                        </small>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </section>
-            )
-          );
-        })}
+      <StintRecovery
+        stint={stint}
+        variant={
+          conversation && (stint.status !== "running" || stint.recovery?.state === "resumed")
+            ? "history"
+            : "card"
+        }
+      />
       <div
         className="stint-messages stint-event-log max-h-[440px] overflow-y-auto"
         role="log"
@@ -192,7 +144,61 @@ export function StintStream({
         aria-live="polite"
       >
         {stint.events.map((event, index) => {
-          if (event.type === "plan") return null;
+          if (event.type === "plan") {
+            const occurrences = new Map<string, number>();
+            return (
+              event.type === "plan" && (
+                <section
+                  key={event.id}
+                  className="stint-plan rounded-md border border-input bg-muted p-3 [&_h4]:mb-3 [&_h4]:flex [&_h4]:items-center [&_h4]:gap-2 [&_li]:flex [&_li]:items-center [&_li]:gap-2 [&_li]:py-1 [&_ol]:m-0 [&_ol]:list-none [&_ol]:p-0 [&_small]:ml-auto [&_small]:text-muted-foreground"
+                  aria-label={t.stints.stintPlan}
+                >
+                  <h4>
+                    <ListChecks className="size-icon-sm shrink-0" aria-hidden="true" />
+                    {t.stints.plan}{" "}
+                    <span className="muted text-muted-foreground">
+                      {event.entries.filter((entry) => entry.status === "completed").length}/
+                      {event.entries.length}
+                    </span>
+                  </h4>
+                  <ol>
+                    {event.entries.map((entry) => {
+                      const occurrence = (occurrences.get(entry.content) ?? 0) + 1;
+                      occurrences.set(entry.content, occurrence);
+                      return (
+                        <li
+                          key={`${entry.content}:${occurrence}`}
+                          className={
+                            entry.status === "completed"
+                              ? "stint-step-completed text-success-foreground"
+                              : ""
+                          }
+                        >
+                          {entry.status === "completed" && (
+                            <Check className="size-icon-sm shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{entry.content}</span>
+                          <small>
+                            <Badge
+                              variant={
+                                entry.status === "completed"
+                                  ? "success"
+                                  : entry.status === "in_progress"
+                                    ? "accent"
+                                    : "secondary"
+                              }
+                            >
+                              {t.stints.progress[entry.status]}
+                            </Badge>
+                          </small>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              )
+            );
+          }
           if (
             event.type === "permission" &&
             event.requestId &&
@@ -319,36 +325,38 @@ export function StintStream({
           </p>
         )}
       </div>
-      <p
-        className="stint-stream-status text-muted-foreground"
-        role="status"
-        aria-label={t.stints.stint}
-      >
-        {stint.status === "running" && !replay ? (
-          stint.recovery?.state && stint.recovery.state !== "resumed" ? (
-            recoveryStatus(stint, t)
-          ) : waitingForPermission ? (
-            t.stints.waitingPermission
+      {(!conversation || (stint.status === "running" && !replay)) && (
+        <p
+          className="stint-stream-status text-muted-foreground"
+          role="status"
+          aria-label={t.stints.stint}
+        >
+          {stint.status === "running" && !replay ? (
+            stint.recovery?.state && stint.recovery.state !== "resumed" ? (
+              recoveryStatus(stint, t)
+            ) : waitingForPermission ? (
+              t.stints.waitingPermission
+            ) : (
+              t.stints.streaming
+            )
           ) : (
-            t.stints.streaming
-          )
-        ) : (
-          <>
-            {t.stints.stint}{" "}
-            <Badge
-              variant={
-                stint.status === "finished"
-                  ? "success"
-                  : stint.status === "failed" || stint.status === "preparation-failed"
-                    ? "danger"
-                    : "secondary"
-              }
-            >
-              {t.stints.statuses[stint.status]}
-            </Badge>
-          </>
-        )}
-      </p>
+            <>
+              {t.stints.stint}{" "}
+              <Badge
+                variant={
+                  stint.status === "finished"
+                    ? "success"
+                    : stint.status === "failed" || stint.status === "preparation-failed"
+                      ? "danger"
+                      : "secondary"
+                }
+              >
+                {t.stints.statuses[stint.status]}
+              </Badge>
+            </>
+          )}
+        </p>
+      )}
     </div>
   );
 }
