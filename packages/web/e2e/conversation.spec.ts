@@ -75,7 +75,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const header = await main.locator(".drawer-header").boundingBox();
           expect(header?.height).toBeLessThanOrEqual(120);
         }
-        const segments = main.getByRole("listitem");
+        const segments = main.locator("section > div > ol > li");
         await expect(segments).toHaveCount(4);
         for (const [index, stint] of stints.entries()) {
           const stage = workflow.stages.find((entry) => entry.id === stint.stage);

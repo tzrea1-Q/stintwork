@@ -75,6 +75,13 @@ async function scrollCode(page: Page, code: Locator) {
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
+  async function confirmUnresolved(page: Page) {
+    const dialog = page.getByRole("alertdialog", { name: t.stints.confirmUnresolvedTitle });
+    await dialog.getByRole("checkbox", { name: t.stints.confirmUnresolved }).check();
+    await dialog
+      .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
+      .click();
+  }
   for (const width of [1440, 1024, 768, 390, 360]) {
     for (const colorScheme of width === 1440 || width === 390
       ? (["light", "dark"] as const)
@@ -127,6 +134,7 @@ for (const language of ["en", "zh-CN"] as const) {
               stage: "spec",
               reviewedDigest: "digest",
               reviewedHead: "head",
+              confirmUnresolved: true,
             });
             await route.fulfill({ json: { approval: "stale" } });
           });
@@ -149,17 +157,19 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await confirmUnresolved(page);
           await expect(gate.getByText(t.stints.githubApproval.stale)).toBeVisible();
           await expect(gate.getByRole("button", { name: t.stints.githubRefresh })).toBeVisible();
           await capture(page, drawer, info, "github-gate-stale");
         });
 
         test("local gate shows a stale approval after a HEAD race", async ({ page }, info) => {
-          await page.route("**/api/work-items/*/gates/spec/approve", (route) =>
-            route.fulfill({
+          await page.route("**/api/work-items/*/gates/spec/approve", (route) => {
+            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
+            return route.fulfill({
               json: { stage: "tickets", approval: "stale", reason: "head-changed" },
-            }),
-          );
+            });
+          });
           await page.goto("/?view=pipeline");
           await page
             .getByRole("button", {
@@ -179,6 +189,7 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await confirmUnresolved(page);
           await expect(
             gate.getByText(
               t.stints.localApprovalStaleAfterApprove(t.workflows.feature.stages.spec),
@@ -224,6 +235,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
         test("local stale approval survives the stage advance", async ({ page }, info) => {
           await page.route("**/api/work-items/*/gates/spec/approve", async (route) => {
+            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
             snapshot.workItems[0] = {
               ...snapshot.workItems[0],
               stage: "tickets",
@@ -261,6 +273,7 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await confirmUnresolved(page);
           await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.tickets),
@@ -282,6 +295,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const saving = requestGate();
           let attempts = 0;
           await page.route("**/api/work-items/*/gates/spec/approve", async (route) => {
+            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
             attempts++;
             if (attempts === 1) {
               await saving.ready;
@@ -330,6 +344,13 @@ for (const language of ["en", "zh-CN"] as const) {
             name: t.stints.approve(t.workflows.feature.stages.spec),
           });
           await approve.click();
+          await capture(
+            page,
+            page.getByRole("alertdialog", { name: t.stints.confirmUnresolvedTitle }),
+            info,
+            "gate-unresolved-confirmation",
+          );
+          await confirmUnresolved(page);
           await expect(approve).toBeDisabled();
           await capture(page, drawer, info, "gate-saving");
           saving.release();
@@ -337,6 +358,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(approve).toBeEnabled();
           await capture(page, drawer, info, "gate-error");
           await approve.click();
+          await confirmUnresolved(page);
           await expect(gate.getByRole("status").last()).toHaveText(
             t.stints.gateApproved(t.workflows.feature.stages.tickets),
           );

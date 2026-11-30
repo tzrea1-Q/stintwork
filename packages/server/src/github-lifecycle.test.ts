@@ -61,6 +61,8 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/confirm-agent",
       "/api/stints/:stintId/resolve-handoff",
       "/api/stints/:stintId/handoff-answer",
+      "/api/stints/:stintId/replies",
+      "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
       "/api/github/items/:number/gates/reopen",
       "/api/work-items/:slug/stages/:stage/agent",
@@ -111,6 +113,8 @@ test.each([
   ["move roadmap item", "/api/roadmap", { kind: "move", workItem: "github-1" }],
   ["resolve handoff", "/api/stints/s1/resolve-handoff", {}],
   ["answer handoff", "/api/stints/s1/handoff-answer", {}],
+  ["reply to stint", "/api/stints/s1/replies", { id: "reply", text: "Hello" }],
+  ["finish stint", "/api/stints/s1/finish", {}],
   ["confirm agent", "/api/stints/s1/confirm-agent", {}],
 ])("%s verifies the viewer inside the cache TTL", async (_name, path, body) => {
   const root = await mkdtemp(join(tmpdir(), "github-write-viewer-"));
