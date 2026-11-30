@@ -73,3 +73,47 @@ test("reply delivery transitions fold into the original message in order", () =>
     { type: "developer_message", id: "b", text: "Second", delivery: "undelivered" },
   ]);
 });
+
+test("reconstructs queued replies and marks only the interrupted turn uncertain", async () => {
+  const { reconstructReplies } = await import("./stints.js");
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "1",
+      event: { type: "developer_message", id: "a", text: "First", delivery: "queued" },
+    },
+    { type: "event", at: "2", event: { type: "reply_delivery", id: "a", delivery: "delivered" } },
+    {
+      type: "event",
+      at: "3",
+      event: { type: "developer_message", id: "b", text: "Second", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: "4",
+      event: { type: "developer_message", id: "c", text: "Third", delivery: "queued" },
+    },
+  ];
+  expect(reconstructReplies(entries, { phase: "work", reply: "a" })).toEqual({
+    queued: [
+      { id: "b", text: "Second" },
+      { id: "c", text: "Third" },
+    ],
+    uncertain: ["a"],
+  });
+  const legacy: StintLogEntry[] = [
+    {
+      type: "recovery",
+      version: 1,
+      at: "0",
+      kind: "phase",
+      attemptId: "old",
+      progress: { phase: "waiting" },
+    },
+    ...entries,
+  ];
+  expect(reconstructReplies(legacy, { phase: "work" }).uncertain).toEqual(["a"]);
+  expect(reconstructReplies(legacy, { phase: "waiting" }).uncertain).toEqual(["a"]);
+  expect(reconstructReplies(entries, { phase: "waiting" }).uncertain).toEqual([]);
+  expect(reconstructReplies(entries, { phase: "work", reply: "b" }).uncertain).toEqual(["b"]);
+});

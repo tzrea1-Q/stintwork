@@ -189,6 +189,7 @@ export {
   isStintLogEntry,
   isCheckpointWarnings,
   mergeStintEvent,
+  reconstructReplies,
   summarizeStint,
   type Stint,
   type StintEvent,

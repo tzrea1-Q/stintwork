@@ -790,6 +790,8 @@ export const en = {
     repliesQueued: "Replies are queued",
     queued: (position: number) => `Queued · ${position}`,
     delivered: "Delivered",
+    deliveryUncertain: "Delivery uncertain",
+    sendAgain: "Send again",
     undelivered: "Undelivered",
     finishing: "Finishing…",
     developer: "You",

@@ -4506,3 +4506,133 @@ test.each(["timeout", "turn", "stop", "shutdown"] as const)(
     }
   },
 );
+
+test.each(["waiting", "work", "fallback"] as const)(
+  "conversational recovery accounts for replies after %s",
+  async (scenario) => {
+    const { project, root, registered, logged, entries, started, calls } = await savedRecovery(
+      scenario === "waiting" ? "waiting" : "work",
+    );
+    started.stint.conversational = true;
+    const phase = entries.find((entry) => entry.type === "recovery" && entry.kind === "phase");
+    if (phase?.type !== "recovery" || phase.kind !== "phase") throw new Error("Expected phase");
+    delete phase.progress.handoff;
+    if (scenario !== "waiting") phase.progress.reply = "flight";
+    const messages: StintLogEntry[] =
+      scenario === "waiting"
+        ? []
+        : [
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "flight",
+                text: "In flight",
+                delivery: "queued",
+              },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: { type: "reply_delivery", id: "flight", delivery: "delivered" },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "one",
+                text: "First queued",
+                delivery: "queued",
+              },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "two",
+                text: "Second queued",
+                delivery: "queued",
+              },
+            },
+          ];
+    entries.splice(entries.indexOf(phase), 0, ...messages);
+    await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    if (scenario === "fallback")
+      registered.verifyRecovery = async () => {
+        throw new Error("Session unavailable");
+      };
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: logged.worktree.path,
+      encoding: "utf8",
+    }).trim();
+    const server = project({
+      agentRegistry: createAgentRegistry([registered]),
+      handoffTimeoutMs: 3000,
+    });
+    await server.app.request("/api/health");
+    const read = () => indexStints(createNodeRepoFiles(root)).stints[0];
+    if (scenario === "fallback") {
+      await expect.poll(() => read().status).toBe("interrupted");
+      expect(read().checkpointCommit).toBeTruthy();
+      expect(read().events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "developer_message",
+            id: "flight",
+            delivery: "uncertain",
+          }),
+          expect.objectContaining({
+            type: "developer_message",
+            id: "one",
+            delivery: "undelivered",
+          }),
+          expect.objectContaining({
+            type: "developer_message",
+            id: "two",
+            delivery: "undelivered",
+          }),
+        ]),
+      );
+    } else {
+      await expect.poll(() => read().waiting).toBe(true);
+      if (scenario === "waiting") {
+        expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
+        expect(
+          execFileSync("git", ["rev-parse", "HEAD"], {
+            cwd: logged.worktree.path,
+            encoding: "utf8",
+          }).trim(),
+        ).toBe(head);
+        const response = await server.app.request(`/api/stints/${started.stint.id}/replies`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "new", text: "Next answer" }),
+        });
+        expect(response.status).toBe(202);
+        await expect
+          .poll(
+            async () => (await calls()).filter((call) => call.method === "session/prompt").length,
+          )
+          .toBe(1);
+      } else {
+        const prompts = (await calls())
+          .filter((call) => call.method === "session/prompt")
+          .map((call) => call.params.prompt[0].text);
+        expect(prompts.slice(-2)).toEqual(["First queued", "Second queued"]);
+        expect(prompts).not.toContain("In flight");
+        expect(read().events).toContainEqual(
+          expect.objectContaining({
+            type: "developer_message",
+            id: "flight",
+            delivery: "uncertain",
+          }),
+        );
+      }
+      expect(read().status).toBe("running");
+      expect(read().checkpointCommit).toBeNull();
+    }
+  },
+);

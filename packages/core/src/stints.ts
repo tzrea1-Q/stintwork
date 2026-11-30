@@ -48,6 +48,7 @@ export type StintProcessAttempt = {
 export type StintPhase = "work" | "waiting" | "handoff" | "findings" | "finalization";
 export type StintProgress = {
   phase: StintPhase;
+  reply?: string;
   status?: Exclude<StintStatus, "running" | "preparation-failed">;
   error?: string;
   errorMessage?: CoreTextMessage;
@@ -148,9 +149,9 @@ export type StintEvent =
       type: "developer_message";
       id: string;
       text: string;
-      delivery?: "queued" | "delivered" | "undelivered";
+      delivery?: "queued" | "delivered" | "undelivered" | "uncertain";
     }
-  | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" }
+  | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" | "uncertain" }
   | { type: "conversation_state"; state: "working" | "waiting" | "finishing" }
   | { type: "message"; id: string; text: string; message?: CoreTextMessage }
   | { type: "thought"; id: string; text: string }
@@ -184,6 +185,7 @@ export type Stint = {
   stage: string;
   ticket: number | null;
   agent: string;
+  conversational?: boolean;
   status: StintStatus;
   startedAt: string;
   endedAt: string | null;
@@ -234,7 +236,15 @@ export type StintLogEntry =
       at: string;
       stint: Pick<
         Stint,
-        "id" | "workItem" | "stage" | "ticket" | "agent" | "worktree" | "baseCommit" | "brief"
+        | "id"
+        | "workItem"
+        | "stage"
+        | "ticket"
+        | "agent"
+        | "worktree"
+        | "baseCommit"
+        | "brief"
+        | "conversational"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
@@ -329,6 +339,50 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
       );
 }
 
+/** Reconstruct only replies that may still need a delivery decision. */
+export function reconstructReplies(entries: StintLogEntry[], progress?: StintProgress) {
+  let events: StintEvent[] = [];
+  for (const entry of entries)
+    if (entry.type === "event") events = mergeStintEvent(events, entry.event);
+  const messages = events.filter(
+    (event): event is Extract<StintEvent, { type: "developer_message" }> =>
+      event.type === "developer_message",
+  );
+  const reverseEntries = [...entries].reverse();
+  const lastWaiting = reverseEntries.findIndex(
+    (entry) =>
+      entry.type === "recovery" && entry.kind === "phase" && entry.progress.phase === "waiting",
+  );
+  const legacyDelivery =
+    lastWaiting < 0
+      ? undefined
+      : reverseEntries
+          .slice(0, lastWaiting)
+          .find(
+            (entry) =>
+              entry.type === "event" &&
+              entry.event.type === "reply_delivery" &&
+              entry.event.delivery === "delivered",
+          );
+  const reply =
+    progress?.reply ??
+    (legacyDelivery?.type === "event" && legacyDelivery.event.type === "reply_delivery"
+      ? legacyDelivery.event.id
+      : undefined);
+  const uncertain = messages.filter(
+    (message) =>
+      (progress?.phase === "work" || (progress?.phase === "waiting" && !!legacyDelivery)) &&
+      reply === message.id &&
+      message.delivery !== "uncertain",
+  );
+  return {
+    queued: messages
+      .filter((message) => message.delivery === "queued" && !uncertain.includes(message))
+      .map(({ id, text }) => ({ id, text })),
+    uncertain: uncertain.map(({ id }) => id),
+  };
+}
+
 export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): Stint | null {
   if (entry.type === "started") {
     return (
@@ -358,7 +412,8 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     if (entry.kind === "launch") recovery.launch = entry.launch;
     if (entry.kind === "attempt") recovery.attempt = entry.attempt;
     if (entry.kind === "session") recovery.sessionId = entry.sessionId;
-    if (entry.kind === "phase") recovery.progress = { ...recovery.progress, ...entry.progress };
+    if (entry.kind === "phase")
+      recovery.progress = { ...recovery.progress, ...entry.progress, reply: entry.progress.reply };
     if (entry.kind === "stop_requested") recovery.stopRequestedAt ??= entry.at;
     return {
       ...stint,
@@ -460,11 +515,12 @@ export function isStintEvent(value: unknown): value is StintEvent {
       typeof event.id === "string" &&
       typeof event.text === "string" &&
       (event.delivery === undefined ||
-        ["queued", "delivered", "undelivered"].includes(String(event.delivery)))
+        ["queued", "delivered", "undelivered", "uncertain"].includes(String(event.delivery)))
     );
   if (event.type === "reply_delivery")
     return (
-      typeof event.id === "string" && ["delivered", "undelivered"].includes(String(event.delivery))
+      typeof event.id === "string" &&
+      ["delivered", "undelivered", "uncertain"].includes(String(event.delivery))
     );
   if (event.type === "conversation_state")
     return ["working", "waiting", "finishing"].includes(String(event.state));
@@ -544,6 +600,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     ["id", "workItem", "stage", "agent", "baseCommit"].every(
       (key) => typeof stint[key] === "string",
     ) &&
+    (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
     (stint.ticket === null ||
       (Number.isSafeInteger(stint.ticket) && (stint.ticket as number) > 0)) &&
     typeof worktree?.path === "string" &&
@@ -644,6 +701,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
       record(progress) &&
       keys(progress, [
         "phase",
+        "reply",
         "status",
         "error",
         "errorMessage",
@@ -653,6 +711,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         "findings",
       ]) &&
       ["work", "waiting", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
+      (progress.reply === undefined || text(progress.reply)) &&
       (progress.status === undefined ||
         (progress.phase === "finalization" &&
           ["finished", "stopped", "failed", "interrupted"].includes(String(progress.status)))) &&

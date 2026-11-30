@@ -5,6 +5,7 @@ import {
   CoreTextError,
   coreText,
   foldStintLog,
+  reconstructReplies,
   indexStints,
   pendingStintPermissions,
   agentUnavailable,
@@ -116,6 +117,7 @@ type ActiveStint = {
   accepted?: Map<string, string>;
   waiter?: (action: { kind: "reply"; id: string; text: string } | { kind: "finish" }) => void;
   appendConversation?: (event: Stint["events"][number]) => void;
+  recordReply?: (id: string) => void;
 };
 
 function prepareLogs(root: string, name = "stints") {
@@ -514,6 +516,10 @@ export function addStintRoutes(
     let fallback = recovery?.state === "fallback";
     let setupError: unknown;
     let savedProgress: StintProgress = recovery?.progress ?? { phase: "work" };
+    state.recordReply = (reply) => {
+      if (!attempt) throw new Error("Agent reply has no recorded process attempt.");
+      recordRecovery({ kind: "phase", attemptId: attempt.id, progress: { phase: "work", reply } });
+    };
     let sessionId = recovery?.sessionId;
     state.suspend = async () => {
       if (
@@ -729,12 +735,14 @@ export function addStintRoutes(
           : {}),
         permissionLevel: recovery?.launch?.permissionLevel ?? brief.permissionLevel,
         handoffTimeoutMs,
-        ...(state.conversational && !recovery
+        ...(state.conversational
           ? {
               awaitDeveloper: () =>
                 new Promise((resolve) => {
-                  const reply = state.queue?.shift();
+                  const reply = state.queue?.[0];
                   if (reply) {
+                    state.recordReply?.(reply.id);
+                    state.queue?.shift();
                     state.appendConversation?.({
                       type: "reply_delivery",
                       id: reply.id,
@@ -777,6 +785,7 @@ export function addStintRoutes(
           const output = collectedOutput(result);
           const progress = {
             phase,
+            ...(typeof result.reply === "string" ? { reply: result.reply } : {}),
             ...(result.stopReason && savedProgress.stopReason === undefined
               ? { stopReason: result.stopReason }
               : {}),
@@ -794,7 +803,7 @@ export function addStintRoutes(
           if (state.conversational && phase === "work")
             state.appendConversation?.({ type: "conversation_state", state: "working" });
           if (phase === "work") workStarted = true;
-          savedProgress = { ...savedProgress, ...progress };
+          savedProgress = { ...savedProgress, ...progress, reply: progress.reply };
         },
         ...(evidence ? { afterTurnRequests: [handoffRequest, findingsRequest] } : {}),
         onEvent: (event) => {
@@ -992,6 +1001,7 @@ export function addStintRoutes(
         !state ||
         !stint ||
         !state.conversational ||
+        !state.appendConversation ||
         state.ending ||
         state.stopRequested ||
         state.suspending
@@ -1006,6 +1016,7 @@ export function addStintRoutes(
         state.queue.push(reply);
         if (state.waiter) {
           const waiter = state.waiter;
+          state.recordReply?.(reply.id);
           state.waiter = undefined;
           state.queue.shift();
           state.appendConversation?.({
@@ -1512,6 +1523,7 @@ export function addStintRoutes(
               worktree,
               baseCommit,
               brief,
+              conversational: state.conversational,
             },
           };
           writeFileSync(path, `${JSON.stringify(coreTextWire(started))}\n`, { flag: "wx" });
@@ -1664,7 +1676,11 @@ export function addStintRoutes(
     }
     // Every candidate, including fallback/blocked logs, reserves before asynchronous work.
     const setupCancellation = new AbortController();
-    const state: ActiveStint = { id: stint.id, setupCancellation };
+    const state: ActiveStint = {
+      id: stint.id,
+      setupCancellation,
+      conversational: stint.conversational,
+    };
     state.suspend = () => {
       if (
         state.stopRequested ||
@@ -1731,7 +1747,6 @@ export function addStintRoutes(
     let launches = 0;
     let starts = 0;
     let previousPhase = -1;
-    let sawWaiting = false;
     for (const [index, entry] of entries.entries()) {
       if (entry.type === "started") starts++;
       if (entry.type !== "recovery") continue;
@@ -1759,7 +1774,6 @@ export function addStintRoutes(
         const phase = ["work", "waiting", "handoff", "findings", "finalization"].indexOf(
           entry.progress.phase,
         );
-        if (entry.progress.phase === "waiting") sawWaiting = true;
         if (entry.progress.phase === "work" && previousPhase === 1) previousPhase = 0;
         if (entry.attemptId !== attemptId || phase < previousPhase)
           reason = "Ambiguous recovery phase history.";
@@ -1767,10 +1781,13 @@ export function addStintRoutes(
       }
     }
     if (
-      sawWaiting &&
-      (recovery.progress?.phase === "waiting" || recovery.progress?.phase === "work")
+      !stint.conversational &&
+      entries.some(
+        (entry) =>
+          entry.type === "recovery" && entry.kind === "phase" && entry.progress.phase === "waiting",
+      )
     )
-      reason = "Waiting stint recovery is not supported yet.";
+      reason = "Legacy conversational stint recovery lacks launch metadata.";
     if (starts !== 1) reason = "Ambiguous stint start history.";
     if (path !== `.stintwork/local/stints/${stint.id}.jsonl`)
       reason = "The stint ID does not match its log filename.";
@@ -1880,6 +1897,19 @@ export function addStintRoutes(
             reason = errorText(error).text;
           }
         }
+        const replies = reconstructReplies(entries, recovery.progress);
+        state.queue = replies.queued;
+        state.accepted = new Map(
+          stint.events
+            .filter((event) => event.type === "developer_message")
+            .map((event) => [event.id, event.text]),
+        );
+        for (const id of replies.uncertain)
+          appendRecovery({
+            type: "event",
+            at: new Date().toISOString(),
+            event: { type: "reply_delivery", id, delivery: "uncertain" },
+          });
         const entry: StintLogEntry = {
           type: "recovery",
           version: 1,
