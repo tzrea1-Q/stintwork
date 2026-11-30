@@ -11,8 +11,8 @@ import {
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { accessSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { accessSync, lstatSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -82,6 +82,7 @@ export function createProjectServer(
     githubViewerTtlMs?: number;
     githubViewerRefreshLeadMs?: number;
     githubViewerNow?: () => number;
+    ignoreWatcherDirectoryEvents?: boolean;
   } = {},
 ) {
   try {
@@ -110,6 +111,41 @@ export function createProjectServer(
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;
   let gateWriteActive = (_slug: string) => false;
   let watchedPaths = new Set<string>();
+  let scannedScopes = new Set<string>();
+  let directoryVersions = new Map<string, string>();
+  let discoveredPaths = new Set<string>();
+  function version(path: string) {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}` : "missing";
+  }
+  function scanWatchPaths() {
+    const directories = new Map<string, string>();
+    const paths = new Set<string>();
+    function visit(path: string) {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink()) return;
+      paths.add(path);
+      if (!stat.isDirectory()) return;
+      directories.set(path, version(path));
+      for (const name of readdirSync(path)) visit(join(path, name));
+    }
+    for (const path of watchedPaths) {
+      let parent = path;
+      let safe = true;
+      while (parent !== root && parent.startsWith(`${root}${sep}`)) {
+        if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          directories.set(parent, version(parent));
+          safe = false;
+          break;
+        }
+        parent = dirname(parent);
+      }
+      if (!safe) continue;
+      directories.set(path, version(path));
+      visit(path);
+    }
+    return { directories, paths };
+  }
   let github: GithubDiscovery | undefined;
   let githubSource: { viewer: { id: number; login: string }; origin: string } | undefined;
   let cached:
@@ -1567,6 +1603,8 @@ export function createProjectServer(
     starting ??= (async () => {
       await initialize();
       if (lifetime.signal.aborted) throw new Error("Project server is stopped");
+      ({ directories: directoryVersions, paths: discoveredPaths } = scanWatchPaths());
+      scannedScopes = new Set(watchedPaths);
       watcher = watch([...watchedPaths], {
         ignoreInitial: false,
         followSymlinks: false,
@@ -1580,8 +1618,13 @@ export function createProjectServer(
           );
         },
       });
-      watcher.on("all", (_event, path) => {
-        if (lifetime.signal.aborted || !watcherReady) return;
+      watcher.on("all", (event, path) => {
+        if (
+          lifetime.signal.aborted ||
+          !watcherReady ||
+          (options.ignoreWatcherDirectoryEvents && event !== "change")
+        )
+          return;
         if (![...watchedPaths].some((scope) => path === scope || path.startsWith(`${scope}${sep}`)))
           return;
         clearTimeout(debounce);
@@ -1610,7 +1653,27 @@ export function createProjectServer(
         watcherReady = true;
         refresh();
         metadataPoll = setInterval(() => {
-          if (!lifetime.signal.aborted && readProjectFiles.metadataChanged()) refresh([]);
+          if (lifetime.signal.aborted) return;
+          try {
+            const paths = [...directoryVersions]
+              .filter(([path, previous]) => version(path) !== previous)
+              .map(([path]) => path);
+            if (
+              watchedPaths.size !== scannedScopes.size ||
+              [...watchedPaths].some((path) => !scannedScopes.has(path))
+            )
+              paths.push(...watchedPaths);
+            if (paths.length) {
+              const scanned = scanWatchPaths();
+              for (const path of scanned.paths) if (!discoveredPaths.has(path)) watcher?.add(path);
+              directoryVersions = scanned.directories;
+              discoveredPaths = scanned.paths;
+              scannedScopes = new Set(watchedPaths);
+              refresh(paths);
+            } else if (readProjectFiles.metadataChanged()) refresh([]);
+          } catch {
+            // A directory may disappear during the scan; retry on the next poll.
+          }
         }, 150).unref();
         viewerPoll = setInterval(
           () => {
