@@ -810,6 +810,14 @@ export const en = {
     checkpoint: "Checkpoint",
   },
   stints: {
+    conversationGate: (name: string) => `${name} gate`,
+    confirmUnresolved: "I have read these and none needs an answer in this stage",
+    confirmUnresolvedTitle: "Review unresolved items",
+    cancel: "Cancel",
+    reviewProposal: "Review proposal",
+    approvalDivider: (stage: string, by: string, at: string, commit: string) =>
+      `${stage} approved by ${by} · ${at} · ${commit}`,
+    unresolvedConfirmed: "unresolved items confirmed",
     copied: "Copied",
     copyPathFailed: "Could not copy. Select the path to copy it manually.",
     copyPath: (path: string) => `Copy ${path}`,

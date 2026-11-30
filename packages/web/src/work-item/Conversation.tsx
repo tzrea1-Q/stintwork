@@ -2,30 +2,43 @@
 
 import {
   pendingStintPermissions,
+  gateReadiness,
+  stageUnresolvedHandoff,
   stageAgent,
   type Stint,
   type StintSummary,
   type MemoryProposalAttentionItem,
 } from "@stintwork/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { RefObject } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
+import { useGateAction } from "../GateView";
 import { HandoffCard } from "../HandoffCard";
 import { MemoryProposal } from "../MemoryProposal";
-import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "../i18n/language";
+import {
+  CoreTextError,
+  readResponseJson,
+  translateCoreText,
+  useErrorText,
+  useLanguage,
+} from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
 import { StintStream } from "../StintStream";
 import { StopStint } from "../StopStint";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
+import { Markdown } from "../ui/Markdown";
+import { shortHash } from "../short-id";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
 
 function SegmentProposal({ item }: { item: MemoryProposalAttentionItem }) {
   const [error, setError] = useErrorText();
   return (
-    <div className="mt-3 min-w-0">
+    <div id={`proposal-${item.id}`} tabIndex={-1} className="mt-3 min-w-0">
       <MemoryProposal item={item} onError={setError} showDetails={false} />
       {error && <p role="alert">{error}</p>}
     </div>
@@ -49,7 +62,106 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     .join(" · ");
 }
 
-function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) {
+function ConversationGate({ state }: { state: DrawerState }) {
+  const { item, workflows, workflow, t } = state;
+  const stage = workflow.stages.find((entry) => entry.id === item.stage);
+  const gate = gateReadiness(item, workflows);
+  const action = useGateAction(item, workflows);
+  const unresolved = stage ? stageUnresolvedHandoff(item, stage.id) : undefined;
+  const checkboxId = useId();
+  const reasonId = useId();
+  const [confirmed, setConfirmed] = useState("");
+  const confirmationKey = `${stage?.id}:${unresolved}`;
+  const checked = confirmed === confirmationKey;
+  if (!stage || !gate.nextStage) return null;
+  const name = stageName(workflow, stage, t);
+  return (
+    <section
+      aria-label={t.stints.conversationGate(name)}
+      className="my-3 rounded-2xl border border-border bg-card p-4 space-y-3"
+    >
+      <h3 className="font-semibold">{t.stints.conversationGate(name)}</h3>
+      <ul className="space-y-2">
+        {gate.conditions.map((condition) => (
+          <li key={condition.id} className="rounded-xl border border-border p-3">
+            <strong>{translateCoreText(condition.label, t)}</strong>
+            {" · "}
+            {condition.ready ? t.stints.ready : t.stints.blocked}
+            {!condition.ready && <p>{translateCoreText(condition.action, t)}</p>}
+            {!condition.ready &&
+              condition.id === "memory" &&
+              item.memoryProposals?.map((proposal) => (
+                <Button
+                  key={proposal.id}
+                  onClick={() => {
+                    const target = document.getElementById(`proposal-${proposal.id}`);
+                    target?.scrollIntoView({ block: "center" });
+                    target?.focus();
+                  }}
+                >
+                  {t.stints.reviewProposal}
+                </Button>
+              ))}
+          </li>
+        ))}
+      </ul>
+      {!gate.ready && (
+        <p id={reasonId} role="status">
+          {translateCoreText(gate.reason, t)}
+        </p>
+      )}
+      {unresolved && (
+        <>
+          <h4 className="font-semibold">{t.stints.unresolved}</h4>
+          <Markdown>{unresolved}</Markdown>
+          <label
+            id={`${checkboxId}-label`}
+            htmlFor={checkboxId}
+            className="flex items-center gap-2"
+          >
+            <Checkbox
+              id={checkboxId}
+              checked={checked}
+              onChange={(event) => setConfirmed(event.target.checked ? confirmationKey : "")}
+            />
+            {t.stints.confirmUnresolved}
+          </label>
+        </>
+      )}
+      <Button
+        variant="primary"
+        aria-describedby={
+          !gate.ready ? reasonId : unresolved && !checked ? `${checkboxId}-label` : undefined
+        }
+        disabled={
+          !gate.ready ||
+          (!!unresolved && !checked) ||
+          action.saving ||
+          !!action.message ||
+          action.refreshNeeded ||
+          state.githubReadOnly ||
+          (!!item.github && !item.github.reviewHead)
+        }
+        onClick={() => void action.act(stage.id, "approve", !!unresolved && checked)}
+      >
+        {t.stints.approve(name)}
+      </Button>
+      {action.confirmationDialog}
+      {action.message && <p role="status">{action.message}</p>}
+      {action.error && <p role="alert">{action.error}</p>}
+    </section>
+  );
+}
+
+function Segment({
+  stint,
+  state,
+  last,
+}: {
+  stint: StintSummary;
+  state: DrawerState;
+  last: boolean;
+}) {
   const { language } = useLanguage();
   const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
   const [replay, setReplay] = useState<Stint | null>(null);
@@ -129,7 +241,39 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
         .map((proposal) => (
           <SegmentProposal key={proposal.id} item={proposal} />
         ))}
-      {/* Gate slot: ticket 08. */}
+      {last && !state.item.activeStint && stint.stage === state.item.stage && (
+        <ConversationGate state={state} />
+      )}
+      {last &&
+        (() => {
+          const approval = state.item.stages[stint.stage]?.approved;
+          const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+          if (
+            !stage ||
+            !approval ||
+            typeof approval !== "object" ||
+            !("by" in approval) ||
+            !("at" in approval) ||
+            !("commit" in approval) ||
+            typeof approval.by !== "string" ||
+            typeof approval.at !== "string" ||
+            typeof approval.commit !== "string"
+          )
+            return null;
+          return (
+            <div className="my-4 border-t border-border pt-3 text-sm text-muted-foreground">
+              {state.t.stints.approvalDivider(
+                stageName(state.workflow, stage, state.t),
+                approval.by,
+                fullTime(approval.at, language),
+                shortHash(approval.commit),
+              )}
+              {"unresolvedConfirmed" in approval && approval.unresolvedConfirmed === true
+                ? ` · ${state.t.stints.unresolvedConfirmed}`
+                : ""}
+            </div>
+          );
+        })()}
     </li>
   );
 }
@@ -161,8 +305,13 @@ export function Conversation({
           <h2 className="sr-only">{t.conversation.title}</h2>
           {segments.length ? (
             <ol>
-              {segments.map((stint) => (
-                <Segment key={stint.id} stint={stint} state={state} />
+              {segments.map((stint, index) => (
+                <Segment
+                  key={stint.id}
+                  stint={stint}
+                  state={state}
+                  last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
+                />
               ))}
             </ol>
           ) : (

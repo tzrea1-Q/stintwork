@@ -115,8 +115,8 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   const view = render(<Board snapshot={snapshot} />);
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
   const conversation = screen.getByRole("region", { name: "Conversation" });
-  const segment = within(conversation).getByRole("listitem");
-  expect(within(segment).getByRole("heading", { level: 3 })).toHaveTextContent("Codex");
+  const segment = conversation.querySelector(":scope > div > ol > li") as HTMLElement;
+  expect(within(segment).getAllByRole("heading", { level: 3 })[0]).toHaveTextContent("Codex");
   expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
   expect(segment).toHaveTextContent("finished");
   expect(within(segment).queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
@@ -282,4 +282,127 @@ test("inspection sheet closes with Escape and returns focus to its header toggle
   expect(trigger).toHaveAttribute("aria-pressed", "false");
   view.unmount();
   vi.unstubAllGlobals();
+});
+
+test("conversation gate confirms unresolved items and retains the approved handoff", async () => {
+  const { render, screen, within, waitFor } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const stint = {
+    ...recoveryStint("resumed"),
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abcdef0123456789",
+    handoff: {
+      stint: "recovery-stint",
+      agent: "codex" as const,
+      stoppedAt: "Finished",
+      unresolved: "Which format?",
+      nextStep: "Approve",
+    },
+  };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = [summarizeStint(stint)];
+  item.memoryProposals = [];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (url) =>
+      String(url).includes("/gates/")
+        ? new Response(JSON.stringify({ stage: "ship" }))
+        : new Response(JSON.stringify({ stint })),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const gate = await screen.findByRole("region", { name: "Do gate" });
+  const approve = within(gate).getByRole("button", { name: "Approve Do" });
+  expect(approve).toBeDisabled();
+  expect(within(gate).getByText("Which format?")).toBeVisible();
+  await userEvent.setup().click(within(gate).getByRole("checkbox"));
+  expect(approve).toBeEnabled();
+  await userEvent.setup().click(approve);
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.stringContaining("/gates/do/approve"),
+      expect.objectContaining({ body: JSON.stringify({ confirmUnresolved: true }) }),
+    ),
+  );
+  item.stage = "ship";
+  item.stages.do = {
+    approved: {
+      by: "Developer",
+      at: "2026-10-26T12:00:00Z",
+      commit: "abcdef0123456789",
+      unresolvedConfirmed: true,
+    },
+  };
+  view.rerender(<Board snapshot={{ ...snapshot }} />);
+  expect(await screen.findByText(/Do approved by Developer/)).toHaveTextContent(
+    "unresolved items confirmed",
+  );
+  expect(screen.getAllByText("Which format?").length).toBeGreaterThan(0);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("conversation gate explains a missing handoff and links a pending proposal", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const stint = {
+    ...recoveryStint("resumed"),
+    stage: "clarify",
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    handoff: null,
+  };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "clarify";
+  item.activeStint = null;
+  item.stints = [summarizeStint(stint)];
+  item.memoryProposals = [
+    {
+      kind: "memory-proposal",
+      id: "proposal",
+      workItem: item.slug,
+      stintId: stint.id,
+      agent: stint.agent,
+      ticket: null,
+      title: "Proposal",
+      details: "",
+      raisedAt: stint.endedAt,
+      path: "GLOSSARY.md",
+      diff: "+word",
+      baseCommit: "base",
+      checkpointCommit: "head",
+    },
+  ];
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scroll,
+  });
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ stint })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const gate = await screen.findByRole("region", { name: "Clarify gate" });
+  expect(within(gate).getByRole("button", { name: "Approve Clarify" })).toBeDisabled();
+  expect(gate).toHaveTextContent(/handoff/i);
+  await userEvent.click(within(gate).getByRole("button", { name: "Review proposal" }));
+  expect(scroll).toHaveBeenCalled();
+  expect(document.activeElement?.id).toBe("proposal-proposal");
+  view.unmount();
+  fetcher.mockRestore();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  window.history.replaceState(null, "", "/");
 });
