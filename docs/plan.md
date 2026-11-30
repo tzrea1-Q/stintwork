@@ -297,6 +297,7 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 
 - Build the T3-style layout. Open a work item as its conversation, with stints as segments and messages to the running agent.
 - Show permission requests inline and provide a right panel for spec, tickets and diff.
+- Organise each stint segment: the agent's messages carry the story, its thoughts, commands and file edits fold into collapsible steps between them, and the handoff closes the segment. The M21 exit stint showed that a flat list of every update is hard to follow.
 
 **Exit test:** one stage is completed entirely inside the conversation.
 
