@@ -208,6 +208,7 @@ export function StintStream({
           )
             return null;
           if (event.type === "permission_delivery") return null;
+          if (event.type === "conversation_state") return null;
           const key =
             "requestId" in event
               ? event.requestId
@@ -243,6 +244,12 @@ export function StintStream({
                       ? renderCoreText(event.message, event.text, t)
                       : event.text}
                   </Markdown>
+                </div>
+              )}
+              {event.type === "developer_message" && (
+                <div className="ml-auto w-fit max-w-[80%] rounded-lg bg-muted p-3 text-sm">
+                  <span className="sr-only">{t.conversation.developer}</span>
+                  <p className="m-0 whitespace-pre-wrap">{event.text}</p>
                 </div>
               )}
               {event.type === "tool_call" && (
@@ -327,12 +334,18 @@ export function StintStream({
       </div>
       {(!conversation || (stint.status === "running" && !replay)) && (
         <p
-          className="stint-stream-status text-muted-foreground"
+          className={`stint-stream-status ${conversation && (waitingForPermission || (stint.waiting && !stint.finishing)) ? "text-attention-foreground" : "text-muted-foreground"}`}
           role="status"
           aria-label={t.stints.stint}
         >
           {stint.status === "running" && !replay ? (
-            stint.recovery?.state && stint.recovery.state !== "resumed" ? (
+            conversation && waitingForPermission ? (
+              t.stints.waitingPermission
+            ) : conversation && stint.finishing ? (
+              t.conversation.collectingHandoff
+            ) : conversation && stint.waiting ? (
+              t.conversation.waiting
+            ) : stint.recovery?.state && stint.recovery.state !== "resumed" ? (
               recoveryStatus(stint, t)
             ) : waitingForPermission ? (
               t.stints.waitingPermission

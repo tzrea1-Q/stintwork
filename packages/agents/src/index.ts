@@ -108,6 +108,10 @@ export type AgentStintOptions = {
   afterTurnTimeoutMs?: number;
   afterTurnRequests?: readonly AfterTurnRequest[];
   checkAvailability?: boolean;
+  awaitDeveloper?: (context: {
+    turn: number;
+    stopReason: string;
+  }) => Promise<{ kind: "reply"; id: string; text: string } | { kind: "finish" }>;
 };
 export type AgentStintResult = {
   stopReason: string;
@@ -162,6 +166,7 @@ export function createAgentLauncher(
     afterTurnTimeoutMs = handoffTimeoutMs,
     afterTurnRequests = [handoffRequest],
     checkAvailability = false,
+    awaitDeveloper,
     permissionLevel = "edit-freely",
   }) => {
     let resolveReady: () => void = () => {};
@@ -221,6 +226,8 @@ export function createAgentLauncher(
     const afterTurnCancellation = new AbortController();
     let afterTurnMessages: string[] | undefined;
     let workTurn: Promise<{ stopReason: string }> | undefined;
+    let waitingForDeveloper = false;
+    let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
 
     const policy = permissionPolicy(profile, permissionLevel);
@@ -628,6 +635,31 @@ export function createAgentLauncher(
           result = { ...result, ...(await Promise.race([workTurn, failure])) };
           if (!suspended) retirePermissions();
           restoringManualPermission = false;
+          let turn = 1;
+          while (awaitDeveloper && result.stopReason === "end_turn" && !cancelled && !suspended) {
+            onPhase?.("waiting", result);
+            waitingForDeveloper = true;
+            const action = await Promise.race([
+              awaitDeveloper({ turn, stopReason: result.stopReason }),
+              new Promise<{ kind: "finish" }>((resolve) => {
+                stopWaiting = () => resolve({ kind: "finish" });
+              }),
+              failure,
+            ]);
+            waitingForDeveloper = false;
+            stopWaiting = undefined;
+            if (cancelled) result = { ...result, stopReason: "cancelled" };
+            if (action.kind === "finish") break;
+            onPhase?.("work", { reply: action.id });
+            chunk = undefined;
+            workTurn = acp.prompt({
+              sessionId: acpId as string,
+              prompt: [{ type: "text", text: action.text }],
+            });
+            result = { ...result, ...(await Promise.race([workTurn, failure])) };
+            if (!suspended) retirePermissions();
+            turn++;
+          }
         }
         if (suspended) return { stopReason: "cancelled" };
         if (afterTurnTimeoutMs === undefined) {
@@ -785,14 +817,16 @@ export function createAgentLauncher(
       async cancel() {
         cancelled = true;
         cancelPermission();
-        if (connection && acpId) {
+        const wasWaiting = waitingForDeveloper;
+        stopWaiting?.();
+        if (!wasWaiting && connection && acpId) {
           await Promise.race([
             connection.cancel({ sessionId: acpId }).catch(() => {}),
             new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
           ]);
         }
         let acknowledged = false;
-        if (workTurn)
+        if (workTurn && !waitingForDeveloper)
           await Promise.race([
             workTurn.then(
               () => {
@@ -802,7 +836,8 @@ export function createAgentLauncher(
             ),
             new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
           ]);
-        if (!acknowledged) rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
+        if (!acknowledged && !wasWaiting)
+          rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
       },
     };
   };

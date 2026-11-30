@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from "@playwright/test";
+import { summarizeStint } from "@stintwork/core";
+import { en } from "../src/i18n/en";
+import { zhCN } from "../src/i18n/zh-CN";
+import { recoveryStint } from "../src/recovery-test-fixtures";
+import { dialogSnapshot } from "./dialogs.fixture";
+import { assertLayout } from "./layout-check";
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390]) {
+    test(`waiting composer at ${width}px ${language}`, async ({ page }) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const snapshot = structuredClone(dialogSnapshot);
+      const item = snapshot.workItems[0];
+      const stint = {
+        ...recoveryStint("resumed"),
+        id: "waiting",
+        workItem: item.slug,
+        waiting: true,
+        events: [],
+      };
+      item.activeStint = stint;
+      item.stints = [summarizeStint(stint)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.route("**/api/stints/waiting/replies", (route) =>
+        route.fulfill({ status: 202, json: {} }),
+      );
+      await page.route("**/api/stints/waiting/finish", (route) =>
+        route.fulfill({ status: 202, json: {} }),
+      );
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const main = page.getByRole("main", { name: item.title });
+      await expect(main.getByRole("status", { name: t.stints.stint })).toHaveText(
+        t.conversation.waiting,
+      );
+      await expect(main.getByRole("status", { name: t.stints.stint })).toHaveClass(
+        /text-attention-foreground/,
+      );
+      await expect(main.getByText(t.conversation.waiting, { exact: true }).first()).toHaveClass(
+        /bg-attention-soft/,
+      );
+      await expect(main.getByPlaceholder(t.conversation.replyPlaceholder("Codex"))).toBeVisible();
+      await expect(
+        main.locator(".drawer-footer").getByRole("button", { name: t.stints.startStint }),
+      ).toHaveCount(0);
+      await expect(
+        main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
+      ).toHaveCount(0);
+      await main.getByRole("button", { name: t.stints.moreActions }).click();
+      await expect(page.getByRole("menuitem", { name: t.stints.openReview })).toBeVisible();
+      await page.keyboard.press("Escape");
+      const input = main.getByRole("textbox", { name: t.conversation.reply });
+      const initialHeight = (await input.boundingBox())?.height ?? 0;
+      await input.fill("One\nTwo\nThree");
+      expect((await input.boundingBox())?.height).toBeGreaterThan(initialHeight);
+      await input.fill(Array(12).fill("Long reply line").join("\n"));
+      expect((await input.boundingBox())?.height).toBeLessThanOrEqual(176);
+      expect(await input.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+        true,
+      );
+      await input.fill("Answer");
+      await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
+      await main.getByRole("button", { name: t.conversation.send }).click();
+      await expect(main.getByRole("button", { name: t.conversation.finish })).toBeEnabled();
+      await assertLayout(page);
+      await main.getByRole("button", { name: t.conversation.finish }).click();
+      await expect(main.getByText(t.conversation.finishing)).toBeVisible();
+    });
+    test(`developer message history at ${width}px ${language}`, async ({ page }, info) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const snapshot = structuredClone(dialogSnapshot);
+      const item = snapshot.workItems[0];
+      const stint = {
+        ...recoveryStint("resumed"),
+        id: "reply-history",
+        workItem: item.slug,
+        status: "finished" as const,
+        endedAt: "2026-11-30T10:05:00Z",
+        events: [
+          { type: "message" as const, id: "question", text: "Which option?" },
+          { type: "developer_message" as const, id: "reply", text: "First line\nSecond line" },
+          { type: "message" as const, id: "answer", text: "I will use that." },
+        ],
+      };
+      item.activeStint = null;
+      item.stints = [summarizeStint(stint)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.route("**/api/stints/reply-history", (route) =>
+        route.fulfill({ json: { stint } }),
+      );
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const main = page.getByRole("main", { name: item.title });
+      const log = main.getByRole("log", { name: t.stints.messages });
+      const message = log.locator(".stint-event-developer_message");
+      await expect(message).toContainText(t.conversation.developer);
+      await expect(message.locator("p")).toHaveText("First line\nSecond line");
+      await expect(message.locator("p")).toHaveCSS("white-space", "pre-wrap");
+      const labels = await log.locator(".stint-event").allTextContents();
+      expect(labels.findIndex((label) => label.includes("Which option?"))).toBeLessThan(
+        labels.findIndex((label) => label.includes("First line")),
+      );
+      expect(labels.findIndex((label) => label.includes("First line"))).toBeLessThan(
+        labels.findIndex((label) => label.includes("I will use that.")),
+      );
+      const box = await message.locator("div").boundingBox();
+      const container = await message.boundingBox();
+      expect(
+        box &&
+          container &&
+          box.width <= container.width * 0.81 &&
+          Math.abs(box.x + box.width - container.x - container.width) < 2,
+      ).toBe(true);
+      await assertLayout(page);
+      await page.screenshot({ path: info.outputPath("developer-message.png") });
+    });
+  }
+}

@@ -5,6 +5,7 @@ import {
   CoreTextError,
   coreText,
   foldStintLog,
+  indexStints,
   pendingStintPermissions,
   agentUnavailable,
   type BriefHandoff,
@@ -109,6 +110,10 @@ type ActiveStint = {
   ownsRecoveryReservation?: boolean;
   confirmSource?: () => void;
   recordStop?: () => void;
+  conversational?: boolean;
+  finishing?: boolean;
+  waiter?: (action: { kind: "reply"; id: string; text: string } | { kind: "finish" }) => void;
+  appendConversation?: (event: Stint["events"][number]) => void;
 };
 
 function prepareLogs(root: string, name = "stints") {
@@ -265,6 +270,10 @@ export function addStintRoutes(
     function recordRecovery(data: StintRecoveryData) {
       append({ type: "recovery", version: 1, at: new Date().toISOString(), ...data });
     }
+    state.appendConversation = (event) => {
+      append({ type: "event", at: new Date().toISOString(), event });
+      refresh();
+    };
     state.recordStop = () => {
       if (state.stopRecorded) return;
       recordRecovery({ kind: "stop_requested" });
@@ -712,6 +721,15 @@ export function addStintRoutes(
           : {}),
         permissionLevel: recovery?.launch?.permissionLevel ?? brief.permissionLevel,
         handoffTimeoutMs,
+        ...(state.conversational && !recovery
+          ? {
+              awaitDeveloper: () =>
+                new Promise((resolve) => {
+                  state.waiter = resolve;
+                  state.appendConversation?.({ type: "conversation_state", state: "waiting" });
+                }),
+            }
+          : {}),
         onProcess: (processAttempt) => {
           if (state.ending || state.suspending) return;
           recordRecovery({ kind: "attempt", attempt: processAttempt });
@@ -755,6 +773,8 @@ export function addStintRoutes(
               : {}),
           };
           recordRecovery({ kind: "phase", attemptId: attempt.id, progress });
+          if (state.conversational && phase === "work")
+            state.appendConversation?.({ type: "conversation_state", state: "working" });
           if (phase === "work") workStarted = true;
           savedProgress = { ...savedProgress, ...progress };
         },
@@ -899,6 +919,71 @@ export function addStintRoutes(
     }
   }
 
+  for (const action of ["replies", "finish"] as const)
+    app.post(`/api/stints/:stintId/${action}`, async (context) => {
+      const origin = context.req.header("origin");
+      if (origin && origin !== new URL(context.req.url).origin)
+        return context.json({ code: "origin-mismatch" }, 403);
+      const id = context.req.param("stintId");
+      const stint = indexStints(readProjectFiles().files).stints.find((entry) => entry.id === id);
+      const state = [...active.values()].find((entry) => entry.id === id);
+      let reply: { id: string; text: string } | undefined;
+      if (action === "replies") {
+        if (
+          context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !==
+          "application/json"
+        )
+          return context.json({ code: "invalid-reply" }, 400);
+        const body: unknown = await context.req.json().catch(() => null);
+        if (
+          !body ||
+          typeof body !== "object" ||
+          !("id" in body) ||
+          typeof body.id !== "string" ||
+          !body.id.trim() ||
+          body.id.length > 200 ||
+          !("text" in body) ||
+          typeof body.text !== "string" ||
+          !body.text.trim() ||
+          body.text.length > 100_000
+        )
+          return context.json({ code: "invalid-reply" }, 400);
+        reply = { id: body.id, text: body.text };
+        const previous = stint?.events.find(
+          (event) => event.type === "developer_message" && event.id === reply?.id,
+        );
+        if (previous?.type === "developer_message")
+          return previous.text === reply.text
+            ? context.json({ stintId: id }, 202)
+            : context.json({ code: "duplicate-id" }, 409);
+      }
+      if (
+        action === "finish" &&
+        (state?.finishing ||
+          stint?.events.some(
+            (event) => event.type === "conversation_state" && event.state === "finishing",
+          ))
+      )
+        return context.json({ stintId: id }, 202);
+      if (!state || !stint || state.ending || state.stopRequested || state.suspending)
+        return context.json({ code: "ended" }, 409);
+      if (state.finishing) return context.json({ code: "finishing" }, 409);
+      if (pendingStintPermissions(stint).length)
+        return context.json({ code: "permission-pending" }, 409);
+      if (!state.waiter) return context.json({ code: "agent-working" }, 409);
+      const waiter = state.waiter;
+      if (reply) {
+        state.appendConversation?.({ type: "developer_message", ...reply });
+        state.waiter = undefined;
+        waiter({ kind: "reply", ...reply });
+      } else {
+        state.appendConversation?.({ type: "conversation_state", state: "finishing" });
+        state.finishing = true;
+        state.waiter = undefined;
+        waiter({ kind: "finish" });
+      }
+      return context.json({ stintId: id }, 202);
+    });
   app.post("/api/stints/:stintId/confirm-agent", (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -966,7 +1051,8 @@ export function addStintRoutes(
         body.ticket !== null &&
         (!Number.isSafeInteger(body.ticket) || (body.ticket as number) <= 0)) ||
       ("agent" in body && typeof body.agent !== "string") ||
-      ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel))
+      ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel)) ||
+      ("conversational" in body && typeof body.conversational !== "boolean")
     ) {
       return context.json(
         coreTextWire({
@@ -1043,7 +1129,11 @@ export function addStintRoutes(
           coreTextWire({ reason: coreText({ code: "stint.stageChanged" }) }),
           409,
         );
-      const state: ActiveStint = { id: randomUUID(), setupCancellation: new AbortController() };
+      const state: ActiveStint = {
+        id: randomUUID(),
+        setupCancellation: new AbortController(),
+        conversational: "conversational" in body && body.conversational === true,
+      };
       try {
         state.releaseOwnership = reserveStintWorkItem(
           prepareLogs(root, "stint-owners").directory,
@@ -1597,6 +1687,7 @@ export function addStintRoutes(
     let launches = 0;
     let starts = 0;
     let previousPhase = -1;
+    let sawWaiting = false;
     for (const [index, entry] of entries.entries()) {
       if (entry.type === "started") starts++;
       if (entry.type !== "recovery") continue;
@@ -1621,12 +1712,21 @@ export function addStintRoutes(
         sessionAttemptId = entry.attemptId;
       }
       if (entry.kind === "phase") {
-        const phase = ["work", "handoff", "findings", "finalization"].indexOf(entry.progress.phase);
+        const phase = ["work", "waiting", "handoff", "findings", "finalization"].indexOf(
+          entry.progress.phase,
+        );
+        if (entry.progress.phase === "waiting") sawWaiting = true;
+        if (entry.progress.phase === "work" && previousPhase === 1) previousPhase = 0;
         if (entry.attemptId !== attemptId || phase < previousPhase)
           reason = "Ambiguous recovery phase history.";
         previousPhase = phase;
       }
     }
+    if (
+      sawWaiting &&
+      (recovery.progress?.phase === "waiting" || recovery.progress?.phase === "work")
+    )
+      reason = "Waiting stint recovery is not supported yet.";
     if (starts !== 1) reason = "Ambiguous stint start history.";
     if (path !== `.stintwork/local/stints/${stint.id}.jsonl`)
       reason = "The stint ID does not match its log filename.";

@@ -55,6 +55,42 @@ function stint(events: StintLogEvent[] = []): Stint {
   ]) as Stint;
 }
 
+test("conversation status follows each turn state and highlights developer attention", () => {
+  const active = stint();
+  const view = render(<StintStream stint={active} conversation />);
+  const status = () => screen.getByRole("status", { name: "Stint" });
+  expect(status()).toHaveTextContent("Agent is working");
+  view.rerender(<StintStream stint={{ ...active, waiting: true }} conversation />);
+  expect(status()).toHaveTextContent("Waiting for your reply");
+  expect(status()).toHaveClass("text-attention-foreground");
+  view.rerender(<StintStream stint={{ ...active, events: [request] }} conversation />);
+  expect(status()).toHaveTextContent("Waiting for your permission answer");
+  expect(status()).toHaveClass("text-attention-foreground");
+  view.rerender(
+    <StintStream
+      stint={{ ...active, events: [request], recovery: { version: 1, state: "resuming" } }}
+      conversation
+    />,
+  );
+  expect(status()).toHaveTextContent("Waiting for your permission answer");
+  view.rerender(<StintStream stint={{ ...active, finishing: true }} conversation />);
+  expect(status()).toHaveTextContent("Collecting the handoff…");
+});
+
+test("developer messages preserve line breaks and name the speaker for screen readers", () => {
+  render(
+    <StintStream
+      stint={stint([{ type: "developer_message", id: "reply", text: "One\nTwo" }])}
+      conversation
+    />,
+  );
+  const message = screen.getByText("You");
+  expect(message).toHaveClass("sr-only");
+  expect(message.nextElementSibling).toHaveTextContent("One Two");
+  expect(message.nextElementSibling).toHaveClass("whitespace-pre-wrap");
+  expect(message.parentElement).toHaveClass("ml-auto", "max-w-[80%]", "bg-muted");
+});
+
 test("Chinese stint replay translates authored diagnostics while old diagnostics remain verbatim", () => {
   localStorage.setItem(languageStorageKey, "zh-CN");
   const recorded = stint();

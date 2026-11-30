@@ -3,7 +3,7 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { Maximize2, Minimize2, MoreHorizontal, X } from "lucide-react";
 import { m } from "motion/react";
-import type { RefObject } from "react";
+import { type RefObject, useRef } from "react";
 import { stageName, workflowName } from "../i18n/workflow-names";
 import { recoveryStatus } from "../StintRecovery";
 import { Button } from "../ui/Button";
@@ -49,6 +49,9 @@ export function Header({
     branch,
     blocked,
   } = state;
+  const reviewPending = useRef(false);
+  const canCustomise = !!onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow);
+  const showReview = !!onDetails && !!item.activeStint && !!item.worktreePath;
   return (
     <m.header
       layout="position"
@@ -111,7 +114,7 @@ export function Header({
             {t.conversation.details}
           </Button>
         )}
-        {onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow) && (
+        {(canCustomise || showReview) && (
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -131,21 +134,38 @@ export function Header({
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
+                if (reviewPending.current) {
+                  reviewPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  state.setReviewOpen(true);
+                }
                 if (customisePending.current) {
                   customisePending.current = false;
                   event.preventDefault();
                   moreButton.current?.focus();
-                  onCustomiseWorkflow(item.workflow);
+                  onCustomiseWorkflow?.(item.workflow);
                 }
               }}
             >
-              <DropdownMenuItem
-                onSelect={() => {
-                  customisePending.current = true;
-                }}
-              >
-                {t.planning.palette.customise(workflowName(workflow, t))}
-              </DropdownMenuItem>
+              {showReview && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    reviewPending.current = true;
+                  }}
+                >
+                  {t.stints.openReview}
+                </DropdownMenuItem>
+              )}
+              {canCustomise && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    customisePending.current = true;
+                  }}
+                >
+                  {t.planning.palette.customise(workflowName(workflow, t))}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

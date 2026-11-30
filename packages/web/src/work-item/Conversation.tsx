@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { stageAgent, type Stint, type StintSummary } from "@stintwork/core";
+import {
+  pendingStintPermissions,
+  stageAgent,
+  type Stint,
+  type StintSummary,
+} from "@stintwork/core";
 import { useEffect, useState } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
@@ -76,12 +81,20 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
               ? "success"
               : stint.status === "failed" || stint.status === "preparation-failed"
                 ? "danger"
-                : stint.status === "running"
-                  ? "accent"
-                  : "secondary"
+                : active && (active.waiting || pendingStintPermissions(active).length > 0)
+                  ? "warning"
+                  : stint.status === "running"
+                    ? "accent"
+                    : "secondary"
           }
         >
-          {state.t.stints.statuses[stint.status]}
+          {active && pendingStintPermissions(active).length
+            ? state.t.conversation.permissionPending
+            : active?.finishing
+              ? state.t.conversation.collectingHandoff
+              : active?.waiting
+                ? state.t.conversation.waiting
+                : state.t.stints.statuses[stint.status]}
         </Badge>
         <time className="text-xs text-muted-foreground" dateTime={stint.startedAt}>
           {fullTime(stint.startedAt, language)}
@@ -137,6 +150,7 @@ export function Conversation({ state }: { state: DrawerState }) {
                     )}
                   </p>
                   <StageBriefPreview
+                    conversational
                     item={item}
                     workflows={state.workflows}
                     githubReadOnly={state.githubReadOnly}

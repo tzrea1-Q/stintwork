@@ -45,7 +45,7 @@ export type StintProcessAttempt = {
   identity?: string;
   processGroup?: boolean;
 };
-export type StintPhase = "work" | "handoff" | "findings" | "finalization";
+export type StintPhase = "work" | "waiting" | "handoff" | "findings" | "finalization";
 export type StintProgress = {
   phase: StintPhase;
   status?: Exclude<StintStatus, "running" | "preparation-failed">;
@@ -144,6 +144,8 @@ export function isCheckpointWarnings(value: unknown): value is CheckpointWarning
 }
 export type StintEvent =
   | RichStintEvent
+  | { type: "developer_message"; id: string; text: string }
+  | { type: "conversation_state"; state: "working" | "waiting" | "finishing" }
   | { type: "message"; id: string; text: string; message?: CoreTextMessage }
   | { type: "thought"; id: string; text: string }
   | {
@@ -186,6 +188,8 @@ export type Stint = {
   dependencySetupStarted?: boolean;
   brief: Brief;
   events: StintEvent[];
+  waiting?: boolean;
+  finishing?: boolean;
   handoff: BriefHandoff | null;
   handoffAnswer?: { at: string; note: string | null };
   handoffError?: string;
@@ -255,6 +259,8 @@ export type StintLiveMessage = {
 export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEvent): StintEvent[] {
   if (
     event.type === "other" ||
+    event.type === "developer_message" ||
+    event.type === "conversation_state" ||
     event.type === "permission" ||
     event.type === "permission_request" ||
     event.type === "permission_delivery"
@@ -370,6 +376,11 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
   if (entry.type === "event")
     return {
       ...stint,
+      ...(entry.event.type === "conversation_state"
+        ? { waiting: entry.event.state === "waiting", finishing: entry.event.state === "finishing" }
+        : entry.event.type === "developer_message"
+          ? { waiting: false }
+          : {}),
       events: mergeStintEvent(
         stint.events,
         entry.event.type === "permission_request"
@@ -431,6 +442,10 @@ export function isStintEvent(value: unknown): value is StintEvent {
   if (!value || typeof value !== "object") return false;
   const event = value as Record<string, unknown>;
   if (isRichStintEvent(event)) return true;
+  if (event.type === "developer_message")
+    return typeof event.id === "string" && typeof event.text === "string";
+  if (event.type === "conversation_state")
+    return ["working", "waiting", "finishing"].includes(String(event.state));
   if (event.type === "permission_delivery")
     return (
       typeof event.requestId === "string" &&
@@ -615,7 +630,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         "handoffError",
         "findings",
       ]) &&
-      ["work", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
+      ["work", "waiting", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
       (progress.status === undefined ||
         (progress.phase === "finalization" &&
           ["finished", "stopped", "failed", "interrupted"].includes(String(progress.status)))) &&

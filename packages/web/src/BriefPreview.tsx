@@ -46,11 +46,13 @@ export function TicketBriefPreview({
   ticket,
   workflows,
   githubReadOnly,
+  conversational = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   ticket: Ticket;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
 }) {
   return (
     <StintBriefAction
@@ -59,6 +61,7 @@ export function TicketBriefPreview({
       ticket={ticket}
       githubReadOnly={githubReadOnly}
       workflows={workflows}
+      conversational={conversational}
     />
   );
 }
@@ -67,10 +70,12 @@ export function StageBriefPreview({
   item,
   workflows,
   githubReadOnly,
+  conversational = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
 }) {
   return (
     <StintBriefAction
@@ -78,6 +83,7 @@ export function StageBriefPreview({
       item={item}
       workflows={workflows}
       githubReadOnly={githubReadOnly}
+      conversational={conversational}
     />
   );
 }
@@ -87,11 +93,13 @@ function StintBriefAction({
   ticket,
   workflows = builtInWorkflows,
   githubReadOnly = false,
+  conversational = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   ticket?: Ticket;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
 }) {
   const { t } = useLanguage();
   const workflow = workflows[item.workflow];
@@ -134,6 +142,7 @@ function StintBriefAction({
       )}
       {mounted && (
         <BriefPreviewSheet
+          conversational={conversational}
           open={open && (!reason || starting)}
           onExitComplete={() => setMounted(false)}
           onStartingChange={setStarting}
@@ -151,6 +160,7 @@ function StintBriefAction({
 }
 
 function BriefPreviewSheet({
+  conversational,
   open,
   onExitComplete,
   slug,
@@ -160,6 +170,7 @@ function BriefPreviewSheet({
   onClose,
   onStartingChange,
 }: {
+  conversational: boolean;
   open: boolean;
   onExitComplete: () => void;
   onStartingChange: (starting: boolean) => void;
@@ -308,7 +319,13 @@ function BriefPreviewSheet({
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         signal: startRequest.current.signal,
-        body: JSON.stringify({ workItem: slug, ticket: ticketNumber, agent, permissionLevel }),
+        body: JSON.stringify({
+          workItem: slug,
+          ticket: ticketNumber,
+          agent,
+          permissionLevel,
+          ...(conversational ? { conversational: true } : {}),
+        }),
       });
       if (!response.ok) {
         const failure: { reason?: string } = await readResponseJson(response);

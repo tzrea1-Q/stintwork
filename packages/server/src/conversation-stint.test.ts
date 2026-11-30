@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
+import type { Stint } from "@stintwork/core";
+import { expect, test } from "vitest";
+import { createProjectServer } from "./index.js";
+
+test("conversation replies, finish, stop and failure through project actions", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "conversation-server-"));
+  const root = join(parent, "project");
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
+  git(root, "config", "user.name", "Developer");
+  git(root, "config", "user.email", "developer@example.invalid");
+  for (const [path, text] of Object.entries({
+    "web/index.html": "<title>Fixture</title>",
+    "AGENTS.md": "Rules",
+    ".gitignore": ".stintwork/local/\n",
+    ".scratch/first/workflow.yaml":
+      "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
+    ".scratch/first/spec.md": "# First",
+    ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none",
+  })) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  git(root, "add", "--all");
+  git(root, "commit", "--quiet", "-m", "Fixture");
+  const turn: FakeAgentStep[] = [
+    { type: "delay", milliseconds: 500 },
+    { type: "write", path: "result.txt", content: "Changed" },
+    { type: "message", text: "Question" },
+  ];
+  const handoff: FakeAgentStep[] = [
+    { type: "expect-prompt", includes: "## Where I stopped" },
+    {
+      type: "message",
+      text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
+    },
+  ];
+  let launches = 0;
+  const replyLauncher = createFakeAgentLauncher(turn, [], {
+    afterTurnRequests: [
+      [
+        { type: "expect-prompt", includes: "Answer" },
+        { type: "message", text: "Received" },
+      ],
+      handoff,
+    ],
+  });
+  const stopLauncher = createFakeAgentLauncher([], handoff);
+  const failureLauncher = createFakeAgentLauncher([{ type: "error", message: "Failure" }]);
+  const permissionLauncher = createFakeAgentLauncher(
+    [
+      {
+        type: "permission",
+        toolCall: { toolCallId: "permission" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    ],
+    handoff,
+  );
+  const project = createProjectServer(root, join(root, "web"), {
+    launchAgent: (options) =>
+      (++launches === 1
+        ? replyLauncher
+        : launches === 3
+          ? failureLauncher
+          : launches === 5
+            ? permissionLauncher
+            : stopLauncher)(options),
+    handoffTimeoutMs: 5000,
+  });
+  const post = (url: string, body?: unknown) =>
+    project.app.request(url, {
+      method: "POST",
+      ...(body === undefined
+        ? {}
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+  const read = async (id: string): Promise<Stint> =>
+    (await (await project.app.request(`/api/stints/${id}`)).json()).stint;
+  const start = async () => {
+    const response = await post("/api/stints", {
+      workItem: "first",
+      ticket: 1,
+      agent: "codex",
+      conversational: true,
+    });
+    expect(response.status).toBe(201);
+    return (await response.json()).stint as Stint;
+  };
+  try {
+    const stint = await start();
+    const busy = await post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toEqual({ code: "agent-working" });
+    await expect.poll(async () => (await read(stint.id)).waiting, { timeout: 10000 }).toBe(true);
+    await expect
+      .poll(async () => {
+        const snapshot = await (await project.app.request("/api/project")).json();
+        return snapshot.workItems[0].activeStint?.waiting;
+      })
+      .toBe(true);
+    const initial = git(stint.worktree.path, "rev-parse", "HEAD");
+    const firstReply = await post(`/api/stints/${stint.id}/replies`, { id: "one", text: "Answer" });
+    expect(firstReply.status).toBe(202);
+    const duplicate = await post(`/api/stints/${stint.id}/replies`, { id: "one", text: "Answer" });
+    expect(duplicate.status).toBe(202);
+    expect(await duplicate.json()).toEqual(await firstReply.json());
+    await expect.poll(async () => (await read(stint.id)).waiting).toBe(true);
+    expect(git(stint.worktree.path, "rev-parse", "HEAD")).toBe(initial);
+    expect((await post(`/api/stints/${stint.id}/finish`)).status).toBe(202);
+    expect((await post(`/api/stints/${stint.id}/finish`)).status).toBe(202);
+    const late = await post(`/api/stints/${stint.id}/replies`, { id: "late", text: "Late" });
+    expect(late.status).toBe(409);
+    expect(["finishing", "ended"]).toContain((await late.json()).code);
+    await expect
+      .poll(async () => (await read(stint.id)).status, { timeout: 10000 })
+      .toBe("finished");
+    expect((await post(`/api/stints/${stint.id}/finish`)).status).toBe(202);
+    expect(git(stint.worktree.path, "rev-list", "--count", `${initial}..HEAD`)).toBe("1");
+    const log = (await readFile(join(root, `.stintwork/local/stints/${stint.id}.jsonl`), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(log.filter((entry) => entry.event?.type === "developer_message")).toHaveLength(1);
+    expect(log.filter((entry) => entry.type === "ended")).toHaveLength(1);
+    const events = (await read(stint.id)).events;
+    expect(events.findIndex((event) => event.type === "developer_message")).toBeLessThan(
+      events.findIndex((event) => event.type === "message" && event.text === "Received"),
+    );
+    expect((await read(stint.id)).handoff?.stoppedAt).toBe("Done");
+    const stopped = await start();
+    await expect.poll(async () => (await read(stopped.id)).waiting, { timeout: 10000 }).toBe(true);
+    const cleanHead = git(stopped.worktree.path, "rev-parse", "HEAD");
+    expect((await post(`/api/stints/${stopped.id}/stop`)).status).toBe(202);
+    await expect
+      .poll(async () => (await read(stopped.id)).status, { timeout: 10000 })
+      .toBe("stopped");
+    expect((await read(stopped.id)).checkpointCommit).toBe(cleanHead);
+    const failed = await start();
+    await expect
+      .poll(async () => (await read(failed.id)).status, { timeout: 10000 })
+      .toBe("failed");
+    expect((await read(failed.id)).error).toContain("Failure");
+    expect((await read(failed.id)).checkpointCommit).toBe(
+      git(failed.worktree.path, "rev-parse", "HEAD"),
+    );
+    const clean = await start();
+    await expect.poll(async () => (await read(clean.id)).waiting, { timeout: 10000 }).toBe(true);
+    const head = git(clean.worktree.path, "rev-parse", "HEAD");
+    expect((await post(`/api/stints/${clean.id}/finish`)).status).toBe(202);
+    await expect
+      .poll(async () => (await read(clean.id)).status, { timeout: 10000 })
+      .toBe("finished");
+    expect((await read(clean.id)).checkpointCommit).toBe(head);
+    const permission = await start();
+    await expect
+      .poll(
+        async () =>
+          (await read(permission.id)).events.some((event) => event.type === "permission_request"),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    const blocked = await post(`/api/stints/${permission.id}/finish`);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ code: "permission-pending" });
+    expect((await post(`/api/stints/${permission.id}/stop`)).status).toBe(202);
+    await expect
+      .poll(async () => (await read(permission.id)).status, { timeout: 10000 })
+      .toBe("stopped");
+  } finally {
+    await project.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});

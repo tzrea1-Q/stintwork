@@ -73,3 +73,33 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
+
+test("active conversation keeps review in More and removes the start action from its footer", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const active = { ...recoveryStint("resumed"), waiting: true };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(active)} />);
+  const main = screen.getByRole("main", { name: "Recovery 原文" });
+  const footer = main.querySelector("footer");
+  expect(footer).not.toBeNull();
+  if (!footer) throw new Error("Missing footer");
+  expect(within(footer).queryByRole("button", { name: "Start stint" })).not.toBeInTheDocument();
+  expect(
+    within(footer).queryByText("A stint is already active for this work item."),
+  ).not.toBeInTheDocument();
+  expect(within(footer).queryByRole("button", { name: "Open review" })).not.toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(within(main).getByRole("button", { name: "More actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Open review" }));
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
