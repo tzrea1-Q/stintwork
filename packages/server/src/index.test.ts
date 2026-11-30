@@ -23,7 +23,10 @@ async function write(root: string, path: string, text: string) {
   await writeFile(join(root, path), text);
 }
 
-async function fixture(contents: Record<string, string> = defaultFiles) {
+async function fixture(
+  contents: Record<string, string> = defaultFiles,
+  ignoreWatcherDirectoryEvents = false,
+) {
   const root = await mkdtemp(join(tmpdir(), "stintwork-project-"));
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
   execFileSync(
@@ -46,13 +49,16 @@ async function fixture(contents: Record<string, string> = defaultFiles) {
   await writeFile(join(webRoot, "index.html"), "<!doctype html><title>Stintwork</title>");
   await writeFile(join(webRoot, "app.js"), "console.log('Stintwork');");
   for (const [path, text] of Object.entries(contents)) await write(root, path, text);
-  const project = createProjectServer(root, webRoot);
+  const project = createProjectServer(root, webRoot, { ignoreWatcherDirectoryEvents });
   fixtures.push({ root, project });
   return { root, project };
 }
 
-async function servingFixture(contents: Record<string, string> = defaultFiles) {
-  const result = await fixture(contents);
+async function servingFixture(
+  contents: Record<string, string> = defaultFiles,
+  ignoreWatcherDirectoryEvents = false,
+) {
+  const result = await fixture(contents, ignoreWatcherDirectoryEvents);
   const server = await result.project.start();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -156,6 +162,71 @@ test("editing a ticket Status line pushes a new snapshot over WebSocket within 1
   expect(await (await fetch(`${url}/api/project`)).json()).toEqual(snapshot);
   expect((await connectLive(url)).snapshot).toEqual(snapshot);
 });
+
+test.each([
+  [true, false],
+  [false, false],
+  [true, true],
+  [false, true],
+])(
+  "a new ticket reaches the project snapshot after startup (live client: %s, suppressed directory events: %s)",
+  async (live, suppressEvents) => {
+    // With every watch root present, the initial scan finishes before ready.
+    // A late initial add would trigger an unrelated refresh and could hide a missed write.
+    const { root, url } = await servingFixture(
+      {
+        ...defaultFiles,
+        "AGENTS.md": "",
+        "CLAUDE.md": "",
+        "GLOSSARY.md": "",
+        ".gitignore": "",
+        ".stintwork/roadmap.md": "",
+        "docs/agents/issue-tracker.md": "",
+        "docs/adr/0001-files.md": "",
+      },
+      suppressEvents,
+    );
+    const numbers = (snapshot: ProjectSnapshot) =>
+      snapshot.workItems[0].tickets.map((t) => t.number);
+    const http = async () => numbers(await (await fetch(`${url}/api/project`)).json());
+    expect(await http()).toEqual([1]);
+    const client = live ? await connectLive(url) : undefined;
+    if (client) expect(numbers(client.snapshot)).toEqual([1]);
+
+    const pushed = client && nextSnapshot(client.socket, (s) => numbers(s).includes(2), 3000);
+    await write(
+      root,
+      ".scratch/board/issues/02-live.md",
+      "# 02 — Live\nStatus: ready-for-agent\nBlocked by: none\n",
+    );
+    await Promise.all([
+      expect.poll(http, { timeout: 3000 }).toEqual([1, 2]),
+      pushed && expect(pushed.then(numbers)).resolves.toEqual([1, 2]),
+    ]);
+    const edited =
+      client &&
+      nextSnapshot(client.socket, (s) => s.workItems[0].tickets[1]?.resolved === true, 3000);
+    await write(
+      root,
+      ".scratch/board/issues/02-live.md",
+      "# 02 — Live\nStatus: resolved\nBlocked by: none\n",
+    );
+    await Promise.all([
+      expect
+        .poll(
+          async () =>
+            ((await (await fetch(`${url}/api/project`)).json()) as ProjectSnapshot).workItems[0]
+              .tickets[1]?.resolved,
+          { timeout: 3000 },
+        )
+        .toBe(true),
+      edited,
+    ]);
+    const removed = client && nextSnapshot(client.socket, (s) => !numbers(s).includes(2), 3000);
+    await rm(join(root, ".scratch/board/issues/02-live.md"));
+    await Promise.all([expect.poll(http, { timeout: 3000 }).toEqual([1]), removed]);
+  },
+);
 
 test("adding a new .scratch directory adds a work item", async () => {
   const { root, url } = await servingFixture();
