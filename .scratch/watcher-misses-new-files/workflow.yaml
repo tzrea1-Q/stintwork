@@ -1,6 +1,6 @@
 title: Watcher misses new ticket files
 workflow: bug
-stage: diagnose
+stage: fix
 intent: >-
   Diagnose and fix missed additions of ticket files under existing work item
   directories so the shared project server reliably updates its project snapshot
@@ -8,3 +8,7 @@ intent: >-
 stages:
   diagnose:
     agent: codex
+    approved:
+      by: tzrea1-Q
+      at: 2026-11-30T03:56:09.375Z
+      commit: aca43b2d6016384a7c01ca6e0774336e901857a0
