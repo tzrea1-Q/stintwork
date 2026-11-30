@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, shell } from "electron";
 import { findGitRoot } from "../../cli/src/project.js";
 import { chooseProject } from "./choose-project.js";
+import { helperExecutable } from "./helper-executable.js";
 import { loginPath } from "./login-path.js";
 import { lastProject, rememberProject } from "./preferences.js";
 import { projectRegistry } from "./projects.js";
@@ -36,7 +38,7 @@ const projects = projectRegistry<BrowserWindow>({
       !app.isPackaged && process.env.STINTWORK_DESKTOP_SERVER
         ? process.env.STINTWORK_DESKTOP_SERVER
         : join(runtime, "server.mjs");
-    const child = spawn(process.execPath, [entry, root], {
+    const child = spawn(helperExecutable(process.execPath, existsSync), [entry, root], {
       env: { ...process.env, PATH: desktopPath, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });

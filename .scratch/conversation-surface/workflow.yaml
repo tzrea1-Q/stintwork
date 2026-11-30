@@ -1,0 +1,9 @@
+title: Conversation surface
+workflow: feature
+stage: clarify
+intent: "Open a work item as its conversation per ADR 0025, in the T3-style
+  layout: its stints in order as segments with stage dividers, messages to the
+  running agent from the composer, permission requests inline, and a right panel
+  for the spec, tickets and diff. Organise each stint segment so the agent's
+  messages carry the story and thoughts, commands and edits fold into steps.
+  Exit: one stage is completed entirely inside the conversation."
