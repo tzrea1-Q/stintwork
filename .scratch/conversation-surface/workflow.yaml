@@ -7,3 +7,6 @@ intent: "Open a work item as its conversation per ADR 0025, in the T3-style
   for the spec, tickets and diff. Organise each stint segment so the agent's
   messages carry the story and thoughts, commands and edits fold into steps.
   Exit: one stage is completed entirely inside the conversation."
+stages:
+  clarify:
+    agent: codex
