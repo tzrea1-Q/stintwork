@@ -122,7 +122,7 @@ Status: shipped
 
 ## M21 · Desktop shell
 Id: m21
-Status: planned
+Status: shipped
 
 - desktop-shell
 
