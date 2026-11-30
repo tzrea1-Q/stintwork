@@ -135,15 +135,6 @@ export function WorkItemDrawer({
         className="work-item-drawer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-card"
         aria-label={item.title}
       >
-        {pendingPermissions && (
-          <button
-            type="button"
-            className="shrink-0 border-b border-attention/30 bg-card px-4 py-2 text-left text-sm text-attention-foreground"
-            onClick={onOpenNeedsYou}
-          >
-            {state.t.needsYou.pendingPermissions}
-          </button>
-        )}
         {githubReadOnly && (
           <p role="status" className="px-4 py-2 text-sm text-attention-foreground">
             {state.t.board.githubStatus.readOnly}

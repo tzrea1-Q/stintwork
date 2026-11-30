@@ -1010,6 +1010,9 @@ export const en = {
     answeringAutomatically: "Stintwork is answering automatically.",
     noAutomaticAnswer: "No automatic answer recorded.",
     noAnswer: "No answer recorded.",
+    permissionAnswered: "Answered",
+    permissionExpired: "Expired",
+    permissionCancelledShort: "Cancelled",
     noLongerPending: "This request is no longer pending.",
     automaticOutcome: (outcome: string) => `Automatic · ${outcome}`,
     permissionCancelled: "Permission request cancelled.",
@@ -1020,6 +1023,7 @@ export const en = {
     plan: "Plan",
     stintPlan: "Stint plan",
     messages: "Stint messages",
+    steps: (count: number) => `${count} ${count === 1 ? "step" : "steps"}`,
     agentThought: "Agent thought",
     other: "other",
     toolKinds: {

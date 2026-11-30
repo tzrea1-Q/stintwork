@@ -60,6 +60,7 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".work-item-drawer")).toHaveCount(0);
     if (width < 768) await page.locator(`#stage-tab-${snapshot.workItems[3].column}`).click();
     await page.locator('[data-work-item="rich-implement"]').click();
+    await drawer.getByRole("button", { name: "Work item details" }).click();
     await drawer.getByRole("tab", { name: "Tickets" }).click();
     const ticket = snapshot.workItems[3].tickets[0];
     const checkSelector = `[data-ticket-check=${JSON.stringify(ticket.path)}]`;

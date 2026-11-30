@@ -47,6 +47,7 @@ for (const width of [1440, 390]) {
     const release = await sampleFrames(page, pressSelector, 500);
     expect(press.some((frame) => scale(frame.transform) < 0.999)).toBe(true);
     expect(scale(release.at(-1)?.transform ?? "none")).toBeCloseTo(1, 2);
+    await drawer.getByRole("button", { name: "Work item details" }).click();
     const details = drawer
       .locator("details")
       .filter({ has: page.getByText("Agents by stage", { exact: true }) });
@@ -58,7 +59,11 @@ for (const width of [1440, 390]) {
     await expect(details).toHaveAttribute("open", "");
     expect(new Set(heights.map((frame) => frame.height)).size).toBeGreaterThan(2);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const detailButton = drawer.getByRole("button", { name: "Close work item" });
+    await detailButton.evaluate((element) => element.setAttribute("data-motion-test", "press"));
+    const detailBox = await detailButton.boundingBox();
+    if (!detailBox) throw new Error("Missing detail close button box");
+    await page.mouse.move(detailBox.x + detailBox.width / 2, detailBox.y + detailBox.height / 2);
     await page.mouse.down();
     const reduced = await sampleFrames(page, pressSelector, 200);
     await page.mouse.up();

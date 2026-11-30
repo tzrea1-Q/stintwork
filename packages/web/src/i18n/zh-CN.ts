@@ -1015,6 +1015,9 @@ export const zhCN: Catalog = {
     answeringAutomatically: "Stintwork 正在自动回答。",
     noAutomaticAnswer: "尚无自动回答记录。",
     noAnswer: "尚无回答记录。",
+    permissionAnswered: "已答复",
+    permissionExpired: "已过期",
+    permissionCancelledShort: "已取消",
     noLongerPending: "此请求已不再等待处理。",
     automaticOutcome: (outcome) => `自动 · ${outcome}`,
     permissionCancelled: "权限请求已取消。",
@@ -1025,6 +1028,7 @@ export const zhCN: Catalog = {
     plan: "计划",
     stintPlan: "Stint 计划",
     messages: "Stint 消息",
+    steps: (count: number) => `${count} 个步骤`,
     agentThought: "Agent 思考",
     other: "其他",
     toolKinds: {

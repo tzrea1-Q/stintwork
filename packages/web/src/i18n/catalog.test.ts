@@ -142,6 +142,7 @@ const samples: Record<string, unknown[][]> = {
   "stints.workflowStages": [["Workflow 自定义"]],
   "stints.stageAgent": [["Stage 自定义"]],
   "stints.briefTicket": [[1], [12]],
+  "stints.steps": [[1], [2]],
   "stints.openStint": [["stint/中文"]],
   "stints.closeStint": [["stint/中文"]],
   "stints.noHandoffError": [["Agent 原文"]],

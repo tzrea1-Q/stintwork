@@ -299,7 +299,7 @@ test.each(["allow", "cancel"])(
     const option = request.options.find((entry) => entry.optionId === optionId);
     await user.click(
       screen.getByRole("button", {
-        name: `${optionId === "allow" ? "Allow once" : "Deny"} ${option?.name}`,
+        name: option?.name,
       }),
     );
     expect(fetch).toHaveBeenCalledWith("/api/stints/stint/permissions/request", {
@@ -307,9 +307,10 @@ test.each(["allow", "cancel"])(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ optionId }),
     });
-    expect(await screen.findByText("Answer sent.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Allow once/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Deny/ })).toBeDisabled();
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
+      `Answered ${option?.name}`,
+    );
+    expect(screen.queryByRole("button", { name: option?.name })).not.toBeInTheDocument();
     rerender(
       <StintStream
         stint={stint([
@@ -331,7 +332,7 @@ test.each(["allow", "cancel"])(
       />,
     );
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByText(option?.name ?? "")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(`Answered ${option?.name}`);
     expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
@@ -350,17 +351,17 @@ test("a failed permission answer stays pending with the server reason and can be
       .mockResolvedValueOnce(new Response("{}")),
   );
   render(<StintStream stint={stint([request])} />);
-  await user.click(screen.getByRole("button", { name: /Allow once/ }));
+  await user.click(screen.getByRole("button", { name: /Yes, proceed/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("no longer pending");
-  expect(screen.getByRole("button", { name: /Allow once/ })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: /Allow once/ }));
-  expect(await screen.findByText("Answer sent.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Yes, proceed/ })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: /Yes, proceed/ }));
+  expect(await screen.findByText("Answered")).toBeInTheDocument();
 });
 
 test("ended stints cannot offer stale permission actions", () => {
   render(<StintStream stint={{ ...stint([request]), status: "interrupted" }} />);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  expect(screen.getByText("This request is no longer pending.")).toBeInTheDocument();
+  expect(screen.getByText("Expired")).toBeInTheDocument();
 });
 
 test("the board card shows and removes the active stint indicator", () => {
@@ -386,11 +387,11 @@ test("a restored selection stays disabled through transport delivery and replay/
   };
   const current = stint([bound, selected]);
   const view = render(<StintStream stint={current} />);
-  expect(screen.getByRole("button", { name: /Allow once/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Yes, proceed/ })).toBeDisabled();
   view.rerender(<StintStream stint={current} replay />);
-  expect(screen.queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Yes, proceed/ })).not.toBeInTheDocument();
   view.rerender(<StintStream stint={{ ...current, status: "interrupted" }} />);
-  expect(screen.queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Yes, proceed/ })).not.toBeInTheDocument();
   view.rerender(
     <StintStream
       stint={stint([
@@ -400,7 +401,7 @@ test("a restored selection stays disabled through transport delivery and replay/
       ])}
     />,
   );
-  expect(screen.queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Yes, proceed/ })).not.toBeInTheDocument();
   expect(screen.getByText("Could not answer permission request.")).toHaveAttribute(
     "role",
     "status",
@@ -433,3 +434,135 @@ test("live permission omits duplicate stint context", () => {
   expect(permission).toHaveTextContent("git add");
   expect(permission).not.toHaveTextContent("Stint: stint");
 });
+
+test("conversation groups steps in order, retaining late tool updates in their original group", async () => {
+  const { groupStintEvents } = await import("./StintStream");
+  const current = stint([
+    { type: "message", id: "first", text: "First" },
+    { type: "thought", id: "thought", text: "Thinking" },
+    { type: "tool_call", toolCallId: "tool", title: "Run", status: "pending" },
+    request,
+    { type: "file_edit", toolCallId: "edit", path: "file.ts" },
+    { type: "message", id: "last", text: "Last" },
+    { type: "tool_call_update", toolCallId: "tool", status: "completed", output: "Done" },
+  ]);
+  const groups = groupStintEvents(current.events);
+  expect(groups.map((group) => group.type)).toEqual(["event", "steps", "event", "steps", "event"]);
+  expect(groups[1]).toMatchObject({
+    events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
+  });
+  expect(groups[3]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
+  render(<StintStream stint={current} conversation />);
+  const disclosures = screen.getAllByText(/^[12] steps?$/);
+  expect(disclosures).toHaveLength(2);
+  expect(disclosures[0].closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: /git add/ })).toBeVisible();
+  await userEvent.setup().click(disclosures[0]);
+  expect(screen.getByText("Thinking")).toBeVisible();
+  expect(screen.getByText("completed")).toBeVisible();
+});
+
+test("permission receipts do not split consecutive steps and plans stay visible", async () => {
+  const { groupStintEvents } = await import("./StintStream");
+  const current = stint([
+    request,
+    { type: "thought", id: "a", text: "A" },
+    {
+      type: "permission",
+      requestId: "request",
+      toolCallId: "git",
+      title: null,
+      kind: null,
+      automatic: false,
+      decision: { outcome: "selected", optionId: "allow", kind: "allow_once" },
+    },
+    { type: "thought", id: "b", text: "B" },
+    {
+      type: "plan",
+      id: "plan",
+      entries: [{ content: "Plan", priority: "medium", status: "in_progress" }],
+    },
+  ]);
+  expect(groupStintEvents(current.events).map((group) => group.type)).toEqual([
+    "event",
+    "steps",
+    "event",
+  ]);
+  render(<StintStream stint={current} conversation replay />);
+  expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
+  expect(screen.getByText("Yes, proceed")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Allow/ })).not.toBeInTheDocument();
+});
+
+test("an open group stays open as a tool update arrives after the next message", async () => {
+  const events: StintLogEvent[] = [
+    { type: "tool_call", toolCallId: "command", title: "Command", status: "pending" },
+    { type: "message", id: "next", text: "Next message" },
+  ];
+  const { rerender } = render(<StintStream stint={stint(events)} conversation />);
+  await userEvent.setup().click(screen.getByText("1 step"));
+  const disclosure = screen.getByText("1 step").closest("details");
+  expect(disclosure).toHaveAttribute("open");
+  rerender(
+    <StintStream
+      stint={stint([
+        ...events,
+        { type: "tool_call_update", toolCallId: "command", status: "completed" },
+      ])}
+      conversation
+    />,
+  );
+  expect(screen.getByText("1 step").closest("details")).toHaveAttribute("open");
+  expect(screen.getByText("completed")).toBeVisible();
+});
+
+test.each(["en", "zh-CN"] as const)(
+  "%s inline permission shows accessible options and a single outcome",
+  async (language) => {
+    const { en } = await import("./i18n/en");
+    const { zhCN } = await import("./i18n/zh-CN");
+    const t = language === "en" ? en : zhCN;
+    localStorage.setItem(languageStorageKey, language);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}")));
+    const current = stint([request]);
+    const view = render(
+      <LanguageProvider>
+        <StintStream stint={current} conversation />
+      </LanguageProvider>,
+    );
+    const allow = screen.getByRole("button", { name: "Yes, proceed" });
+    const deny = screen.getByRole("button", { name: "No, and tell Codex what to do differently" });
+    expect(allow).toHaveAccessibleDescription(t.needsYou.allowOnce);
+    expect(allow).toHaveClass("bg-primary");
+    expect(deny).toHaveClass("border-border");
+    await userEvent.setup().click(allow);
+    const permission = screen.getByRole("region", { name: /git add/ });
+    expect(await within(permission).findByRole("status")).toHaveTextContent(
+      `${t.stints.permissionAnswered} Yes, proceed`,
+    );
+    expect(within(permission).queryByRole("button")).not.toBeInTheDocument();
+    const cancelled = {
+      type: "permission" as const,
+      requestId: request.requestId,
+      toolCallId: "git",
+      title: request.title,
+      kind: request.kind,
+      automatic: false,
+      decision: { outcome: "cancelled" as const },
+    };
+    view.rerender(
+      <LanguageProvider>
+        <StintStream stint={stint([request, cancelled])} conversation replay />
+      </LanguageProvider>,
+    );
+    expect(within(permission).getByRole("status")).toHaveTextContent(
+      t.stints.permissionCancelledShort,
+    );
+    view.rerender(
+      <LanguageProvider>
+        <StintStream stint={{ ...current, status: "interrupted" }} conversation />
+      </LanguageProvider>,
+    );
+    expect(within(permission).getByRole("status")).toHaveTextContent(t.stints.permissionExpired);
+  },
+);

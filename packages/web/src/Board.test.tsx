@@ -140,7 +140,7 @@ test("empty stages expand by keyboard and collapse; populated stages stay column
   expect(populated).toHaveAttribute("data-layout", "single");
 });
 
-test("stage layout follows its width, viewport and detail panel", async () => {
+test("stage layout follows its width and viewport while the conversation is open", async () => {
   const snapshot = project();
   const item = snapshot.workItems.find((entry) => entry.column === "review");
   if (!item) throw new Error("Missing review item");
@@ -171,11 +171,11 @@ test("stage layout follows its width, viewport and detail panel", async () => {
   fireEvent.resize(window);
   expect(review).toHaveAttribute("data-layout", "grid");
   await userEvent.setup().click(within(review).getByRole("button", { name: /Open ready/ }));
-  expect(review).toHaveAttribute("data-layout", "single");
+  expect(review).toHaveAttribute("data-layout", "grid");
   vi.unstubAllGlobals();
 });
 
-test("hidden columns retain their layout and grid classes depend on the panel", async () => {
+test("hidden columns and their grid classes retain their layout during a conversation", async () => {
   let width = 540;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     () => ({ width }) as DOMRect,
@@ -196,9 +196,48 @@ test("hidden columns retain their layout and grid classes depend on the panel", 
   expect(review).toHaveAttribute("data-layout", "grid");
   width = 540;
   await userEvent.setup().click(within(review).getByRole("button", { name: /Open ready/ }));
-  expect(review).toHaveAttribute("data-layout", "single");
-  expect(review.querySelector(".stage-cards")).toBeNull();
+  expect(review).toHaveAttribute("data-layout", "grid");
+  expect(review.querySelector(".stage-cards")).toBe(list);
   vi.unstubAllGlobals();
+});
+
+test("conversation preserves Pipeline scroll positions and restores focus without scrolling", async () => {
+  const user = userEvent.setup();
+  const { container } = render(<Board snapshot={project()} />);
+  const pipeline = container.querySelector<HTMLElement>(".pipeline-main");
+  const strip = container.querySelector<HTMLElement>(".board-scroll");
+  const columns = [...container.querySelectorAll<HTMLElement>(".stage-column")];
+  if (!pipeline || !strip || columns.length < 2)
+    throw new Error("Missing Pipeline scroll containers");
+  const card = screen.getByRole("button", { name: /Open ready/ });
+  card.focus();
+  const focus = vi.spyOn(card, "focus");
+  strip.scrollLeft = 125;
+  strip.scrollTop = 65;
+  columns.forEach((column, index) => {
+    column.scrollTop = (index + 1) * 17;
+  });
+  await user.click(card);
+  expect(pipeline).toHaveAttribute("inert");
+  expect(pipeline).toHaveAttribute("aria-hidden", "true");
+  expect(pipeline).not.toHaveAttribute("hidden");
+  expect(pipeline).toHaveClass("invisible", "opacity-0", "absolute");
+  expect(container.querySelector(".board-scroll")).toBe(strip);
+  expect(strip.scrollLeft).toBe(125);
+  expect(strip.scrollTop).toBe(65);
+  columns.forEach((column, index) => {
+    expect(column.scrollTop).toBe((index + 1) * 17);
+  });
+  await user.click(screen.getByRole("button", { name: "Close work item" }));
+  await waitFor(() => expect(card).toHaveFocus());
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(pipeline).not.toHaveAttribute("inert");
+  expect(pipeline).not.toHaveAttribute("aria-hidden");
+  expect(strip.scrollLeft).toBe(125);
+  expect(strip.scrollTop).toBe(65);
+  columns.forEach((column, index) => {
+    expect(column.scrollTop).toBe((index + 1) * 17);
+  });
 });
 
 test("milestone filter counts resolved local tickets without a merge", async () => {

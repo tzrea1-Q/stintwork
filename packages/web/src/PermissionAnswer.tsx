@@ -9,6 +9,7 @@ import { Button } from "./ui/Button";
 
 type PermissionAnswerProps = {
   showContext?: boolean;
+  inline?: boolean;
   notify?: boolean;
   stintId: string;
   request: Pick<
@@ -41,11 +42,12 @@ function PermissionAnswerBinding({
   onError,
   onSuccess,
   showContext = true,
+  inline = false,
   notify = showContext,
 }: PermissionAnswerProps) {
   const { t } = useLanguage();
   const [sending, setSending] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const [error, setError] = useErrorText();
 
   async function answer(optionId: string) {
@@ -68,7 +70,7 @@ function PermissionAnswerBinding({
         const body = await readResponseJson(response);
         throw new CoreTextError(body, t.needsYou.permissionFailed);
       }
-      setSubmitted(true);
+      setSubmitted(optionId);
       onSuccess?.();
       if (notify) toast.success(t.actionToast.permissionAnswered);
     } catch (cause) {
@@ -116,30 +118,64 @@ function PermissionAnswerBinding({
             : t.needsYou.declineEndsCurrentTurn}
         </p>
       )}
-      <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
-        {request.options.map((option) => (
-          <Button
-            type="button"
-            variant={option.kind === "allow_once" ? "primary" : "secondary"}
-            className="h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
-            key={option.optionId}
-            disabled={
-              request.binding === "reconnecting" || request.answering || sending || submitted
-            }
-            onClick={() => void answer(option.optionId)}
-          >
-            <strong>
-              {option.kind === "allow_once"
+      {!inline || !submitted ? (
+        <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
+          {request.options.map((option, index) => {
+            const kind =
+              option.kind === "allow_once"
                 ? t.needsYou.allowOnce
                 : option.kind === "allow_always"
                   ? t.needsYou.allowAlways
-                  : t.needsYou.deny}
-            </strong>
-            <span>{option.name}</span>
-          </Button>
+                  : t.needsYou.deny;
+            const firstAllow = request.options.findIndex(
+              (entry) => entry.kind === "allow_once" || entry.kind === "allow_always",
+            );
+            return (
+              <Button
+                type="button"
+                variant={
+                  !inline
+                    ? option.kind === "allow_once"
+                      ? "primary"
+                      : "secondary"
+                    : index === firstAllow
+                      ? "primary"
+                      : "outline"
+                }
+                className={
+                  !inline
+                    ? "h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
+                    : undefined
+                }
+                key={option.optionId}
+                title={inline ? kind : undefined}
+                disabled={
+                  request.binding === "reconnecting" || request.answering || sending || !!submitted
+                }
+                onClick={() => void answer(option.optionId)}
+              >
+                {!inline ? (
+                  <>
+                    <strong>{kind}</strong>
+                    <span>{option.name}</span>
+                  </>
+                ) : (
+                  option.name
+                )}
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
+      {submitted &&
+        (!inline ? (
+          <p role="status">{t.needsYou.answerSent}</p>
+        ) : (
+          <p role="status">
+            <span className="text-muted-foreground">{t.stints.permissionAnswered}</span>{" "}
+            {request.options.find((option) => option.optionId === submitted)?.name ?? submitted}
+          </p>
         ))}
-      </div>
-      {submitted && <p role="status">{t.needsYou.answerSent}</p>}
       {error && (
         <p role="alert" className="warning text-attention-foreground">
           {error}
