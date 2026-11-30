@@ -7,18 +7,18 @@ import {
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import type { BoardWorkItem } from "./WorkItemCard";
 import { useEffect, useRef, useState } from "react";
-import { Conversation } from "./work-item/Conversation";
-import { DrawerContent } from "./work-item/DrawerContent";
-import { Footer } from "./work-item/Footer";
-import { Header } from "./work-item/Header";
-import { ReviewOverlay } from "./ReviewOverlay";
 import { ChecksPanel } from "./ChecksPanel";
+import { ReviewOverlay } from "./ReviewOverlay";
 import { Button } from "./ui/Button";
 import { isKeyboardInput } from "./ui/input-modality";
 import { TooltipProvider } from "./ui/Tooltip";
+import type { BoardWorkItem } from "./WorkItemCard";
+import { Conversation } from "./work-item/Conversation";
 import { DrawerContainer } from "./work-item/DrawerContainer";
+import { DrawerContent } from "./work-item/DrawerContent";
+import { Footer } from "./work-item/Footer";
+import { Header } from "./work-item/Header";
 import { useDrawerState } from "./work-item/useDrawerState";
 export function WorkItemDrawer({
   item,
@@ -60,6 +60,19 @@ export function WorkItemDrawer({
   onCustomiseWorkflow?: (id: string) => void;
 }) {
   const [details, setDetails] = useState(false);
+  const [inspectionOpen, setInspectionOpen] = useState(false);
+  const [inspectionDocked, setInspectionDocked] = useState(
+    () =>
+      typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1180px)").matches,
+  );
+  const inspectionButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(min-width: 1180px)");
+    const update = () => setInspectionDocked(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const detailsChanged = useRef(false);
@@ -68,6 +81,7 @@ export function WorkItemDrawer({
   }, [details]);
   function changeDetails(open: boolean) {
     detailsChanged.current = true;
+    if (open) setInspectionOpen(false);
     setDetails(open);
   }
   const state = useDrawerState({
@@ -123,13 +137,17 @@ export function WorkItemDrawer({
             event.key === "Escape" &&
             !event.defaultPrevented &&
             !state.reviewOpen &&
+            !document.querySelector('[role="tooltip"]') &&
             !(
               event.target instanceof Element &&
               event.target.closest('[role="dialog"], [role="listbox"], [role="menu"]')
             )
           ) {
             event.preventDefault();
-            state.close();
+            if (inspectionOpen && inspectionDocked) {
+              setInspectionOpen(false);
+              inspectionButton.current?.focus({ preventScroll: true });
+            } else state.close();
           }
         }}
         className="work-item-drawer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-card"
@@ -153,8 +171,17 @@ export function WorkItemDrawer({
               state={mainState}
               onDetails={() => changeDetails(true)}
               detailsButton={detailsButton}
+              inspectionButton={inspectionButton}
+              inspectionOpen={inspectionOpen}
+              onInspect={() => setInspectionOpen((open) => !open)}
             />
-            <Conversation state={mainState} />
+            <Conversation
+              state={mainState}
+              docked={inspectionDocked}
+              inspectionOpen={inspectionOpen}
+              setInspectionOpen={setInspectionOpen}
+              inspectionButton={inspectionButton}
+            />
             <Footer state={mainState} conversation />
             {(state.reviewOpen || state.reviewMounted) && (
               <ReviewOverlay

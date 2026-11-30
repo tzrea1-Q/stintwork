@@ -73,3 +73,126 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
+
+test("inspection discards a late diff when the work item changes and refreshes on HEAD", async () => {
+  const { render, screen, waitFor } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup();
+  const { vi } = await import("vitest");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const { createMemoryRepoFiles, indexProject } = await import("@stintwork/core");
+  const items = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/spec.md": "# First spec",
+      ".scratch/second/spec.md": "# Second spec",
+    }),
+    { name: "Project" },
+  ).workItems;
+  let finishFirst!: (response: Response) => void;
+  const diff = (head: string) => ({
+    branch: "branch",
+    mainBranch: "main",
+    mainCommit: "a",
+    mergeBase: "b",
+    headCommit: head,
+    files: [],
+  });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    if (String(input).includes("/first/diff"))
+      return new Promise((resolve) => {
+        finishFirst = resolve;
+      });
+    return Promise.resolve(new Response(JSON.stringify(diff("second-head"))));
+  });
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const view = render(<WorkItemDrawer item={items[0]} onClose={() => {}} conversation />);
+  const trigger = screen.getByRole("button", { name: "Inspect work item" });
+  expect(trigger).toHaveAttribute("aria-pressed", "false");
+  expect(trigger.closest("header")).toContainElement(
+    screen.getByRole("button", { name: "Work item details" }),
+  );
+  await user.click(trigger);
+  expect(trigger).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getAllByRole("tab")).toHaveLength(3);
+  await user.click(screen.getByRole("tab", { name: "Diff" }));
+  await waitFor(() => expect(finishFirst).toBeDefined());
+  view.rerender(
+    <WorkItemDrawer item={{ ...items[1], headCommit: "new" }} onClose={() => {}} conversation />,
+  );
+  expect(await screen.findByText("second-", { exact: false })).toBeVisible();
+  finishFirst(new Response(JSON.stringify(diff("old-head"))));
+  await waitFor(() => expect(screen.queryByText("old-hea")).not.toBeInTheDocument());
+  view.rerender(
+    <WorkItemDrawer item={{ ...items[1], headCommit: "newer" }} onClose={() => {}} conversation />,
+  );
+  await waitFor(() =>
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/second/diff"))).toHaveLength(
+      2,
+    ),
+  );
+  await user.click(screen.getByRole("button", { name: "Close panel" }));
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-pressed", "false");
+  view.unmount();
+  fetcher.mockRestore();
+  vi.unstubAllGlobals();
+});
+
+test("inspection sheet closes with Escape and returns focus to its header toggle", async () => {
+  const { render, screen, waitFor, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const { createMemoryRepoFiles, indexProject } = await import("@stintwork/core");
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const item = indexProject(createMemoryRepoFiles({ ".scratch/first/spec.md": "# First" }), {
+    name: "Project",
+  }).workItems[0];
+  const user = userEvent.setup();
+  const view = render(
+    <>
+      <button type="button">Outside</button>
+      <WorkItemDrawer item={item} onClose={() => {}} conversation />
+    </>,
+  );
+  const trigger = screen.getByRole("button", { name: "Inspect work item" });
+  await user.click(trigger);
+  const sheet = screen.getByRole("dialog", { name: "Inspect work item" });
+  expect(within(sheet).getAllByRole("tab")).toHaveLength(3);
+  expect(screen.getByRole("button", { name: "Inspect work item" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await user.click(trigger);
+  expect(trigger).toHaveAttribute("aria-pressed", "false");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Inspect work item" })).not.toBeInTheDocument(),
+  );
+  await user.click(trigger);
+  expect(screen.getByRole("button", { name: "Inspect work item" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const outside = screen.getByRole("button", { name: "Outside" });
+  await user.click(outside);
+  await waitFor(() => expect(trigger).toHaveAttribute("aria-pressed", "false"));
+  expect(outside).toHaveFocus();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Inspect work item" })).not.toBeInTheDocument(),
+  );
+  await user.click(trigger);
+  await user.keyboard("{Escape}");
+  if (trigger.getAttribute("aria-pressed") === "true") await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(trigger).toHaveAttribute("aria-pressed", "false");
+  view.unmount();
+  vi.unstubAllGlobals();
+});
