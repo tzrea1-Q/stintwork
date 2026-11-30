@@ -131,11 +131,17 @@ export function ReviewDiff({
             data-diff-path={file.path}
             tabIndex={-1}
           >
-            <header className="review-file-header flex flex-wrap items-center gap-3 bg-muted p-4 [&_h3]:m-0 [&_h3]:min-w-0 [&_h3]:flex-1 [&_h3]:text-sm [&_h3]:[overflow-wrap:anywhere]">
+            <header className="review-file-header flex min-w-0 items-center gap-3 bg-muted p-4 [&_h3]:m-0 [&_h3]:min-w-0 [&_h3]:flex-1 [&_h3]:text-sm">
               <h3>
-                <code>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</code>
+                <code
+                  title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                  data-truncate
+                  className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
+                >
+                  {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                </code>
               </h3>
-              <span className="muted text-muted-foreground">
+              <span className="muted shrink-0 whitespace-nowrap text-muted-foreground">
                 {t.review.diff.fileStatuses[file.status]}
               </span>
               <Counts file={file} />

@@ -786,6 +786,9 @@ export const zhCN: Catalog = {
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
   conversation: {
+    inspect: "查看工作项",
+    diff: "差异",
+    closePanel: "关闭面板",
     title: "对话",
     details: "工作项详情",
     back: "返回对话",

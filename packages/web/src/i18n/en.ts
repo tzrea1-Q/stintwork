@@ -783,6 +783,9 @@ export const en = {
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
   conversation: {
+    inspect: "Inspect work item",
+    diff: "Diff",
+    closePanel: "Close panel",
     title: "Conversation",
     details: "Work item details",
     back: "Back to conversation",
