@@ -109,3 +109,19 @@ test("a pending decision disables both actions so rejection cannot race acceptan
     await within(screen.getByRole("article", { name: proposal.title })).findByRole("status"),
   ).toHaveTextContent("Memory proposal decision recorded.");
 });
+
+test("proposal card labels the path and styles hunk lines without changing diff text", async () => {
+  const { MemoryProposal } = await import("./MemoryProposal");
+  const diff =
+    "diff --git a/GLOSSARY.md b/GLOSSARY.md\n--- a/GLOSSARY.md\n+++ b/GLOSSARY.md\n@@ -1 +1 @@\n---old\n+++new\n";
+  render(<MemoryProposal item={{ ...proposal, diff }} onError={() => {}} />);
+  expect(screen.getByText("Memory proposal")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "GLOSSARY.md" })).toBeVisible();
+  const code = screen.getByLabelText("Diff for GLOSSARY.md");
+  expect(code).toHaveTextContent("---old +++new");
+  expect(code.textContent).toBe(diff);
+  expect(code.querySelector('[data-diff-kind="removed"]')).toHaveClass("bg-destructive/10");
+  expect(code.querySelector('[data-diff-kind="added"]')).toHaveClass("bg-success-soft");
+  expect(code.querySelectorAll("[data-diff-kind]")).toHaveLength(2);
+  expect(code.querySelector("pre")).toHaveClass("overflow-auto");
+});

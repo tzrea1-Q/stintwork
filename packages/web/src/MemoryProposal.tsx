@@ -14,15 +14,20 @@ export function MemoryProposal({
   onError,
   onSuccess,
   variant = "card",
+  showDetails = true,
 }: {
   item: MemoryProposalAttentionItem;
   onError: (reason: string | Error) => void;
   onSuccess?: () => void;
   variant?: "card" | "inline";
+  showDetails?: boolean;
 }) {
   const { t } = useLanguage();
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  let inHunk = false;
+  let offset = 0;
+  const diffLines = item.diff.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   async function decide(status: "accepted" | "rejected") {
     setSending(true);
     onError("");
@@ -55,11 +60,32 @@ export function MemoryProposal({
   }
   const content = (
     <>
-      <p>{item.details}</p>
+      {showDetails && <p>{item.details}</p>}
       <p className="muted text-muted-foreground">{t.review.memory.rejectWarning}</p>
       <section aria-label={t.review.memory.diff(item.path)}>
         <CodeBlock className="permission-details">
-          <code>{item.diff}</code>
+          <code className="block min-w-max">
+            {diffLines.map((line) => {
+              offset += line.length;
+              if (line.startsWith("diff --git ")) inHunk = false;
+              if (line.startsWith("@@ ")) inHunk = true;
+              const kind =
+                inHunk && line.startsWith("+")
+                  ? "added"
+                  : inHunk && line.startsWith("-")
+                    ? "removed"
+                    : undefined;
+              return (
+                <span
+                  key={offset}
+                  data-diff-kind={kind}
+                  className={`block ${kind === "added" ? "bg-success-soft text-success-foreground" : kind === "removed" ? "bg-destructive/10 text-destructive" : ""}`}
+                >
+                  {line}
+                </span>
+              );
+            })}
+          </code>
         </CodeBlock>
       </section>
       <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
@@ -87,7 +113,10 @@ export function MemoryProposal({
     <Card>
       <CardHeader className="flex flex-row items-center gap-3">
         <IconChip icon={FileText} tone="attention" />
-        <h4 className="font-mono font-semibold">{item.path}</h4>
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{t.review.memory.label}</p>
+          <h4 className="break-all font-mono font-semibold">{item.path}</h4>
+        </div>
       </CardHeader>
       <CardContent>{content}</CardContent>
     </Card>

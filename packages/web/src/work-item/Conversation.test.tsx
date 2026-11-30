@@ -15,6 +15,63 @@ test("segments sort oldest first and merge the live stint by id", () => {
   expect(segments[1]).toBe(active);
 });
 
+test("proposals stay with their originating stint and a failed decision can be retried", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const old = {
+    ...recoveryStint("resumed"),
+    id: "old",
+    status: "finished" as const,
+    startedAt: "2025-01-01",
+  };
+  const recent = { ...old, id: "recent", startedAt: "2026-01-01" };
+  const snapshot = recoverySnapshot(recent);
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = [summarizeStint(old), summarizeStint(recent)];
+  item.memoryProposals = [old, recent].map((stint, index) => ({
+    kind: "memory-proposal" as const,
+    id: stint.id,
+    workItem: item.slug,
+    stintId: stint.id,
+    agent: stint.agent,
+    ticket: null,
+    title: "Proposal",
+    details: "",
+    raisedAt: stint.startedAt,
+    path: `file-${index}.md`,
+    diff: `change-${index}`,
+    baseCommit: "base",
+    checkpointCommit: "head",
+  }));
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (url) =>
+      String(url).includes("memory-proposals")
+        ? new Response(JSON.stringify({ reason: "Try again" }), { status: 409 })
+        : new Response(JSON.stringify({ stint: old })),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const segments = within(screen.getByRole("region", { name: "Conversation" })).getAllByRole(
+    "listitem",
+  );
+  expect(within(segments[0]).getByText("file-0.md")).toBeVisible();
+  expect(within(segments[0]).queryByText("file-1.md")).toBeNull();
+  expect(within(segments[1]).getByLabelText("Diff for file-1.md")).toHaveTextContent("change-1");
+  await userEvent
+    .setup()
+    .click(within(segments[1]).getByRole("button", { name: "Reject memory proposal" }));
+  expect(await within(segments[1]).findByRole("alert")).toHaveTextContent("Try again");
+  expect(within(segments[1]).getByRole("button", { name: "Reject memory proposal" })).toBeEnabled();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
 test("divider names stage, agent and ticket; missing evidence is explicit", () => {
   const stint = { ...summarizeStint(recoveryStint()), stage: "clarify", ticket: 3, handoff: null };
   const state = {

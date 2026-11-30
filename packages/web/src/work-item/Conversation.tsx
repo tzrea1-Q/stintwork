@@ -5,12 +5,14 @@ import {
   stageAgent,
   type Stint,
   type StintSummary,
+  type MemoryProposalAttentionItem,
 } from "@stintwork/core";
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
+import { MemoryProposal } from "../MemoryProposal";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
 import { StintStream } from "../StintStream";
@@ -19,6 +21,16 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
+
+function SegmentProposal({ item }: { item: MemoryProposalAttentionItem }) {
+  const [error, setError] = useErrorText();
+  return (
+    <div className="mt-3 min-w-0">
+      <MemoryProposal item={item} onError={setError} showDetails={false} />
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
 
 export function conversationSegments(stints: StintSummary[], active: Stint | null) {
   const byId = new Map(stints.map((stint) => [stint.id, stint]));
@@ -112,6 +124,11 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
       )}
       {error && <p role="alert">{error}</p>}
       {!active && <HandoffCard stint={stint} />}
+      {state.item.memoryProposals
+        ?.filter((proposal) => proposal.stintId === stint.id)
+        .map((proposal) => (
+          <SegmentProposal key={proposal.id} item={proposal} />
+        ))}
       {/* Gate slot: ticket 08. */}
     </li>
   );

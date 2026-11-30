@@ -9,6 +9,8 @@ import {
   type MemoryProposalAttentionItem,
   type Stint,
   parseReviewDecisions,
+  builtInWorkflows,
+  gateReadiness,
 } from "@stintwork/core";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
@@ -185,6 +187,14 @@ test("each stint has its own proposal for the same file; reject restores the sti
   const ended = await completed(project, second.id);
   const proposals = ended.workItems[0].memoryProposals ?? [];
   expect(proposals).toHaveLength(2);
+  const clarify = builtInWorkflows.feature.stages.find((stage) => stage.column === "clarify");
+  if (!clarify) throw new Error("Missing Clarify stage");
+  const memoryReady = (value: ProjectSnapshot) =>
+    gateReadiness({ ...value.workItems[0], stage: clarify.id }).conditions.find(
+      (condition) => condition.id === "memory",
+    )?.ready;
+  expect(memoryReady(ended)).toBe(false);
+  expect(ended.attentionItems.filter((item) => item.kind === "memory-proposal")).toHaveLength(2);
   const later = proposals.find(
     (proposal) => proposal.stintId === second.id,
   ) as MemoryProposalAttentionItem;
@@ -197,9 +207,25 @@ test("each stint has its own proposal for the same file; reject restores the sti
   expect(await readFile(join(second.worktree.path, "GLOSSARY.md"), "utf8")).toBe(
     "# Proposed glossary 1\n",
   );
-  expect(
-    (await snapshot(project)).workItems[0].memoryProposals?.map(({ stintId }) => stintId),
-  ).toEqual([first.id]);
+  const afterReject = await snapshot(project);
+  expect(afterReject.workItems[0].memoryProposals?.map(({ stintId }) => stintId)).toEqual([
+    first.id,
+  ]);
+  expect(afterReject.attentionItems.filter((item) => item.kind === "memory-proposal")).toHaveLength(
+    1,
+  );
+  expect(memoryReady(afterReject)).toBe(false);
+  const earlier = proposals.find((proposal) => proposal.stintId === first.id);
+  if (!earlier) throw new Error("Missing first proposal");
+  expect((await decide(project, earlier, "accepted")).status).toBe(200);
+  const afterAccept = await snapshot(project);
+  expect(afterAccept.attentionItems.filter((item) => item.kind === "memory-proposal")).toHaveLength(
+    0,
+  );
+  expect(memoryReady(afterAccept)).toBe(true);
+  expect(await readFile(join(second.worktree.path, "GLOSSARY.md"), "utf8")).toBe(
+    "# Proposed glossary 1\n",
+  );
 });
 
 test("memory decisions share the committed review file without losing finding decisions", async () => {

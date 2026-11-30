@@ -687,6 +687,7 @@ export const en = {
       },
     },
     memory: {
+      label: "Memory proposal",
       error: "Could not decide memory proposal.",
       rejectWarning:
         "Reject restores the whole file to the stint's base, including any later committed changes.",

@@ -687,6 +687,7 @@ export const zhCN: Catalog = {
       },
     },
     memory: {
+      label: "记忆提议",
       error: "无法记录记忆提案决定。",
       rejectWarning: "拒绝会将整个文件恢复至 Stint 开始时的版本，包括之后已提交的更改。",
       accept: "接受记忆提案",
