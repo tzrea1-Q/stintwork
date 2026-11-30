@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { summarizeStint } from "@stintwork/core";
+import { mergeStintEvent, summarizeStint } from "@stintwork/core";
 import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { stageName } from "../src/i18n/workflow-names";
@@ -266,6 +266,152 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(main.getByRole("button", { name: t.stints.startStint })).toHaveCount(1);
       await assertLayout(page);
       await page.screenshot({ path: info.outputPath("conversation-empty.png") });
+    });
+  }
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390]) {
+    test(`folded steps and inline permission replay at ${width}px ${language}`, async ({
+      page,
+    }) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const snapshot = structuredClone(dialogSnapshot);
+      const item = snapshot.workItems[0];
+      const request = {
+        type: "permission_request" as const,
+        requestId: "request",
+        toolCallId: "command",
+        title: "Run command",
+        kind: "execute",
+        automatic: false,
+        options: [{ optionId: "yes", name: "Proceed", kind: "allow_once" as const }],
+        details: JSON.stringify({ rawInput: { command: "echo hello" } }),
+      };
+      const events = [
+        { type: "message" as const, id: "first", text: "Opening message" },
+        { type: "thought" as const, id: "thought", text: "Thinking here" },
+        {
+          type: "tool_call" as const,
+          toolCallId: "command",
+          title: "Command",
+          status: "completed" as const,
+          output: "Long output\n".repeat(100),
+        },
+        request,
+        { type: "file_edit" as const, toolCallId: "edit", path: "edited.ts" },
+        { type: "message" as const, id: "last", text: "Closing message" },
+      ];
+      const running = {
+        ...recoveryStint("resumed"),
+        id: "steps-live",
+        workItem: item.slug,
+        events: [] as import("@stintwork/core").StintEvent[],
+      };
+      const history = {
+        ...running,
+        events,
+        id: "steps-history",
+        status: "finished" as const,
+        startedAt: "2026-10-01T00:00:00Z",
+        endedAt: "2026-10-01T01:00:00Z",
+      };
+      item.activeStint = running;
+      item.stints = [summarizeStint(history), summarizeStint(running)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      let socket: import("@playwright/test").WebSocketRoute | undefined;
+      await page.routeWebSocket("**/api/live", (live) => {
+        socket = live;
+        live.send(JSON.stringify(snapshot));
+      });
+      await page.route("**/api/stints/steps-history", (route) =>
+        route.fulfill({ json: { stint: history } }),
+      );
+      let answers = 0;
+      await page.route("**/api/stints/steps-live/permissions/request", (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({ optionId: "yes" });
+        answers++;
+        const decision = {
+          type: "permission" as const,
+          requestId: "request",
+          toolCallId: "command",
+          title: "Run command",
+          kind: "execute",
+          automatic: false,
+          decision: { outcome: "selected" as const, optionId: "yes", kind: "allow_once" },
+        };
+        running.events = mergeStintEvent(running.events, decision);
+        socket?.send(
+          JSON.stringify({
+            type: "stint",
+            stintId: running.id,
+            workItem: item.slug,
+            sequence: events.length + 1,
+            entry: { type: "event", at: "2026-10-26T10:03:01Z", event: decision },
+          }),
+        );
+        return route.fulfill({ json: {} });
+      });
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const main = page.getByRole("main", { name: item.title });
+      const logs = main.getByRole("log", { name: t.stints.messages });
+      await expect(logs).toHaveCount(2);
+      const live = logs.nth(1);
+      expect(socket).toBeDefined();
+      for (const [index, event] of events.entries()) {
+        socket?.send(
+          JSON.stringify({
+            type: "stint",
+            stintId: running.id,
+            workItem: item.slug,
+            sequence: index + 1,
+            entry: { type: "event", at: "2026-10-26T10:03:00Z", event },
+          }),
+        );
+      }
+      running.events = events;
+      await expect(live.getByText("Opening message")).toBeVisible();
+      await expect(live.getByText("Closing message")).toBeVisible();
+      const summary = live.getByText(t.stints.steps(2));
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await expect(live.getByText("Thinking here")).toBeVisible();
+      await live.getByText(t.stints.toolOutput).click();
+      const output = live.getByRole("region", { name: t.codeBlock }).first();
+      expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+        true,
+      );
+      const permission = live.getByRole("region", {
+        name: t.stints.permissionTitle("Run command"),
+      });
+      const button = permission.getByRole("button", { name: "Proceed", exact: true });
+      await expect(button).toHaveAttribute("title", t.needsYou.allowOnce);
+      await expect(button).toHaveClass(/bg-primary/);
+      const json = permission.getByText(t.needsYou.fullPermissionJson);
+      await expect(json.locator("..")).toHaveClass(/group\/disclosure/);
+      await button.click();
+      await expect(permission.getByRole("status")).toHaveText(
+        `${t.stints.permissionAnswered} Proceed`,
+      );
+      await expect(permission.getByText("Proceed", { exact: true })).toHaveCount(0);
+      expect(answers).toBe(1);
+      await expect(logs.nth(0).getByRole("button", { name: /Proceed/ })).toHaveCount(0);
+      await page.reload();
+      await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
+      await expect(main.getByRole("log").nth(1).getByText(t.stints.steps(2))).toBeVisible();
+      await expect(
+        main
+          .getByRole("log")
+          .nth(1)
+          .getByRole("region", { name: t.stints.permissionTitle("Run command") })
+          .getByRole("status"),
+      ).toHaveText(`${t.stints.permissionAnswered} Proceed`);
+      await assertLayout(page);
     });
   }
 }

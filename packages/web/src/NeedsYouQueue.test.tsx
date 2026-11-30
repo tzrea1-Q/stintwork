@@ -136,12 +136,15 @@ test("keyboard navigation from Needs you focuses the drawer, then returns to the
   await waitFor(() => expect(document.activeElement).toHaveAttribute("data-work-item", "first"));
 });
 
-test("selecting the open work item returns focus to the drawer's permission banner", async () => {
+test("selecting the open work item returns focus to the page permission banner", async () => {
   const user = userEvent.setup();
   render(<Board snapshot={attentionSnapshot()} />);
   await user.click(screen.getByRole("button", { name: /First work item/ }));
   const drawer = screen.getByRole("main", { name: "First work item" });
-  const banner = within(drawer).getByRole("button", { name: en.needsYou.pendingPermissions });
+  expect(
+    within(drawer).queryByRole("button", { name: en.needsYou.pendingPermissions }),
+  ).not.toBeInTheDocument();
+  const banner = screen.getByRole("button", { name: en.needsYou.pendingPermissions });
   await user.click(banner);
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
   await user.click(within(queue).getByRole("button", { name: "First work item · first" }));
@@ -917,10 +920,11 @@ test.each(["en", "zh-CN"] as const)(
     expect(document.title).toContain(t.needsYou.pendingPermissions);
     await user.click(screen.getByRole("button", { name: /First work item/ }));
     expect(
-      within(screen.getByRole("main", { name: "First work item" })).getByRole("button", {
+      within(screen.getByRole("main", { name: "First work item" })).queryByRole("button", {
         name: t.needsYou.pendingPermissions,
       }),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.needsYou.pendingPermissions })).toBeVisible();
     view.rerender(
       <LanguageProvider>
         <Board snapshot={{ ...snapshot, attentionItems: [] }} />

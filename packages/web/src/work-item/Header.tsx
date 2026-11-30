@@ -21,10 +21,16 @@ export function Header({
   state,
   onDetails,
   detailsButton,
+  inspectionButton,
+  inspectionOpen,
+  onInspect,
 }: {
   state: DrawerState;
   onDetails?: () => void;
   detailsButton?: RefObject<HTMLButtonElement>;
+  inspectionButton?: RefObject<HTMLButtonElement>;
+  inspectionOpen?: boolean;
+  onInspect?: () => void;
 }) {
   const {
     item,
@@ -61,10 +67,16 @@ export function Header({
           : "drawer-header relative max-h-[35%] shrink-0 overflow-y-auto px-4 py-4 sm:px-7"
       }
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div
+        className={
+          onDetails
+            ? "flex min-w-0 flex-wrap items-center gap-2"
+            : "flex min-w-0 items-center gap-2"
+        }
+      >
         {onDetails ? (
           <h2
-            className="min-w-0 flex-1 truncate text-lg font-semibold"
+            className="min-w-0 flex-1 basis-full truncate text-lg font-semibold sm:basis-auto"
             data-truncate
             title={item.title}
           >
@@ -112,6 +124,17 @@ export function Header({
         {onDetails && (
           <Button ref={detailsButton} size="sm" variant="secondary" onClick={onDetails}>
             {t.conversation.details}
+          </Button>
+        )}
+        {onInspect && (
+          <Button
+            ref={inspectionButton}
+            size="sm"
+            variant="secondary"
+            onClick={onInspect}
+            aria-pressed={inspectionOpen}
+          >
+            {t.conversation.inspect}
           </Button>
         )}
         {(canCustomise || showReview) && (

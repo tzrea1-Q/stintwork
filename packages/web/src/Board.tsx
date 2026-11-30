@@ -147,7 +147,7 @@ export function Board({
       ).find((element) => element.dataset.workItem === previousItem.current);
       const lane = card?.closest("details");
       if (lane) lane.open = true;
-      (card ?? document.getElementById("command-palette-trigger"))?.focus();
+      (card ?? document.getElementById("command-palette-trigger"))?.focus({ preventScroll: true });
     }
     if (!verifyingItem) previousItem.current = openItem?.slug ?? null;
   }, [openItem, openSlug, verifyingItem]);
@@ -309,8 +309,10 @@ export function Board({
         className={`${view === "overview" ? "hidden" : "flex"} relative min-h-0 min-w-0 flex-1 gap-4`}
       >
         <main
-          hidden={view === "overview" || !!openItem}
-          className={`pipeline-main ${view === "overview" ? "hidden" : "flex"} ${openItem ? "hidden" : ""} min-h-0 min-w-0 flex-1 flex-col`}
+          hidden={view === "overview"}
+          aria-hidden={openItem ? true : undefined}
+          {...(openItem ? { inert: "" } : {})}
+          className={`pipeline-main ${view === "overview" ? "hidden" : "flex"} ${openItem ? "invisible opacity-0 pointer-events-none absolute inset-0" : ""} min-h-0 min-w-0 flex-1 flex-col`}
         >
           <BoardWorkflowFilter snapshot={snapshot} items={visible} openSlug={openSlug}>
             {(filtered, workflowPicker) => {
@@ -489,7 +491,6 @@ export function Board({
                                               }
                                               narrow={narrow}
                                               showWorkflow={showWorkflow}
-                                              panelOpen={!!openItem}
                                               onOpen={openWorkItem}
                                             />
                                           ))}

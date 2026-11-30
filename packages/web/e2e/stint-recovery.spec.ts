@@ -12,6 +12,7 @@ import {
 } from "@stintwork/core";
 import { codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
+import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
 import {
   recoveryPath,
@@ -116,23 +117,36 @@ for (const language of ["en", "zh-CN"] as const) {
         await opener.focus();
         await page.keyboard.press("Enter");
         const drawer = page.locator(".work-item-drawer");
-        const live = drawer.locator('section[aria-labelledby="drawer-live-stint-title"]');
+        const live = drawer
+          .getByRole("region", { name: t.conversation.title })
+          .locator(":scope > div > ol > li")
+          .first();
+        const heading = live.getByRole("heading", { level: 3 });
+        const workflow = f.snapshot.workflows[f.snapshot.workItems[0].workflow];
+        const stage = workflow.stages.find((entry) => entry.id === f.stint.stage);
+        if (!stage) throw new Error("Missing fixture stage");
+        await expect(heading).toHaveText(`${stageName(workflow, stage, t)} · Codex`);
         await expect(
-          live.locator(':scope > div:first-of-type > p[role="status"]'),
-          "Stage stint headers use the registered Agent name and omit absent tickets",
-        ).toHaveText(`Codex · ${t.stints.statuses.running}`);
+          heading.locator("..").getByText(t.conversation.permissionPending, { exact: true }),
+        ).toHaveClass(/bg-attention-soft/);
+        await expect(live.getByRole("status", { name: t.stints.stint })).toHaveText(
+          t.stints.waitingPermission,
+        );
         await expect(drawer.getByRole("button", { name: t.stints.closeWorkItem })).toBeFocused();
         await expect(
           drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+          drawer.getByRole("button", { name: t.conversation.finish, exact: true }),
         ).toBeDisabled();
         await expect(
           live.getByRole("button", { name: t.stints.stopStint, exact: true }),
         ).toBeEnabled();
         const contentBounds = await drawer
-          .locator('[role="tabpanel"][data-state="active"]')
+          .getByRole("region", { name: t.conversation.title })
           .boundingBox();
         for (const element of [
-          live.getByRole("heading", { name: t.stints.liveStint, exact: true }),
+          heading,
           live
             .locator(".stint-recovery")
             .getByText(t.stints.recovery.states.resuming, { exact: true }),
@@ -147,18 +161,16 @@ for (const language of ["en", "zh-CN"] as const) {
         }
         expect(
           await drawer
-            .locator('[role="tabpanel"][data-state="active"]')
+            .getByRole("region", { name: t.conversation.title })
             .evaluate((element) => element.scrollTop),
         ).toBe(0);
+        await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByText(t.drawerIdentity.agentsByStage).click();
         for (const picker of await drawer.locator(".stage-rail").getByRole("combobox").all())
           await expect(picker).toBeDisabled();
-        await live
-          .getByRole("heading", { name: t.stints.liveStint, exact: true })
-          .scrollIntoViewIfNeeded();
-        await expect(
-          live.getByRole("heading", { name: t.stints.liveStint, exact: true }),
-        ).toBeInViewport({ ratio: 1 });
+        await drawer.getByRole("button", { name: t.conversation.back }).click();
+        await heading.scrollIntoViewIfNeeded();
+        await expect(heading).toBeInViewport({ ratio: 1 });
         await expect(
           live
             .locator(".stint-recovery")
@@ -242,6 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
           live.getByRole("log").getByText("Agent content 原文", { exact: true }),
         ).toHaveCount(1);
         await capture(page, info, "resumed-stream", ".work-item-drawer");
+        await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByRole("tab", { name: t.detailTabs.stints, exact: true }).click();
         const history = drawer.locator('section[aria-labelledby="drawer-stint-history-title"]');
         let historyReads = 0;
@@ -280,6 +293,10 @@ for (const language of ["en", "zh-CN"] as const) {
         // Successful recovery itself raises no item; only the real permission did.
         f.stint.events = f.stint.events.filter((event) => event.type !== "permission_request");
         f.publish();
+        await drawer.getByRole("button", { name: t.conversation.back }).click();
+        await expect(
+          heading.locator("..").getByText(t.stints.statuses.running, { exact: true }),
+        ).toHaveClass(/bg-running-soft/);
         await page.keyboard.press("Escape");
         await queueTrigger.click();
         await expect(queue.getByRole("article")).toHaveCount(0);
@@ -318,6 +335,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           drawer.getByRole("button", { name: t.stints.startNewStint, exact: true }),
         ).toBeEnabled();
+        await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByRole("tab", { name: t.detailTabs.stints, exact: true }).click();
         await history.scrollIntoViewIfNeeded();
         await expect(
@@ -385,7 +403,9 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await page.locator('.board-scroll [data-work-item="recovery"]').click();
     const drawer = page.locator(".work-item-drawer");
-    await drawer.getByRole("button", { name: t.stints.openReview, exact: true }).click();
+    const more = drawer.getByRole("button", { name: t.stints.moreActions });
+    await more.click();
+    await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
     const review = page.locator(".review-overlay");
     await expect(review.getByText(t.review.checks.noEvidence, { exact: true })).toBeVisible();
     await expect(
@@ -409,16 +429,17 @@ for (const language of ["en", "zh-CN"] as const) {
     await capture(page, info, "review-conflicting-actions", ".review-overlay");
     await page.keyboard.press("Escape");
     await expect(review).not.toBeVisible();
-    await expect(
-      drawer.getByRole("button", { name: t.stints.openReview, exact: true }),
-    ).toBeFocused();
+    await expect(more).toBeFocused();
   });
 
   test(`recovery Stop ${language}`, async ({ page }, info) => {
     const f = await fixture(page, language);
     await page.locator('.board-scroll [data-work-item="recovery"]').click();
     const drawer = page.locator(".work-item-drawer");
-    const live = drawer.locator('section[aria-labelledby="drawer-live-stint-title"]');
+    const live = drawer
+      .getByRole("region", { name: t.conversation.title })
+      .locator(":scope > div > ol > li")
+      .first();
     let stopped = 0;
     await page.route("**/api/stints/recovery-stint/stop", async (route) => {
       stopped++;
@@ -431,7 +452,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(live.getByRole("button", { name: t.stints.stopping })).toBeDisabled();
     await capture(page, info, "stop-during-resuming", ".work-item-drawer");
     f.publish({ ...f.stint, status: "stopped", endedAt: "2026-10-26T10:05:00Z", events: [] });
-    await expect(live).toHaveCount(0);
+    await expect(live.getByRole("button", { name: t.stints.stopStint, exact: true })).toHaveCount(
+      0,
+    );
     await expect(
       drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
     ).toBeEnabled();

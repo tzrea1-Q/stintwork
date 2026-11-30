@@ -37,7 +37,6 @@ export function Column({
   selectedSlug,
   expanded,
   onToggle,
-  panelOpen,
   narrow,
   showWorkflow,
 }: {
@@ -52,7 +51,6 @@ export function Column({
   selectedSlug: string | null;
   expanded: boolean;
   onToggle: () => void;
-  panelOpen: boolean;
   narrow: boolean;
   showWorkflow: boolean;
 }) {
@@ -83,7 +81,7 @@ export function Column({
     toggled.current = false;
   });
   const rail = !narrow && !items.length && !expanded;
-  const grid = items.length > 0 && wide && !panelOpen;
+  const grid = items.length > 0 && wide;
   const Icon = presentation[id];
   const running = items.filter((item) => item.activeStint?.status === "running").length;
   const waiting = items.filter((item) =>
@@ -167,9 +165,7 @@ export function Column({
       <m.div
         layout={!skip && !reduced ? "position" : false}
         transition={skip || instant ? { duration: 0 } : spring.layout}
-        className={
-          items.length > 0 && !panelOpen ? "stage-cards flex flex-col gap-3" : "flex flex-col gap-3"
-        }
+        className={items.length > 0 ? "stage-cards flex flex-col gap-3" : "flex flex-col gap-3"}
       >
         <AnimatePresence mode="popLayout">
           {items.map((item, index) => (

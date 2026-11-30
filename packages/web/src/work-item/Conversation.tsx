@@ -7,16 +7,17 @@ import {
   type StintSummary,
 } from "@stintwork/core";
 import { useEffect, useState } from "react";
+import type { RefObject } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
-import { CoreTextError, readResponseJson, useErrorText } from "../i18n/language";
+import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
 import { StintStream } from "../StintStream";
 import { StopStint } from "../StopStint";
-import { Badge } from "../ui/Badge";
 import { fullTime } from "../time";
-import { useLanguage } from "../i18n/language";
+import { Badge } from "../ui/Badge";
+import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
 
 export function conversationSegments(stints: StintSummary[], active: Stint | null) {
@@ -116,11 +117,23 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
   );
 }
 
-export function Conversation({ state }: { state: DrawerState }) {
+export function Conversation({
+  state,
+  docked,
+  inspectionOpen,
+  setInspectionOpen,
+  inspectionButton,
+}: {
+  state: DrawerState;
+  docked: boolean;
+  inspectionOpen: boolean;
+  setInspectionOpen: (open: boolean) => void;
+  inspectionButton: RefObject<HTMLButtonElement>;
+}) {
   const { item, t } = state;
   const segments = conversationSegments(item.stints, item.activeStint);
   return (
-    <>
+    <div className="flex min-h-0 min-w-0 flex-1">
       <section
         aria-label={t.conversation.title}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7"
@@ -162,7 +175,13 @@ export function Conversation({ state }: { state: DrawerState }) {
         </div>
       </section>
       {/* Composer slot: ticket 02. The existing footer supplies the brief and actions. */}
-      {/* Right-panel slot: ticket 06. */}
-    </>
+      <InspectionPanel
+        state={state}
+        docked={docked}
+        open={inspectionOpen}
+        onOpenChange={setInspectionOpen}
+        trigger={inspectionButton}
+      />
+    </div>
   );
 }
