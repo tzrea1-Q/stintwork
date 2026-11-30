@@ -133,6 +133,7 @@ export function groupStintEvents(events: readonly StintEvent[]): StreamGroup[] {
     if (
       event.type === "permission_delivery" ||
       event.type === "conversation_state" ||
+      event.type === "reply_delivery" ||
       (event.type === "permission" &&
         event.requestId &&
         events.some(
@@ -268,6 +269,24 @@ export function StintStream({
           <div className="ml-auto w-fit max-w-[80%] rounded-lg bg-muted p-3 text-sm">
             <span className="sr-only">{t.conversation.developer}</span>
             <p className="m-0 whitespace-pre-wrap">{event.text}</p>
+            {event.delivery && (
+              <small className="text-muted-foreground">
+                {event.delivery === "queued"
+                  ? t.conversation.queued(
+                      stint.events
+                        .filter(
+                          (entry) =>
+                            entry.type === "developer_message" && entry.delivery === "queued",
+                        )
+                        .findIndex(
+                          (entry) => entry.type === "developer_message" && entry.id === event.id,
+                        ) + 1,
+                    )
+                  : event.delivery === "delivered"
+                    ? t.conversation.delivered
+                    : t.conversation.undelivered}
+              </small>
+            )}
           </div>
         )}
         {event.type === "tool_call" && (

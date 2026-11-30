@@ -112,6 +112,8 @@ type ActiveStint = {
   recordStop?: () => void;
   conversational?: boolean;
   finishing?: boolean;
+  queue?: { id: string; text: string }[];
+  accepted?: Map<string, string>;
   waiter?: (action: { kind: "reply"; id: string; text: string } | { kind: "finish" }) => void;
   appendConversation?: (event: Stint["events"][number]) => void;
 };
@@ -369,6 +371,12 @@ export function addStintRoutes(
       } = {},
     ) {
       state.ending = true;
+      for (const reply of state.queue?.splice(0) ?? [])
+        state.appendConversation?.({
+          type: "reply_delivery",
+          id: reply.id,
+          delivery: "undelivered",
+        });
       clearSetupTimer();
       details.handoff ??= savedProgress.handoff;
       details.handoffError ??= savedProgress.handoffError
@@ -725,8 +733,18 @@ export function addStintRoutes(
           ? {
               awaitDeveloper: () =>
                 new Promise((resolve) => {
-                  state.waiter = resolve;
-                  state.appendConversation?.({ type: "conversation_state", state: "waiting" });
+                  const reply = state.queue?.shift();
+                  if (reply) {
+                    state.appendConversation?.({
+                      type: "reply_delivery",
+                      id: reply.id,
+                      delivery: "delivered",
+                    });
+                    resolve({ kind: "reply", ...reply });
+                  } else {
+                    state.waiter = resolve;
+                    state.appendConversation?.({ type: "conversation_state", state: "waiting" });
+                  }
                 }),
             }
           : {}),
@@ -949,9 +967,14 @@ export function addStintRoutes(
         )
           return context.json({ code: "invalid-reply" }, 400);
         reply = { id: body.id, text: body.text };
-        const previous = stint?.events.find(
-          (event) => event.type === "developer_message" && event.id === reply?.id,
-        );
+        const accepted = state?.accepted?.get(reply.id);
+        if (accepted !== undefined)
+          return accepted === reply.text
+            ? context.json({ stintId: id }, 202)
+            : context.json({ code: "duplicate-id" }, 409);
+        const previous = indexStints(readProjectFiles().files)
+          .stints.find((entry) => entry.id === id)
+          ?.events.find((event) => event.type === "developer_message" && event.id === reply?.id);
         if (previous?.type === "developer_message")
           return previous.text === reply.text
             ? context.json({ stintId: id }, 202)
@@ -965,18 +988,39 @@ export function addStintRoutes(
           ))
       )
         return context.json({ stintId: id }, 202);
-      if (!state || !stint || state.ending || state.stopRequested || state.suspending)
+      if (
+        !state ||
+        !stint ||
+        !state.conversational ||
+        state.ending ||
+        state.stopRequested ||
+        state.suspending
+      )
         return context.json({ code: "ended" }, 409);
       if (state.finishing) return context.json({ code: "finishing" }, 409);
-      if (pendingStintPermissions(stint).length)
-        return context.json({ code: "permission-pending" }, 409);
-      if (!state.waiter) return context.json({ code: "agent-working" }, 409);
-      const waiter = state.waiter;
       if (reply) {
-        state.appendConversation?.({ type: "developer_message", ...reply });
-        state.waiter = undefined;
-        waiter({ kind: "reply", ...reply });
+        state.appendConversation?.({ type: "developer_message", ...reply, delivery: "queued" });
+        state.accepted ??= new Map();
+        state.accepted.set(reply.id, reply.text);
+        state.queue ??= [];
+        state.queue.push(reply);
+        if (state.waiter) {
+          const waiter = state.waiter;
+          state.waiter = undefined;
+          state.queue.shift();
+          state.appendConversation?.({
+            type: "reply_delivery",
+            id: reply.id,
+            delivery: "delivered",
+          });
+          waiter({ kind: "reply", ...reply });
+        }
       } else {
+        if (state.queue?.length) return context.json({ code: "replies-queued" }, 409);
+        if (pendingStintPermissions(stint).length)
+          return context.json({ code: "permission-pending" }, 409);
+        if (!state.waiter) return context.json({ code: "agent-working" }, 409);
+        const waiter = state.waiter;
         state.appendConversation?.({ type: "conversation_state", state: "finishing" });
         state.finishing = true;
         state.waiter = undefined;

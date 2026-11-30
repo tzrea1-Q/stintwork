@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { foldStintLog, isStintLogEntry, type StintLogEntry } from "./stints.js";
+import { foldStintLog, isStintLogEntry, mergeStintEvent, type StintLogEntry } from "./stints.js";
 
 test("conversation events preserve history and project waiting and finishing state", () => {
   const entries: StintLogEntry[] = [
@@ -47,4 +47,29 @@ test("conversation events preserve history and project waiting and finishing sta
     finishing: true,
     events: expect.arrayContaining([{ type: "developer_message", id: "reply", text: "Answer" }]),
   });
+});
+
+test("reply delivery transitions fold into the original message in order", () => {
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "1",
+      event: { type: "developer_message", id: "a", text: "First", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: "2",
+      event: { type: "developer_message", id: "b", text: "Second", delivery: "queued" },
+    },
+    { type: "event", at: "3", event: { type: "reply_delivery", id: "a", delivery: "delivered" } },
+    { type: "event", at: "4", event: { type: "reply_delivery", id: "b", delivery: "undelivered" } },
+  ];
+  expect(entries.every(isStintLogEntry)).toBe(true);
+  let events: import("./stints.js").StintEvent[] = [];
+  for (const entry of entries)
+    if (entry.type === "event") events = mergeStintEvent(events, entry.event);
+  expect(events).toEqual([
+    { type: "developer_message", id: "a", text: "First", delivery: "delivered" },
+    { type: "developer_message", id: "b", text: "Second", delivery: "undelivered" },
+  ]);
 });

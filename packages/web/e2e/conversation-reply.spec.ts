@@ -73,6 +73,56 @@ for (const language of ["en", "zh-CN"] as const) {
       await main.getByRole("button", { name: t.conversation.finish }).click();
       await expect(main.getByText(t.conversation.finishing)).toBeVisible();
     });
+    test(`queued and delivered replies at ${width}px ${language}`, async ({ page }, info) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const snapshot = structuredClone(dialogSnapshot);
+      const item = snapshot.workItems[0];
+      const stint = {
+        ...recoveryStint("resumed"),
+        id: "queue",
+        workItem: item.slug,
+        waiting: false,
+        events: [
+          {
+            type: "developer_message" as const,
+            id: "one",
+            text: "First",
+            delivery: "delivered" as const,
+          },
+          {
+            type: "developer_message" as const,
+            id: "two",
+            text: "Second",
+            delivery: "queued" as const,
+          },
+          {
+            type: "developer_message" as const,
+            id: "three",
+            text: "Third",
+            delivery: "queued" as const,
+          },
+        ],
+      };
+      item.activeStint = stint;
+      item.stints = [summarizeStint(stint)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const main = page.getByRole("main", { name: item.title });
+      await expect(main.getByText(t.conversation.delivered, { exact: true })).toBeVisible();
+      await expect(main.getByText(t.conversation.queued(1), { exact: true })).toBeVisible();
+      await expect(main.getByText(t.conversation.queued(2), { exact: true })).toBeVisible();
+      await expect(main.getByRole("button", { name: t.conversation.finish })).toBeDisabled();
+      await main.getByRole("textbox", { name: t.conversation.reply }).fill("Another reply");
+      await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
+      await assertLayout(page);
+      await page.screenshot({ path: info.outputPath("queued-replies.png") });
+    });
     test(`developer message history at ${width}px ${language}`, async ({ page }, info) => {
       const t = language === "en" ? en : zhCN;
       await page.setViewportSize({ width, height: 900 });

@@ -28,16 +28,28 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
   const sending = useRef(false);
   const key = useRef(saved.current);
   const permission = pendingStintPermissions(stint).length > 0;
+  const queued = stint.events.some(
+    (event) => event.type === "developer_message" && event.delivery === "queued",
+  );
+  const closed = finishing || stint.finishing;
   const reason =
     finishing || stint.finishing
       ? t.conversation.finishing
-      : permission
-        ? t.conversation.permissionPending
-        : !stint.waiting
-          ? t.conversation.working
-          : "";
+      : queued
+        ? t.conversation.repliesQueued
+        : permission
+          ? t.conversation.permissionPending
+          : !stint.waiting
+            ? t.conversation.working
+            : "";
   async function act(action: "replies" | "finish") {
-    if (sending.current || reason || (action === "replies" && !text.trim())) return;
+    if (
+      sending.current ||
+      closed ||
+      (action === "finish" && reason) ||
+      (action === "replies" && !text.trim())
+    )
+      return;
     sending.current = true;
     setPending(true);
     setError("");
@@ -87,7 +99,7 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
             rows={1}
             className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
             value={text}
-            disabled={!!reason || pending}
+            disabled={!!closed || pending}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -104,7 +116,7 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
                   size="icon"
                   variant="primary"
                   aria-label={t.conversation.send}
-                  disabled={!!reason || pending || !text.trim()}
+                  disabled={!!closed || pending || !text.trim()}
                   onClick={() => void act("replies")}
                 >
                   <ArrowUp aria-hidden="true" />
