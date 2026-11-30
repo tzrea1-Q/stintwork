@@ -1,6 +1,6 @@
 title: Conversation surface
 workflow: feature
-stage: tickets
+stage: implement
 intent: "Open a work item as its conversation per ADR 0025, in the T3-style
   layout: its stints in order as segments with stage dividers, messages to the
   running agent from the composer, permission requests inline, and a right panel
@@ -19,3 +19,8 @@ stages:
       by: tzrea1-Q
       at: 2026-11-30T11:02:54.147Z
       commit: bb14d7c1415947389556f647e277eecc5541f9bb
+  tickets:
+    approved:
+      by: tzrea1-Q
+      at: 2026-11-30T11:14:25.720Z
+      commit: e6902ee08b89753f1c35da00c72a76a44cfd373f
