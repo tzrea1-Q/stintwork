@@ -1,6 +1,6 @@
 title: The workflow runs itself
 workflow: feature
-stage: clarify
+stage: spec
 intent: >-
   After the developer approves a gate, start the next stage automatically with
   that
@@ -24,3 +24,8 @@ intent: >-
 stages:
   clarify:
     agent: codex
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-01T08:49:35.693Z
+      commit: dd704d7e4f3bcf01ebe503ed9bcab461a93d2766
+      unresolvedConfirmed: true
