@@ -21,3 +21,6 @@ intent: >-
 
   gate plus Clarify answers, compared against the M20 baseline (55 developer
   actions).
+stages:
+  clarify:
+    agent: codex
