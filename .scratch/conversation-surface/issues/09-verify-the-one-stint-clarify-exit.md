@@ -37,3 +37,5 @@ The mechanics pass, but the developer rejected the surface:
 - Requests (question, permission, Finish, memory proposals, gate) each appear in a different place.
 
 Tickets 10–13 rework the timeline, unify requests in the composer area and pass the language to the agent. This ticket stays open. The walkthrough reruns on the reworked surface.
+
+**Coordinator, 2026-12-01 — repeatable checks at `5d8bf3f` (tickets 10–12 merged):** Full unit suite 3,775/3,775. Full browser suite 721/724; the three `motion-*`/`appearance` failures pass alone (10/10). Each ticket was audited on the maintainer's real stint log and work item (see tickets 10 and 11). `pnpm desktop:build` and `pnpm desktop:check` pass. The walkthrough rerun uses the app built from this revision.
