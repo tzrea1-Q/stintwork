@@ -25,3 +25,14 @@ Complete Feature Clarify from its conversation with a developer’s signed-in ag
 - Typecheck, lint (14 warnings and 8 infos, as on main) and format:check pass. `pnpm desktop:build` and `pnpm desktop:check` pass. The app the developer uses for the walkthrough is built from this revision.
 
 **Coordinator, 2026-12-01:** The first walkthrough attempt (stint `d7f58e19`) ended `preparation-failed` with "Start connection closed during preparation." Cause: the snapshot showed the active stint during preparation, which unmounted the Start button that owned the start request; the request aborted, so the server cancelled setup. Fixed in `6bd7825`: one brief preview owner per drawer, covered by `e2e/conversation-start.spec.ts`. The spec fails on the previous revision. The same commit moves Mark as shipped from a new item's footer into the header's "…" menu. Repeatable checks at `6bd7825`: 3,717 of 3,718 unit tests pass (the Grok attention test timed out in teardown under load and passes alone, 6/6), and 699 of 700 browser tests pass (the `motion-board` long-task flake). The walkthrough restarts on the app built from `6bd7825`. Attempt `d7f58e19` never got past preparation and doesn't count as the walkthrough's Clarify stint.
+
+**Coordinator, 2026-12-01 — signed-in walkthrough on `6bd7825`:** Work item `the-workflow-runs-itself`, branch `stintwork/the-workflow-runs-itself`, starting commit `017c298`, stint `c72f9cb9` (Codex 0.172.0, adapter 2.1.1). The developer answered in the composer twice. Both replies were queued and then delivered in the same stint, with no intervening handoff or checkpoint. One permission request was answered inline. The developer finished the stint, which produced checkpoint `fb6bc24` (GLOSSARY.md and ADR 0029). Both memory proposals were accepted (`bc3a8e8`, `dd704d7`). Clarify was approved from the conversation with Unresolved items confirmed (`792c276`, `unresolvedConfirmed: true`). The stage is now Spec, and this walkthrough has exactly one Clarify stint.
+
+The mechanics pass, but the developer rejected the surface:
+- A failed preparation attempt is shown in full at the top. The conversation opens at the oldest stint.
+- The agent's question is buried among step and usage rows.
+- The agent spoke whichever language the developer last typed, not the language set in settings.
+- The layout is far from the pinned T3 Code reference. No file was adapted under ADR 0026, and audits compared only against the spec and Variant D.
+- Requests (question, permission, Finish, memory proposals, gate) each appear in a different place.
+
+Tickets 10–13 rework the timeline, unify requests in the composer area and pass the language to the agent. This ticket stays open. The walkthrough reruns on the reworked surface.
