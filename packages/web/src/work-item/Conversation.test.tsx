@@ -406,3 +406,123 @@ test("conversation gate explains a missing handoff and links a pending proposal"
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   window.history.replaceState(null, "", "/");
 });
+
+test("follows growth and anchors a disclosure until navigation returns to the end", async () => {
+  const { act, fireEvent, render, screen } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const callbacks = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        callbacks.set(element, () => this.callback([], this as unknown as ResizeObserver));
+      }
+      unobserve(element: Element) {
+        callbacks.delete(element);
+      }
+      disconnect() {}
+    },
+  );
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(recoveryStint("resuming"))} />);
+  const viewport = screen.getByRole("region", { name: "Conversation" });
+  const content = viewport.firstElementChild;
+  if (!content) throw new Error("Missing conversation content");
+  expect(content).toHaveClass("shrink-0");
+  const resizeContent = callbacks.get(content);
+  const resizeViewport = callbacks.get(viewport);
+  if (!resizeContent || !resizeViewport) throw new Error("Missing follow observers");
+  let height = 1000;
+  let top = 0;
+  Object.defineProperties(viewport, {
+    scrollHeight: {
+      configurable: true,
+      get: () => height + (Number.parseFloat((content as HTMLElement).style.paddingBottom) || 0),
+    },
+    clientHeight: { configurable: true, value: 600 },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(
+          0,
+          Math.min(
+            value,
+            height + (Number.parseFloat((content as HTMLElement).style.paddingBottom) || 0) - 600,
+          ),
+        );
+      },
+    },
+  });
+  act(() => resizeContent());
+  expect(top).toBe(400);
+  height += 96;
+  act(() => resizeContent());
+  expect(top).toBe(496);
+  act(() => resizeViewport());
+  expect(top).toBe(496);
+  top = 0;
+  fireEvent.scroll(viewport);
+  height += 100;
+  act(() => resizeContent());
+  expect(top).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+  expect(top).toBe(596);
+  height += 80;
+  act(() => resizeContent());
+  expect(top).toBe(676);
+  fireEvent.wheel(viewport, { deltaY: -100 });
+  height += 40;
+  act(() => resizeContent());
+  expect(top).toBe(676);
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+  expect(top).toBe(716);
+  const summary = screen.getByText("Recovery details").closest("summary");
+  if (!summary) throw new Error("Missing recovery disclosure");
+  let summaryDocumentTop = top + 200;
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+  vi.spyOn(summary, "getBoundingClientRect").mockImplementation(
+    () => ({ top: 100 + summaryDocumentTop - top }) as DOMRect,
+  );
+  fireEvent.click(summary);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  height += 200;
+  summaryDocumentTop += 75;
+  act(() => resizeContent());
+  expect(top).toBe(791);
+  expect(summary.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBe(200);
+  height += 150;
+  act(() => resizeContent());
+  expect(top).toBe(791);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  fireEvent.wheel(viewport, { deltaY: 200 });
+  top = height - 600;
+  fireEvent.scroll(viewport);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+  height += 80;
+  act(() => resizeContent());
+  expect(top).toBe(height - 600);
+  summaryDocumentTop = top + 200;
+  fireEvent.keyDown(summary, { key: "Enter" });
+  height -= 450;
+  const beforeResize = top;
+  top = Math.min(top, height - 600);
+  act(() => resizeContent());
+  expect(top).toBe(beforeResize);
+  expect(summary.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBe(200);
+  expect(Number.parseFloat((content as HTMLElement).style.paddingBottom)).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+  expect((content as HTMLElement).style.paddingBottom).toBe("");
+  expect(top).toBe(height - 600);
+  view.unmount();
+  fetcher.mockRestore();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});

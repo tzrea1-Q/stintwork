@@ -377,7 +377,7 @@ for (const language of ["en", "zh-CN"] as const) {
       running.events = events;
       await expect(live.getByText("Opening message")).toBeVisible();
       await expect(live.getByText("Closing message")).toBeVisible();
-      const summary = live.getByText(t.stints.steps(2));
+      const summary = live.getByText(t.timeline.other(1));
       await summary.focus();
       await page.keyboard.press("Enter");
       await expect(live.getByText("Thinking here")).toBeVisible();
@@ -403,7 +403,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(logs.nth(0).getByRole("button", { name: /Proceed/ })).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
-      await expect(main.getByRole("log").nth(1).getByText(t.stints.steps(2))).toBeVisible();
+      await expect(main.getByRole("log").nth(1).getByText(t.timeline.other(1))).toBeVisible();
       await expect(
         main
           .getByRole("log")
