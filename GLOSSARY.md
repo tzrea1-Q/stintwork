@@ -45,6 +45,9 @@ _Avoid_: Step, phase, column (a column is how a stage looks on the board)
 The condition that ends a stage: the developer's approval, passing checks, or a merge.
 _Avoid_: Checkpoint (that is a commit), approval (one kind of gate)
 
+**Gate card**:
+An entry in the work item conversation that shows what the workflow did next or which decision it needs from the developer.
+
 **Skill**:
 A packaged set of agent instructions that a stage invokes, such as `/to-spec` or `/implement`.
 _Avoid_: Command, prompt, plugin
@@ -60,11 +63,11 @@ Which executable a stint uses: **Installed** is the developer's compatible CLI; 
 _Avoid_: Agent version (a version does not identify its source)
 
 **Stint**:
-One agent's turn on one stage of a work item, optionally on one ticket. It starts from a brief and ends with a handoff.
+One agent session on one stage of a work item, optionally on one ticket. It starts from a brief, stays open across the developer's replies, and ends with a handoff.
 _Avoid_: Run, session, job, task
 
 **Conversation**:
-A work item's stints shown in order as one exchange between the developer and its agents, with gate cards between stages.
+A work item's stints shown in order as one exchange between the developer and its agents, with gate cards at stage boundaries and between stints within a stage.
 _Avoid_: Thread, chat, session
 
 **Brief**:
@@ -78,6 +81,9 @@ _Avoid_: Summary, notes, report
 **Checkpoint**:
 The commit Stintwork makes when a stint ends, so the next stint starts from a recorded state.
 _Avoid_: Snapshot, save point, WIP
+
+**Fix stint**:
+A stint in which the implementation agent addresses open review findings while the work item stays in Review.
 
 **Permission level**:
 How much a stint may do without asking the developer: Ask, Edit freely, or Autonomous. Stintwork translates it into each agent's own modes.
@@ -127,6 +133,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Workflow | 工作流 |
 | Stage | 阶段 |
 | Gate | 关卡 |
+| Gate card | 关卡卡片 |
 | Skill | 技能 |
 | Agent | Agent |
 | Agent source (Installed / Bundled) | Agent 来源（已安装 / 内置） |
@@ -134,6 +141,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Brief | 简报 |
 | Handoff | 交接 |
 | Checkpoint | 检查点 |
+| Fix stint | 修复 Stint |
 | Permission level | 权限级别（问询 / 自由编辑 / 自主） |
 | Attention item | 待处理事项 |
 | Needs you | 待你处理 |
