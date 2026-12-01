@@ -1,0 +1,23 @@
+title: The workflow runs itself
+workflow: feature
+stage: clarify
+intent: >-
+  After the developer approves a gate, start the next stage automatically with
+  that
+
+  stage's default agent, so the workflow advances itself and the developer acts
+  only
+
+  at gates and when an agent asks. Show these orchestration decisions as gate
+  cards in
+
+  the work item conversation. In Implement, work through the tickets in
+  dependency
+
+  order, one stint each, and send review findings back to a fix stint.
+
+  Exit: take one feature from creation to merge with one developer interaction
+  per
+
+  gate plus Clarify answers, compared against the M20 baseline (55 developer
+  actions).
