@@ -1,54 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import {
-  mergeStintEvent,
-  summarizeStint,
-  type StintEvent,
-  type StintLogEvent,
-} from "@stintwork/core";
+import { mergeStintEvent, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
-
-function fixtureEvents(): StintEvent[] {
-  let events: StintEvent[] = [];
-  const add = (event: StintLogEvent) => {
-    events = mergeStintEvent(events, event);
-  };
-  add({ type: "message", id: "agent-preparation-1", text: "Preparation" });
-  add({ type: "conversation_state", state: "working" });
-  for (let i = 0; i < 600; i++) {
-    add({ type: "thought_delta", id: `thought-${i}`, text: `Thinking ${i}` });
-    add({ type: "tool_call", toolCallId: `call-${i}`, kind: "execute", title: `Command ${i}` });
-    add({
-      type: "tool_call_update",
-      toolCallId: `call-${i}`,
-      status: "completed",
-      output: `Output ${i}`,
-    });
-    add({ type: "file_edit", toolCallId: `edit-${i}`, path: `file-${i}.ts` });
-    add({ type: "other", kind: "usage_update", update: { tokens: i } });
-    if (i % 100 === 0) {
-      add({ type: "message_delta", id: `message-${i}`, text: `Message ${i}` });
-      add({ type: "message_delta", id: `message-${i}`, text: " continued" });
-    }
-  }
-  add({
-    type: "permission_request",
-    requestId: "fixture-permission",
-    toolCallId: "call-599",
-    title: "Fixture permission",
-    kind: "execute",
-    automatic: false,
-    options: [{ optionId: "yes", name: "Proceed", kind: "allow_once" }],
-  });
-  add({ type: "message", id: "closing", text: "Latest fixture message" });
-  add({ type: "conversation_state", state: "waiting" });
-  add({ type: "developer_message", id: "reply", text: "Fixture reply", delivery: "queued" });
-  return events;
-}
+import { fixtureEvents } from "./timeline.fixture";
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
@@ -141,9 +99,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(conversation.getByText("Command 1", { exact: true })).toBeVisible();
       await page.keyboard.press("Enter");
       await main.getByRole("button", { name: t.timeline.latest }).click();
-      await conversation
-        .getByRole("region", { name: t.stints.permissionTitle("Fixture permission") })
-        .getByRole("button", { name: "Proceed", exact: true })
+      await main
+        .getByRole("region", { name: t.conversation.requests })
+        .getByRole("button", { name: /Proceed/ })
         .click();
       await expect(conversation.getByText("Fixture reply")).toBeVisible();
       await expect(conversation.getByText("Latest fixture message")).toBeVisible();

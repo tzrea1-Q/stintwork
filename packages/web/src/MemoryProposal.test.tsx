@@ -64,7 +64,15 @@ test.each(["accepted", "rejected"] as const)(
     expect(article.getByRole("status")).toHaveTextContent("Memory proposal decision recorded.");
     expect(article.getByRole("button", { name: "Accept memory proposal" })).toBeDisabled();
     expect(article.getByRole("button", { name: "Reject memory proposal" })).toBeDisabled();
-    rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
+    rerender(
+      <Board
+        snapshot={{
+          ...snapshot,
+          attentionItems: [],
+          workItems: snapshot.workItems.map((item) => ({ ...item, memoryProposals: [] })),
+        }}
+      />,
+    );
     expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
   },
 );

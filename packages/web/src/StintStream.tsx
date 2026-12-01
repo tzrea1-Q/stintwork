@@ -77,19 +77,28 @@ function PermissionPrompt({
   event,
   replay,
   profile,
+  conversation,
 }: {
   stint: Stint;
+  conversation: boolean;
   event: Extract<StintEvent, { type: "permission_request" }>;
   replay: boolean;
   profile?: AgentProfile;
 }) {
   const { t } = useLanguage();
   const decision = stint.events.find(
-    (entry) => entry.type === "permission" && entry.requestId === event.requestId,
+    (entry) =>
+      entry.type === "permission" &&
+      entry.requestId === event.requestId &&
+      (event.attemptId === undefined || entry.attemptId === event.attemptId),
   );
   const pending =
     !replay &&
-    pendingStintPermissions(stint).find((request) => request.requestId === event.requestId);
+    pendingStintPermissions(stint).find(
+      (request) =>
+        request.requestId === event.requestId &&
+        (event.attemptId === undefined || request.attemptId === event.attemptId),
+    );
 
   let outcome = event.automatic
     ? !replay && stint.status === "running"
@@ -98,6 +107,16 @@ function PermissionPrompt({
     : replay && stint.status === "running"
       ? t.stints.noAnswer
       : t.stints.permissionExpired;
+  if (
+    stint.events.some(
+      (entry) =>
+        entry.type === "permission_delivery" &&
+        entry.requestId === event.requestId &&
+        entry.attemptId === event.attemptId &&
+        entry.outcome === "failed",
+    )
+  )
+    outcome = t.needsYou.permissionFailed;
   if (decision?.type === "permission") {
     if (decision.decision.outcome === "selected") {
       const optionId = decision.decision.optionId;
@@ -117,6 +136,25 @@ function PermissionPrompt({
         decision.decision.outcome === "failed"
           ? decision.decision.reason
           : t.stints.permissionCancelledShort;
+  }
+  if (conversation) {
+    let subject = event.title ?? event.toolCallId;
+    if (event.details) {
+      try {
+        const input = JSON.parse(event.details)?.rawInput;
+        const command: unknown = input?.command;
+        if (typeof command === "string") subject = command;
+        else if (Array.isArray(command) && command.every((part) => typeof part === "string"))
+          subject = command.join(" ");
+      } catch {
+        // Older permission details may be plain text.
+      }
+    }
+    return (
+      <p className="text-sm text-muted-foreground" role="status">
+        {subject} · {pending ? t.conversation.waitingBelow : outcome}
+      </p>
+    );
   }
   return (
     <section
@@ -254,7 +292,7 @@ export function StintStream({
     if (event.type === "conversation_state") return null;
     const key =
       "requestId" in event
-        ? event.requestId
+        ? `${event.requestId}:${"attemptId" in event ? (event.attemptId ?? "legacy") : "legacy"}`
         : "id" in event
           ? event.id
           : "toolCallId" in event
@@ -262,6 +300,8 @@ export function StintStream({
             : index;
     return (
       <m.div
+        id={event.type === "message" ? `message-${stint.id}-${event.id}` : undefined}
+        tabIndex={event.type === "message" ? -1 : undefined}
         data-arriving={event.type === "message" && arriving.has(event.id) ? "true" : undefined}
         initial={
           event.type === "message" && arriving.has(event.id)
@@ -272,7 +312,7 @@ export function StintStream({
         }
         animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
         transition={spring.arrive}
-        className={`stint-event min-w-0 border-b border-border py-3 [overflow-wrap:anywhere] stint-event-${event.type}`}
+        className={`stint-event min-w-0 border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring [overflow-wrap:anywhere] stint-event-${event.type}`}
         key={`${event.type}:${key}`}
       >
         {(event.type === "message" || event.type === "thought") && (
@@ -367,7 +407,13 @@ export function StintStream({
           </div>
         )}
         {event.type === "permission_request" && (
-          <PermissionPrompt stint={stint} event={event} replay={replay} profile={profile} />
+          <PermissionPrompt
+            stint={stint}
+            event={event}
+            replay={replay}
+            profile={profile}
+            conversation={conversation}
+          />
         )}
         {event.type === "permission" && (
           <p>

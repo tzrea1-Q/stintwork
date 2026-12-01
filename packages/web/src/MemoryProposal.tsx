@@ -8,6 +8,7 @@ import { Button } from "./ui/Button";
 import { Card, CardContent, CardHeader } from "./ui/Card";
 import { CodeBlock } from "./ui/CodeBlock";
 import { IconChip } from "./ui/IconChip";
+import { Disclosure } from "./ui/Disclosure";
 
 export function MemoryProposal({
   item,
@@ -15,12 +16,14 @@ export function MemoryProposal({
   onSuccess,
   variant = "card",
   showDetails = true,
+  collapsibleDiff = false,
 }: {
   item: MemoryProposalAttentionItem;
   onError: (reason: string | Error) => void;
   onSuccess?: () => void;
   variant?: "card" | "inline";
   showDetails?: boolean;
+  collapsibleDiff?: boolean;
 }) {
   const { t } = useLanguage();
   const [sending, setSending] = useState(false);
@@ -62,32 +65,63 @@ export function MemoryProposal({
     <>
       {showDetails && <p>{item.details}</p>}
       <p className="muted text-muted-foreground">{t.review.memory.rejectWarning}</p>
-      <section aria-label={t.review.memory.diff(item.path)}>
-        <CodeBlock className="permission-details">
-          <code className="block min-w-max">
-            {diffLines.map((line) => {
-              offset += line.length;
-              if (line.startsWith("diff --git ")) inHunk = false;
-              if (line.startsWith("@@ ")) inHunk = true;
-              const kind =
-                inHunk && line.startsWith("+")
-                  ? "added"
-                  : inHunk && line.startsWith("-")
-                    ? "removed"
-                    : undefined;
-              return (
-                <span
-                  key={offset}
-                  data-diff-kind={kind}
-                  className={`block ${kind === "added" ? "bg-success-soft text-success-foreground" : kind === "removed" ? "bg-destructive/10 text-destructive" : ""}`}
-                >
-                  {line}
-                </span>
-              );
-            })}
-          </code>
-        </CodeBlock>
-      </section>
+      {collapsibleDiff ? (
+        <Disclosure label={t.review.memory.diff(item.path)}>
+          <section aria-label={t.review.memory.diff(item.path)}>
+            <CodeBlock className="permission-details">
+              <code className="block min-w-max">
+                {diffLines.map((line) => {
+                  offset += line.length;
+                  if (line.startsWith("diff --git ")) inHunk = false;
+                  if (line.startsWith("@@ ")) inHunk = true;
+                  const kind =
+                    inHunk && line.startsWith("+")
+                      ? "added"
+                      : inHunk && line.startsWith("-")
+                        ? "removed"
+                        : undefined;
+                  return (
+                    <span
+                      key={offset}
+                      data-diff-kind={kind}
+                      className={`block ${kind === "added" ? "bg-success-soft text-success-foreground" : kind === "removed" ? "bg-destructive/10 text-destructive" : ""}`}
+                    >
+                      {line}
+                    </span>
+                  );
+                })}
+              </code>
+            </CodeBlock>
+          </section>
+        </Disclosure>
+      ) : (
+        <section aria-label={t.review.memory.diff(item.path)}>
+          <CodeBlock className="permission-details">
+            <code className="block min-w-max">
+              {diffLines.map((line) => {
+                offset += line.length;
+                if (line.startsWith("diff --git ")) inHunk = false;
+                if (line.startsWith("@@ ")) inHunk = true;
+                const kind =
+                  inHunk && line.startsWith("+")
+                    ? "added"
+                    : inHunk && line.startsWith("-")
+                      ? "removed"
+                      : undefined;
+                return (
+                  <span
+                    key={offset}
+                    data-diff-kind={kind}
+                    className={`block ${kind === "added" ? "bg-success-soft text-success-foreground" : kind === "removed" ? "bg-destructive/10 text-destructive" : ""}`}
+                  >
+                    {line}
+                  </span>
+                );
+              })}
+            </code>
+          </CodeBlock>
+        </section>
+      )}
       <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
         <Button
           type="button"

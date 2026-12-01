@@ -62,14 +62,17 @@ for (const language of ["en", "zh-CN"] as const) {
           name: t.stints.approve(language === "en" ? "Do" : "执行"),
         });
         await expect(gate).toBeVisible();
-        if (unresolved !== "None") {
-          await expect(approve).toBeDisabled();
-          await gate.getByRole("checkbox", { name: t.stints.confirmUnresolved }).check();
-        } else await expect(gate.getByRole("checkbox")).toHaveCount(0);
         await expect(approve).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("gate.png") });
         await approve.click();
+        if (unresolved !== "None") {
+          const dialog = page.getByRole("alertdialog");
+          await dialog.getByRole("checkbox", { name: t.stints.confirmUnresolved }).check();
+          await dialog
+            .getByRole("button", { name: t.stints.approve(language === "en" ? "Do" : "执行") })
+            .click();
+        }
         await expect.poll(() => requests.length).toBe(1);
         expect(requests[0]).toEqual(unresolved === "None" ? {} : { confirmUnresolved: true });
         await page.reload();

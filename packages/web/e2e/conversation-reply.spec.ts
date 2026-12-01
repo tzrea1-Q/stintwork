@@ -68,6 +68,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await input.fill("Answer");
       await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
       await main.getByRole("button", { name: t.conversation.send }).click();
+      await main.getByRole("button", { name: t.conversation.nextRequest }).click();
       await expect(main.getByRole("button", { name: t.conversation.finish })).toBeEnabled();
       await assertLayout(page);
       await main.getByRole("button", { name: t.conversation.finish }).click();
@@ -117,7 +118,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(main.getByText(t.conversation.delivered, { exact: true })).toBeVisible();
       await expect(main.getByText(t.conversation.queued(1), { exact: true })).toBeVisible();
       await expect(main.getByText(t.conversation.queued(2), { exact: true })).toBeVisible();
-      await expect(main.getByRole("button", { name: t.conversation.finish })).toBeDisabled();
+      await expect(main.getByRole("button", { name: t.conversation.finish })).toHaveCount(0);
       await main.getByRole("textbox", { name: t.conversation.reply }).fill("Another reply");
       await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
       await assertLayout(page);

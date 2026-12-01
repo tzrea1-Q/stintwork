@@ -1469,7 +1469,10 @@ test("opening a Needs you work item from Overview closes the queue and shows its
     expect(screen.queryByRole("dialog", { name: /Needs you/ })).not.toBeInTheDocument(),
   );
   expect(await screen.findByRole("main", { name: "First work item" })).toBeInTheDocument();
-  expect(window.location.search).toBe("?view=pipeline&item=first");
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("view")).toBe("pipeline");
+  expect(params.get("item")).toBe("first");
+  expect(params.get("request")).toBe(attentionSnapshot().attentionItems[0].id);
   vi.unstubAllGlobals();
 });
 

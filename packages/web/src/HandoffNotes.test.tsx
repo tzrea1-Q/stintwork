@@ -54,8 +54,8 @@ test.each(["note", "dismiss"])(
     vi.stubGlobal("fetch", fetch);
     const snapshot = handoffSnapshot();
     const { rerender } = render(<Board snapshot={snapshot} />);
-    await user.click(screen.getByRole("button", { name: "Needs you 1" }));
-    const queue = within(screen.getByRole("dialog", { name: "Needs you 1" }));
+    await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+    const queue = within(screen.getByRole("dialog", { name: /^Needs you/ }));
     expect(queue.getByRole("heading", { name: "Unresolved handoff" })).toBeInTheDocument();
     expect(queue.getByText("format", { selector: "strong" })).toBeInTheDocument();
     expect(queue.getByText(/Ticket 01 · Stint/)).toHaveTextContent("stint");
@@ -76,7 +76,7 @@ test.each(["note", "dismiss"])(
     expect(await queue.findByText("Handoff answered.")).toBeInTheDocument();
     expect(queue.getByRole("textbox", { name: "Developer note" })).toBeDisabled();
     rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
-    expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Unresolved handoff" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Developer note" })).not.toBeInTheDocument();
   },
 );
@@ -87,7 +87,7 @@ test("cancel keeps the handoff; confirming records its resolution and returns fo
   vi.stubGlobal("fetch", fetch);
   const snapshot = handoffSnapshot();
   const { rerender } = render(<Board snapshot={snapshot} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const trigger = screen.getByRole("button", { name: "Mark resolved" });
   await user.click(trigger);
   await user.keyboard("{Escape}");
@@ -115,7 +115,7 @@ test("cancel keeps the handoff; confirming records its resolution and returns fo
   );
   expect(await screen.findByText("Handoff answered.")).toHaveFocus();
   rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
-  expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Unresolved handoff" })).not.toBeInTheDocument();
 });
 
 test("failed handoff answers keep the note editable and allow retry without claiming it was saved", async () => {
@@ -128,7 +128,7 @@ test("failed handoff answers keep the note editable and allow retry without clai
     .mockResolvedValueOnce(new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const textarea = screen.getByRole("textbox", { name: "Developer note" });
   await user.type(textarea, "Use CSV.");
   await user.click(screen.getByRole("button", { name: "Save developer note" }));
@@ -153,7 +153,7 @@ test("a failed resolution closes the confirmation, exposes the error and allows 
     ),
   );
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const trigger = screen.getByRole("button", { name: "Mark resolved" });
   await user.click(trigger);
   await user.click(
@@ -171,7 +171,7 @@ test("whitespace-only notes cannot be submitted, while dismiss stays available",
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   await user.type(screen.getByRole("textbox", { name: "Developer note" }), "   ");
   expect(screen.getByRole("button", { name: "Save developer note" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();

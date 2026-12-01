@@ -23,6 +23,8 @@ import { Logo } from "./ui/Logo";
 import { Kbd } from "./ui/Kbd";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 
+import { additionalRequests } from "./work-item/requests/queue";
+
 export function TopBar({
   snapshot,
   view = "pipeline",
@@ -46,11 +48,12 @@ export function TopBar({
   const ready = checks.filter((check) => check.status === "ready").length;
   const needsChange = checks.some((check) => check.status === "needs-change");
   const warnings = snapshot.warnings.length;
-  const previousCount = useRef(snapshot.attentionItems.length);
-  const pop = rose(previousCount.current, snapshot.attentionItems.length);
+  const attentionCount = snapshot.attentionItems.length + additionalRequests(snapshot).length;
+  const previousCount = useRef(attentionCount);
+  const pop = rose(previousCount.current, attentionCount);
   const badgeScale = useMotionValue(1);
   useEffect(() => {
-    const count = snapshot.attentionItems.length;
+    const count = attentionCount;
     const rising = rose(previousCount.current, count);
     previousCount.current = count;
     if (reduced) {
@@ -65,7 +68,7 @@ export function TopBar({
       },
     });
     return () => animation.stop();
-  }, [badgeScale, reduced, snapshot.attentionItems.length]);
+  }, [badgeScale, reduced, attentionCount]);
 
   return (
     <header className="top-bar page-width flex min-h-16 shrink-0 items-center gap-1 bg-background sm:gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -162,12 +165,12 @@ export function TopBar({
                 variant="secondary"
                 size="icon"
                 className="relative size-9"
-                aria-label={`${t.topBar.needsYou} ${snapshot.attentionItems.length}${warnings ? ` · ${t.warningCallout.title(warnings)}` : ""}`}
+                aria-label={`${t.topBar.needsYou} ${attentionCount}${warnings ? ` · ${t.warningCallout.title(warnings)}` : ""}`}
                 aria-haspopup="dialog"
                 onClick={onOpenNeedsYou}
               >
                 <Inbox aria-hidden="true" />
-                {snapshot.attentionItems.length > 0 && (
+                {attentionCount > 0 && (
                   <m.span
                     data-needs-you-badge
                     data-pop={pop || undefined}
@@ -175,11 +178,7 @@ export function TopBar({
                     className="absolute -right-[3px] -top-[3px] grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-eyebrow tabular-nums text-background"
                     aria-hidden="true"
                   >
-                    {snapshot.attentionItems.length > 99 ? (
-                      "99+"
-                    ) : (
-                      <RollingNumber value={snapshot.attentionItems.length} />
-                    )}
+                    {attentionCount > 99 ? "99+" : <RollingNumber value={attentionCount} />}
                   </m.span>
                 )}
                 {warnings > 0 && (

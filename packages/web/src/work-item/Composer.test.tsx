@@ -13,7 +13,7 @@ test("composer explains work, sends a multiline reply and closes on finish", asy
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const view = render(<Composer stint={stint} agent="Codex" />);
   expect(screen.getByText("The agent is working")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Finish stint" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   view.rerender(<Composer stint={{ ...stint, waiting: true }} agent="Codex" />);
   const input = screen.getByRole("textbox", { name: "Reply to the agent" });
   await user.type(input, "First{Shift>}{Enter}{/Shift}Second{Enter}");
@@ -24,6 +24,7 @@ test("composer explains work, sends a multiline reply and closes on finish", asy
     id: expect.any(String),
     text: "First\nSecond",
   });
+  view.rerender(<Composer stint={{ ...stint, waiting: true }} agent="Codex" mode="finish" />);
   await user.click(screen.getByRole("button", { name: "Finish stint" }));
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -49,7 +50,7 @@ test("permission blocks finish and an uncertain reply retains its id across remo
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const view = render(<Composer stint={{ ...stint, events: [request] }} agent="Codex" />);
   expect(screen.getByText("Answer the permission request first")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Finish stint" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   view.rerender(<Composer stint={stint} agent="Codex" />);
   await user.type(screen.getByRole("textbox"), "Reply{Enter}");
   await screen.findByRole("alert");
@@ -77,7 +78,7 @@ test("queued replies block finish while sending remains available", async () => 
     .mockResolvedValue(new Response("{}", { status: 202 }));
   render(<Composer stint={stint} agent="Codex" />);
   expect(screen.getByText("Replies are queued")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Finish stint" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   await user.type(screen.getByRole("textbox"), "Second{Enter}");
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
   fetcher.mockRestore();

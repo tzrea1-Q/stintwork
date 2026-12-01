@@ -61,6 +61,11 @@ export function WorkItemDrawer({
   onCustomiseWorkflow?: (id: string) => void;
 }) {
   const [details, setDetails] = useState(false);
+  useEffect(() => {
+    const showConversation = () => setDetails(false);
+    window.addEventListener("stintwork:request", showConversation);
+    return () => window.removeEventListener("stintwork:request", showConversation);
+  }, []);
   const [inspectionOpen, setInspectionOpen] = useState(false);
   const [inspectionDocked, setInspectionDocked] = useState(
     () =>

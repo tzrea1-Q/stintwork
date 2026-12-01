@@ -208,6 +208,9 @@ test("each stint has its own proposal for the same file; reject restores the sti
     "# Proposed glossary 1\n",
   );
   const afterReject = await snapshot(project);
+  expect(afterReject.workItems[0].reviewDecisions).toContainEqual(
+    expect.objectContaining({ kind: "memory-proposal", id: later.id, status: "rejected" }),
+  );
   expect(afterReject.workItems[0].memoryProposals?.map(({ stintId }) => stintId)).toEqual([
     first.id,
   ]);
@@ -219,6 +222,12 @@ test("each stint has its own proposal for the same file; reject restores the sti
   if (!earlier) throw new Error("Missing first proposal");
   expect((await decide(project, earlier, "accepted")).status).toBe(200);
   const afterAccept = await snapshot(project);
+  expect(afterAccept.workItems[0].reviewDecisions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "memory-proposal", id: later.id, status: "rejected" }),
+      expect.objectContaining({ kind: "memory-proposal", id: earlier.id, status: "accepted" }),
+    ]),
+  );
   expect(afterAccept.attentionItems.filter((item) => item.kind === "memory-proposal")).toHaveLength(
     0,
   );

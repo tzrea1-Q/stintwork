@@ -75,7 +75,9 @@ for (const language of ["en", "zh-CN"] as const) {
           const header = await main.locator(".drawer-header").boundingBox();
           expect(header?.height).toBeLessThanOrEqual(120);
         }
-        const segments = main.locator("section > div > ol > li");
+        const segments = main
+          .getByRole("region", { name: t.conversation.title })
+          .locator(":scope > div > ol > li");
         await expect(segments).toHaveCount(4);
         for (const [index, stint] of stints.entries()) {
           const stage = workflow.stages.find((entry) => entry.id === stint.stage);
@@ -386,31 +388,16 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
         true,
       );
-      const permission = live.getByRole("region", {
-        name: t.stints.permissionTitle("Run command"),
-      });
-      const button = permission.getByRole("button", { name: "Proceed", exact: true });
-      await expect(button).toHaveAttribute("title", t.needsYou.allowOnce);
-      await expect(button).toHaveClass(/bg-primary/);
-      const json = permission.getByText(t.needsYou.fullPermissionJson);
-      await expect(json.locator("..")).toHaveClass(/group\/disclosure/);
-      await button.click();
-      await expect(permission.getByRole("status")).toHaveText(
-        `${t.stints.permissionAnswered} Proceed`,
-      );
-      await expect(permission.getByText("Proceed", { exact: true })).toHaveCount(0);
+      const permission = main.getByRole("region", { name: t.conversation.requests });
+      await expect(permission.getByText("Run command")).toBeVisible();
+      await permission.getByRole("button", { name: /Proceed/ }).click();
       expect(answers).toBe(1);
       await expect(logs.nth(0).getByRole("button", { name: /Proceed/ })).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
-      await expect(main.getByRole("log").nth(1).getByText(t.timeline.other(1))).toBeVisible();
       await expect(
-        main
-          .getByRole("log")
-          .nth(1)
-          .getByRole("region", { name: t.stints.permissionTitle("Run command") })
-          .getByRole("status"),
-      ).toHaveText(`${t.stints.permissionAnswered} Proceed`);
+        main.getByRole("log").nth(1).getByText("echo hello", { exact: false }),
+      ).toContainText("Proceed");
       await assertLayout(page);
     });
   }

@@ -59,14 +59,16 @@ test("proposals stay with their originating stint and a failed decision can be r
   const segments = within(screen.getByRole("region", { name: "Conversation" })).getAllByRole(
     "listitem",
   );
-  expect(within(segments[0]).getByText("file-0.md")).toBeVisible();
-  expect(within(segments[0]).queryByText("file-1.md")).toBeNull();
-  expect(within(segments[1]).getByLabelText("Diff for file-1.md")).toHaveTextContent("change-1");
+  expect(within(segments[0]).getByText(/file-0.md/)).toBeVisible();
+  expect(within(segments[1]).getByText(/file-1.md/)).toBeVisible();
+  const area = screen.getByRole("region", { name: "Requests" });
+  await userEvent.setup().click(within(area).getByRole("button", { name: "Next request" }));
+  expect(within(area).getByText("file-1.md")).toBeVisible();
   await userEvent
     .setup()
-    .click(within(segments[1]).getByRole("button", { name: "Reject memory proposal" }));
-  expect(await within(segments[1]).findByRole("alert")).toHaveTextContent("Try again");
-  expect(within(segments[1]).getByRole("button", { name: "Reject memory proposal" })).toBeEnabled();
+    .click(within(area).getByRole("button", { name: "Reject memory proposal" }));
+  expect(await within(area).findByRole("alert")).toHaveTextContent("Try again");
+  expect(within(area).getByRole("button", { name: "Reject memory proposal" })).toBeEnabled();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
@@ -317,13 +319,17 @@ test("conversation gate confirms unresolved items and retains the approved hando
     );
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  expect(screen.getByRole("region", { name: "Conversation" })).toHaveTextContent(
+    "Do gate · Waiting for you · see below",
+  );
   const gate = await screen.findByRole("region", { name: "Do gate" });
   const approve = within(gate).getByRole("button", { name: "Approve Do" });
-  expect(approve).toBeDisabled();
-  expect(within(gate).getByText("Which format?")).toBeVisible();
-  await userEvent.setup().click(within(gate).getByRole("checkbox"));
   expect(approve).toBeEnabled();
+  expect(within(gate).getByText("Which format?")).toBeVisible();
   await userEvent.setup().click(approve);
+  const dialog = screen.getByRole("alertdialog");
+  await userEvent.setup().click(within(dialog).getByRole("checkbox"));
+  await userEvent.setup().click(within(dialog).getByRole("button", { name: "Approve Do" }));
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining("/gates/do/approve"),
@@ -385,25 +391,19 @@ test("conversation gate explains a missing handoff and links a pending proposal"
       checkpointCommit: "head",
     },
   ];
-  const scroll = vi.fn();
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
-    configurable: true,
-    value: scroll,
-  });
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(new Response(JSON.stringify({ stint })));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  await userEvent.click(screen.getByRole("button", { name: "Next request" }));
   const gate = await screen.findByRole("region", { name: "Clarify gate" });
   expect(within(gate).getByRole("button", { name: "Approve Clarify" })).toBeDisabled();
   expect(gate).toHaveTextContent(/handoff/i);
-  await userEvent.click(within(gate).getByRole("button", { name: "Review proposal" }));
-  expect(scroll).toHaveBeenCalled();
-  expect(document.activeElement?.id).toBe("proposal-proposal");
+  await userEvent.click(screen.getByRole("button", { name: "Previous request" }));
+  expect(screen.getByText("GLOSSARY.md", { selector: "h4" })).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
-  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   window.history.replaceState(null, "", "/");
 });
 
@@ -524,5 +524,38 @@ test("follows growth and anchors a disclosure until navigation returns to the en
   view.unmount();
   fetcher.mockRestore();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+test("memory decisions remain read-only in their originating stint", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const stint = {
+    ...recoveryStint("resumed"),
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+  };
+  const snapshot = recoverySnapshot(stint);
+  snapshot.workItems[0].reviewDecisions = ["accepted", "rejected"].map((status, index) => ({
+    id: `memory-proposal:${JSON.stringify([stint.id, index ? "AGENTS.md" : "GLOSSARY.md"])}`,
+    kind: "memory-proposal" as const,
+    status: status as "accepted" | "rejected",
+    reason: "",
+    by: "Developer",
+    at: "2026-10-26T12:00:00Z",
+  }));
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ stint })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const history = screen.getByRole("region", { name: "Conversation" });
+  expect(await within(history).findByText("Accepted memory proposal GLOSSARY.md")).toBeVisible();
+  expect(within(history).getByText("Rejected memory proposal AGENTS.md")).toBeVisible();
+  expect(within(history).queryByRole("button", { name: /memory proposal/i })).toBeNull();
+  view.unmount();
+  fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });

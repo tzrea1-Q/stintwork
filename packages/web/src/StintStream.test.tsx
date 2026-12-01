@@ -498,7 +498,7 @@ test("conversation groups steps in order, retaining late tool updates in their o
   render(<StintStream stint={current} conversation />);
   const disclosure = screen.getByText("Performed 1 action");
   expect(disclosure.closest("details")).not.toHaveAttribute("open");
-  expect(screen.getByRole("region", { name: /git add/ })).toBeVisible();
+  expect(screen.getByText(/git add · Waiting for you/)).toBeVisible();
   await userEvent.setup().click(disclosure);
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("completed")).toBeVisible();
@@ -553,7 +553,7 @@ test("permission receipts do not split consecutive steps and plans stay visible"
   ]);
   render(<StintStream stint={current} conversation replay />);
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
-  expect(screen.getByText("Yes, proceed")).toBeVisible();
+  expect(screen.getByText(/git add · Yes, proceed/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Allow/ })).not.toBeInTheDocument();
 });
 
@@ -580,53 +580,48 @@ test("an open group stays open as a tool update arrives after the next message",
 });
 
 test.each(["en", "zh-CN"] as const)(
-  "%s inline permission shows accessible options and a single outcome",
+  "%s conversation permission is a read-only request and outcome",
   async (language) => {
     const { en } = await import("./i18n/en");
     const { zhCN } = await import("./i18n/zh-CN");
     const t = language === "en" ? en : zhCN;
     localStorage.setItem(languageStorageKey, language);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}")));
     const current = stint([request]);
     const view = render(
       <LanguageProvider>
         <StintStream stint={current} conversation />
       </LanguageProvider>,
     );
-    const allow = screen.getByRole("button", { name: "Yes, proceed" });
-    const deny = screen.getByRole("button", { name: "No, and tell Codex what to do differently" });
-    expect(allow).toHaveAccessibleDescription(t.needsYou.allowOnce);
-    expect(allow).toHaveClass("bg-primary");
-    expect(deny).toHaveClass("border-border");
-    await userEvent.setup().click(allow);
-    const permission = screen.getByRole("region", { name: /git add/ });
-    expect(await within(permission).findByRole("status")).toHaveTextContent(
-      `${t.stints.permissionAnswered} Yes, proceed`,
-    );
-    expect(within(permission).queryByRole("button")).not.toBeInTheDocument();
-    const cancelled = {
+    expect(screen.getByText(`git add · ${t.conversation.waitingBelow}`)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Yes, proceed/ })).not.toBeInTheDocument();
+    const decision = {
       type: "permission" as const,
       requestId: request.requestId,
       toolCallId: "git",
       title: request.title,
       kind: request.kind,
       automatic: false,
-      decision: { outcome: "cancelled" as const },
+      decision: { outcome: "selected" as const, optionId: "allow", kind: "allow_once" },
     };
+    view.rerender(
+      <LanguageProvider>
+        <StintStream stint={stint([request, decision])} conversation replay />
+      </LanguageProvider>,
+    );
+    expect(screen.getByText("git add · Yes, proceed")).toBeVisible();
+    const cancelled = { ...decision, decision: { outcome: "cancelled" as const } };
     view.rerender(
       <LanguageProvider>
         <StintStream stint={stint([request, cancelled])} conversation replay />
       </LanguageProvider>,
     );
-    expect(within(permission).getByRole("status")).toHaveTextContent(
-      t.stints.permissionCancelledShort,
-    );
+    expect(screen.getByText(`git add · ${t.stints.permissionCancelledShort}`)).toBeVisible();
     view.rerender(
       <LanguageProvider>
         <StintStream stint={{ ...current, status: "interrupted" }} conversation />
       </LanguageProvider>,
     );
-    expect(within(permission).getByRole("status")).toHaveTextContent(t.stints.permissionExpired);
+    expect(screen.getByText(`git add · ${t.stints.permissionExpired}`)).toBeVisible();
   },
 );
 
@@ -708,4 +703,38 @@ test("the streaming handoff stays visible until its recorded card replaces the m
   );
   expect(screen.queryByText("Finished.")).not.toBeInTheDocument();
   expect(screen.getByText("Earlier question")).toBeVisible();
+});
+
+test("recovered permission receipts stay with their matching attempt", () => {
+  const old = { ...request, attemptId: "old", binding: "reconnecting" as const };
+  const live = { ...request, attemptId: "new", binding: "live" as const };
+  const failed = {
+    type: "permission_delivery" as const,
+    requestId: request.requestId,
+    attemptId: "old",
+    outcome: "failed" as const,
+  };
+  const view = render(<StintStream stint={stint([old, failed, live])} conversation />);
+  expect(screen.getByText(/git add · Could not answer/)).toBeVisible();
+  expect(screen.getByText(/git add · Waiting for you/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Yes, proceed" })).toBeNull();
+  view.unmount();
+});
+
+test("permission history identifies the requested command", () => {
+  const command = {
+    ...request,
+    details: JSON.stringify({ rawInput: { command: ["git", "status"] } }),
+  };
+  const decision = {
+    type: "permission" as const,
+    requestId: command.requestId,
+    toolCallId: command.toolCallId,
+    title: command.title,
+    kind: command.kind,
+    automatic: false,
+    decision: { outcome: "selected" as const, optionId: "allow", kind: "allow_once" },
+  };
+  render(<StintStream stint={stint([command, decision])} conversation replay />);
+  expect(screen.getByText("git status · Yes, proceed")).toBeVisible();
 });

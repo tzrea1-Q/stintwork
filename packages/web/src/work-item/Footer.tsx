@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { m } from "motion/react";
-import { agentName } from "../agent-name";
 import { StageBriefPreview, TicketBriefPreview, useBriefPreviewStarting } from "../BriefPreview";
 import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
-import { Composer } from "./Composer";
+import { RequestArea } from "./requests/RequestArea";
+import { developerRequests } from "./requests/queue";
 import type { DrawerState } from "./useDrawerState";
 export function Footer({
   state,
@@ -32,7 +32,10 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
-  const composer = conversation && item.activeStint && !starting;
+  const composer =
+    conversation &&
+    !starting &&
+    (!!item.activeStint || developerRequests(item, workflows).length > 0);
   const stageAction =
     showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
@@ -46,14 +49,8 @@ export function Footer({
     >
       {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto w-full max-w-4xl" : undefined}>
-        {composer && item.activeStint && (
-          <Composer
-            key={item.activeStint.id}
-            stint={item.activeStint}
-            agent={agentName(item.activeStint.agent, state.agents)}
-          />
-        )}
-        {!composer && (
+        {composer && <RequestArea state={state} />}
+        {(!composer || !item.activeStint) && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
             {showStageAction &&
               !(conversation && item.stints.length === 0 && !item.activeStint) && (
@@ -100,7 +97,7 @@ export function Footer({
                 />
               </div>
             )}
-            {approvePrimary && stage && (
+            {!conversation && approvePrimary && stage && (
               <Button
                 variant="primary"
                 size="sm"

@@ -138,7 +138,7 @@ for (const language of ["en", "zh-CN"] as const) {
         ).toHaveCount(0);
         await expect(
           drawer.getByRole("button", { name: t.conversation.finish, exact: true }),
-        ).toBeDisabled();
+        ).toHaveCount(0);
         await expect(
           live.getByRole("button", { name: t.stints.stopStint, exact: true }),
         ).toBeEnabled();
@@ -151,7 +151,9 @@ for (const language of ["en", "zh-CN"] as const) {
           )
           .toBeLessThanOrEqual(40);
         await expect(
-          live.getByRole("region", { name: t.stints.permissionTitle("Agent command 原文") }),
+          drawer
+            .getByRole("region", { name: t.conversation.requests })
+            .getByText("Agent command 原文"),
         ).toBeInViewport();
         const recoveryState = live
           .locator(".stint-recovery")

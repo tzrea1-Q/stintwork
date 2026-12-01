@@ -12,7 +12,6 @@ import {
   stageAgent,
   type Stint,
   type StintSummary,
-  type MemoryProposalAttentionItem,
 } from "@stintwork/core";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
@@ -20,7 +19,6 @@ import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { useGateAction } from "../GateView";
 import { HandoffCard } from "../HandoffCard";
-import { MemoryProposal } from "../MemoryProposal";
 import {
   CoreTextError,
   readResponseJson,
@@ -35,7 +33,6 @@ import { StopStint } from "../StopStint";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { Checkbox } from "../ui/Checkbox";
 import { Disclosure } from "../ui/Disclosure";
 import {
   followAfterDisclosureScroll,
@@ -47,16 +44,6 @@ import { Markdown } from "../ui/Markdown";
 import { shortHash } from "../short-id";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
-
-function SegmentProposal({ item }: { item: MemoryProposalAttentionItem }) {
-  const [error, setError] = useErrorText();
-  return (
-    <div id={`proposal-${item.id}`} tabIndex={-1} className="mt-3 min-w-0">
-      <MemoryProposal item={item} onError={setError} showDetails={false} />
-      {error && <p role="alert">{error}</p>}
-    </div>
-  );
-}
 
 export function conversationSegments(stints: StintSummary[], active: Stint | null) {
   const byId = new Map(stints.map((stint) => [stint.id, stint]));
@@ -75,17 +62,13 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     .join(" · ");
 }
 
-function ConversationGate({ state }: { state: DrawerState }) {
+export function ConversationGate({ state }: { state: DrawerState }) {
   const { item, workflows, workflow, t } = state;
   const stage = workflow.stages.find((entry) => entry.id === item.stage);
   const gate = gateReadiness(item, workflows);
   const action = useGateAction(item, workflows);
   const unresolved = stage ? stageUnresolvedHandoff(item, stage.id) : undefined;
-  const checkboxId = useId();
   const reasonId = useId();
-  const [confirmed, setConfirmed] = useState("");
-  const confirmationKey = `${stage?.id}:${unresolved}`;
-  const checked = confirmed === confirmationKey;
   if (!stage || !gate.nextStage) return null;
   const name = stageName(workflow, stage, t);
   return (
@@ -101,20 +84,6 @@ function ConversationGate({ state }: { state: DrawerState }) {
             {" · "}
             {condition.ready ? t.stints.ready : t.stints.blocked}
             {!condition.ready && <p>{translateCoreText(condition.action, t)}</p>}
-            {!condition.ready &&
-              condition.id === "memory" &&
-              item.memoryProposals?.map((proposal) => (
-                <Button
-                  key={proposal.id}
-                  onClick={() => {
-                    const target = document.getElementById(`proposal-${proposal.id}`);
-                    target?.scrollIntoView({ block: "center" });
-                    target?.focus();
-                  }}
-                >
-                  {t.stints.reviewProposal}
-                </Button>
-              ))}
           </li>
         ))}
       </ul>
@@ -127,35 +96,20 @@ function ConversationGate({ state }: { state: DrawerState }) {
         <>
           <h4 className="font-semibold">{t.stints.unresolved}</h4>
           <Markdown>{unresolved}</Markdown>
-          <label
-            id={`${checkboxId}-label`}
-            htmlFor={checkboxId}
-            className="flex items-center gap-2"
-          >
-            <Checkbox
-              id={checkboxId}
-              checked={checked}
-              onChange={(event) => setConfirmed(event.target.checked ? confirmationKey : "")}
-            />
-            {t.stints.confirmUnresolved}
-          </label>
         </>
       )}
       <Button
         variant="primary"
-        aria-describedby={
-          !gate.ready ? reasonId : unresolved && !checked ? `${checkboxId}-label` : undefined
-        }
+        aria-describedby={!gate.ready ? reasonId : undefined}
         disabled={
           !gate.ready ||
-          (!!unresolved && !checked) ||
           action.saving ||
           !!action.message ||
           action.refreshNeeded ||
           state.githubReadOnly ||
           (!!item.github && !item.github.reviewHead)
         }
-        onClick={() => void action.act(stage.id, "approve", !!unresolved && checked)}
+        onClick={() => void action.act(stage.id, "approve")}
       >
         {t.stints.approve(name)}
       </Button>
@@ -260,14 +214,49 @@ function Segment({
       )}
       {error && <p role="alert">{error}</p>}
       {!active && <HandoffCard stint={stint} compact />}
+      {state.item.reviewDecisions
+        ?.filter(
+          (decision) =>
+            decision.kind === "memory-proposal" &&
+            (decision.status === "accepted" || decision.status === "rejected"),
+        )
+        .map((decision) => {
+          try {
+            const identity: unknown = JSON.parse(decision.id.slice("memory-proposal:".length));
+            if (!Array.isArray(identity)) return null;
+            const [stintId, path] = identity;
+            return stintId === stint.id && typeof path === "string" ? (
+              <p key={decision.id} className="py-2 text-sm text-muted-foreground">
+                {decision.status === "accepted"
+                  ? state.t.conversation.acceptedMemory
+                  : state.t.conversation.rejectedMemory}{" "}
+                {path}
+              </p>
+            ) : null;
+          } catch {
+            return null;
+          }
+        })}
       {state.item.memoryProposals
         ?.filter((proposal) => proposal.stintId === stint.id)
         .map((proposal) => (
-          <SegmentProposal key={proposal.id} item={proposal} />
+          <p key={proposal.id} className="py-2 text-sm text-muted-foreground">
+            {proposal.path} · {state.t.conversation.waitingBelow}
+          </p>
         ))}
-      {last && !state.item.activeStint && stint.stage === state.item.stage && (
-        <ConversationGate state={state} />
-      )}
+
+      {last &&
+        !state.item.activeStint &&
+        stint.stage === state.item.stage &&
+        stint.status === "finished" &&
+        state.gate.nextStage && (
+          <p className="py-2 text-sm text-muted-foreground">
+            {state.t.stints.conversationGate(
+              state.stage ? stageName(state.workflow, state.stage, state.t) : stint.stage,
+            )}{" "}
+            · {state.t.conversation.waitingBelow}
+          </p>
+        )}
       {last &&
         (() => {
           const approval = state.item.stages[stint.stage]?.approved;

@@ -54,6 +54,9 @@ test.each(["en", "zh-CN"] as const)(
       const next = {
         ...snapshot,
         attentionItems: items ? snapshot.attentionItems : [],
+        workItems: items
+          ? snapshot.workItems
+          : snapshot.workItems.map((item) => ({ ...item, activeStint: null, memoryProposals: [] })),
         warnings: warnings ? [warning] : [],
       };
       rerender(
@@ -264,10 +267,18 @@ test.each([attentionProfile, loginAttentionProfile])(
     expect(within(handoff).getByRole("button", { name: "Dismiss" })).toBeEnabled();
     if (profile.availability?.kind === "login-required") {
       expect(
-        within(articles[1]).getByText("test-agent login", { selector: "code" }),
+        within(
+          articles.find(
+            (article) => article.getAttribute("data-attention-kind") === "login-required",
+          ) as HTMLElement,
+        ).getByText("test-agent login", { selector: "code" }),
       ).toBeInTheDocument();
       expect(
-        within(articles[1]).getByRole("button", { name: "Refresh agent availability" }),
+        within(
+          articles.find(
+            (article) => article.getAttribute("data-attention-kind") === "login-required",
+          ) as HTMLElement,
+        ).getByRole("button", { name: "Refresh agent availability" }),
       ).toBeEnabled();
     }
   },
@@ -977,10 +988,10 @@ test("sorts kinds by priority and oldest first without mutating input", () => {
   expect(sortAttentionItems(shuffled).map((item) => item.kind)).toEqual([
     "permission",
     "permission",
-    "login-required",
-    "gate-ready",
-    "handoff-unresolved",
     "memory-proposal",
+    "gate-ready",
+    "login-required",
+    "handoff-unresolved",
     "checkpoint-warning",
     "approval-stale",
   ]);
@@ -1012,10 +1023,10 @@ test.each(["en", "zh-CN"] as const)(
     const sorted = sortAttentionItems(snapshot.attentionItems);
     const icons = [
       "shield-check",
-      "key-round",
-      "list-checks",
-      "message-circle-question",
       "brain",
+      "list-checks",
+      "key-round",
+      "message-circle-question",
       "triangle-alert",
       "history",
     ];
@@ -1033,7 +1044,7 @@ test.each(["en", "zh-CN"] as const)(
       expect(article.querySelectorAll(":scope > h3")).toHaveLength(1);
       expect(article.querySelectorAll(":scope > [data-queue-metadata]")).toHaveLength(1);
       const link = article.querySelector(":scope > .attention-work-item");
-      expect(Boolean(link)).toBe(index !== 1);
+      expect(Boolean(link)).toBe(item.kind !== "login-required");
       if (link) expect(link.previousElementSibling).toHaveAttribute("data-queue-metadata");
       const metadata = article.querySelector("[data-queue-metadata]");
       expect(metadata).toBeInTheDocument();
@@ -1050,9 +1061,9 @@ test.each(["en", "zh-CN"] as const)(
     }
     if (language === "zh-CN") {
       expect(
-        within(articles[4]).getByRole("heading", { name: "记忆提案：AGENTS.md" }),
+        within(articles[1]).getByRole("heading", { name: "记忆提案：AGENTS.md" }),
       ).toBeInTheDocument();
-      expect(articles[1]).not.toHaveTextContent("Sign in with");
+      expect(articles[3]).not.toHaveTextContent("Sign in with");
     }
     expect(
       within(articles[6]).getByRole("button", {
@@ -1191,5 +1202,8 @@ test("Open gate closes the queue and opens the associated work item", async () =
   );
   await userEvent.setup().click(screen.getByRole("button", { name: "Open gate" }));
   expect(onClose).toHaveBeenCalledOnce();
-  expect(onOpenItem).toHaveBeenCalledWith("first", true);
+  expect(onOpenItem).toHaveBeenCalledWith("first");
+  expect(new URLSearchParams(window.location.search).get("request")).toBe(
+    snapshot.attentionItems[0].id,
+  );
 });

@@ -8,7 +8,15 @@ import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
 
-export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
+export function Composer({
+  stint,
+  agent,
+  mode = "plain",
+}: {
+  stint: Stint;
+  agent: string;
+  mode?: "plain" | "reply" | "finish";
+}) {
   const { t } = useLanguage();
   const storageKey = `stintwork.reply.${stint.id}`;
   const saved = useRef<{ text: string; id: string }>();
@@ -91,7 +99,7 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
   }
   return (
     <div className="space-y-2 rounded-xl border border-input bg-card p-2">
-      {!finishing && !stint.finishing && (
+      {mode !== "finish" && !finishing && !stint.finishing && (
         <div className="flex min-w-0 items-end gap-2">
           <Textarea
             aria-label={t.conversation.reply}
@@ -100,7 +108,16 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
             className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
             value={text}
             disabled={!!closed || pending}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setText(next);
+              if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
+              try {
+                sessionStorage.setItem(storageKey, JSON.stringify(key.current));
+              } catch {
+                /* Storage may be unavailable. */
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -132,15 +149,17 @@ export function Composer({ stint, agent }: { stint: Stint; agent: string }) {
         <p className="min-w-0 text-xs text-muted-foreground" role={reason ? "status" : undefined}>
           {reason || t.conversation.replyShortcut}
         </p>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={!!reason || pending}
-          onClick={() => void act("finish")}
-        >
-          {t.conversation.finish}
-        </Button>
+        {mode === "finish" && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!!reason || pending}
+            onClick={() => void act("finish")}
+          >
+            {t.conversation.finish}
+          </Button>
+        )}
       </div>
     </div>
   );

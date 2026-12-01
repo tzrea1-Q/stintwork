@@ -1,4 +1,6 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingApprovalActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, StintEvent } from "@stintwork/core";
 import { useState } from "react";
@@ -6,8 +8,15 @@ import { toast } from "sonner";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { PermissionDetails } from "./PermissionDetails";
 import { Button } from "./ui/Button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/DropdownMenu";
 
 type PermissionAnswerProps = {
+  composer?: boolean;
   showContext?: boolean;
   inline?: boolean;
   notify?: boolean;
@@ -41,6 +50,7 @@ function PermissionAnswerBinding({
   profile,
   onError,
   onSuccess,
+  composer = false,
   showContext = true,
   inline = false,
   notify = showContext,
@@ -120,51 +130,92 @@ function PermissionAnswerBinding({
       )}
       {!inline || !submitted ? (
         <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
-          {request.options.map((option, index) => {
-            const kind =
-              option.kind === "allow_once"
-                ? t.needsYou.allowOnce
-                : option.kind === "allow_always"
-                  ? t.needsYou.allowAlways
-                  : t.needsYou.deny;
-            const firstAllow = request.options.findIndex(
-              (entry) => entry.kind === "allow_once" || entry.kind === "allow_always",
-            );
-            return (
-              <Button
-                type="button"
-                variant={
-                  !inline
-                    ? option.kind === "allow_once"
-                      ? "primary"
-                      : "secondary"
-                    : index === firstAllow
-                      ? "primary"
-                      : "outline"
-                }
-                className={
-                  !inline
-                    ? "h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
-                    : undefined
-                }
-                key={option.optionId}
-                title={inline ? kind : undefined}
-                disabled={
-                  request.binding === "reconnecting" || request.answering || sending || !!submitted
-                }
-                onClick={() => void answer(option.optionId)}
-              >
-                {!inline ? (
-                  <>
-                    <strong>{kind}</strong>
-                    <span>{option.name}</span>
-                  </>
-                ) : (
-                  option.name
-                )}
-              </Button>
-            );
-          })}
+          {request.options
+            .filter(
+              (option) =>
+                !composer || option.kind === "allow_once" || option.kind === "reject_once",
+            )
+            .map((option, index) => {
+              const kind =
+                option.kind === "allow_once"
+                  ? t.needsYou.allowOnce
+                  : option.kind === "allow_always"
+                    ? t.needsYou.allowAlways
+                    : t.needsYou.deny;
+              const firstAllow = request.options.findIndex(
+                (entry) => entry.kind === "allow_once" || entry.kind === "allow_always",
+              );
+              return (
+                <Button
+                  type="button"
+                  variant={
+                    !inline
+                      ? option.kind === "allow_once"
+                        ? "primary"
+                        : "secondary"
+                      : index === firstAllow
+                        ? "primary"
+                        : "outline"
+                  }
+                  className={
+                    !inline
+                      ? "h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
+                      : undefined
+                  }
+                  key={option.optionId}
+                  title={inline ? kind : undefined}
+                  disabled={
+                    request.binding === "reconnecting" ||
+                    request.answering ||
+                    sending ||
+                    !!submitted
+                  }
+                  onClick={() => void answer(option.optionId)}
+                >
+                  {!inline ? (
+                    <>
+                      <strong>{kind}</strong>
+                      <span>{option.name}</span>
+                    </>
+                  ) : (
+                    option.name
+                  )}
+                </Button>
+              );
+            })}
+          {composer &&
+            request.options.some(
+              (option) => option.kind !== "allow_once" && option.kind !== "reject_once",
+            ) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    disabled={
+                      request.binding === "reconnecting" ||
+                      request.answering ||
+                      sending ||
+                      !!submitted
+                    }
+                  >
+                    {t.conversation.moreOptions}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top">
+                  {request.options
+                    .filter(
+                      (option) => option.kind !== "allow_once" && option.kind !== "reject_once",
+                    )
+                    .map((option) => (
+                      <DropdownMenuItem
+                        key={option.optionId}
+                        onSelect={() => void answer(option.optionId)}
+                      >
+                        {option.name}
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
         </div>
       ) : null}
       {submitted &&
