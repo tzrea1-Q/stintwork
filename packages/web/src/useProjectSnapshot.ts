@@ -97,7 +97,7 @@ function isAttentionItem(value: unknown, stages: readonly WorkflowStage[]) {
   );
 }
 
-function readSnapshot(value: unknown): ProjectSnapshot {
+export function readSnapshot(value: unknown): ProjectSnapshot {
   if (!isRecord(value) || !isRecord(value.workflows) || Array.isArray(value.workflows))
     throw new Error(en.connection.errors.invalidWorkflows);
   const workflows = Object.fromEntries(

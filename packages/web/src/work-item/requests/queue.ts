@@ -84,7 +84,10 @@ export function developerRequests(
 export function additionalRequests(snapshot: ProjectSnapshot) {
   return snapshot.workItems.flatMap((workItem) =>
     developerRequests(workItem, snapshot.workflows, snapshot.attentionItems)
-      .filter((request) => !snapshot.attentionItems.some((item) => item.id === request.id))
+      .filter(
+        (request): request is Extract<DeveloperRequest, { kind: "reply" }> =>
+          request.kind === "reply",
+      )
       .map((request) => ({ workItem, request })),
   );
 }

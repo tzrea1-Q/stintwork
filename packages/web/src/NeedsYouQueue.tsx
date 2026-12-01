@@ -31,6 +31,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/T
 import { WarningCallout } from "./ui/WarningCallout";
 import { attentionTitle, type useAttentionAlerts } from "./useAttentionAlerts";
 import { additionalRequests } from "./work-item/requests/queue";
+import { agentName } from "./agent-name";
 
 const kindOrder: AttentionItem["kind"][] = [
   "permission",
@@ -273,22 +274,14 @@ export function NeedsYouQueue({
               .sort((a, b) => {
                 const rank = (entry: typeof a) =>
                   "request" in entry
-                    ? entry.request.request.kind === "permission"
-                      ? 0
-                      : entry.request.request.kind === "reply"
-                        ? 1
-                        : entry.request.request.kind === "finish"
-                          ? 2
-                          : entry.request.request.kind === "memory-proposal"
-                            ? 3
-                            : 4
+                    ? 1
                     : entry.item.kind === "permission"
                       ? 0
                       : entry.item.kind === "memory-proposal"
-                        ? 3
+                        ? 2
                         : entry.item.kind === "gate-ready"
-                          ? 4
-                          : 5;
+                          ? 3
+                          : 4;
                 return rank(a) - rank(b);
               })
               .map((entry) => {
@@ -305,6 +298,11 @@ export function NeedsYouQueue({
                       tabIndex={-1}
                       className="attention-item border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
                     >
+                      <h3>
+                        {t.conversation.agentWaiting(
+                          agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                        )}
+                      </h3>
                       <Button
                         variant="ghost"
                         className="h-auto min-h-8 whitespace-normal text-left"
@@ -315,24 +313,7 @@ export function NeedsYouQueue({
                           onOpenItem(workItem.slug);
                         }}
                       >
-                        {workItem.title} ·{" "}
-                        {request.kind === "reply"
-                          ? t.conversation.waitingReply
-                          : request.kind === "finish"
-                            ? t.conversation.finish
-                            : request.kind === "permission"
-                              ? (request.request.title ?? t.review.visualRefresh07.permission)
-                              : request.kind === "memory-proposal"
-                                ? request.proposal.path
-                                : t.stints.conversationGate(
-                                    stageName(
-                                      snapshot.workflows[workItem.workflow],
-                                      snapshot.workflows[workItem.workflow].stages.find(
-                                        (stage) => stage.id === workItem.stage,
-                                      ) ?? snapshot.workflows[workItem.workflow].stages[0],
-                                      t,
-                                    ),
-                                  )}
+                        {workItem.title} · {workItem.slug}
                       </Button>
                     </article>
                   );

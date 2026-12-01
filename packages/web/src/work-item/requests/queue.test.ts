@@ -2,7 +2,7 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
-import { developerRequests } from "./queue";
+import { additionalRequests, developerRequests } from "./queue";
 
 test("orders simultaneous requests and retains reconnecting permissions until resolved", () => {
   const request = recoveryPermission();
@@ -103,4 +103,15 @@ test("keeps memory ahead of a pending gate and updates after a decision", () => 
   expect(requests()[1]).toMatchObject({ unresolved: "Which format?" });
   item.memoryProposals = [];
   expect(requests().map((request) => request.kind)).toEqual(["gate"]);
+});
+
+test("Needs you counts one waiting stint while composer retains reply and finish", () => {
+  const stint = { ...recoveryStint("resumed"), waiting: true, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  expect(
+    developerRequests(snapshot.workItems[0], snapshot.workflows).map((request) => request.kind),
+  ).toEqual(["reply", "finish"]);
+  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual(["reply"]);
+  snapshot.workItems[0].activeStint = { ...stint, finishing: true };
+  expect(additionalRequests(snapshot)).toEqual([]);
 });

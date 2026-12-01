@@ -21,6 +21,12 @@ const samples: Record<string, unknown[][]> = {
   "timeline.read": [[1], [3]],
   "timeline.other": [[1], [3]],
   "timeline.thoughts": [[1], [3]],
+  "conversation.requestCount": [
+    [1, 3],
+    [2, 3],
+  ],
+  "conversation.memoryPending": [[1], [2]],
+  "conversation.agentWaiting": [["Codex"], ["Agent 原文"]],
   "conversation.queued": [[1], [2]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [

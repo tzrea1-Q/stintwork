@@ -3,24 +3,18 @@ import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import {
   coreText,
   coreTextFields,
-  deriveAttentionItems,
   isRiskyPaths,
   type ProjectSnapshot,
   type Stint,
   type StintRecovery,
-  summarizeStint,
 } from "@stintwork/core";
 import { codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
-import {
-  recoveryPath,
-  recoveryPermission,
-  recoverySnapshot,
-  recoveryStint,
-} from "../src/recovery-test-fixtures";
+import { recoveryPath, recoveryPermission } from "../src/recovery-test-fixtures";
 import { assertLayout } from "./layout-check";
+import { publishRecoveryFixture, recoveryBrowserFixture } from "./requests.fixture";
 
 import { stubLanguagePreference } from "./support/language-preference";
 
@@ -46,14 +40,7 @@ test.afterEach(async ({ page }, info) => {
 });
 
 async function fixture(page: Page, language: "en" | "zh-CN", risky = false) {
-  const stint = recoveryStint();
-  stint.events.push(recoveryPermission());
-  const snapshot = recoverySnapshot(stint);
-  snapshot.agents = [codexProfile];
-  if (risky)
-    snapshot.workItems[0].riskyPaths = [
-      { path: "secret.env", blob: "a".repeat(40), reasons: ["likely-secret"] },
-    ];
+  const { snapshot, stint } = recoveryBrowserFixture(risky);
   fixtureSnapshots.set(page, snapshot);
   let send = () => {};
   let disconnect = () => {};
@@ -76,9 +63,7 @@ async function fixture(page: Page, language: "en" | "zh-CN", risky = false) {
       risks === undefined || isRiskyPaths(risks),
       "Recovery fixture risky paths must pass the real snapshot validator",
     ).toBe(true);
-    snapshot.workItems[0].activeStint = next.status === "running" ? next : null;
-    snapshot.workItems[0].stints = [summarizeStint(next)];
-    snapshot.attentionItems = deriveAttentionItems(snapshot);
+    publishRecoveryFixture(snapshot, next);
     send();
   }
   await page.goto("/?view=pipeline");
@@ -181,8 +166,12 @@ for (const language of ["en", "zh-CN"] as const) {
             .getByText(t.stints.recovery.states.resuming, { exact: true }),
           "The full recovery badge must remain visible with its active stint heading",
         ).toBeInViewport({ ratio: 1 });
-        await expect(live.getByRole("button", { name: /Proceed 原文/ })).toBeDisabled();
-        await expect(live.getByRole("button", { name: /Reject 原文/ })).toBeDisabled();
+        const requestArea = drawer.getByRole("region", { name: t.conversation.requests });
+        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
+        await expect(requestArea.getByRole("button", { name: /Proceed 原文/ })).toBeDisabled();
+        await expect(requestArea.getByRole("button", { name: /Reject 原文/ })).toBeDisabled();
+        await expect(live.getByText(t.conversation.waitingBelow, { exact: false })).toBeVisible();
+        await expect(live.getByRole("button", { name: /Proceed 原文|Reject 原文/ })).toHaveCount(0);
         await capture(page, info, "slow-load-reconnecting", ".work-item-drawer");
         const details = live.getByText(t.stints.recovery.details, { exact: true });
         await details.focus();
@@ -229,23 +218,26 @@ for (const language of ["en", "zh-CN"] as const) {
         const queueTrigger = page.locator("#needs-you-trigger");
         await queueTrigger.click();
         const queue = page.locator(".needs-you-queue");
-        await expect(queue.getByRole("article")).toHaveCount(1);
+        await expect(queue.locator('[data-attention-kind="permission"]')).toHaveCount(1);
         await expect(queue.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
         await expect(queue.getByRole("button", { name: /Proceed 原文/ })).toBeDisabled();
+        await expect(queue.getByRole("button", { name: /Reject 原文/ })).toBeDisabled();
         await capture(page, info, "queue-reconnecting", ".needs-you-queue");
         // A non-owner also supplies reconnecting, never an answerable persisted callback.
         f.publish();
         f.publish();
         f.disconnect();
         await expect.poll(f.connections).toBe(2);
-        await expect(queue.getByRole("article")).toHaveCount(1);
+        await expect(queue.locator('[data-attention-kind="permission"]')).toHaveCount(1);
         f.stint.events = f.stint.events.filter((event) => event.type !== "permission_request");
         f.stint.events.push(recoveryPermission("live"));
         f.stint.recovery.state = "resumed";
         f.publish();
         f.publish();
         await expect(queue.getByText(t.needsYou.waitingPermission)).toBeVisible();
-        await expect(queue.getByRole("article")).toHaveCount(1);
+        await expect(queue.getByRole("button", { name: /Proceed 原文/ })).toBeEnabled();
+        await expect(queue.getByRole("button", { name: /Reject 原文/ })).toBeEnabled();
+        await expect(queue.locator('[data-attention-kind="permission"]')).toHaveCount(1);
         await capture(page, info, "queue-live", ".needs-you-queue");
         await page.keyboard.press("Escape");
         await expect(queueTrigger).toBeFocused();

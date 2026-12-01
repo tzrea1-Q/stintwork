@@ -62,7 +62,13 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     .join(" · ");
 }
 
-export function ConversationGate({ state }: { state: DrawerState }) {
+export function ConversationGate({
+  state,
+  onReviewProposals,
+}: {
+  state: DrawerState;
+  onReviewProposals: () => void;
+}) {
   const { item, workflows, workflow, t } = state;
   const stage = workflow.stages.find((entry) => entry.id === item.stage);
   const gate = gateReadiness(item, workflows);
@@ -71,25 +77,44 @@ export function ConversationGate({ state }: { state: DrawerState }) {
   const reasonId = useId();
   if (!stage || !gate.nextStage) return null;
   const name = stageName(workflow, stage, t);
+  const proposalCount = item.memoryProposals?.length ?? 0;
+  const memoryPending = proposalCount > 0 && !item.memoryProposalError;
+  const hints = gate.conditions
+    .filter((condition) => !condition.ready)
+    .map((condition) => translateCoreText(condition.action, t));
+  const reason = translateCoreText(gate.reason, t);
+  const separateReason = !gate.ready && !hints.includes(reason);
   return (
-    <section
-      aria-label={t.stints.conversationGate(name)}
-      className="my-3 rounded-2xl border border-border bg-card p-4 space-y-3"
-    >
+    <section aria-label={t.stints.conversationGate(name)} className="space-y-3 pt-3">
       <h3 className="font-semibold">{t.stints.conversationGate(name)}</h3>
-      <ul className="space-y-2">
+      <ul id={!separateReason ? reasonId : undefined} className="divide-y divide-border">
         {gate.conditions.map((condition) => (
-          <li key={condition.id} className="rounded-xl border border-border p-3">
-            <strong>{translateCoreText(condition.label, t)}</strong>
+          <li key={condition.id} className="py-2">
+            <strong>
+              {condition.id === "memory" && memoryPending
+                ? t.conversation.memoryPending(proposalCount)
+                : translateCoreText(condition.label, t)}
+            </strong>
             {" · "}
             {condition.ready ? t.stints.ready : t.stints.blocked}
-            {!condition.ready && <p>{translateCoreText(condition.action, t)}</p>}
+            {!condition.ready && (
+              <p>
+                {condition.id === "memory" && !item.memoryProposalError
+                  ? t.conversation.decideMemoryHere
+                  : translateCoreText(condition.action, t)}
+              </p>
+            )}
+            {condition.id === "memory" && memoryPending && (
+              <Button size="sm" onClick={onReviewProposals}>
+                {t.conversation.reviewMemoryHere}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
-      {!gate.ready && (
+      {separateReason && (
         <p id={reasonId} role="status">
-          {translateCoreText(gate.reason, t)}
+          {reason}
         </p>
       )}
       {unresolved && (
@@ -98,24 +123,29 @@ export function ConversationGate({ state }: { state: DrawerState }) {
           <Markdown>{unresolved}</Markdown>
         </>
       )}
-      <Button
-        variant="primary"
-        aria-describedby={!gate.ready ? reasonId : undefined}
-        disabled={
-          !gate.ready ||
-          action.saving ||
-          !!action.message ||
-          action.refreshNeeded ||
-          state.githubReadOnly ||
-          (!!item.github && !item.github.reviewHead)
-        }
-        onClick={() => void action.act(stage.id, "approve")}
+      <div
+        data-request-actions
+        className="sticky bottom-0 z-10 border-t border-border bg-card py-2"
       >
-        {t.stints.approve(name)}
-      </Button>
+        <Button
+          variant="primary"
+          aria-describedby={!gate.ready ? reasonId : undefined}
+          disabled={
+            !gate.ready ||
+            action.saving ||
+            !!action.message ||
+            action.refreshNeeded ||
+            state.githubReadOnly ||
+            (!!item.github && !item.github.reviewHead)
+          }
+          onClick={() => void action.act(stage.id, "approve")}
+        >
+          {t.stints.approve(name)}
+        </Button>
+        {action.message && <p role="status">{action.message}</p>}
+        {action.error && <p role="alert">{action.error}</p>}
+      </div>
       {action.confirmationDialog}
-      {action.message && <p role="status">{action.message}</p>}
-      {action.error && <p role="alert">{action.error}</p>}
     </section>
   );
 }

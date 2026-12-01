@@ -129,7 +129,10 @@ function PermissionAnswerBinding({
         </p>
       )}
       {!inline || !submitted ? (
-        <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
+        <div
+          data-request-actions={composer ? "" : undefined}
+          className={`stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs ${composer ? "sticky bottom-0 z-10 border-t border-border bg-card py-2" : ""}`}
+        >
           {request.options
             .filter(
               (option) =>

@@ -2,7 +2,7 @@
 import { type AttentionItem, type ProjectSnapshot, summarizeStint } from "@stintwork/core";
 import { attentionSnapshot } from "../src/attention-test-fixtures";
 import { recoveryStint } from "../src/recovery-test-fixtures";
-import { dialogSnapshot } from "./dialogs.fixture";
+import { dialogReview, dialogSnapshot } from "./dialogs.fixture";
 
 export const richClock = "2026-11-12T12:00:00Z";
 export const richSnapshot: ProjectSnapshot = structuredClone(dialogSnapshot);
@@ -201,4 +201,109 @@ export function richSnapshotWithEveryKind(): ProjectSnapshot {
   const existing = new Set(snapshot.attentionItems.map((item) => item.kind));
   snapshot.attentionItems.push(...additions.filter((item) => !existing.has(item.kind)));
   return snapshot;
+}
+
+export function waitingStintCount(snapshot: ProjectSnapshot) {
+  return snapshot.workItems.filter(
+    ({ activeStint }) =>
+      activeStint?.status === "running" && activeStint.waiting && !activeStint.finishing,
+  ).length;
+}
+
+export function badgeSnapshot(count: number): ProjectSnapshot {
+  const permission = richSnapshot.attentionItems.find((item) => item.kind === "permission");
+  if (!permission) throw new Error("Rich fixture is missing a permission item");
+  return {
+    ...structuredClone(richSnapshot),
+    attentionItems: Array.from({ length: count - waitingStintCount(richSnapshot) }, (_, index) => ({
+      ...structuredClone(permission),
+      id: `permission-${index}`,
+    })),
+  };
+}
+
+export function overviewStatesFixture() {
+  const snapshot = structuredClone(dialogSnapshot);
+  const base = snapshot.workItems[0];
+  const columns = ["clarify", "spec", "tickets", "implement", "review", "ship"] as const;
+  snapshot.workItems = columns.map((column, index) => ({
+    ...structuredClone(base),
+    slug: `overview-${column}`,
+    title: `Long work item ${column} 工作项标题 ${"内容很长 ".repeat(12)}`,
+    column,
+    stage: snapshot.workflows[base.workflow].stages.find((stage) => stage.column === column)?.id,
+    milestone: index < 3 ? "active" : "planned",
+    activeStint: null,
+    stints: [],
+    tickets: [],
+  }));
+  const running = snapshot.workItems[1];
+  running.activeStint = { ...recoveryStint(), workItem: running.slug, stage: "spec" };
+  running.stints = [{ ...dialogReview, workItem: running.slug }];
+  const stale = snapshot.workItems[3];
+  const github: NonNullable<ProjectSnapshot["workItems"][number]["github"]> = {
+    repository: "example/repo",
+    repositoryId: "repo",
+    issueId: "issue",
+    number: 1,
+    url: "https://example.com/issue/1",
+    complete: true,
+    ticketsStale: true,
+  };
+  stale.github = github;
+  const milestoneName = `Active milestone 里程碑 ${"long name ".repeat(12)}`;
+  snapshot.milestones = [
+    {
+      id: "active",
+      name: milestoneName,
+      status: "active",
+      workItemSlugs: snapshot.workItems.slice(0, 3).map((item) => item.slug),
+    },
+    {
+      id: "planned",
+      name: `Planned 计划 ${"里程碑".repeat(20)}`,
+      status: "planned",
+      workItemSlugs: snapshot.workItems.slice(3).map((item) => item.slug),
+    },
+    ...[1, 2, 3].map((index) => ({
+      id: `shipped-${index}`,
+      name: `Shipped milestone ${index} ${"已交付".repeat(15)}`,
+      status: "shipped" as const,
+      workItemSlugs: [],
+    })),
+  ];
+  snapshot.attentionItems = [
+    {
+      kind: "login-required",
+      id: "login",
+      title: "Sign in",
+      agent: "codex",
+      workItem: null,
+      ticket: null,
+      stintId: null,
+      details: "",
+      raisedAt: "2026-10-13T10:00:00Z",
+      loginCommand: "codex login",
+    },
+  ];
+  return { snapshot, stale, github, milestoneName };
+}
+
+export function overviewFixture(snapshot: ProjectSnapshot) {
+  const item = snapshot.workItems[0];
+  snapshot.milestones = [
+    { id: "overview", name: "Overview milestone", status: "active", workItemSlugs: [item.slug] },
+    { id: "shipped", name: "Shipped milestone", status: "shipped", workItemSlugs: [] },
+  ];
+  item.milestone = "overview";
+  delete item.merged;
+  item.activeStint = null;
+  item.stints = [];
+  item.tickets = [];
+  snapshot.attentionItems = [];
+  return snapshot;
+}
+
+export function emptyOverviewFixture(snapshot: ProjectSnapshot): ProjectSnapshot {
+  return { ...snapshot, workItems: [], milestones: [], attentionItems: [] };
 }

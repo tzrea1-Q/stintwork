@@ -1,6 +1,6 @@
 # 11 — Show what needs the developer in the composer area, one at a time
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 10
 
 ## What to build
@@ -11,11 +11,11 @@ Use Variant D tokens and Stintwork's vocabulary (work item, stint, stage and gat
 
 ## Acceptance criteria
 
-- [ ] Above or in place of the composer show one current request, “1 of N” and previous/next controls. Use this fixed order: (1) permission with requested operation and existing allow/deny options; (2) waiting for a reply, with the composer as answer, a short excerpt of the last agent message and “Show in conversation”; (3) Finish stint when waiting and no replies are queued; (4) memory proposals one at a time, with path, rejection warning, diff in the right panel or expandable, Accept and Reject; (5) gate requirements, Approve and ticket 08's Unresolved confirmation.
-- [ ] A successful decision leaves a one-line read-only timeline record identifying its outcome and subject. Remove action controls from inline permission and memory-proposal cards, the gate card and footer, so each request has exactly one place to act. Keep historical and recovered permission binding rules, failure feedback, proposal restoration warning, gate conditions and confirmation intact.
-- [ ] Needs you lists the same requests in the same order; selecting one opens its work item's conversation with that request active. Navigation, decision and composer remain reachable by keyboard and at 390 px. Existing server actions and tests retain their contracts.
-- [ ] Unit-test queue ordering, selection, updates and removal, and the resulting timeline row logic, including simultaneous requests, failed actions, recovery and read-only records. Exercise existing actions through their public server tests and retain their contracts.
-- [ ] Add Playwright specs at 1440, 1024, 768 and 390 px in en and zh-CN. Generate a real-sized browser fixture in test code, not from the private log: thousands of events with the `c72f9cb9` mix (message deltas, tool calls and updates, thoughts, telemetry, edits, conversation state, replies and permission), preceded by a failed preparation attempt. Exercise this ticket's behaviour against it.
+- [x] Above or in place of the composer show one current request, “1 of N” and previous/next controls. Use this fixed order: (1) permission with requested operation and existing allow/deny options; (2) waiting for a reply, with the composer as answer, a short excerpt of the last agent message and “Show in conversation”; (3) Finish stint when waiting and no replies are queued; (4) memory proposals one at a time, with path, rejection warning, diff in the right panel or expandable, Accept and Reject; (5) gate requirements, Approve and ticket 08's Unresolved confirmation.
+- [x] A successful decision leaves a one-line read-only timeline record identifying its outcome and subject. Remove action controls from inline permission and memory-proposal cards, the gate card and footer, so each request has exactly one place to act. Keep historical and recovered permission binding rules, failure feedback, proposal restoration warning, gate conditions and confirmation intact.
+- [x] Needs you lists the same requests in the same order; selecting one opens its work item's conversation with that request active. Navigation, decision and composer remain reachable by keyboard and at 390 px. Existing server actions and tests retain their contracts.
+- [x] Unit-test queue ordering, selection, updates and removal, and the resulting timeline row logic, including simultaneous requests, failed actions, recovery and read-only records. Exercise existing actions through their public server tests and retain their contracts.
+- [x] Add Playwright specs at 1440, 1024, 768 and 390 px in en and zh-CN. Generate a real-sized browser fixture in test code, not from the private log: thousands of events with the `c72f9cb9` mix (message deltas, tool calls and updates, thoughts, telemetry, edits, conversation state, replies and permission), preceded by a failed preparation attempt. Exercise this ticket's behaviour against it.
 
 ## Comments
 
@@ -32,3 +32,22 @@ Checks on the intermediate tree: queue tests passed (2); a focused web run passe
 Reference adapted at `f98130d9b5518d36d789b0c718ba7e96a55c4397`: `apps/web/src/components/chat/ChatComposer.tsx`, `ComposerPendingApprovalActions.tsx`, `ComposerPendingUserInputPanel.tsx`, and `ComposerBannerStack.tsx`. The existing third-party notice already contains the required MIT licence.
 
 Checks: `VITEST_MAX_WORKERS=2 node_modules/.bin/vitest run --configLoader runner packages/web` passed (108 files, 1,104 tests); `pnpm --config.verify-deps-before-run=false typecheck` passed; `pnpm --config.verify-deps-before-run=false lint` passed with 14 existing warnings and no new warnings; `pnpm --config.verify-deps-before-run=false format:check` passed; `playwright test --list` from `packages/web` collected 716 tests in 26 files; `git diff --check` passed. The sandbox cannot bind ports or launch browsers, so the changed `packages/server/src/memory-proposals.test.ts` and browser specs were not executed here. The coordinator must run that server test, the existing conversational stint and recovery server tests, and the full Playwright suite, including the bilingual 1440/1024/768/390 request scenarios. Ticket Status is unchanged; no commit was made.
+
+**Codex, 2026-12-01:** Bounded the request panel with a scrollable body and pinned header/actions, moved secondary actions inside it, corrected localized gate copy and counter, removed nested cards and duplicate proposal text, and added bilingual unit and 1440/390 viewport assertions; web suite passed (108 files, 1,114 tests; `VITEST_MAX_WORKERS=2`, `--testTimeout 15000` after a default-timeout run hit a five-second timeout), typecheck, lint (14 existing warnings), format check and Playwright collection (724 tests) passed; coordinator must run the Playwright browser suite because this sandbox cannot launch browsers.
+
+**Codex, 2026-12-01:** Counted each waiting stint once in Needs you and its badge, reset proposal action state by proposal ID, targeted the accessible counter status and updated recovery, count and pinned-action browser assertions; web suite passed (108 files, 1,116 tests; two workers, 15-second timeout), typecheck, lint (14 pre-existing warnings), format and Playwright collection (724 tests) passed; coordinator must rerun the full browser suite outside this sandbox.
+
+**Codex, 2026-12-01:** Corrected the Clarify fixture column, shared the request, memory, overview, badge, drawer and recovery snapshot builders with validator tests (including both request-panel states and a rejected mismatch), and repaired risky recovery fixture commit metadata; web unit suite passed (109 files, 1,122 tests; two workers, 15-second timeout), typecheck, lint (14 existing warnings), format check and Playwright collection (724 tests) passed; coordinator must rerun the four affected browser cases outside this sandbox.
+
+**Coordinator, 2026-12-01:** Merged with tickets 10 and 12. Outside the sandbox the full unit suite passes 3,775/3,775. The full browser suite passes 721/724; the three `motion-*`/`appearance` failures pass alone (10/10).
+
+Earlier rounds found and fixed these:
+- After one memory proposal was decided, the next one's Accept and Reject stayed disabled.
+- Needs you counted the waiting agent twice. It now shows one "Codex is waiting for you" item per stint.
+- On the gate request, Approve sat off screen. The area now caps its height, and its header and action row stay pinned.
+- The gate copy pointed to Needs you. It now names what is pending and jumps to it.
+- The counter read "1 共 3". It now reads "1 / 3".
+- The request area nested cards, and Start stint sat flush under it.
+- One spec snapshot failed the validator. Fixture snapshots are now validated in unit tests.
+
+Real-data audit: the maintainer's `the-workflow-runs-itself` in Clarify with two memory proposals and the gate pending, at 1440 and 390 px in en and zh-CN. One request area holds 3 requests. The timeline shows one-line "Waiting for you · see below" pointers. The gate's Approve and the proposal actions are always visible.

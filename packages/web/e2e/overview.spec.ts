@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import type { ProjectSnapshot } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { overviewData } from "../src/overview-data";
-import { recoveryStint } from "../src/recovery-test-fixtures";
-import { dialogReview, dialogSnapshot, gate } from "./dialogs.fixture";
+import { gate } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { assertOverviewCards } from "./overview-checks";
-import { richClock, richSnapshot } from "./rich.fixture";
+import {
+  badgeSnapshot,
+  emptyOverviewFixture,
+  overviewFixture,
+  overviewStatesFixture,
+  richClock,
+  richSnapshot,
+  waitingStintCount,
+} from "./rich.fixture";
 
 import { stubLanguagePreference } from "./support/language-preference";
 
@@ -66,23 +72,8 @@ for (const language of ["en", "zh-CN"] as const) {
           language,
         );
         const response = await page.request.get("/api/project");
-        const snapshot: ProjectSnapshot = await response.json();
+        const snapshot = overviewFixture(await response.json());
         const item = snapshot.workItems[0];
-        snapshot.milestones = [
-          {
-            id: "overview",
-            name: "Overview milestone",
-            status: "active",
-            workItemSlugs: [item.slug],
-          },
-          { id: "shipped", name: "Shipped milestone", status: "shipped", workItemSlugs: [] },
-        ];
-        item.milestone = "overview";
-        delete item.merged;
-        item.activeStint = null;
-        item.stints = [];
-        item.tickets = [];
-        snapshot.attentionItems = [];
         let current = snapshot;
         await page.route("**/api/project", (route) => route.fulfill({ json: current }));
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(current)));
@@ -122,7 +113,7 @@ for (const language of ["en", "zh-CN"] as const) {
           .click();
         await expect(page).toHaveURL(/view=pipeline/);
         await expect(page.getByRole("main", { name: item.title })).toBeVisible();
-        current = { ...snapshot, workItems: [], milestones: [], attentionItems: [] };
+        current = emptyOverviewFixture(snapshot);
         await page.goto("/");
         await expect(overview.getByText(t.board.empty)).toBeVisible();
         await assertLayout(page);
@@ -137,70 +128,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         const request = gate();
         const connected = gate();
-        const snapshot = structuredClone(dialogSnapshot);
-        const base = snapshot.workItems[0];
-        const columns = ["clarify", "spec", "tickets", "implement", "review", "ship"] as const;
-        snapshot.workItems = columns.map((column, index) => ({
-          ...structuredClone(base),
-          slug: `overview-${column}`,
-          title: `Long work item ${column} 工作项标题 ${"内容很长 ".repeat(12)}`,
-          column,
-          stage: snapshot.workflows[base.workflow].stages.find((stage) => stage.column === column)
-            ?.id,
-          milestone: index < 3 ? "active" : "planned",
-          activeStint: null,
-          stints: [],
-          tickets: [],
-        }));
-        const running = snapshot.workItems[1];
-        running.activeStint = { ...recoveryStint(), workItem: running.slug, stage: "spec" };
-        running.stints = [{ ...dialogReview, workItem: running.slug }];
-        const stale = snapshot.workItems[3];
-        const github: NonNullable<ProjectSnapshot["workItems"][number]["github"]> = {
-          repository: "example/repo",
-          repositoryId: "repo",
-          issueId: "issue",
-          number: 1,
-          url: "https://example.com/issue/1",
-          complete: true,
-          ticketsStale: true,
-        };
-        stale.github = github;
-        const milestoneName = `Active milestone 里程碑 ${"long name ".repeat(12)}`;
-        snapshot.milestones = [
-          {
-            id: "active",
-            name: milestoneName,
-            status: "active",
-            workItemSlugs: snapshot.workItems.slice(0, 3).map((item) => item.slug),
-          },
-          {
-            id: "planned",
-            name: `Planned 计划 ${"里程碑".repeat(20)}`,
-            status: "planned",
-            workItemSlugs: snapshot.workItems.slice(3).map((item) => item.slug),
-          },
-          ...[1, 2, 3].map((index) => ({
-            id: `shipped-${index}`,
-            name: `Shipped milestone ${index} ${"已交付".repeat(15)}`,
-            status: "shipped" as const,
-            workItemSlugs: [],
-          })),
-        ];
-        snapshot.attentionItems = [
-          {
-            kind: "login-required",
-            id: "login",
-            title: "Sign in",
-            agent: "codex",
-            workItem: null,
-            ticket: null,
-            stintId: null,
-            details: "",
-            raisedAt: "2026-10-13T10:00:00Z",
-            loginCommand: "codex login",
-          },
-        ];
+        const { snapshot, stale, github, milestoneName } = overviewStatesFixture();
         let publish = () => {};
         await page.routeWebSocket("**/api/live", (socket) => {
           publish = () => socket.send(JSON.stringify(snapshot));
@@ -292,8 +220,6 @@ for (const language of ["en", "zh-CN"] as const) {
 test("Needs you badge fits 7, 42 and 99+", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => localStorage.setItem("stintwork.language", "en"));
-  const permission = richSnapshot.attentionItems.find((item) => item.kind === "permission");
-  if (!permission) throw new Error("Rich fixture is missing a permission item");
   let snapshot = structuredClone(richSnapshot);
   await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
   await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
@@ -302,16 +228,12 @@ test("Needs you badge fits 7, 42 and 99+", async ({ page }) => {
     [42, "42"],
     [150, "99+"],
   ] as const) {
-    snapshot = {
-      ...richSnapshot,
-      attentionItems: Array.from({ length: count }, (_, index) => ({
-        ...structuredClone(permission),
-        id: `permission-${index}`,
-      })),
-    };
+    snapshot = badgeSnapshot(count);
     await page.goto("/?view=overview");
     const trigger = page.locator("#needs-you-trigger");
     const badge = trigger.locator("[data-needs-you-badge]");
+    const expectedCount = snapshot.attentionItems.length + waitingStintCount(snapshot);
+    expect(expectedCount).toBe(count);
     await expect(badge).toHaveText(text);
     const bounds = await badge.evaluate((element) => {
       const badge = element.getBoundingClientRect();

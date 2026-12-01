@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { deriveAttentionItems, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
-import { recoveryStint } from "../src/recovery-test-fixtures";
-import { dialogSnapshot } from "./dialogs.fixture";
+import { decideFixtureProposal, memoryRequestFixture } from "./requests.fixture";
 import { assertLayout } from "./layout-check";
 
 import { stubLanguagePreference } from "./support/language-preference";
@@ -24,35 +22,8 @@ for (const language of ["en", "zh-CN"] as const) {
         (value) => localStorage.setItem("stintwork.language", value),
         language,
       );
-      const snapshot = structuredClone(dialogSnapshot);
+      const { snapshot, stints } = memoryRequestFixture();
       const item = snapshot.workItems[0];
-      const stints = [0, 1].map((index) => ({
-        ...recoveryStint("resumed"),
-        id: `memory-${index}`,
-        workItem: item.slug,
-        status: "finished" as const,
-        startedAt: `2026-10-0${index + 1}T00:00:00Z`,
-        endedAt: `2026-10-0${index + 1}T01:00:00Z`,
-        checkpointCommit: "a".repeat(40),
-      }));
-      item.activeStint = null;
-      item.stints = stints.map(summarizeStint);
-      item.memoryProposals = stints.map((stint, index) => ({
-        kind: "memory-proposal" as const,
-        id: stint.id,
-        workItem: item.slug,
-        stintId: stint.id,
-        agent: stint.agent,
-        ticket: null,
-        title: `Memory ${index}`,
-        details: "",
-        raisedAt: stint.endedAt,
-        path: index ? "AGENTS.md" : "GLOSSARY.md",
-        diff: `@@ -1 +1 @@\n-old ${index}\n+new ${index} ${"x".repeat(300)}`,
-        baseCommit: "base",
-        checkpointCommit: "head",
-      }));
-      snapshot.attentionItems = deriveAttentionItems(snapshot);
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
       let socket: import("@playwright/test").WebSocketRoute | undefined;
       await page.routeWebSocket("**/api/live", (live) => {
@@ -68,8 +39,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.route("**/api/work-items/*/memory-proposals/decision", (route) => {
         const { id, status } = route.request().postDataJSON();
         decisions.push(`${id}:${status}`);
-        item.memoryProposals = item.memoryProposals?.filter((proposal) => proposal.id !== id);
-        snapshot.attentionItems = deriveAttentionItems(snapshot);
+        decideFixtureProposal(snapshot, id);
         socket?.send(JSON.stringify(snapshot));
         return route.fulfill({ json: {} });
       });
@@ -87,7 +57,10 @@ for (const language of ["en", "zh-CN"] as const) {
           `+new ${index}`,
         );
         await expect(requests.getByText(t.review.memory.rejectWarning)).toBeVisible();
-        await requests
+        const actions = requests.locator("[data-request-actions]");
+        await expect(actions.getByRole("button", { name: t.review.memory.accept })).toBeEnabled();
+        await expect(actions.getByRole("button", { name: t.review.memory.reject })).toBeEnabled();
+        await actions
           .getByRole("button", { name: index ? t.review.memory.reject : t.review.memory.accept })
           .click();
       }

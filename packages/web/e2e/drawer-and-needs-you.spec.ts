@@ -7,7 +7,8 @@ import { en } from "../src/i18n/en";
 import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
-import { richClock, richSnapshotWithEveryKind } from "./rich.fixture";
+import { longPath, prepareDrawerFixture, wideCode } from "./drawer.fixture";
+import { richClock, richSnapshotWithEveryKind, waitingStintCount } from "./rich.fixture";
 import { expectNoFocusRing } from "./support/focus-ring";
 
 import { stubLanguagePreference } from "./support/language-preference";
@@ -16,20 +17,11 @@ test.beforeEach(async ({ page }) => {
   await stubLanguagePreference(page);
 });
 
-const longPath = `/worktrees/${"long-directory-工程/".repeat(14)}example.ts`;
-const wideCode = `const longExample = "${"unbroken-code-原文".repeat(100)}";`;
-
 async function openFixture(page: Page, language: "en" | "zh-CN") {
   const response = await page.request.get("/api/project");
   expect(response.ok()).toBe(true);
   const snapshot: ProjectSnapshot = await response.json();
-  const item = snapshot.workItems.find((entry) => entry.slug === "long-title");
-  if (!item?.spec || !item.tickets[0]) throw new Error("The shared long-title fixture is required");
-  item.worktreePath = longPath;
-  item.spec.text += `\n\n${"Long specification with developer content 原文.\n\n".repeat(30)}\n\n\`\`\`ts\n${wideCode}\n\`\`\``;
-  item.tickets[0].title = "A long ticket name 工单标题 ".repeat(12);
-  item.tickets[0].path = longPath;
-  item.tickets[0].body += `\n\n${"Ticket details 原文.\n\n".repeat(20)}\n\n\`\`\`ts\n${wideCode}\n\`\`\``;
+  const item = prepareDrawerFixture(snapshot);
   await page.addInitScript(
     (choice) => localStorage.setItem("stintwork.language", choice),
     language,
@@ -602,13 +594,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.locator("#needs-you-trigger").click();
       const sheet = page.locator(".needs-you-queue");
       const items = sheet.locator("[data-attention-kind]");
-      await expect(items).toHaveCount(snapshot.attentionItems.length);
+      const waitingCount = waitingStintCount(snapshot);
+      await expect(items).toHaveCount(snapshot.attentionItems.length + waitingCount);
       const priority = [
         "permission",
-        "login-required",
-        "gate-ready",
-        "handoff-unresolved",
+        "reply",
         "memory-proposal",
+        "gate-ready",
+        "login-required",
+        "handoff-unresolved",
         "checkpoint-warning",
         "approval-stale",
       ];
@@ -616,7 +610,12 @@ for (const language of ["en", "zh-CN"] as const) {
         elements.map((element) => element.getAttribute("data-attention-kind")),
       );
       expect(kinds.length).toBeGreaterThanOrEqual(7);
-      expect([...new Set(kinds)]).toEqual(priority);
+      expect(new Set(kinds)).toEqual(
+        new Set([
+          ...snapshot.attentionItems.map((item) => item.kind),
+          ...(waitingCount ? ["reply"] : []),
+        ]),
+      );
       expect(kinds.map((kind) => priority.indexOf(kind ?? ""))).toEqual(
         kinds.map((kind) => priority.indexOf(kind ?? "")).sort((a, b) => a - b),
       );

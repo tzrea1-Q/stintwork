@@ -32,6 +32,7 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
+  const requestsPending = conversation && developerRequests(item, workflows).length > 0;
   const composer =
     conversation &&
     !starting &&
@@ -42,88 +43,97 @@ export function Footer({
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
     return gateAction.confirmationDialog;
+  const secondaryActions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
+      {showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint) && (
+        <section
+          aria-label={t.stints.stageStintSection}
+          className={
+            startPrimary && !requestsPending
+              ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
+              : "contents [&_.brief-action]:mb-0"
+          }
+        >
+          <h3 className="sr-only">
+            {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
+          </h3>
+          <StageBriefPreview
+            conversational={conversation}
+            item={item}
+            workflows={workflows}
+            githubReadOnly={githubReadOnly}
+          />
+        </section>
+      )}
+      {nextTicket && (
+        <div
+          className={
+            startPrimary && !requestsPending
+              ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
+              : "contents [&_.brief-action]:mb-0"
+          }
+        >
+          <span
+            className="order-first block min-w-0 basis-full truncate"
+            data-truncate
+            title={`${t.stints.nextTicket}: ${ticketNumber(nextTicket.number)} · ${nextTicket.title}`}
+          >
+            {t.stints.nextTicket}: {ticketNumber(nextTicket.number)} · {nextTicket.title}
+          </span>
+          <TicketBriefPreview
+            conversational={conversation}
+            item={item}
+            ticket={nextTicket}
+            workflows={workflows}
+            githubReadOnly={githubReadOnly}
+          />
+        </div>
+      )}
+      {!conversation && approvePrimary && stage && (
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={gateAction.saving || !!gateAction.message || gateAction.refreshNeeded}
+          onClick={() => void gateAction.act(stage.id, "approve")}
+        >
+          {t.stints.approve(stageName(workflow, stage, t))}
+        </Button>
+      )}
+      {(activeTab !== "overview" || item.merged) && gateAction.message && (
+        <p role="status">{gateAction.message}</p>
+      )}
+      {(activeTab !== "overview" || item.merged) && gateAction.error && (
+        <p role="alert">{gateAction.error}</p>
+      )}
+      {item.worktreePath && (
+        <Button
+          variant={reviewPrimary ? "primary" : "secondary"}
+          size="sm"
+          onClick={() => setReviewOpen(true)}
+        >
+          {t.stints.openReview}
+        </Button>
+      )}
+    </div>
+  );
   return (
     <m.footer
       layout="position"
-      className="drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+      className={
+        conversation
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+      }
     >
       {gateAction.confirmationDialog}
-      <div className={conversation ? "mx-auto w-full max-w-4xl" : undefined}>
-        {composer && <RequestArea state={state} />}
-        {(!composer || !item.activeStint) && (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
-            {showStageAction &&
-              !(conversation && item.stints.length === 0 && !item.activeStint) && (
-                <section
-                  aria-label={t.stints.stageStintSection}
-                  className={
-                    startPrimary
-                      ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
-                      : "contents [&_.brief-action]:mb-0"
-                  }
-                >
-                  <h3 className="sr-only">
-                    {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
-                  </h3>
-                  <StageBriefPreview
-                    conversational={conversation}
-                    item={item}
-                    workflows={workflows}
-                    githubReadOnly={githubReadOnly}
-                  />
-                </section>
-              )}
-            {nextTicket && (
-              <div
-                className={
-                  startPrimary
-                    ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
-                    : "contents [&_.brief-action]:mb-0"
-                }
-              >
-                <span
-                  className="order-first block min-w-0 basis-full truncate"
-                  data-truncate
-                  title={`${t.stints.nextTicket}: ${ticketNumber(nextTicket.number)} · ${nextTicket.title}`}
-                >
-                  {t.stints.nextTicket}: {ticketNumber(nextTicket.number)} · {nextTicket.title}
-                </span>
-                <TicketBriefPreview
-                  conversational={conversation}
-                  item={item}
-                  ticket={nextTicket}
-                  workflows={workflows}
-                  githubReadOnly={githubReadOnly}
-                />
-              </div>
-            )}
-            {!conversation && approvePrimary && stage && (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={gateAction.saving || !!gateAction.message || gateAction.refreshNeeded}
-                onClick={() => void gateAction.act(stage.id, "approve")}
-              >
-                {t.stints.approve(stageName(workflow, stage, t))}
-              </Button>
-            )}
-            {(activeTab !== "overview" || item.merged) && gateAction.message && (
-              <p role="status">{gateAction.message}</p>
-            )}
-            {(activeTab !== "overview" || item.merged) && gateAction.error && (
-              <p role="alert">{gateAction.error}</p>
-            )}
-            {item.worktreePath && (
-              <Button
-                variant={reviewPrimary ? "primary" : "secondary"}
-                size="sm"
-                onClick={() => setReviewOpen(true)}
-              >
-                {t.stints.openReview}
-              </Button>
-            )}
-          </div>
+      <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
+        {composer && (
+          <RequestArea
+            state={state}
+            secondaryActions={requestsPending && !item.activeStint ? secondaryActions : undefined}
+          />
         )}
+        {(!requestsPending || starting) && (!composer || !item.activeStint) && secondaryActions}
       </div>
     </m.footer>
   );

@@ -98,7 +98,14 @@ export function Composer({
     }
   }
   return (
-    <div className="space-y-2 rounded-xl border border-input bg-card p-2">
+    <div
+      data-request-actions={mode === "plain" ? undefined : ""}
+      className={
+        mode === "plain"
+          ? "space-y-2 rounded-xl border border-input bg-card p-2"
+          : "sticky bottom-0 z-10 space-y-2 border-t border-border bg-card py-2"
+      }
+    >
       {mode !== "finish" && !finishing && !stint.finishing && (
         <div className="flex min-w-0 items-end gap-2">
           <Textarea

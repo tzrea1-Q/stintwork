@@ -17,6 +17,7 @@ export function MemoryProposal({
   variant = "card",
   showDetails = true,
   collapsibleDiff = false,
+  requestPanel = false,
 }: {
   item: MemoryProposalAttentionItem;
   onError: (reason: string | Error) => void;
@@ -24,6 +25,7 @@ export function MemoryProposal({
   variant?: "card" | "inline";
   showDetails?: boolean;
   collapsibleDiff?: boolean;
+  requestPanel?: boolean;
 }) {
   const { t } = useLanguage();
   const [sending, setSending] = useState(false);
@@ -122,7 +124,10 @@ export function MemoryProposal({
           </CodeBlock>
         </section>
       )}
-      <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
+      <div
+        data-request-actions={requestPanel ? "" : undefined}
+        className={`stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs ${requestPanel ? "sticky bottom-0 z-10 border-t border-border bg-card py-2" : ""}`}
+      >
         <Button
           type="button"
           variant="primary"
