@@ -31,6 +31,7 @@ test("conversation replies, finish, stop and failure through project actions", a
   git(root, "add", "--all");
   git(root, "commit", "--quiet", "-m", "Fixture");
   const turn: FakeAgentStep[] = [
+    { type: "expect-prompt", includes: "Simplified Chinese" },
     { type: "delay", milliseconds: 500 },
     { type: "write", path: "result.txt", content: "Changed" },
     { type: "message", text: "Question" },
@@ -47,14 +48,16 @@ test("conversation replies, finish, stop and failure through project actions", a
     afterTurnRequests: [
       [
         { type: "expect-prompt", includes: "Early" },
+        { type: "expect-prompt", includes: "Simplified Chinese" },
         { type: "delay", milliseconds: 300 },
         { type: "message", text: "Received" },
       ],
       [
         { type: "expect-prompt", includes: "Answer" },
+        { type: "expect-prompt", includes: "Simplified Chinese" },
         { type: "message", text: "Received again" },
       ],
-      handoff,
+      [{ type: "expect-prompt", includes: "Simplified Chinese" }, ...handoff],
     ],
   });
   const stopLauncher = createFakeAgentLauncher([], handoff);
@@ -100,7 +103,10 @@ test("conversation replies, finish, stop and failure through project actions", a
     return (await response.json()).stint as Stint;
   };
   try {
+    expect((await post("/api/project/language", { language: "zh-CN" })).status).toBe(200);
     const stint = await start();
+    expect(stint.brief.language).toBe("zh-CN");
+    expect((await post("/api/project/language", { language: "en" })).status).toBe(200);
     const [busy, concurrentDuplicate] = await Promise.all([
       post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" }),
       post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" }),

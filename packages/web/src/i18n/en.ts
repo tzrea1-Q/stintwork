@@ -784,6 +784,7 @@ export const en = {
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
   conversation: {
+    agentLanguage: "Agent language",
     waiting: "Waiting for your reply",
     permissionPending: "Answer the permission request first",
     working: "The agent is working",

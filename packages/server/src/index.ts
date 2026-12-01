@@ -22,6 +22,7 @@ import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 import { addBriefPreviewRoute } from "./brief-preview.js";
+import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
@@ -1518,6 +1519,7 @@ export function createProjectServer(
     },
     refresh,
   };
+  addProjectLanguageRoute(app, root);
   addBriefPreviewRoute(app, readProjectFiles, root, agentRegistry, refresh, githubBriefSource);
   addStintHistoryRoute(app, files, (...args) => hasPermissionBinding(...args));
   addWorkItemDiffRoute(app, root, readProjectFiles, () => snapshot);

@@ -7,6 +7,12 @@ import { dialogBrief, dialogItem, dialogSnapshot, gate as requestGate } from "./
 import { assertLayout } from "./layout-check";
 import { expectNoAddedFocusRing, expectNoFocusRing } from "./support/focus-ring";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 const wideCode = `const result = ${JSON.stringify("Developer-authored content 原文 ".repeat(80))};`;
 const recorded: Stint = {
   id: "recorded-stint",

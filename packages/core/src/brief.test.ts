@@ -310,7 +310,8 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n- Keep the project checks green." +
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +
       `\n- Commit referencing the ticket (${ticketPath}); do not push.` +
-      "\n- Record only checks actually run, with their results.",
+      "\n- Record only checks actually run, with their results." +
+      "\n\nWrite to the developer in English. Code, identifiers, commit messages and repository documents follow project conventions.",
   );
   expect(brief.lastHandoff).toBeNull();
   expect(brief.changedPaths).toEqual([]);

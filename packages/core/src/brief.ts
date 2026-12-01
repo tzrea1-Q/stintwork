@@ -14,7 +14,12 @@ export type BriefHandoff = {
   unresolved: string;
   nextStep: string;
 };
+export type Language = "en" | "zh-CN";
+export function languageInstruction(language: Language = "en") {
+  return `Write to the developer in ${language === "zh-CN" ? "Simplified Chinese" : "English"}. Code, identifiers, commit messages and repository documents follow project conventions.`;
+}
 export type Brief = {
+  language?: Language;
   permissionLevel?: PermissionLevel;
   agent?: string;
   warnings?: readonly CoreText[];
@@ -27,6 +32,7 @@ export type Brief = {
   prompt: string;
 };
 export type BriefInput = {
+  language?: Language;
   files: RepoFiles;
   workItem: Pick<WorkItem, "slug" | "spec"> & { intent?: string };
   stage: WorkflowStage;
@@ -82,6 +88,7 @@ export function compileBrief({
   files,
   workItem,
   stage,
+  language = "en",
   ticket = null,
   lastHandoff = null,
   developerNotes = [],
@@ -207,8 +214,10 @@ export function compileBrief({
           ? ["- Leave gate approval to the developer."]
           : []),
       ].join("\n"),
+      languageInstruction(language),
     ].join("\n\n");
     return {
+      language,
       skill: stage.skill,
       pointers,
       lastHandoff: handoff,
@@ -302,8 +311,10 @@ export function compileBrief({
           ]),
       "- Record only checks actually run, with their results.",
     ].join("\n"),
+    languageInstruction(language),
   ].join("\n\n");
   return {
+    language,
     skill: stage.skill,
     pointers,
     lastHandoff: handoff,

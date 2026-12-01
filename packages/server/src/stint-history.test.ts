@@ -41,6 +41,7 @@ import {
 } from "@stintwork/agents/testing";
 import {
   gateReadiness,
+  languageInstruction,
   indexStints,
   summarizeStint,
   type ProjectSnapshot,
@@ -1134,7 +1135,9 @@ test.skipIf(!nativeProcessInspection).each(
         additionalDirectories: expect.arrayContaining([expect.any(String)]),
       });
       expect(resumed[2].params.modeId).toBe(agent === "claude" ? "acceptEdits" : "workspace-write");
-      expect(resumed[3].params.prompt).toEqual([{ type: "text", text: continuationInstruction }]);
+      expect(resumed[3].params.prompt).toEqual([
+        { type: "text", text: `${continuationInstruction}\n\n${languageInstruction()}` },
+      ]);
       expect(
         resumed.every(
           (call) =>
@@ -1162,7 +1165,7 @@ test.skipIf(!nativeProcessInspection).each(
         trace.filter(
           (call) =>
             call.method === "session/prompt" &&
-            call.params.prompt[0].text === continuationInstruction,
+            call.params.prompt[0].text === `${continuationInstruction}\n\n${languageInstruction()}`,
         ),
       ).toHaveLength(crashes);
       expect(
@@ -3880,7 +3883,9 @@ test.each(
           return {};
         },
         async prompt({ prompt }) {
-          expect(prompt).toEqual([{ type: "text", text: continuationInstruction }]);
+          expect(prompt).toEqual([
+            { type: "text", text: `${continuationInstruction}\n\n${languageInstruction()}` },
+          ]);
           const answer = await client.requestPermission({
             sessionId: "fake-session",
             toolCall: {
@@ -4514,6 +4519,7 @@ test.each(["waiting", "work", "fallback"] as const)(
       scenario === "waiting" ? "waiting" : "work",
     );
     started.stint.conversational = true;
+    started.stint.brief.language = "zh-CN";
     const phase = entries.find((entry) => entry.type === "recovery" && entry.kind === "phase");
     if (phase?.type !== "recovery" || phase.kind !== "phase") throw new Error("Expected phase");
     delete phase.progress.handoff;
@@ -4573,6 +4579,15 @@ test.each(["waiting", "work", "fallback"] as const)(
       handoffTimeoutMs: 3000,
     });
     await server.app.request("/api/health");
+    expect(
+      (
+        await server.app.request("/api/project/language", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ language: "en" }),
+        })
+      ).status,
+    ).toBe(200);
     const read = () => indexStints(createNodeRepoFiles(root)).stints[0];
     if (scenario === "fallback") {
       await expect.poll(() => read().status).toBe("interrupted");
@@ -4617,11 +4632,16 @@ test.each(["waiting", "work", "fallback"] as const)(
             async () => (await calls()).filter((call) => call.method === "session/prompt").length,
           )
           .toBe(1);
+        const prompt = (await calls()).filter((call) => call.method === "session/prompt").at(-1);
+        expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
       } else {
         const prompts = (await calls())
           .filter((call) => call.method === "session/prompt")
           .map((call) => call.params.prompt[0].text);
-        expect(prompts.slice(-2)).toEqual(["First queued", "Second queued"]);
+        expect(prompts.slice(-2)).toEqual([
+          `First queued\n\n${languageInstruction("zh-CN")}`,
+          `Second queued\n\n${languageInstruction("zh-CN")}`,
+        ]);
         expect(prompts).not.toContain("In flight");
         expect(read().events).toContainEqual(
           expect.objectContaining({

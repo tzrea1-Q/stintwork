@@ -22,6 +22,12 @@ import {
 } from "../src/recovery-test-fixtures";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 const fixtureSnapshots = new WeakMap<Page, ProjectSnapshot>();
 
 test.afterEach(async ({ page }, info) => {

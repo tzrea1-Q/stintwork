@@ -607,6 +607,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     typeof worktree.branch === "string" &&
     typeof brief?.prompt === "string" &&
     (brief.permissionLevel === undefined || isPermissionLevel(brief.permissionLevel)) &&
+    (brief.language === undefined || brief.language === "en" || brief.language === "zh-CN") &&
     (brief.developerNotes === undefined ||
       (Array.isArray(brief.developerNotes) &&
         brief.developerNotes.every(

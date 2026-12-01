@@ -72,6 +72,7 @@ import {
   verifyStintWorktree,
   reserveStintWorkItem,
 } from "./stint-history.js";
+import { languageInstruction } from "@stintwork/core";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
 import { assertWorkflowUnchanged } from "./workflow-writes.js";
@@ -724,6 +725,7 @@ export function addStintRoutes(
             : {}),
         ...(additionalDirectories ? { additionalDirectories } : {}),
         prompt: recovery ? "" : brief.prompt,
+        languageInstruction: languageInstruction(brief.language),
         ...(recovery?.sessionId
           ? {
               resume: {
@@ -1440,7 +1442,15 @@ export function addStintRoutes(
             throw error;
           }
           const { stage } = prepared;
-          let brief = { ...prepared.brief, agent: agent.id };
+          let brief = {
+            ...prepared.brief,
+            language: initialBrief.language,
+            prompt: prepared.brief.prompt.replace(
+              languageInstruction(prepared.brief.language),
+              languageInstruction(initialBrief.language),
+            ),
+            agent: agent.id,
+          };
           const id = state.id as string;
           const logs = prepareLogs(root);
           const setupMessages: CoreText[] = [];
@@ -1507,7 +1517,15 @@ export function addStintRoutes(
               githubSource,
             );
             if (review.reason) throw new CoreTextError(review.reason);
-            brief = { ...review.brief, agent: agent.id };
+            brief = {
+              ...review.brief,
+              language: initialBrief.language,
+              prompt: review.brief.prompt.replace(
+                languageInstruction(review.brief.language),
+                languageInstruction(initialBrief.language),
+              ),
+              agent: agent.id,
+            };
           }
           state.setupCancellation?.signal.throwIfAborted();
           const path = join(logs.directory, `${id}.jsonl`);

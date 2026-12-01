@@ -787,6 +787,7 @@ export const zhCN: Catalog = {
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
   conversation: {
+    agentLanguage: "Agent 语言",
     waiting: "等待你的回复",
     permissionPending: "请先处理权限请求",
     working: "Agent 正在工作",

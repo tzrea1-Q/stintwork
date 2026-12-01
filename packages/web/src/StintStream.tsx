@@ -411,6 +411,11 @@ export function StintStream({
   };
   return (
     <div className="stint-stream min-w-0 [overflow-wrap:anywhere]">
+      {stint.brief.language && (
+        <p className="text-xs text-muted-foreground">
+          {t.conversation.agentLanguage}: {stint.brief.language === "en" ? "English" : "简体中文"}
+        </p>
+      )}
       <StintRecovery
         stint={stint}
         variant={

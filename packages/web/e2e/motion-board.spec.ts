@@ -3,6 +3,12 @@ import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { motionBoardSnapshot, moveMotionCard } from "./motion-board.fixture";
 import { longTaskBudgetMs, sampleElementFrames, sampleFrames } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 
 for (const initialView of ["pipeline", "overview"] as const) {

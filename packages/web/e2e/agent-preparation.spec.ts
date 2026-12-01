@@ -7,6 +7,12 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { dialogBrief, dialogItem, dialogSnapshot, gate } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 async function capture(page: Page, testInfo: TestInfo, state: string) {
   const dialog = page.locator('.brief-preview-sheet[data-state="open"]');
   await expect(dialog).toBeVisible();
