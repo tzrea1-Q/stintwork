@@ -1200,7 +1200,9 @@ export function addStintRoutes(
       const streaming = context.req.header("accept") === "application/x-ndjson";
       const cancelSetup = () => {
         if (state.stopRequested || state.ending || state.suspending || state.startReady) return;
-        state.setupCancellation?.abort(new Error("Start connection closed during preparation."));
+        state.setupCancellation?.abort(
+          new CoreTextError({ code: "agent.preparationConnectionClosed" }),
+        );
       };
       const requestSignal = context.req.raw.signal;
       requestSignal.addEventListener("abort", cancelSetup, { once: true });
@@ -1367,7 +1369,7 @@ export function addStintRoutes(
             throw preparationError;
           }
           if (selected?.source === "pending")
-            throw new Error("Agent source must be selected before launch.");
+            throw new CoreTextError({ code: "agent.preparationSourceRequired" });
           state.setupCancellation?.signal.throwIfAborted();
           if (workItem.github) {
             const verified = await prepareStintBrief(

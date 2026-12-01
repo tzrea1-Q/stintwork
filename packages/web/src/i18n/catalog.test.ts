@@ -14,6 +14,13 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "timeline.workedFor": [["1 min 14 s"]],
+  "timeline.ready": [["Codex"]],
+  "timeline.execute": [[1], [3]],
+  "timeline.edit": [[1], [3]],
+  "timeline.read": [[1], [3]],
+  "timeline.other": [[1], [3]],
+  "timeline.thoughts": [[1], [3]],
   "conversation.queued": [[1], [2]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [

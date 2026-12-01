@@ -152,7 +152,7 @@ export type StintEvent =
       delivery?: "queued" | "delivered" | "undelivered" | "uncertain";
     }
   | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" | "uncertain" }
-  | { type: "conversation_state"; state: "working" | "waiting" | "finishing" }
+  | { type: "conversation_state"; state: "working" | "waiting" | "finishing"; at?: string }
   | { type: "message"; id: string; text: string; message?: CoreTextMessage }
   | { type: "thought"; id: string; text: string }
   | {
@@ -196,6 +196,7 @@ export type Stint = {
   dependencySetupStarted?: boolean;
   brief: Brief;
   events: StintEvent[];
+  firstAgentTurnAt?: string;
   waiting?: boolean;
   finishing?: boolean;
   handoff: BriefHandoff | null;
@@ -418,6 +419,9 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     return {
       ...stint,
       recovery,
+      ...(entry.kind === "phase" && entry.progress.phase === "work" && !stint.firstAgentTurnAt
+        ? { firstAgentTurnAt: entry.at }
+        : {}),
       ...((entry.kind === "resume" &&
         ["resuming", "suspending", "suspended"].includes(entry.state)) ||
       entry.kind === "stop_requested"
@@ -443,6 +447,27 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
   if (entry.type === "event")
     return {
       ...stint,
+      ...(!stint.firstAgentTurnAt &&
+      ((entry.event.type === "conversation_state" && entry.event.state === "working") ||
+        entry.event.type === "message_delta" ||
+        entry.event.type === "thought_delta" ||
+        entry.event.type === "thought" ||
+        entry.event.type === "tool_call" ||
+        entry.event.type === "tool_call_update" ||
+        entry.event.type === "plan" ||
+        (entry.event.type === "message" &&
+          !entry.event.id.startsWith("agent-preparation-") &&
+          !entry.event.id.startsWith("setup-") &&
+          !entry.event.message?.code.startsWith("agent.source.") &&
+          !entry.event.message?.code.startsWith("agent.reason.") &&
+          ![
+            "agent.executableDetails",
+            "stream.wroteWorkflow",
+            "stream.installDependencies",
+            "stream.dependenciesReady",
+          ].includes(entry.event.message?.code ?? "")))
+        ? { firstAgentTurnAt: entry.at }
+        : {}),
       ...(entry.event.type === "conversation_state"
         ? { waiting: entry.event.state === "waiting", finishing: entry.event.state === "finishing" }
         : (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
@@ -453,7 +478,9 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
         stint.events,
         entry.event.type === "permission_request"
           ? { ...entry.event, raisedAt: entry.event.raisedAt ?? entry.at }
-          : entry.event,
+          : entry.event.type === "conversation_state"
+            ? { ...entry.event, at: entry.event.at ?? entry.at }
+            : entry.event,
       ),
     };
   return {
@@ -470,7 +497,15 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     ...(entry.handoffError ? { handoffError: entry.handoffError } : {}),
     ...(entry.handoffErrorMessage ? { handoffErrorMessage: entry.handoffErrorMessage } : {}),
     ...(entry.error ? { error: entry.error } : {}),
-    ...(entry.errorMessage ? { errorMessage: entry.errorMessage } : {}),
+    ...(entry.errorMessage
+      ? { errorMessage: entry.errorMessage }
+      : entry.status === "preparation-failed" &&
+          entry.error === "Start connection closed during preparation."
+        ? { errorMessage: { code: "agent.preparationConnectionClosed" as const } }
+        : entry.status === "preparation-failed" &&
+            entry.error === "Agent source must be selected before launch."
+          ? { errorMessage: { code: "agent.preparationSourceRequired" as const } }
+          : {}),
   };
 }
 
@@ -523,7 +558,10 @@ export function isStintEvent(value: unknown): value is StintEvent {
       ["delivered", "undelivered", "uncertain"].includes(String(event.delivery))
     );
   if (event.type === "conversation_state")
-    return ["working", "waiting", "finishing"].includes(String(event.state));
+    return (
+      ["working", "waiting", "finishing"].includes(String(event.state)) &&
+      (event.at === undefined || typeof event.at === "string")
+    );
   if (event.type === "permission_delivery")
     return (
       typeof event.requestId === "string" &&

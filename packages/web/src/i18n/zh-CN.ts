@@ -786,6 +786,22 @@ export const zhCN: Catalog = {
     contents: "目录",
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
+  timeline: {
+    worked: "已完成工作",
+    workedFor: (duration) => `工作了 ${duration}`,
+    millisecond: "毫秒",
+    second: "秒",
+    minute: "分",
+    hour: "时",
+    thinking: "思考中…",
+    ready: (agent) => `${agent} 已就绪`,
+    execute: (count) => `执行了 ${count} 条命令`,
+    edit: (count) => `编辑了 ${count} 个文件`,
+    read: (count) => `读取了 ${count} 项`,
+    other: (count) => `执行了 ${count} 项操作`,
+    thoughts: (count) => `${count} 条思考`,
+    latest: "跳转到最新内容",
+  },
   conversation: {
     waiting: "等待你的回复",
     permissionPending: "请先处理权限请求",
@@ -1164,6 +1180,8 @@ export const zhCN: Catalog = {
       "发布包的下载大小缺失或已过期。请让维护者提供匹配的 Agent 配置文件，然后重试。",
     "agent.npmMissing": "请安装包含 npm 的 Node.js，或将 npm 加入登录 shell 的 PATH，然后重试。",
     "agent.preparationCancelled": "Agent 准备已取消，可以重试。",
+    "agent.preparationConnectionClosed": "准备期间启动连接已关闭。",
+    "agent.preparationSourceRequired": "启动前必须选择 Agent 来源。",
     "agent.executableDetails": ({ path, version, adapter }) =>
       `可执行文件：${path} · 版本：${version}${adapter ? ` · 适配器：${adapter}` : ""}`,
 

@@ -1008,6 +1008,12 @@ test("a disconnected start during preparation records a failure with its reason"
   expect(log).not.toContain("stop_requested");
   expect(JSON.parse(log.trim().split("\n").at(-1) as string)).toMatchObject({
     error: expect.stringContaining("Start connection closed"),
+    errorMessage: { code: "agent.preparationConnectionClosed" },
+  });
+  const replay = await (await project.app.request(`/api/stints/${confirmation.stintId}`)).json();
+  expect(replay.stint).toMatchObject({
+    status: "preparation-failed",
+    errorMessage: { code: "agent.preparationConnectionClosed" },
   });
   expect(launch).not.toHaveBeenCalled();
 });

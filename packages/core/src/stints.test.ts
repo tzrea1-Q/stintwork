@@ -72,6 +72,27 @@ test("ended stint diagnostics retain message metadata in replay and summaries wi
   ).toBeUndefined();
 });
 
+test("legacy disconnected preparation is localized on replay without changing other errors", () => {
+  const ended = {
+    type: "ended" as const,
+    at: "now",
+    status: "preparation-failed" as const,
+    error: "Start connection closed during preparation.",
+  };
+  const stint = foldStintLog([started, ended]);
+  expect(stint?.errorMessage).toEqual({ code: "agent.preparationConnectionClosed" });
+  expect(
+    foldStintLog([started, { ...ended, error: "Agent source must be selected before launch." }])
+      ?.errorMessage,
+  ).toEqual({ code: "agent.preparationSourceRequired" });
+  expect(stint && summarizeStint(stint).errorMessage).toEqual({
+    code: "agent.preparationConnectionClosed",
+  });
+  expect(
+    foldStintLog([started, { ...ended, error: "Unknown failure" }])?.errorMessage,
+  ).toBeUndefined();
+});
+
 test("checkpoint warnings validate as metadata and survive folding and summaries", () => {
   const warnings = [{ path: ".env", reasons: ["likely-secret"], excluded: true }];
   expect(isCheckpointWarnings(warnings)).toBe(true);
@@ -868,4 +889,50 @@ test("attempt cleanup proof validates without changing recovery state or saved f
     },
   ];
   expect(foldStintLog([...entries, cleanup])).toEqual(foldStintLog(entries));
+});
+
+test("conversation state keeps its log timestamp for turn duration in replay", () => {
+  const stint = foldStintLog([
+    started,
+    {
+      type: "event",
+      at: "2026-01-01T00:00:14Z",
+      event: { type: "conversation_state", state: "waiting" },
+    },
+  ]);
+  expect(stint?.events).toContainEqual({
+    type: "conversation_state",
+    state: "waiting",
+    at: "2026-01-01T00:00:14Z",
+  });
+  expect(isStintEvent({ type: "conversation_state", state: "waiting", at: 42 })).toBe(false);
+});
+
+test("preparation timing uses the first work phase or agent event, in live and replay", () => {
+  const preparation: StintLogEntry = {
+    type: "event",
+    at: "2026-01-01T00:00:05Z",
+    event: { type: "message", id: "setup-1", text: "Preparing" },
+  };
+  const work: StintLogEntry = {
+    type: "recovery",
+    version: 1,
+    at: "2026-01-01T00:00:14Z",
+    kind: "phase",
+    attemptId: "attempt",
+    progress: { phase: "work" },
+  };
+  const output: StintLogEntry = {
+    type: "event",
+    at: "2026-01-01T00:00:17Z",
+    event: { type: "message_delta", id: "agent", text: "Hello" },
+  };
+  const initial = applyStintLogEntry(null, started);
+  const prepared = applyStintLogEntry(initial, preparation);
+  expect(prepared?.firstAgentTurnAt).toBeUndefined();
+  const startedWork = applyStintLogEntry(prepared, work);
+  expect(startedWork?.firstAgentTurnAt).toBe(work.at);
+  expect(applyStintLogEntry(startedWork, output)?.firstAgentTurnAt).toBe(work.at);
+  expect(foldStintLog([started, preparation, work, output])?.firstAgentTurnAt).toBe(work.at);
+  expect(foldStintLog([started, preparation, output])?.firstAgentTurnAt).toBe(output.at);
 });

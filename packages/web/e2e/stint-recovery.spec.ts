@@ -142,28 +142,24 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           live.getByRole("button", { name: t.stints.stopStint, exact: true }),
         ).toBeEnabled();
-        const contentBounds = await drawer
-          .getByRole("region", { name: t.conversation.title })
-          .boundingBox();
-        for (const element of [
-          heading,
-          live
-            .locator(".stint-recovery")
-            .getByText(t.stints.recovery.states.resuming, { exact: true }),
-        ]) {
-          const bounds = await element.boundingBox();
-          expect(
-            bounds &&
-              contentBounds &&
-              bounds.y >= contentBounds.y &&
-              bounds.y + bounds.height <= contentBounds.y + contentBounds.height,
-          ).toBeTruthy();
-        }
-        expect(
-          await drawer
-            .getByRole("region", { name: t.conversation.title })
-            .evaluate((element) => element.scrollTop),
-        ).toBe(0);
+        const conversation = drawer.getByRole("region", { name: t.conversation.title });
+        await expect
+          .poll(() =>
+            conversation.evaluate(
+              (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+            ),
+          )
+          .toBeLessThanOrEqual(40);
+        await expect(
+          live.getByRole("region", { name: t.stints.permissionTitle("Agent command 原文") }),
+        ).toBeInViewport();
+        const recoveryState = live
+          .locator(".stint-recovery")
+          .getByText(t.stints.recovery.states.resuming, { exact: true });
+        await recoveryState.scrollIntoViewIfNeeded();
+        await expect(recoveryState).toBeInViewport({ ratio: 1 });
+        await heading.scrollIntoViewIfNeeded();
+        await expect(heading).toBeInViewport({ ratio: 1 });
         await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByText(t.drawerIdentity.agentsByStage).click();
         for (const picker of await drawer.locator(".stage-rail").getByRole("combobox").all())

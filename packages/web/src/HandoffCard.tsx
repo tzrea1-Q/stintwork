@@ -14,13 +14,19 @@ export function missingEvidence(stint: StintSummary) {
   return { handoff: !stint.handoff, checkpoint: !stint.checkpointCommit };
 }
 
-export function HandoffCard({ stint }: { stint: StintSummary }) {
+export function HandoffCard({
+  stint,
+  compact = false,
+}: {
+  stint: StintSummary;
+  compact?: boolean;
+}) {
   const { t } = useLanguage();
   const title = useId();
   const missing = missingEvidence(stint);
   return (
     <article
-      className="handoff-card my-3 rounded-2xl border border-border bg-card p-4 [overflow-wrap:anywhere] [&_h4]:font-semibold [&>p]:mt-2"
+      className={`handoff-card my-3 rounded-2xl border border-border bg-card [overflow-wrap:anywhere] [&_h4]:font-semibold [&>p]:mt-2 ${compact ? "p-3 [&_dd_p]:my-1" : "p-4"}`}
       aria-labelledby={title}
     >
       <h4 id={title}>{t.stints.handoff}</h4>

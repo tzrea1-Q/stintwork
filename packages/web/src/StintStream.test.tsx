@@ -472,7 +472,7 @@ test("live permission omits duplicate stint context", () => {
 });
 
 test("conversation groups steps in order, retaining late tool updates in their original group", async () => {
-  const { groupStintEvents } = await import("./StintStream");
+  const { deriveTimelineRows } = await import("./work-item/timeline/rows");
   const current = stint([
     { type: "message", id: "first", text: "First" },
     { type: "thought", id: "thought", text: "Thinking" },
@@ -482,44 +482,50 @@ test("conversation groups steps in order, retaining late tool updates in their o
     { type: "message", id: "last", text: "Last" },
     { type: "tool_call_update", toolCallId: "tool", status: "completed", output: "Done" },
   ]);
-  const groups = groupStintEvents(current.events);
-  expect(groups.map((group) => group.type)).toEqual(["event", "steps", "event", "steps", "event"]);
+  const groups = deriveTimelineRows(current);
+  expect(groups.map((group) => group.kind)).toEqual([
+    "message",
+    "work-toggle",
+    "message",
+    "work-toggle",
+    "message",
+    "working",
+  ]);
   expect(groups[1]).toMatchObject({
     events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
   });
   expect(groups[3]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  const disclosures = screen.getAllByText(/^[12] steps?$/);
-  expect(disclosures).toHaveLength(2);
-  expect(disclosures[0].closest("details")).not.toHaveAttribute("open");
+  const disclosure = screen.getByText("Performed 1 action");
+  expect(disclosure.closest("details")).not.toHaveAttribute("open");
   expect(screen.getByRole("region", { name: /git add/ })).toBeVisible();
-  await userEvent.setup().click(disclosures[0]);
+  await userEvent.setup().click(disclosure);
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("completed")).toBeVisible();
 });
 
 test("a developer message separates step groups and conversation state stays invisible", async () => {
-  const { groupStintEvents } = await import("./StintStream");
+  const { deriveTimelineRows } = await import("./work-item/timeline/rows");
   const before = { type: "thought" as const, id: "before", text: "Before reply" };
   const reply = { type: "developer_message" as const, id: "reply", text: "Developer reply" };
   const after = { type: "thought" as const, id: "after", text: "After reply" };
-  expect(
-    groupStintEvents([
+  const rows = deriveTimelineRows({
+    status: "running",
+    waiting: false,
+    finishing: false,
+    events: [
       before,
       { type: "conversation_state", state: "waiting" },
       reply,
       { type: "conversation_state", state: "working" },
       after,
-    ]),
-  ).toEqual([
-    { type: "steps", events: [before] },
-    { type: "event", event: reply },
-    { type: "steps", events: [after] },
-  ]);
+    ],
+  });
+  expect(rows.map((row) => row.kind)).toEqual(["turn-fold", "message", "work-live"]);
 });
 
 test("permission receipts do not split consecutive steps and plans stay visible", async () => {
-  const { groupStintEvents } = await import("./StintStream");
+  const { deriveTimelineRows } = await import("./work-item/timeline/rows");
   const current = stint([
     request,
     { type: "thought", id: "a", text: "A" },
@@ -539,10 +545,11 @@ test("permission receipts do not split consecutive steps and plans stay visible"
       entries: [{ content: "Plan", priority: "medium", status: "in_progress" }],
     },
   ]);
-  expect(groupStintEvents(current.events).map((group) => group.type)).toEqual([
-    "event",
-    "steps",
-    "event",
+  expect(deriveTimelineRows(current).map((row) => row.kind)).toEqual([
+    "message",
+    "work-toggle",
+    "message",
+    "working",
   ]);
   render(<StintStream stint={current} conversation replay />);
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
@@ -556,8 +563,8 @@ test("an open group stays open as a tool update arrives after the next message",
     { type: "message", id: "next", text: "Next message" },
   ];
   const { rerender } = render(<StintStream stint={stint(events)} conversation />);
-  await userEvent.setup().click(screen.getByText("1 step"));
-  const disclosure = screen.getByText("1 step").closest("details");
+  await userEvent.setup().click(screen.getByText("Performed 1 action"));
+  const disclosure = screen.getByText("Performed 1 action").closest("details");
   expect(disclosure).toHaveAttribute("open");
   rerender(
     <StintStream
@@ -568,7 +575,7 @@ test("an open group stays open as a tool update arrives after the next message",
       conversation
     />,
   );
-  expect(screen.getByText("1 step").closest("details")).toHaveAttribute("open");
+  expect(screen.getByText("Performed 1 action").closest("details")).toHaveAttribute("open");
   expect(screen.getByText("completed")).toBeVisible();
 });
 
@@ -645,4 +652,60 @@ test("uncertain replies can be sent again with a new id and undelivered replies 
   expect(body.text).toBe("Retry me");
   expect(body.id).not.toBe("old");
   fetchMock.mockRestore();
+});
+
+test.each(["en", "zh-CN"] as const)(
+  "%s shows formatted turn and preparation durations",
+  (language) => {
+    localStorage.setItem(languageStorageKey, language);
+    const current = stint([
+      { type: "message", id: "agent-preparation-1", text: "Setup" },
+      { type: "thought", id: "thinking", text: "Inspecting" },
+      { type: "message", id: "answer", text: "Answer" },
+      { type: "conversation_state", state: "waiting" },
+    ]);
+    current.firstAgentTurnAt = "2026-10-09T10:00:14Z";
+    current.events = current.events.map((event) =>
+      event.type === "conversation_state" ? { ...event, at: "2026-10-09T10:13:44Z" } : event,
+    );
+    render(
+      <LanguageProvider>
+        <StintStream stint={current} conversation />
+      </LanguageProvider>,
+    );
+    expect(
+      screen.getByText(language === "en" ? "Codex ready · 14 s" : "Codex 已就绪 · 14 秒"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(language === "en" ? "Worked for 13 min 44 s" : "工作了 13 分 44 秒"),
+    ).toBeVisible();
+  },
+);
+
+test("the streaming handoff stays visible until its recorded card replaces the message", () => {
+  const text = "## Where I stopped\nFinished.\n\n## Unresolved\nNone\n\n## Suggested next\nReview.";
+  const current = stint([
+    { type: "message", id: "question", text: "Earlier question" },
+    { type: "conversation_state", state: "finishing" },
+    { type: "message", id: "handoff", text },
+  ]);
+  const view = render(<StintStream stint={current} conversation />);
+  expect(screen.getByText("Finished.")).toBeVisible();
+  view.rerender(
+    <StintStream
+      stint={{
+        ...current,
+        handoff: {
+          stint: "stint",
+          agent: "codex",
+          stoppedAt: "Finished.",
+          unresolved: "None",
+          nextStep: "Review.",
+        },
+      }}
+      conversation
+    />,
+  );
+  expect(screen.queryByText("Finished.")).not.toBeInTheDocument();
+  expect(screen.getByText("Earlier question")).toBeVisible();
 });

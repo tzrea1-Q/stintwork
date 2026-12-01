@@ -17,6 +17,8 @@ import { PermissionAnswer } from "./PermissionAnswer";
 import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
+import { Timeline } from "./work-item/timeline/Timeline";
+import { deriveTimelineRows } from "./work-item/timeline/rows";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
@@ -164,31 +166,6 @@ function PermissionPrompt({
   );
 }
 
-type StreamGroup = { type: "steps"; events: StintEvent[] } | { type: "event"; event: StintEvent };
-
-export function groupStintEvents(events: readonly StintEvent[]): StreamGroup[] {
-  const groups: StreamGroup[] = [];
-  for (const event of events) {
-    if (
-      event.type === "permission_delivery" ||
-      event.type === "conversation_state" ||
-      event.type === "reply_delivery" ||
-      (event.type === "permission" &&
-        event.requestId &&
-        events.some(
-          (entry) => entry.type === "permission_request" && entry.requestId === event.requestId,
-        ))
-    )
-      continue;
-    if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
-      const last = groups.at(-1);
-      if (last?.type === "steps") last.events.push(event);
-      else groups.push({ type: "steps", events: [event] });
-    } else groups.push({ type: "event", event });
-  }
-  return groups;
-}
-
 export function StintStream({
   stint,
   replay = false,
@@ -207,6 +184,8 @@ export function StintStream({
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
+  const hasLiveWork =
+    conversation && deriveTimelineRows(stint).some((row) => row.kind === "work-live");
   const renderEvent = (event: StintEvent, index: number) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
@@ -420,33 +399,26 @@ export function StintStream({
         }
       />
       <div
-        className="stint-messages stint-event-log max-h-[440px] overflow-y-auto"
+        className={`stint-messages stint-event-log ${conversation ? "" : "max-h-[440px] overflow-y-auto"}`}
         role="log"
         aria-label={t.stints.messages}
         aria-live="polite"
       >
-        {conversation
-          ? groupStintEvents(stint.events).map((group, index) =>
-              group.type === "event" ? (
-                renderEvent(group.event, index)
-              ) : (
-                <Disclosure
-                  key={`steps:${group.events[0].type}:${"id" in group.events[0] ? group.events[0].id : "toolCallId" in group.events[0] ? group.events[0].toolCallId : index}`}
-                  label={t.stints.steps(group.events.length)}
-                  className="border-b border-border"
-                >
-                  {group.events.map(renderEvent)}
-                </Disclosure>
-              ),
-            )
-          : stint.events.map(renderEvent)}
+        {conversation ? (
+          <Timeline stint={stint} profile={profile} renderEvent={renderEvent} />
+        ) : (
+          stint.events.map(renderEvent)
+        )}
         {stint.error && stint.recovery?.state !== "fallback" && (
           <p role="alert" className="warning text-attention-foreground">
             {renderCoreText(stint.errorMessage, stint.error, t)}
           </p>
         )}
       </div>
-      {(!conversation || (stint.status === "running" && !replay)) && (
+      {(!conversation ||
+        (stint.status === "running" &&
+          !replay &&
+          (!hasLiveWork || waitingForPermission || stint.waiting || stint.finishing))) && (
         <p
           className={`stint-stream-status ${conversation && (waitingForPermission || (stint.waiting && !stint.finishing)) ? "text-attention-foreground" : "text-muted-foreground"}`}
           role="status"

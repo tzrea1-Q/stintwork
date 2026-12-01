@@ -55,6 +55,8 @@ export const coreTextEnglish = {
   "agent.npmMissing":
     "Install Node.js with npm, or make npm available to your login shell, then retry.",
   "agent.preparationCancelled": "Agent preparation cancelled. You can retry.",
+  "agent.preparationConnectionClosed": "Start connection closed during preparation.",
+  "agent.preparationSourceRequired": "Agent source must be selected before launch.",
   "agent.downloadSizeUnavailable":
     "Released download size is missing or stale. Ask the maintainer for matching agent profiles, then retry.",
   "agent.executableDetails": template(

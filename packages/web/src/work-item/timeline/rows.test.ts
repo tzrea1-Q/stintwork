@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from "vitest";
+import { mergeStintEvent, type StintEvent } from "@stintwork/core";
+import {
+  deriveTimelineRows,
+  followAfterDisclosureScroll,
+  followAfterScroll,
+  resolveDisclosureScrollTop,
+  resolveTimelineIsAtEnd,
+  shouldFollowWorkGroupAppend,
+} from "./rows";
+import {
+  liveThoughtLine,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolGroupAction,
+} from "./summary";
+import { en } from "../../i18n/en";
+
+const base = { status: "finished" as const, waiting: false, finishing: false };
+test("folds work and setup while leaving messages and permissions visible and telemetry absent", () => {
+  const events: StintEvent[] = [
+    { type: "message", id: "agent-preparation-1", text: "setup" },
+    { type: "other", kind: "usage_update", update: {} },
+    { type: "tool_call", toolCallId: "one", kind: "execute" },
+    { type: "file_edit", toolCallId: "edit", path: "a" },
+    { type: "message", id: "answer", text: "Answer" },
+    { type: "conversation_state", state: "waiting" },
+    { type: "developer_message", id: "reply", text: "Reply", delivery: "queued" },
+  ];
+  const rows = deriveTimelineRows({ ...base, events });
+  expect(rows.map((row) => row.kind)).toEqual([
+    "worktree-setup",
+    "turn-fold",
+    "message",
+    "message",
+  ]);
+  expect(summarizeToolGroup(events, en)).toBe("Ran 1 command · Edited 1 file");
+});
+test("updates retain their original position in live output and replay", () => {
+  const first: StintEvent[] = [
+    { type: "tool_call", toolCallId: "one", kind: "execute" },
+    { type: "message", id: "answer", text: "Answer" },
+  ];
+  const updated = mergeStintEvent(first, {
+    type: "tool_call_update",
+    toolCallId: "one",
+    output: "done",
+  });
+  expect(deriveTimelineRows({ ...base, events: updated })).toMatchObject([
+    { kind: "turn-fold", rows: [{ kind: "work-toggle", events: [{ output: "done" }] }] },
+    { kind: "message", event: { text: "Answer" } },
+  ]);
+  expect(updated[0]).toMatchObject({ output: "done" });
+});
+test("follow re-arms near the end and only follows a work-group append at its end", () => {
+  expect(resolveTimelineIsAtEnd(1000, 560, 400)).toBe(true);
+  expect(resolveTimelineIsAtEnd(1000, 559, 400)).toBe(false);
+  expect(shouldFollowWorkGroupAppend([{ id: "a" }], [{ id: "a" }, { id: "b" }], 1)).toBe(true);
+  expect(shouldFollowWorkGroupAppend([{ id: "a" }], [{ id: "b" }, { id: "a" }], 0)).toBe(false);
+  expect(liveThoughtLine("**Inspect files**\nLonger detail.")).toBe("Inspect files");
+  expect(followAfterScroll(true, false, false)).toBe(true);
+  expect(followAfterScroll(true, false, true)).toBe(false);
+  expect(followAfterScroll(false, false, false)).toBe(false);
+  expect(followAfterScroll(false, true, false)).toBe(true);
+  expect(followAfterDisclosureScroll(true, false)).toBe(false);
+  expect(followAfterDisclosureScroll(false, true)).toBe(false);
+  expect(followAfterDisclosureScroll(true, true)).toBe(true);
+  expect(resolveDisclosureScrollTop(400, 170, 220)).toBe(350);
+  expect(resolveDisclosureScrollTop(400, 260, 220)).toBe(440);
+});
+
+test("failed preparation is one attempt and completed turns use recorded boundaries", () => {
+  expect(deriveTimelineRows({ ...base, status: "preparation-failed", events: [] })).toEqual([
+    { kind: "attempt-fold" },
+  ]);
+  const rows = deriveTimelineRows({
+    ...base,
+    startedAt: "2026-01-01T00:00:00Z",
+    events: [
+      { type: "conversation_state", state: "working", at: "2026-01-01T00:00:02Z" },
+      { type: "thought", id: "thinking", text: "Inspecting" },
+      { type: "message", id: "answer", text: "Done" },
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:16Z" },
+    ],
+  });
+  expect(rows).toMatchObject([
+    { kind: "turn-fold", duration: 14000 },
+    { kind: "message", event: { text: "Done" } },
+  ]);
+});
+
+test("tool presentation classifies failed commands and edit operations", () => {
+  const command = {
+    type: "tool_call" as const,
+    toolCallId: "cmd",
+    kind: "execute",
+    status: "failed" as const,
+  };
+  expect(resolveWorkEntryToolPresentation(command)).toEqual({ action: "execute", failed: true });
+  expect(toolGroupAction({ ...command, kind: "edit" })).toBe("edit");
+});
+
+test("a queued reply does not make the active turn look finished", () => {
+  const rows = deriveTimelineRows({
+    status: "running",
+    waiting: false,
+    finishing: false,
+    events: [
+      { type: "tool_call", toolCallId: "command", kind: "execute" },
+      { type: "developer_message", id: "queued", text: "Later", delivery: "queued" },
+    ],
+  });
+  expect(rows.map((row) => row.kind)).toEqual(["work-toggle", "message", "working"]);
+});
+
+test("a completed turn retains its duration around a permission record", () => {
+  const rows = deriveTimelineRows({
+    ...base,
+    startedAt: "2026-01-01T00:00:00Z",
+    events: [
+      { type: "thought", id: "thought", text: "Inspect" },
+      {
+        type: "permission_request",
+        requestId: "p",
+        toolCallId: "c",
+        title: null,
+        kind: null,
+        automatic: false,
+        options: [],
+      },
+      { type: "message", id: "answer", text: "Done" },
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:14Z" },
+    ],
+  });
+  expect(rows[0]).toMatchObject({ kind: "turn-fold", duration: 14000 });
+  expect(rows[1]).toMatchObject({ kind: "message", event: { type: "permission_request" } });
+  expect(rows[2]).toMatchObject({ kind: "message", event: { text: "Done" } });
+});
+
+test("preparation duration ends at the first agent turn, falling back to working state", () => {
+  const events: StintEvent[] = [
+    { type: "message", id: "agent-preparation-1", text: "Preparing" },
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:14Z" },
+    { type: "message", id: "answer", text: "Hello" },
+  ];
+  const stint = { ...base, events, startedAt: "2026-01-01T00:00:00Z" };
+  expect(deriveTimelineRows(stint)[0]).toMatchObject({ kind: "worktree-setup", duration: 14000 });
+  expect(
+    deriveTimelineRows({ ...stint, firstAgentTurnAt: "2026-01-01T00:00:09Z" })[0],
+  ).toMatchObject({ duration: 9000 });
+  expect(deriveTimelineRows({ ...stint, events: events.slice(0, 1) })[0]).toEqual({
+    kind: "worktree-setup",
+    events: events.slice(0, 1),
+  });
+});
+
+test("recorded handoff hides its matching message while live and unrelated messages remain", () => {
+  const handoff = {
+    stint: "a",
+    agent: "codex",
+    stoppedAt: "Finished work.",
+    unresolved: "None",
+    nextStep: "Review it.",
+  };
+  const handoffText =
+    "## Where I stopped\nFinished work.\n\n## Unresolved\nNone\n\n## Suggested next\nReview it.";
+  const events: StintEvent[] = [
+    { type: "message", id: "question", text: "Question?" },
+    { type: "conversation_state", state: "finishing" },
+    { type: "message", id: "handoff", text: handoffText },
+  ];
+  const live = deriveTimelineRows({ status: "running", waiting: false, finishing: true, events });
+  expect(JSON.stringify(live)).toContain(handoffText.replace(/\n/g, "\\n"));
+  const recorded = deriveTimelineRows({ ...base, events, handoff });
+  expect(JSON.stringify(recorded)).not.toContain("## Where I stopped");
+  expect(JSON.stringify(recorded)).toContain("Question?");
+  const unmatched = deriveTimelineRows({
+    ...base,
+    events,
+    handoff: { ...handoff, stoppedAt: "Different" },
+  });
+  expect(JSON.stringify(unmatched)).toContain("## Where I stopped");
+});
+
+test("a handoff split by agent thoughts is hidden without hiding later messages", () => {
+  const handoff = {
+    stint: "a",
+    agent: "codex",
+    stoppedAt: "Done.",
+    unresolved: "None",
+    nextStep: "Review.",
+  };
+  const events: StintEvent[] = [
+    { type: "message", id: "earlier", text: "Earlier" },
+    { type: "conversation_state", state: "finishing" },
+    { type: "message", id: "part-one", text: "## Where I stopped\nDone." },
+    { type: "thought", id: "thought", text: "Checking" },
+    { type: "message", id: "part-two", text: "## Unresolved\nNone\n\n## Suggested next\nReview." },
+    { type: "conversation_state", state: "working" },
+    { type: "message", id: "later", text: "Later output" },
+  ];
+  const rows = JSON.stringify(deriveTimelineRows({ ...base, events, handoff }));
+  expect(rows).not.toContain("## Where I stopped");
+  expect(rows).not.toContain("## Suggested next");
+  expect(rows).toContain("Earlier");
+  expect(rows).toContain("Later output");
+});
+
+test("preparation keeps install output together before agent work and after a late setup update", () => {
+  const events: StintEvent[] = [
+    { type: "message", id: "agent-preparation-1", text: "Agent source" },
+    {
+      type: "message",
+      id: "workflow",
+      text: "Workflow written",
+      message: { code: "stream.wroteWorkflow", params: { agent: "Codex" } },
+    },
+    {
+      type: "message",
+      id: "setup-1",
+      text: "Installing",
+      message: {
+        code: "stream.installDependencies",
+        params: { manager: "pnpm", connection: "online" },
+      },
+    },
+    { type: "message", id: "setup-2", text: "pnpm output one" },
+    { type: "message", id: "setup-3", text: "pnpm output two" },
+    {
+      type: "message",
+      id: "setup-4",
+      text: "Ready",
+      message: { code: "stream.dependenciesReady" },
+    },
+    { type: "message", id: "legacy-preparation", text: "Uncoded preparation output" },
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:14Z" },
+    { type: "thought", id: "thinking", text: "Agent thought" },
+    { type: "message", id: "1", text: "Agent question" },
+    { type: "message", id: "setup-5", text: "Late setup output" },
+    { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:30Z" },
+  ];
+  const rows = deriveTimelineRows({ ...base, events, startedAt: "2026-01-01T00:00:00Z" });
+  expect(rows[0]).toMatchObject({
+    kind: "worktree-setup",
+    events: [
+      events[0],
+      events[1],
+      events[2],
+      events[3],
+      events[4],
+      events[5],
+      events[6],
+      events[10],
+    ],
+  });
+  expect(rows[1]).toMatchObject({
+    kind: "turn-fold",
+    rows: [{ kind: "work-toggle", events: [events[8]] }],
+  });
+  expect(rows[2]).toMatchObject({ kind: "message", event: events[9] });
+  expect(
+    deriveTimelineRows({
+      status: "running",
+      waiting: false,
+      finishing: false,
+      events: events.slice(0, 7),
+    })[0],
+  ).toMatchObject({ kind: "worktree-setup", events: events.slice(0, 7) });
+
+  const earlyAgent: StintEvent[] = [
+    events[0],
+    events[3],
+    events[6],
+    { type: "message", id: "1", text: "Early agent output" },
+    events[7],
+    events[10],
+  ];
+  const earlyRows = deriveTimelineRows({ ...base, events: earlyAgent });
+  expect(earlyRows[0]).toMatchObject({
+    kind: "worktree-setup",
+    events: [earlyAgent[0], earlyAgent[1], earlyAgent[2], earlyAgent[5]],
+  });
+  expect(JSON.stringify(earlyRows.slice(1))).toContain("Early agent output");
+  const legacyRows = deriveTimelineRows({ ...base, events: [events[6], earlyAgent[3]] });
+  expect(legacyRows[0]).toMatchObject({ kind: "worktree-setup", events: [events[6]] });
+  expect(JSON.stringify(legacyRows.slice(1))).toContain("Early agent output");
+});
