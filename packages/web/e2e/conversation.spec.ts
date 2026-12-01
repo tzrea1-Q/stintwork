@@ -9,6 +9,12 @@ import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogBrief, dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
   for (const width of [1440, 1024, 768, 390]) {

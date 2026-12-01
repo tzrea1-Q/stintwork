@@ -78,3 +78,38 @@ test("replies and handoff use the same session and cancellation works while wait
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("language instruction accompanies replies and the handoff", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-language-agent-"));
+  try {
+    const instruction = "Write to the developer in Simplified Chinese.";
+    const launcher = createFakeAgentLauncher([{ type: "expect-prompt", includes: "Brief" }], [], {
+      afterTurnRequests: [
+        [{ type: "expect-prompt", includes: instruction }],
+        [
+          { type: "expect-prompt", includes: instruction },
+          {
+            type: "message",
+            text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
+          },
+        ],
+      ],
+    });
+    const actions = [
+      { kind: "reply" as const, id: "1", text: "Reply" },
+      { kind: "finish" as const },
+    ];
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: `Brief\n${instruction}`,
+      languageInstruction: instruction,
+      handoffTimeoutMs: 5000,
+      onEvent: () => {},
+      awaitDeveloper: async () => actions.shift() ?? { kind: "finish" },
+    });
+    expect(await stint.done).toMatchObject({ handoff: { stoppedAt: "Done" } });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

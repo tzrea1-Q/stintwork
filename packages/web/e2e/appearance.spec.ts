@@ -4,6 +4,12 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { sampleFrames, waitForRest } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 390]) {
     test(`appearance and motion ${language} ${width}px`, async ({ page }) => {

@@ -7,6 +7,12 @@ import { dialogSnapshot, gate } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { richClock, richSnapshot } from "./rich.fixture";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
   test(`balanced empty and busy stages 1440px ${language}`, async ({ page }) => {
@@ -186,7 +192,7 @@ for (const language of ["en", "zh-CN"] as const) {
           if (url.hostname !== "127.0.0.1") {
             externalRequests.push(url.href);
             await route.abort();
-          } else await route.continue();
+          } else await route.fallback();
         });
         const response = await page.request.get("/api/project");
         expect(response.ok()).toBe(true);

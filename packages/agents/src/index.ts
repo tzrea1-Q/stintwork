@@ -86,6 +86,7 @@ export type AgentStintOptions = {
   cwd: string;
   additionalDirectories?: string[];
   prompt: string;
+  languageInstruction?: string;
   resume?: {
     sessionId: string;
     progress: StintProgress;
@@ -155,6 +156,7 @@ export function createAgentLauncher(
     cwd,
     additionalDirectories = [],
     prompt,
+    languageInstruction,
     resume,
     onEvent: emitEvent,
     onProcess,
@@ -631,7 +633,14 @@ export function createAgentLauncher(
             onPhase?.("work", resume?.progress.reply ? { reply: resume.progress.reply } : {});
             workTurn = acp.prompt({
               sessionId: acpId as string,
-              prompt: [{ type: "text", text: resume ? continuationInstruction : prompt }],
+              prompt: [
+                {
+                  type: "text",
+                  text: resume
+                    ? [continuationInstruction, languageInstruction].filter(Boolean).join("\n\n")
+                    : prompt,
+                },
+              ],
             });
             result = { ...result, ...(await Promise.race([workTurn, failure])) };
             if (!suspended) retirePermissions();
@@ -656,7 +665,12 @@ export function createAgentLauncher(
             chunk = undefined;
             workTurn = acp.prompt({
               sessionId: acpId as string,
-              prompt: [{ type: "text", text: action.text }],
+              prompt: [
+                {
+                  type: "text",
+                  text: [action.text, languageInstruction].filter(Boolean).join("\n\n"),
+                },
+              ],
             });
             result = { ...result, ...(await Promise.race([workTurn, failure])) };
             if (!suspended) retirePermissions();
@@ -705,7 +719,9 @@ export function createAgentLauncher(
               afterTurnMessages = [];
               await acp.prompt({
                 sessionId: acpId as string,
-                prompt: [{ type: "text", text }],
+                prompt: [
+                  { type: "text", text: [text, languageInstruction].filter(Boolean).join("\n\n") },
+                ],
               });
               return joinAfterTurnMessages(afterTurnMessages);
             },

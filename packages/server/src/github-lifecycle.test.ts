@@ -39,6 +39,7 @@ test("every registered write route has an identity classification", async () => 
     // Project-wide operations and read-only POSTs have no GitHub work-item write to authorize.
     const projectOrReadOnly = [
       "/api/project/permission-level",
+      "/api/project/language",
       "/api/github/discovery/:action",
       "/api/github/items/:number/refresh",
       "/api/work-items/preview",
@@ -199,7 +200,7 @@ test.each([
   ],
   ["account change", {}, { stdout: { id: 202, login: "202" } }],
 ])(
-  "local stop and permission routes remain reachable after GitHub %s",
+  "local safety and project preference routes remain reachable after GitHub %s",
   async (_failure, authFailure, viewerFailure) => {
     const root = await mkdtemp(join(tmpdir(), "github-local-safety-"));
     const oldPath = process.env.PATH;
@@ -293,6 +294,17 @@ test.each([
         });
         expect(response.status).toBe(409);
         expect((await response.json()).reasonMessage.code).toBe(code);
+      }
+      for (const [path, body] of [
+        ["/api/project/permission-level", { permissionLevel: "ask" }],
+        ["/api/project/language", { language: "zh-CN" }],
+      ] as const) {
+        const response = await server.app.request(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(200);
       }
       const response = await server.app.request("/api/stints/s1/confirm-agent", { method: "POST" });
       expect((await response.json()).reasonMessage.code).toBe("gate.identityAmbiguous");

@@ -6,6 +6,12 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { recoverySnapshot, recoveryStint } from "../src/recovery-test-fixtures";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
     for (const unresolved of ["Which format?", "None"]) {

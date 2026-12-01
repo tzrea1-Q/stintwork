@@ -15,6 +15,12 @@ import {
 } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 async function capture(page: Page, dialog: Locator, testInfo: TestInfo, state: string) {
   await expect(dialog).toBeVisible();
   const tag = await dialog.evaluate((element) => element.tagName);

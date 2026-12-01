@@ -10,6 +10,12 @@ import { assertLayout } from "./layout-check";
 import { richClock, richSnapshotWithEveryKind } from "./rich.fixture";
 import { expectNoFocusRing } from "./support/focus-ring";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 const longPath = `/worktrees/${"long-directory-工程/".repeat(14)}example.ts`;
 const wideCode = `const longExample = "${"unbroken-code-原文".repeat(100)}";`;
 
