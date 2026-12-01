@@ -5,3 +5,9 @@ decisions:
     reason: ""
     by: tzrea1-Q
     at: 2026-12-01T08:49:23.048Z
+  - id: memory-proposal:["c72f9cb9-7b5b-49dd-865b-b6ef21c9231d","docs/adr/0029-advance-the-workflow-between-developer-gates.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-01T08:49:28.481Z
