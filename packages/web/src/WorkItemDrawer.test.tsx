@@ -112,6 +112,7 @@ test("Escape immediately after the close tooltip disappears dismisses the drawer
   const drawer = screen.getByRole("dialog", { name: "First" });
   await user.tab({ shift: true });
   await user.tab();
+  await user.tab();
   const close = screen.getByRole("button", { name: "Close work item" });
   expect(close).toHaveFocus();
   const tooltip = await screen.findByRole("tooltip", { name: "Esc to return to Pipeline" });
@@ -686,14 +687,16 @@ test("mark as shipped supports keyboard, cancellation, coded errors and confirma
   });
   vi.stubGlobal("fetch", fetcher);
   const view = render(<WorkItemDrawer item={item} mainHead="abcdef123" onClose={() => {}} />);
-  const trigger = screen.getByRole("button", { name: "Mark as shipped" });
+  const trigger = screen.getByRole("button", { name: "More actions" });
   trigger.focus();
   await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "Mark as shipped" }));
   let dialog = screen.getByRole("dialog", { name: "Mark as shipped" });
   expect(within(dialog).getByLabelText("Merge commit")).toHaveValue("abcdef123");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(trigger).toHaveFocus();
   await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "Mark as shipped" }));
   dialog = screen
     .getAllByRole("dialog", { name: "Mark as shipped" })
     .find((entry) => entry.getAttribute("data-state") === "open") as HTMLElement;
@@ -1140,5 +1143,62 @@ test("overview defers gate details and agents while keeping summary and footer",
     });
   } finally {
     MotionGlobalConfig.skipAnimations = true;
+  }
+});
+
+test("mark shipped is in the header only for eligible local items and the empty footer is omitted", async () => {
+  const user = userEvent.setup();
+  const item = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: clarify\n",
+    }),
+    { name: "Project" },
+  ).workItems[0];
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  expect(document.querySelector(".drawer-footer")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.getByRole("menuitem", { name: "Mark as shipped" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  const cases = [
+    { item, localTracker: false },
+    {
+      item: { ...item, github: { number: 1 } as NonNullable<typeof item.github> },
+      localTracker: true,
+    },
+    { item: { ...item, worktreePath: "/worktree" }, localTracker: true },
+    {
+      item: { ...item, merged: { at: "2026-01-01", commit: "abc", outside: true as const } },
+      localTracker: true,
+    },
+    {
+      item: { ...item, activeStint: { ...recoveryStint(), status: "running" as const } },
+      localTracker: true,
+    },
+    {
+      item: {
+        ...item,
+        stints: [{ ...summarizeStint(recoveryStint()), status: "running" as const }],
+      },
+      localTracker: true,
+    },
+  ];
+  for (const entry of cases) {
+    view.rerender(
+      <WorkItemDrawer
+        item={entry.item}
+        localTracker={entry.localTracker}
+        onClose={() => {}}
+        conversation
+      />,
+    );
+    const more = screen.queryByRole("button", { name: "More actions" });
+    if (more) {
+      await user.click(more);
+      expect(screen.queryByRole("menuitem", { name: "Mark as shipped" })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+    }
+    expect(document.querySelector(".drawer-footer")?.textContent ?? "").not.toContain(
+      "Mark as shipped",
+    );
   }
 });

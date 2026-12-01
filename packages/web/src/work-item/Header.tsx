@@ -3,8 +3,9 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { Maximize2, Minimize2, MoreHorizontal, X } from "lucide-react";
 import { m } from "motion/react";
-import { type RefObject, useRef } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { stageName, workflowName } from "../i18n/workflow-names";
+import { MarkShipped } from "../MarkShipped";
 import { recoveryStatus } from "../StintRecovery";
 import { Button } from "../ui/Button";
 import {
@@ -56,6 +57,15 @@ export function Header({
     blocked,
   } = state;
   const reviewPending = useRef(false);
+  const shippedPending = useRef(false);
+  const [shippedOpen, setShippedOpen] = useState(false);
+  const canMarkShipped =
+    state.localTracker &&
+    !item.github &&
+    !item.worktreePath &&
+    !item.merged &&
+    item.activeStint?.status !== "running" &&
+    !item.stints.some((stint) => stint.status === "running");
   const canCustomise = !!onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow);
   const showReview = !!onDetails && !!item.activeStint && !!item.worktreePath;
   return (
@@ -137,7 +147,7 @@ export function Header({
             {t.conversation.inspect}
           </Button>
         )}
-        {(canCustomise || showReview) && (
+        {(canCustomise || showReview || canMarkShipped) && (
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -157,6 +167,12 @@ export function Header({
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
+                if (shippedPending.current) {
+                  shippedPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  setShippedOpen(true);
+                }
                 if (reviewPending.current) {
                   reviewPending.current = false;
                   event.preventDefault();
@@ -171,6 +187,15 @@ export function Header({
                 }
               }}
             >
+              {canMarkShipped && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    shippedPending.current = true;
+                  }}
+                >
+                  {t.markShipped.mark}
+                </DropdownMenuItem>
+              )}
               {showReview && (
                 <DropdownMenuItem
                   onSelect={() => {
@@ -232,6 +257,13 @@ export function Header({
         </Tooltip>
       </div>
 
+      <MarkShipped
+        slug={item.slug}
+        head={state.mainHead}
+        open={shippedOpen}
+        onOpenChange={setShippedOpen}
+        returnFocus={moreButton}
+      />
       {refreshing && (
         <p role="status" className="px-4 text-sm text-muted-foreground sm:px-7">
           {t.board.githubStatus.pending}

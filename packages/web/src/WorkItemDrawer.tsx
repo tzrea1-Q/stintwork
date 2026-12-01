@@ -8,6 +8,7 @@ import {
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { useEffect, useRef, useState } from "react";
+import { BriefPreviewOwner } from "./BriefPreview";
 import { ChecksPanel } from "./ChecksPanel";
 import { ReviewOverlay } from "./ReviewOverlay";
 import { Button } from "./ui/Button";
@@ -125,77 +126,84 @@ export function WorkItemDrawer({
     state.opener,
     state.autoFocusing,
   ]);
-  if (!conversation) return <DrawerContainer state={state} />;
+  if (!conversation)
+    return (
+      <BriefPreviewOwner item={item} workflows={workflows}>
+        <DrawerContainer state={state} />
+      </BriefPreviewOwner>
+    );
   const mainState = { ...state, docked: true, onFullChange: undefined };
   return (
-    <TooltipProvider>
-      <main
-        ref={state.panel}
-        tabIndex={-1}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Escape" &&
-            !event.defaultPrevented &&
-            !state.reviewOpen &&
-            !document.querySelector('[role="tooltip"]') &&
-            !(
-              event.target instanceof Element &&
-              event.target.closest('[role="dialog"], [role="listbox"], [role="menu"]')
-            )
-          ) {
-            event.preventDefault();
-            if (inspectionOpen && inspectionDocked) {
-              setInspectionOpen(false);
-              inspectionButton.current?.focus({ preventScroll: true });
-            } else state.close();
-          }
-        }}
-        className="work-item-drawer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-card"
-        aria-label={item.title}
-      >
-        {githubReadOnly && (
-          <p role="status" className="px-4 py-2 text-sm text-attention-foreground">
-            {state.t.board.githubStatus.readOnly}
-          </p>
-        )}
-        {details ? (
-          <>
-            <Button ref={backButton} variant="secondary" onClick={() => changeDetails(false)}>
-              {state.t.conversation.back}
-            </Button>
-            <DrawerContent state={mainState} />
-          </>
-        ) : (
-          <>
-            <Header
-              state={mainState}
-              onDetails={() => changeDetails(true)}
-              detailsButton={detailsButton}
-              inspectionButton={inspectionButton}
-              inspectionOpen={inspectionOpen}
-              onInspect={() => setInspectionOpen((open) => !open)}
-            />
-            <Conversation
-              state={mainState}
-              docked={inspectionDocked}
-              inspectionOpen={inspectionOpen}
-              setInspectionOpen={setInspectionOpen}
-              inspectionButton={inspectionButton}
-            />
-            <Footer state={mainState} conversation />
-            {(state.reviewOpen || state.reviewMounted) && (
-              <ReviewOverlay
-                open={state.reviewOpen}
-                onExitComplete={() => state.setReviewMounted(false)}
-                reviewStageId={state.reviewStageId}
-                item={item}
-                onClose={() => state.setReviewOpen(false)}
-                checks={<ChecksPanel item={item} shipPaused={state.shipPaused} />}
+    <BriefPreviewOwner item={item} workflows={workflows}>
+      <TooltipProvider>
+        <main
+          ref={state.panel}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Escape" &&
+              !event.defaultPrevented &&
+              !state.reviewOpen &&
+              !document.querySelector('[role="tooltip"]') &&
+              !(
+                event.target instanceof Element &&
+                event.target.closest('[role="dialog"], [role="listbox"], [role="menu"]')
+              )
+            ) {
+              event.preventDefault();
+              if (inspectionOpen && inspectionDocked) {
+                setInspectionOpen(false);
+                inspectionButton.current?.focus({ preventScroll: true });
+              } else state.close();
+            }
+          }}
+          className="work-item-drawer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-card"
+          aria-label={item.title}
+        >
+          {githubReadOnly && (
+            <p role="status" className="px-4 py-2 text-sm text-attention-foreground">
+              {state.t.board.githubStatus.readOnly}
+            </p>
+          )}
+          {details ? (
+            <>
+              <Button ref={backButton} variant="secondary" onClick={() => changeDetails(false)}>
+                {state.t.conversation.back}
+              </Button>
+              <DrawerContent state={mainState} />
+            </>
+          ) : (
+            <>
+              <Header
+                state={mainState}
+                onDetails={() => changeDetails(true)}
+                detailsButton={detailsButton}
+                inspectionButton={inspectionButton}
+                inspectionOpen={inspectionOpen}
+                onInspect={() => setInspectionOpen((open) => !open)}
               />
-            )}
-          </>
-        )}
-      </main>
-    </TooltipProvider>
+              <Conversation
+                state={mainState}
+                docked={inspectionDocked}
+                inspectionOpen={inspectionOpen}
+                setInspectionOpen={setInspectionOpen}
+                inspectionButton={inspectionButton}
+              />
+              <Footer state={mainState} conversation />
+              {(state.reviewOpen || state.reviewMounted) && (
+                <ReviewOverlay
+                  open={state.reviewOpen}
+                  onExitComplete={() => state.setReviewMounted(false)}
+                  reviewStageId={state.reviewStageId}
+                  item={item}
+                  onClose={() => state.setReviewOpen(false)}
+                  checks={<ChecksPanel item={item} shipPaused={state.shipPaused} />}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </TooltipProvider>
+    </BriefPreviewOwner>
   );
 }

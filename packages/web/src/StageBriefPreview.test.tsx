@@ -280,3 +280,70 @@ test("changing stages closes the old preview rather than starting from a stale s
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
 });
+
+test.each([false, true])(
+  "drawer keeps a start alive across an active snapshot (earlier stint: %s)",
+  async (earlier) => {
+    const { act, waitFor } = await import("@testing-library/react");
+    const { summarizeStint } = await import("@stintwork/core");
+    const { recoveryStint } = await import("./recovery-test-fixtures");
+    const active = { ...recoveryStint(), stage: item.stage ?? "spec", waiting: true };
+    const initial = {
+      ...item,
+      activeStint: null,
+      stints: earlier
+        ? [{ ...summarizeStint(active), id: "old", status: "finished" as const }]
+        : [],
+    };
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let signal!: AbortSignal;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/stints") {
+          signal = init?.signal as AbortSignal;
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                controller = c;
+              },
+            }),
+            { headers: { "Content-Type": "application/x-ndjson" } },
+          );
+        }
+        if (url === "/api/agents") return new Response(JSON.stringify({ agents: [codexProfile] }));
+        if (url.endsWith("/brief-preview")) return new Response(JSON.stringify(brief));
+        return new Response(JSON.stringify({ stint: active }));
+      }),
+    );
+    const user = userEvent.setup();
+    const view = render(<WorkItemDrawer item={initial} onClose={() => {}} conversation />);
+    await user.click(screen.getByRole("button", { name: "Start stint" }));
+    await screen.findByRole("heading", { name: "Full prompt" });
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await act(async () =>
+      controller.enqueue(
+        new TextEncoder().encode(
+          `${JSON.stringify({ type: "preparation", stintId: active.id, progress: { phase: "installing" } })}\n`,
+        ),
+      ),
+    );
+    view.rerender(
+      <WorkItemDrawer item={{ ...initial, activeStint: active }} onClose={() => {}} conversation />,
+    );
+    expect(signal.aborted).toBe(false);
+    expect(screen.getByRole("dialog", { name: "Brief preview" })).toBeVisible();
+    expect(screen.getByText("Downloading", { exact: true })).toBeVisible();
+    expect(document.querySelector(".drawer-footer textarea")).toBeNull();
+    await act(async () => {
+      controller.enqueue(
+        new TextEncoder().encode(`${JSON.stringify({ type: "result", status: 201, body: {} })}\n`),
+      );
+      controller.close();
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument(),
+    );
+    expect(document.querySelector(".drawer-footer textarea")).not.toBeNull();
+  },
+);

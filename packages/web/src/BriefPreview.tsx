@@ -17,7 +17,15 @@ import {
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { Copy, FileText, LoaderCircle, Shield, User, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   CoreTextError,
   readResponseJson,
@@ -37,9 +45,89 @@ import { Empty } from "./ui/Empty";
 import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { SelectField } from "./ui/SelectField";
-import { WarningCallout } from "./ui/WarningCallout";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
+import { WarningCallout } from "./ui/WarningCallout";
 import type { BoardWorkItem } from "./WorkItemCard";
+
+const PreviewContext = createContext<{
+  open: (ticket: number | null, conversational: boolean) => void;
+  starting: boolean;
+} | null>(null);
+
+export function BriefPreviewOwner({
+  item,
+  workflows,
+  children,
+}: {
+  item: BoardWorkItem;
+  workflows: WorkflowDefinitions;
+  children: ReactNode;
+}) {
+  const { t } = useLanguage();
+  const [target, setTarget] = useState<{
+    ticket: number | null;
+    conversational: boolean;
+    stageName: string;
+    stage: string | undefined;
+  } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const started = useRef(false);
+  const workflow = workflows[item.workflow];
+  const stage = workflow.stages.find(({ id }) => id === item.stage);
+  useEffect(() => {
+    if (!target || started.current) return;
+    const ticket =
+      target.ticket === null
+        ? undefined
+        : item.tickets.find((entry) => entry.number === target.ticket);
+    if (
+      target.stage !== item.stage ||
+      item.activeStint ||
+      (target.ticket !== null && (!ticket || briefAvailability(item, ticket, workflows) !== null))
+    )
+      setOpen(false);
+  }, [item, target, workflows]);
+  return (
+    <PreviewContext.Provider
+      value={{
+        starting,
+        open: (ticket, conversational) => {
+          started.current = false;
+          setTarget({
+            ticket,
+            stage: item.stage,
+            conversational,
+            stageName: stage ? translatedStageName(workflow, stage, t) : "",
+          });
+          setOpen(true);
+        },
+      }}
+    >
+      {children}
+      {target && (
+        <BriefPreviewSheet
+          conversational={target.conversational}
+          open={open}
+          onExitComplete={() => setTarget(null)}
+          onStartingChange={(value) => {
+            if (value) started.current = true;
+            setStarting(value);
+          }}
+          slug={item.slug}
+          ticketNumber={target.ticket}
+          github={!!item.github}
+          stageName={target.stageName}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </PreviewContext.Provider>
+  );
+}
+
+export function useBriefPreviewStarting() {
+  return useContext(PreviewContext)?.starting ?? false;
+}
 
 export function TicketBriefPreview({
   item,
@@ -102,6 +190,7 @@ function StintBriefAction({
   conversational?: boolean;
 }) {
   const { t } = useLanguage();
+  const owner = useContext(PreviewContext);
   const workflow = workflows[item.workflow];
   const stage = workflow.stages.find(({ id }) => id === item.stage);
   const [open, setOpen] = useState(false);
@@ -127,8 +216,11 @@ function StintBriefAction({
         disabled={reason !== null}
         aria-describedby={reason ? reasonId : undefined}
         onClick={() => {
-          setMounted(true);
-          setOpen(true);
+          if (owner) owner.open(ticket?.number ?? null, conversational);
+          else {
+            setMounted(true);
+            setOpen(true);
+          }
         }}
       >
         {item.stints.some((stint) => stint.recovery?.state === "fallback")
