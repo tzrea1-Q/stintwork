@@ -3,6 +3,12 @@ import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { richSnapshot } from "./rich.fixture";
 import { sampleFrames, waitForRest } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 const identity = (transform: string) =>
   transform === "none" || transform === "matrix(1, 0, 0, 1, 0, 0)";

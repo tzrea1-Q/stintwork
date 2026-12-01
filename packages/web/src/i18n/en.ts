@@ -811,6 +811,7 @@ export const en = {
     waitingReply: "Waiting for your reply",
     waitingBelow: "Waiting for you · see below",
     of: "of",
+    agentLanguage: "Agent language",
     waiting: "Waiting for your reply",
     permissionPending: "Answer the permission request first",
     working: "The agent is working",

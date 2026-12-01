@@ -814,6 +814,7 @@ export const zhCN: Catalog = {
     waitingReply: "等待你的回复",
     waitingBelow: "等待你处理 · 请查看下方",
     of: "共",
+    agentLanguage: "Agent 语言",
     waiting: "等待你的回复",
     permissionPending: "请先处理权限请求",
     working: "Agent 正在工作",

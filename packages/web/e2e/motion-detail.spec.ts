@@ -4,6 +4,12 @@ import { spring, tween } from "../src/ui/motion";
 import { motionBoardSnapshot } from "./motion-board.fixture";
 import { sampleFrames, waitForRest } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 
 const indicator = '.work-item-drawer [data-slot="tabs-indicator"]';

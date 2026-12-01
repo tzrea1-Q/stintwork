@@ -3,6 +3,12 @@ import { expect, test } from "@playwright/test";
 import type { ProjectSnapshot } from "@stintwork/core";
 import { sampleFrames, waitForRest } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 
 for (const width of [1440, 390]) {

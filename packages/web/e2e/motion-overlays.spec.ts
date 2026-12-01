@@ -6,6 +6,12 @@ import { tween } from "../src/ui/motion";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { sampleFrames, waitForRest } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 const identity = (value: string) => value === "none" || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(value);
 
