@@ -379,3 +379,38 @@ test("first active turn starts after preparation and before its first work", () 
   const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
   expect(rows.map((row) => row.kind)).toEqual(["worktree-setup", "working", "work-live"]);
 });
+
+test("a pending question pauses the working indicator", () => {
+  const events = [
+    {
+      type: "question_request" as const,
+      requestId: "q",
+      message: "Choose",
+      questions: [],
+      schema: { type: "object", properties: {} },
+    },
+  ];
+  expect(
+    deriveTimelineRows({ events, status: "running", waiting: false, finishing: false }).some(
+      (row) => row.kind === "working",
+    ),
+  ).toBe(false);
+});
+
+test("answering a question resumes the active turn indicator", () => {
+  const events: StintEvent[] = [
+    {
+      type: "question_request",
+      requestId: "q",
+      message: "Choose",
+      questions: [],
+      schema: { type: "object", properties: {} },
+    },
+    { type: "question_answer", requestId: "q", answers: {}, outcome: "decline" },
+  ];
+  expect(
+    deriveTimelineRows({ events, status: "running", waiting: false, finishing: false }).some(
+      (row) => row.kind === "working",
+    ),
+  ).toBe(true);
+});

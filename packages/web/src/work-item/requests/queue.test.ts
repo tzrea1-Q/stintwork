@@ -115,3 +115,39 @@ test("Needs you counts one waiting stint while composer retains reply and finish
   snapshot.workItems[0].activeStint = { ...stint, finishing: true };
   expect(additionalRequests(snapshot)).toEqual([]);
 });
+
+test("orders permission then questions before replies and removes expired questions", () => {
+  const permission = recoveryPermission();
+  const question = {
+    type: "question_request" as const,
+    requestId: "question",
+    message: "Choose",
+    questions: [],
+    schema: { type: "object", properties: {} },
+  };
+  const stint = { ...recoveryStint("resumed"), waiting: true, events: [question, permission] };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
+    "question",
+    "reply",
+    "finish",
+  ]);
+  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
+    "question",
+    "reply",
+  ]);
+  item.activeStint = {
+    ...stint,
+    events: [
+      ...stint.events,
+      { type: "question_answer", requestId: "question", answers: {}, outcome: "expired" },
+    ],
+  };
+  expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
+    "reply",
+    "finish",
+  ]);
+});

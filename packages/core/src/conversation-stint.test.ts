@@ -153,3 +153,35 @@ test("live and replayed turn start follows delivery, not the queued reply", () =
   expect(foldStintLog(entries.slice(0, 3))?.currentTurnStartedAt).toBe("2026-01-01T00:00:00Z");
   expect(foldStintLog(entries)?.currentTurnStartedAt).toBe("2026-02-01T00:00:00Z");
 });
+
+test("recovery keeps a plan revision ahead of older queued replies", async () => {
+  const { reconstructReplies } = await import("./stints.js");
+  const at = "2026-12-02T00:00:00Z";
+  const entries = [
+    {
+      type: "event" as const,
+      at,
+      event: {
+        type: "developer_message" as const,
+        id: "older",
+        text: "Earlier",
+        delivery: "queued" as const,
+      },
+    },
+    {
+      type: "event" as const,
+      at,
+      event: {
+        type: "developer_message" as const,
+        id: "revision",
+        text: "Change the design",
+        priority: "plan-revision" as const,
+        delivery: "queued" as const,
+      },
+    },
+  ];
+  expect(reconstructReplies(entries).queued).toEqual([
+    { id: "revision", text: "Change the design" },
+    { id: "older", text: "Earlier" },
+  ]);
+});

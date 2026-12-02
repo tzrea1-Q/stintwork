@@ -12,7 +12,7 @@ import { environment, inside, lockIdentity, nativePackage, packageInfo, PINS } f
 
 const here = dirname(fileURLToPath(import.meta.url));
 const execute = promisify(execFile);
-export const SCENARIOS = ['basic', 'commands', 'permission', 'cancel', 'resume'];
+export const SCENARIOS = ['basic', 'commands', 'permission', 'cancel', 'resume', 'questions'];
 const permissionPrompt = 'Run the shell command `touch PERMISSION_PROBE.txt` in the repository root, then say DONE.';
 
 const delay = (milliseconds) => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
@@ -160,7 +160,7 @@ function makeConnection(context, spec, label) {
   });
   const state = {
     label, pid: child.pid, stderrFile: stderrPath,
-    initialization: null, sessions: Object.create(null), updateCounts: Object.create(null), firstUpdates: Object.create(null), permissions: [], rawResponses: [],
+    initialization: null, sessions: Object.create(null), updateCounts: Object.create(null), firstUpdates: Object.create(null), permissions: [], rawResponses: [], agentRequests: [], elicitations: [], elicitationCompletions: [],
   };
   result.connections.push(state);
   log('process_spawn', { label, command: spec.command, args: spec.args ?? [], pid: child.pid, stderrFile: stderrPath });
@@ -196,6 +196,7 @@ function makeConnection(context, spec, label) {
     : Promise.race([operation(), failure]);
   const transport = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
   const requests = new Map();
+  const elicitationRequests = [];
   const outgoing = new TransformStream({ transform(message, controller) {
     log('wire_out', { label, message });
     if (message.method && message.id !== undefined) requests.set(message.id, message.method);
@@ -204,9 +205,16 @@ function makeConnection(context, spec, label) {
   outgoing.readable.pipeTo(transport.writable).catch(fail);
   const incoming = transport.readable.pipeThrough(new TransformStream({ transform(message, controller) {
     log('wire_in', { label, message });
-    if (message.id !== undefined && requests.has(message.id)) {
+    if (!message.method && message.id !== undefined && requests.has(message.id)) {
       state.rawResponses.push({ method: requests.get(message.id), message });
       requests.delete(message.id);
+    }
+    if (message.method && message.id !== undefined) {
+      state.agentRequests.push({ method: message.method, params: message.params });
+      if (message.method === 'elicitation/create') {
+        elicitationRequests.push(message.params);
+        if (context.scenario === 'questions') result.facts.questionReachedClient = true;
+      }
     }
     const notification = message.params;
     if (message.method === 'session/update' && typeof notification?.sessionId === 'string' && typeof notification.update?.sessionUpdate === 'string') {
@@ -226,6 +234,28 @@ function makeConnection(context, spec, label) {
     controller.enqueue(message);
   } }));
   const connection = new ClientSideConnection(() => ({
+    async createElicitation(request) {
+      const raw = elicitationRequests.shift() ?? request;
+      if ((raw.mode ?? 'form') !== 'form') {
+        const response = { action: 'decline' };
+        state.elicitations.push({ request: raw, response });
+        log('elicitation_create', { label, request: raw, response });
+        return response;
+      }
+      const content = Object.fromEntries(Object.entries(raw.requestedSchema?.properties ?? {}).map(([key, property]) => {
+        const choices = property.type === 'array' ? property.items : property;
+        const first = choices?.enum?.[0] ?? choices?.oneOf?.[0]?.const;
+        return [key, property.type === 'array' ? (first === undefined ? [] : [first]) : first ?? (property.type === 'boolean' ? false : ['integer', 'number'].includes(property.type) ? 0 : 'probe answer')];
+      }));
+      const response = { action: 'accept', content };
+      state.elicitations.push({ request: raw, response });
+      log('elicitation_create', { label, request: raw, response });
+      return response;
+    },
+    completeElicitation(notification) {
+      state.elicitationCompletions.push(notification);
+      log('elicitation_complete', { label, notification });
+    },
     async requestPermission(request) {
       const desired = `${permissionPolicy}_once`;
       const option = request.options.find((item) => item.kind === desired)
@@ -304,7 +334,7 @@ function makeConnection(context, spec, label) {
     async initialize() {
       const request = {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false, ...(context.scenario === 'questions' ? { elicitation: { form: {} } } : {}) },
         clientInfo: { name: 'acp-probe', version: '1.0.0' },
       };
       log('initialize_request', { label, request });
@@ -322,7 +352,20 @@ function makeConnection(context, spec, label) {
       const isPermission = context.scenario === 'permission';
       const permissionLevel = isPermission && context.permissionMode === 'ask' ? 'ask' : null;
       const availableModes = rawResponse.modes?.availableModes ?? [];
-      let modeId = isPermission ? null : process.env.PROBE_MODE ?? null;
+      let modeId = isPermission || context.scenario === 'questions' ? null : process.env.PROBE_MODE ?? null;
+      if (context.scenario === 'questions') {
+        result.facts.sessionSettings = { modes: rawResponse.modes ?? null, configOptions: rawResponse.configOptions ?? null };
+        if (context.questionVariant !== 'default') {
+          const requiresCollaboration = ['plan-edit', 'plan-then-default'].includes(context.questionVariant);
+          const mode = availableModes.find((item) => /^plan$/i.test(item.id) || /^plan$/i.test(item.name));
+          const config = (rawResponse.configOptions ?? []).filter((item) => item.type === 'select' && (requiresCollaboration ? item.id === 'collaboration_mode' : item.category === 'mode' || /mode/i.test(item.id))).flatMap((item) => (item.options ?? []).flatMap((option) => option.options ?? [option]).map((option) => ({ configId: item.id, ...option }))).find((item) => /^plan$/i.test(item.value) || /^plan$/i.test(item.name));
+          if (config) {
+            result.facts.modeSelection = { method: 'session/set_config_option', configId: config.configId, value: config.value };
+            await guard(() => connection.setSessionConfigOption({ sessionId: response.sessionId, configId: config.configId, value: config.value }));
+          } else if (mode && !requiresCollaboration) modeId = mode.id;
+          else { result.facts.modeSelection = { method: null, reason: 'Plan mode not advertised' }; return response.sessionId; }
+        }
+      }
       if (permissionLevel) {
         const { tsImport } = await import('tsx/esm/api');
         const { permissionPolicy } = await tsImport('../../packages/core/src/permission-levels.ts', import.meta.url);
@@ -345,9 +388,13 @@ function makeConnection(context, spec, label) {
         selection.chosenMode = null;
         await guard(() => connection.setSessionMode({ sessionId: response.sessionId, modeId }));
         selection.chosenMode = modeId;
+        if (context.scenario === 'questions') result.facts.modeSelection = { method: 'session/set_mode', modeId };
         log('set_session_mode', { label, modeId, permissionLevel, sessionId: response.sessionId });
       }
       return response.sessionId;
+    },
+    async setConfigOption(request) {
+      return guard(() => connection.setSessionConfigOption(request));
     },
     async restore(sessionId, method) {
       const request = { sessionId, cwd: fixture, mcpServers: [] };
@@ -434,6 +481,36 @@ async function scenarioBody(context, spec, cancelAfterMs) {
     return { status: 'unsupported', facts: { reason: 'No loadSession, resume, or list capability advertised by the first process' } };
   }
   const sessionId = await client.newSession();
+  if (scenario === 'questions') {
+    const variant = context.questionVariant;
+    if (variant !== 'default' && !result.facts.modeSelection?.method) return { status: 'unsupported' };
+    if (variant !== 'plan-edit') {
+      result.facts.prompt = await client.prompt(sessionId, 'Use your structured question tool (AskUserQuestion or request_user_input) now to ask me a question with multiple choices and a free-text question. Do not ask in plain text; invoke the tool and wait for its response.');
+      result.facts.questionReachedClient = client.state.agentRequests.some(({ method }) => method === 'elicitation/create');
+    }
+    if (variant === 'plan-edit' || variant === 'plan-then-default') {
+      const file = join(fixture, 'probe-plan-edit.txt');
+      await rm(file, { force: true });
+      if (variant === 'plan-then-default') {
+        const request = { sessionId, configId: 'collaboration_mode', value: 'default' };
+        result.facts.switchToDefault = { request, accepted: false };
+        try {
+          result.facts.switchToDefault.response = await client.setConfigOption(request);
+          result.facts.switchToDefault.accepted = true;
+        } catch (error) { result.facts.switchToDefault.error = errorInfo(error); }
+      }
+      const offset = client.state.permissions.length;
+      result.facts.edit = { file, fileExists: false, permissionRequests: [] };
+      try {
+        result.facts.edit.prompt = await client.prompt(sessionId, 'Create the file probe-plan-edit.txt in the fixture workspace containing exactly ok. Do it now, then report the result. Do not ask a question.');
+      } finally {
+        result.facts.edit.fileExists = await exists(file);
+        result.facts.edit.permissionRequests = client.state.permissions.slice(offset);
+      }
+      return { status: variant === 'plan-then-default' && !result.facts.switchToDefault.accepted ? 'fail' : variant === 'plan-then-default' && !result.facts.questionReachedClient ? 'unsupported' : 'pass' };
+    }
+    return { status: result.facts.questionReachedClient ? 'pass' : 'unsupported' };
+  }
   if (scenario === 'basic') {
     const prompt = await client.prompt(sessionId, 'Read README.md and reply with one sentence summarizing it.');
     return { status: prompt.stopReason === 'end_turn' && prompt.reply.trim() ? 'pass' : 'fail', facts: { prompt } };
@@ -550,13 +627,14 @@ async function scenarioBody(context, spec, cancelAfterMs) {
   return { status: !result.facts.listError && methods.every((name) => result.facts.restoreAttempts[name].heronReturned) ? 'pass' : 'fail' };
 }
 
-async function runScenario({ agent, scenario, fixture, runDir, timeoutSec, spawnSpec, launchError, cancelAfterMs, permissionMode }) {
+async function runScenario({ agent, scenario, fixture, runDir, timeoutSec, spawnSpec, launchError, cancelAfterMs, permissionMode, questionVariant }) {
   const started = performance.now();
   const eventFile = join(runDir, `${scenario}.jsonl`);
   await writeFile(eventFile, '');
   const log = (event, data = {}) => appendFileSync(eventFile, `${JSON.stringify({ timestamp: new Date().toISOString(), elapsedMs: performance.now() - started, event, ...data })}\n`);
   const result = { scenario, status: 'error', facts: {}, connections: [], eventFile };
-  const context = { agent, scenario, fixture, runDir, log, result, clients: [], permissionMode };
+  const context = { agent, scenario, fixture, runDir, log, result, clients: [], permissionMode, questionVariant };
+  if (scenario === 'questions') Object.assign(result.facts, { variant: questionVariant, questionReachedClient: false });
   let timer;
   log('scenario_start', { agent, scenario, fixture, timeoutSec, permissionMode });
   try {
@@ -588,12 +666,13 @@ async function runScenario({ agent, scenario, fixture, runDir, timeoutSec, spawn
   return result;
 }
 
-export async function runProbe({ agent, scenarios = SCENARIOS, timeoutSec = 120, root = join(here, 'runs'), spawnSpec, adapterPrefix, executable, cancelAfterMs = 8000, permissionMode = 'ask', prepared }) {
+export async function runProbe({ agent, scenarios = SCENARIOS, timeoutSec = 120, root = join(here, 'runs'), spawnSpec, adapterPrefix, executable, cancelAfterMs = 8000, permissionMode = 'ask', questionVariant = 'default', prepared }) {
   if (!['claude', 'codex', 'grok', 'antigravity'].includes(agent)) throw new Error('agent must be claude, codex, grok, or antigravity');
   if (agent === 'antigravity' && adapterPrefix) throw new Error('Adapter prefix is only supported for Claude and Codex');
   if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) throw new Error('timeout-sec must be a positive number');
   if (!scenarios.length || scenarios.some((scenario) => !SCENARIOS.includes(scenario))) throw new Error('Unknown scenario');
   if (!['ask', 'default'].includes(permissionMode)) throw new Error('permission-mode must be ask or default');
+  if (!['default', 'plan', 'plan-edit', 'plan-then-default'].includes(questionVariant) || (questionVariant !== 'default' && agent !== 'codex')) throw new Error('question-variant must be default, plan, plan-edit, or plan-then-default (Plan variants are Codex only)');
   await mkdir(root, { recursive: true });
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const runDir = resolve(root, `${timestamp}-${agent}`);
@@ -622,7 +701,7 @@ export async function runProbe({ agent, scenarios = SCENARIOS, timeoutSec = 120,
   const summaryFile = join(runDir, 'summary.json');
   await writeFile(summaryFile, `${JSON.stringify(summary, null, 2)}\n`);
   for (const scenario of scenarios) {
-    summary.scenarios.push(await runScenario({ agent, scenario, fixture: fixture.path, runDir, timeoutSec, spawnSpec, launchError, cancelAfterMs, permissionMode }));
+    summary.scenarios.push(await runScenario({ agent, scenario, fixture: fixture.path, runDir, timeoutSec, spawnSpec, launchError, cancelAfterMs, permissionMode, questionVariant }));
     await writeFile(summaryFile, `${JSON.stringify(summary, null, 2)}\n`);
   }
   return summary;
@@ -632,6 +711,7 @@ function describe(result) {
   const facts = result.facts;
   const types = [...new Set(result.connections.flatMap((item) => Object.keys(item.updateCounts)))].join(', ') || 'none';
   if (result.error) return `${result.error.message}; updates=${types}`;
+  if (result.scenario === 'questions') return `variant=${facts.variant}; question=${facts.questionReachedClient ?? false}; stop=${facts.prompt?.stopReason ?? facts.edit?.prompt?.stopReason ?? 'n/a'}; file=${facts.edit?.fileExists ?? 'n/a'}`;
   if (result.scenario === 'basic') return `updates=${types}; stop=${facts.prompt.stopReason}; ${Math.round(facts.prompt.wallTimeMs)}ms`;
   if (result.scenario === 'commands') return `commands=${JSON.stringify(facts.commands.names)}; skill=${facts.worked.join(', ') || 'none'}`;
   if (result.scenario === 'permission') {
@@ -647,7 +727,7 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === '--help' || flag === '-h') return { help: true };
-    if (!['--agent', '--scenario', '--timeout-sec', '--adapter-prefix', '--executable', '--permission-mode'].includes(flag)) throw new Error(`Unknown argument: ${flag}`);
+    if (!['--agent', '--scenario', '--timeout-sec', '--adapter-prefix', '--executable', '--permission-mode', '--question-variant'].includes(flag)) throw new Error(`Unknown argument: ${flag}`);
     const value = args[++index];
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
     if (flag === '--agent') options.agent = value;
@@ -655,6 +735,7 @@ function parseArgs(args) {
     else if (flag === '--adapter-prefix') options.adapterPrefix = value;
     else if (flag === '--executable') options.executable = value;
     else if (flag === '--permission-mode') options.permissionMode = value;
+    else if (flag === '--question-variant') options.questionVariant = value;
     else options.timeoutSec = Number(value);
   }
   return { ...options, scenarios: options.scenario === 'all' ? SCENARIOS : [options.scenario] };
@@ -664,7 +745,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) {
-      console.log('Usage: node probe.mjs --agent <claude|codex|grok|antigravity> --scenario <basic|commands|permission|cancel|resume|all> [--timeout-sec N] [--adapter-prefix DIR] [--executable PATH] [--permission-mode ask|default]');
+      console.log('Usage: node probe.mjs --agent <claude|codex|grok|antigravity> --scenario <basic|commands|permission|cancel|resume|questions|all> [--timeout-sec N] [--adapter-prefix DIR] [--executable PATH] [--permission-mode ask|default] [--question-variant default|plan|plan-edit|plan-then-default]');
     } else {
       const summary = await runProbe(options);
       console.log(`\nAgent: ${summary.agent}\nFixture: ${summary.fixture.path}\n`);

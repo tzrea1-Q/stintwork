@@ -8,6 +8,7 @@ import {
   reconstructReplies,
   indexStints,
   pendingStintPermissions,
+  questionsFromSchema,
   agentUnavailable,
   type BriefHandoff,
   type ReviewFindings,
@@ -65,6 +66,7 @@ import { prepareStintBrief, type GithubBriefSource } from "./brief-preview.js";
 import { saveGithubWorkflow } from "./workflow-writes.js";
 
 import { addStintPermissionRoute } from "./stint-permissions.js";
+import { questionContent } from "./question-answers.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import {
   activeStintIds,
@@ -211,6 +213,97 @@ export function addStintRoutes(
     githubSource?.getSnapshot,
   );
   const permissions = addStintPermissionRoute(app);
+  type QuestionResponse =
+    | { action: "accept"; content: Record<string, string | number | boolean | string[]> }
+    | { action: "decline" | "cancel" };
+  const questions = new Map<
+    string,
+    Map<
+      string,
+      {
+        resolve: (response: QuestionResponse) => void;
+        schema: Record<string, unknown>;
+        response?: QuestionResponse;
+        completion: Promise<void>;
+        complete: () => void;
+        fail: (error: unknown) => void;
+      }
+    >
+  >();
+  function clearQuestions(stintId?: string) {
+    for (const [id, pending] of questions) {
+      if (stintId !== undefined && stintId !== id) continue;
+      for (const item of pending.values())
+        if (!item.response) {
+          item.response = { action: "cancel" };
+          item.resolve(item.response);
+        }
+    }
+  }
+  app.post("/api/stints/:stintId/questions/:requestId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const stintId = context.req.param("stintId");
+    const requestId = context.req.param("requestId");
+    if (
+      ("stintId" in body && body.stintId !== stintId) ||
+      ("requestId" in body && body.requestId !== requestId)
+    )
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const item = questions.get(stintId)?.get(requestId);
+    if (!item) {
+      const stint = indexStints(readProjectFiles().files).stints.find(
+        (entry) => entry.id === stintId,
+      );
+      const recorded = [...(stint?.events ?? [])]
+        .reverse()
+        .find((entry) => entry.type === "question_answer" && entry.requestId === requestId);
+      if (recorded?.type === "question_answer")
+        return recorded.outcome === "expired"
+          ? context.json({ code: "question-expired" }, 409)
+          : context.json({ requestId, outcome: recorded.outcome, answers: recorded.answers });
+      return context.json(
+        {
+          code: stint?.events.some(
+            (entry) => entry.type === "question_request" && entry.requestId === requestId,
+          )
+            ? "question-expired"
+            : "question-not-pending",
+        },
+        409,
+      );
+    }
+    if (item.response?.action === "cancel")
+      return context.json({ code: "question-not-pending" }, 409);
+    if (!item.response) {
+      const data = body as Record<string, unknown>;
+      if (data.decline === true) item.response = { action: "decline" };
+      else {
+        const content = questionContent(item.schema, data.answers);
+        if (!content) return context.json({ code: "invalid-question-answer" }, 400);
+        item.response = { action: "accept", content };
+      }
+      item.resolve(item.response);
+    }
+    try {
+      await item.completion;
+    } catch {
+      return context.json({ code: "question-delivery-failed" }, 503);
+    }
+    return context.json({
+      requestId,
+      outcome: item.response.action,
+      answers: item.response.action === "accept" ? item.response.content : {},
+    });
+  });
   addMarkShippedRoute(
     app,
     root,
@@ -417,6 +510,7 @@ export function addStintRoutes(
         !closing &&
         !workStarted &&
         (!state.startReady || !!attempt);
+      clearQuestions(id);
       permissions.clear(id);
       let checkpointCommit: string | undefined;
       let checkpointWarnings: CheckpointWarning[] = [];
@@ -628,6 +722,7 @@ export function addStintRoutes(
     function blockOwnership(error: unknown) {
       clearSetupTimer();
       state.recoveryBlocked = true;
+      clearQuestions(id);
       permissions.clear(id);
       rejectSetup(error instanceof Error ? error : new Error(String(error)));
       warn({
@@ -736,28 +831,26 @@ export function addStintRoutes(
             }
           : {}),
         permissionLevel: recovery?.launch?.permissionLevel ?? brief.permissionLevel,
+        questions: brief.questions,
         handoffTimeoutMs,
-        ...(state.conversational
-          ? {
-              awaitDeveloper: () =>
-                new Promise((resolve) => {
-                  const reply = state.queue?.[0];
-                  if (reply) {
-                    state.recordReply?.(reply.id);
-                    state.queue?.shift();
-                    state.appendConversation?.({
-                      type: "reply_delivery",
-                      id: reply.id,
-                      delivery: "delivered",
-                    });
-                    resolve({ kind: "reply", ...reply });
-                  } else {
-                    state.waiter = resolve;
-                    state.appendConversation?.({ type: "conversation_state", state: "waiting" });
-                  }
-                }),
+        waitForReplies: !!state.conversational,
+        awaitDeveloper: () =>
+          new Promise((resolve) => {
+            const reply = state.queue?.[0];
+            if (reply) {
+              state.recordReply?.(reply.id);
+              state.queue?.shift();
+              state.appendConversation?.({
+                type: "reply_delivery",
+                id: reply.id,
+                delivery: "delivered",
+              });
+              resolve({ kind: "reply", ...reply });
+            } else {
+              state.waiter = resolve;
+              state.appendConversation?.({ type: "conversation_state", state: "waiting" });
             }
-          : {}),
+          }),
         onProcess: (processAttempt) => {
           if (state.ending || state.suspending) return;
           recordRecovery({ kind: "attempt", attempt: processAttempt });
@@ -824,6 +917,90 @@ export function addStintRoutes(
             event.type === "permission_delivery"
           )
             refresh();
+        },
+        onQuestion: async (request, { forwarded }) => {
+          if (
+            closing ||
+            state.ending ||
+            state.suspending ||
+            request.mode !== "form" ||
+            !("requestedSchema" in request) ||
+            !request.requestedSchema ||
+            typeof request.requestedSchema !== "object" ||
+            Array.isArray(request.requestedSchema)
+          )
+            return { action: "cancel" as const };
+          const requestId = randomUUID();
+          const schema = request.requestedSchema as Record<string, unknown>;
+          const pending = questions.get(id) ?? new Map();
+          questions.set(id, pending);
+          let resolveAnswer: (response: QuestionResponse) => void = () => {};
+          let complete: () => void = () => {};
+          let fail: (error: unknown) => void = () => {};
+          const completion = new Promise<void>((resolve, reject) => {
+            complete = resolve;
+            fail = reject;
+          });
+          void completion.catch(() => {});
+          const answer = new Promise<QuestionResponse>((resolve) => {
+            resolveAnswer = resolve;
+          });
+          const item = { resolve: resolveAnswer, schema, completion, complete, fail };
+          pending.set(requestId, item);
+          try {
+            append({
+              type: "event",
+              at: new Date().toISOString(),
+              event: {
+                type: "question_request",
+                requestId,
+                message: request.message,
+                questions: questionsFromSchema(schema),
+                schema,
+              },
+            });
+            refresh();
+          } catch (error) {
+            pending.delete(requestId);
+            if (!pending.size && questions.get(id) === pending) questions.delete(id);
+            throw error;
+          }
+          const setupWait = !!recovery && !setupFinished;
+          if (setupWait && liveWaits++ === 0) {
+            clearTimeout(setupTimer);
+            remainingSetupMs -= Date.now() - setupStarted;
+          }
+          let response: Awaited<typeof answer>;
+          try {
+            response = await answer;
+          } finally {
+            if (setupWait && --liveWaits === 0) armSetupTimer();
+          }
+          void (async () => {
+            try {
+              if (response.action !== "cancel") await forwarded;
+              if (!state.suspending) {
+                append({
+                  type: "event",
+                  at: new Date().toISOString(),
+                  event: {
+                    type: "question_answer",
+                    requestId,
+                    answers: response.action === "accept" ? response.content : {},
+                    outcome: response.action,
+                  },
+                });
+                refresh();
+              }
+              complete();
+            } catch (error) {
+              fail(error);
+            } finally {
+              pending.delete(requestId);
+              if (!pending.size && questions.get(id) === pending) questions.delete(id);
+            }
+          })();
+          return response;
         },
         onPermission: (request) =>
           closing
@@ -1041,6 +1218,86 @@ export function addStintRoutes(
       }
       return context.json({ stintId: id }, 202);
     });
+  app.post("/api/stints/:stintId/plans/:requestId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-plan-answer" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      !("action" in body) ||
+      (body.action !== "implement" && body.action !== "revise")
+    )
+      return context.json({ code: "invalid-plan-answer" }, 400);
+    const id = context.req.param("stintId");
+    const state = [...active.values()].find((candidate) => candidate.id === id);
+    if (!state || state.ending || state.stopRequested || state.suspending)
+      return context.json({ code: "ended" }, 409);
+    if (state.finishing) return context.json({ code: "finishing" }, 409);
+    if (
+      body.action === "revise" &&
+      (!("text" in body) ||
+        typeof body.text !== "string" ||
+        !body.text.trim() ||
+        body.text.length > 100_000 ||
+        !state.appendConversation)
+    )
+      return context.json({ code: "invalid-plan-revision" }, 400);
+    const attemptId =
+      "attemptId" in body && typeof body.attemptId === "string" ? body.attemptId : undefined;
+    const reply =
+      body.action === "revise" && "text" in body && typeof body.text === "string"
+        ? { id: randomUUID(), text: body.text }
+        : undefined;
+    const result = await permissions.answerPlan(
+      id,
+      context.req.param("requestId"),
+      attemptId,
+      body.action,
+      reply
+        ? () => {
+            state.appendConversation?.({
+              type: "developer_message",
+              ...reply,
+              priority: "plan-revision",
+              delivery: "queued",
+            });
+            state.accepted ??= new Map();
+            state.accepted.set(reply.id, reply.text);
+            state.queue ??= [];
+            state.queue.unshift(reply);
+          }
+        : undefined,
+    );
+    if ("code" in result) {
+      if (reply && result.code === "permission-delivery-failed") {
+        state.queue = state.queue?.filter((item) => item.id !== reply.id);
+        state.appendConversation?.({
+          type: "reply_delivery",
+          id: reply.id,
+          delivery: "undelivered",
+        });
+      }
+      return context.json(result, 409);
+    }
+    if (reply) {
+      if (state.waiter && state.queue?.[0]?.id === reply.id) {
+        const waiter = state.waiter;
+        state.recordReply?.(reply.id);
+        state.waiter = undefined;
+        state.queue.shift();
+        state.appendConversation?.({ type: "reply_delivery", id: reply.id, delivery: "delivered" });
+        waiter({ kind: "reply", ...reply });
+      }
+    }
+    return context.json({ requestId: context.req.param("requestId"), optionId: result.optionId });
+  });
   app.post("/api/stints/:stintId/confirm-agent", (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -1076,6 +1333,7 @@ export function addStintRoutes(
     if (!state.stopRequested) {
       state.recordStop?.();
       state.stopRequested = true;
+      clearQuestions(id);
       permissions.clear(id, false);
       state.setupCancellation?.abort();
       await state.handle?.cancel();
@@ -1972,7 +2230,10 @@ export function addStintRoutes(
         [...active.values()].map(async (state) => {
           const suspension = state.suspend?.();
           // Close bindings only after the launcher has synchronously disabled permission logging.
-          if (state.suspending) permissions.clear(state.id);
+          if (state.suspending) {
+            clearQuestions(state.id);
+            permissions.clear(state.id);
+          }
           state.setupCancellation?.abort();
           await suspension;
           if (!state.suspending && !state.recoveryBlocked) await state.handle?.cancel();
@@ -1984,12 +2245,15 @@ export function addStintRoutes(
             activeStintIds.delete(state.id);
         }),
       );
+      clearQuestions();
       permissions.clear();
     },
     {
       isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
       workflowWrites,
       hasPermissionBinding: permissions.has,
+      hasQuestionBinding: (stintId: string, requestId: string) =>
+        questions.get(stintId)?.has(requestId) ?? false,
       recover,
     },
   );

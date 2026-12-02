@@ -19,7 +19,12 @@ import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
-import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+} from "@agentclientprotocol/sdk";
 
 import { toAcpReadable } from "./stdio.js";
 import { normalizeStintUpdate } from "./stint-events.js";
@@ -82,6 +87,7 @@ export type AgentStintOptions = {
   nativeExecutable?: string;
   env?: NodeJS.ProcessEnv;
   permissionLevel?: PermissionLevel;
+  questions?: boolean;
   agent: string;
   cwd: string;
   additionalDirectories?: string[];
@@ -105,10 +111,22 @@ export type AgentStintOptions = {
       forwarded: Promise<void>;
     },
   ) => Promise<RequestPermissionResponse>;
+  onQuestion?: (
+    request: CreateElicitationRequest,
+    context: { forwarded: Promise<void> },
+  ) => Promise<
+    | {
+        action: "accept";
+        content: NonNullable<Extract<CreateElicitationResponse, { action: "accept" }>["content"]>;
+      }
+    | { action: "decline" }
+    | { action: "cancel" }
+  >;
   handoffTimeoutMs?: number;
   afterTurnTimeoutMs?: number;
   afterTurnRequests?: readonly AfterTurnRequest[];
   checkAvailability?: boolean;
+  waitForReplies?: boolean;
   awaitDeveloper?: (context: {
     turn: number;
     stopReason: string;
@@ -164,12 +182,15 @@ export function createAgentLauncher(
     onSession,
     onPhase,
     onPermission,
+    onQuestion,
     handoffTimeoutMs,
     afterTurnTimeoutMs = handoffTimeoutMs,
     afterTurnRequests = [handoffRequest],
     checkAvailability = false,
     awaitDeveloper,
+    waitForReplies = true,
     permissionLevel = "edit-freely",
+    questions = false,
   }) => {
     let resolveReady: () => void = () => {};
     let rejectReady: (error: unknown) => void = () => {};
@@ -217,6 +238,19 @@ export function createAgentLauncher(
     let permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
       cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
     });
+    let cancelQuestions: () => void = () => {};
+    let questionsAborted = false;
+    let questionsCancelled: Promise<{ action: "cancel" }>;
+    function resetQuestionsCancellation() {
+      questionsAborted = false;
+      questionsCancelled = new Promise((resolveQuestion) => {
+        cancelQuestions = () => {
+          questionsAborted = true;
+          resolveQuestion({ action: "cancel" });
+        };
+      });
+    }
+    resetQuestionsCancellation();
     let rejectFailure: (error: Error) => void = () => {};
     const failure = new Promise<never>((_resolve, reject) => {
       rejectFailure = reject;
@@ -229,6 +263,7 @@ export function createAgentLauncher(
     let afterTurnMessages: string[] | undefined;
     let workTurn: Promise<{ stopReason: string }> | undefined;
     let waitingForDeveloper = false;
+    let planRevisionRequested = false;
     let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
 
@@ -282,6 +317,7 @@ export function createAgentLauncher(
       );
       const fail = (error: Error) => {
         if (!settled) {
+          cancelQuestions();
           forwarding.close(error);
           rejectFailure(error);
         }
@@ -324,6 +360,28 @@ export function createAgentLauncher(
               }
             } catch (error) {
               fail(error instanceof Error ? error : new Error(String(error)));
+            }
+          },
+          async createElicitation(request) {
+            if (request.mode !== "form") return { action: "decline" };
+            if (settled || suspended || questionsAborted) return { action: "cancel" };
+            chunk = undefined;
+            const receipt = forwarding.prepare();
+            void receipt.forwarded.catch(() => {});
+            try {
+              const answer = onQuestion
+                ? onQuestion(request, { forwarded: receipt.forwarded })
+                : questionsCancelled;
+              const response = await Promise.race([answer, questionsCancelled]);
+              if (response.action === "cancel")
+                receipt.failed(new CoreTextError({ code: "agent.permissionCancelled" }));
+              else receipt.respond(response);
+              return response;
+            } catch (error) {
+              const failure = error instanceof Error ? error : new Error(String(error));
+              receipt.failed(failure);
+              fail(failure);
+              throw failure;
             }
           },
           async requestPermission(request) {
@@ -471,6 +529,8 @@ export function createAgentLauncher(
                 const selected = request.options.find((option) => option.optionId === optionId);
                 if (!selected) throw new CoreTextError({ code: "agent.permissionOption" });
                 event.decision = { outcome: "selected", optionId, kind: selected.kind };
+                if (request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+                  planRevisionRequested = true;
               } else {
                 event.decision = { outcome: "cancelled" };
                 receipt.failed(new CoreTextError({ code: "agent.permissionCancelled" }));
@@ -554,6 +614,7 @@ export function createAgentLauncher(
             clientCapabilities: {
               fs: { readTextFile: true, writeTextFile: true },
               terminal: false,
+              elicitation: { form: {} },
             },
             clientInfo: { name: "stintwork", version: "0.0.0" },
           });
@@ -588,6 +649,27 @@ export function createAgentLauncher(
             await acp.setSessionMode({
               sessionId: acpId,
               modeId: policy.mode,
+            });
+          }
+          if (questions && profile.id === "codex") {
+            const option = opened.configOptions?.find(
+              (item) => item.id === "collaboration_mode" && item.type === "select",
+            );
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            const plan = choices.some((item) => item.value === "plan");
+            if (plan)
+              await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: "collaboration_mode",
+                value: "plan",
+              });
+            onEvent({
+              type: "collaboration",
+              mode: plan ? "plan" : "default",
+              reason: plan ? "question stage" : "plan collaboration mode not advertised",
             });
           }
           if (cancelled || settled) throw new CoreTextError({ code: "agent.stintCancelled" });
@@ -647,7 +729,17 @@ export function createAgentLauncher(
             restoringManualPermission = false;
           }
           let turn = 1;
-          while (awaitDeveloper && result.stopReason === "end_turn" && !cancelled && !suspended) {
+          let resumedWaiting = saved?.phase === "waiting" && !waitForReplies;
+          while (
+            awaitDeveloper &&
+            ((waitForReplies && result.stopReason === "end_turn") ||
+              planRevisionRequested ||
+              resumedWaiting) &&
+            !cancelled &&
+            !suspended
+          ) {
+            planRevisionRequested = false;
+            resumedWaiting = false;
             onPhase?.("waiting", result);
             waitingForDeveloper = true;
             const action = await Promise.race([
@@ -682,6 +774,7 @@ export function createAgentLauncher(
           onPhase?.("finalization", result);
           return result;
         }
+        resetQuestionsCancellation();
         permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
           cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
         });
@@ -727,10 +820,12 @@ export function createAgentLauncher(
             },
             async cancel() {
               cancelPermission();
+              cancelQuestions();
               await Promise.race([
                 acp.cancel({ sessionId: acpId as string }).catch(() => {}),
                 new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
               ]);
+              resetQuestionsCancellation();
               permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
                 cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
               });
@@ -770,6 +865,7 @@ export function createAgentLauncher(
       } finally {
         clearTimeout(timer);
         settled = true;
+        cancelQuestions();
         forwarding.close(new CoreTextError({ code: "agent.permissionForwardingEnded" }));
         const exited = new Promise<void>((resolveExit) => {
           if (!child?.pid || child.exitCode !== null || child.signalCode !== null) resolveExit();
@@ -829,12 +925,14 @@ export function createAgentLauncher(
         cancelled = true;
         afterTurnCancellation.abort(new CoreTextError({ code: "agent.stintCancelled" }));
         cancelPermission();
+        cancelQuestions();
         rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
         await done;
       },
       async cancel() {
         cancelled = true;
         cancelPermission();
+        cancelQuestions();
         const wasWaiting = waitingForDeveloper;
         stopWaiting?.();
         if (!wasWaiting && connection && acpId) {

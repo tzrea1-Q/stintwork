@@ -11,7 +11,7 @@ import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { summarizeToolGroup } from "./summary";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
-import { WorkEntry } from "./WorkEntry";
+import { QuestionEntry, WorkEntry } from "./WorkEntry";
 
 export function Timeline({
   stint,
@@ -30,6 +30,13 @@ export function Timeline({
   );
   const renderRow = (row: TimelineRow, index: number, siblings: TimelineRow[]): ReactNode => {
     if (row.kind === "message") {
+      if (row.event.type === "question_request" || row.event.type === "question_answer")
+        return (
+          <QuestionEntry
+            key={`${row.event.type}:${row.event.requestId}:${index}`}
+            event={row.event}
+          />
+        );
       const previous = siblings[index - 1];
       const afterWork =
         previous?.kind === "work-live" ||
@@ -38,7 +45,9 @@ export function Timeline({
         (previous?.kind === "message" &&
           (previous.event.type === "plan" ||
             previous.event.type === "permission_request" ||
-            previous.event.type === "permission"));
+            previous.event.type === "permission" ||
+            previous.event.type === "question_request" ||
+            previous.event.type === "question_answer"));
       return renderEvent(row.event, index, afterWork);
     }
     if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;

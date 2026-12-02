@@ -13,6 +13,7 @@ import {
   Eye,
   FilePenLine,
   Globe,
+  MessageCircle,
   Search,
   Terminal,
   Wrench,
@@ -24,6 +25,34 @@ import { readableToolOutput } from "../../tool-output";
 import { liveThoughtLine, liveWorkEntryLabel } from "./summary";
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
+
+export function QuestionEntry({
+  event,
+}: {
+  event: Extract<StintEvent, { type: "question_request" | "question_answer" }>;
+}) {
+  const { t } = useLanguage();
+  const label =
+    event.type === "question_request"
+      ? `${t.conversation.inputRequested} · ${event.message}`
+      : event.outcome === "expired"
+        ? t.conversation.inputExpired
+        : `${t.conversation.inputAnswered} · ${
+            event.outcome === "accept"
+              ? Object.values(event.answers)
+                  .map((answer) => (Array.isArray(answer) ? answer.join(", ") : String(answer)))
+                  .join(", ")
+              : event.outcome === "decline"
+                ? t.conversation.declined
+                : t.stints.cancelled
+          }`;
+  return (
+    <div className="flex min-w-0 items-center gap-2 py-0.5 text-sm text-muted-foreground">
+      <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
+  );
+}
 
 export function WorkEntry({ event, worktreePath }: { event: WorkEvent; worktreePath?: string }) {
   const { t } = useLanguage();

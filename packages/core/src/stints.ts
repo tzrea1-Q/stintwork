@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { StructuredQuestion } from "./structured-questions.js";
 import type { Brief, BriefHandoff } from "./brief.js";
 import { isReviewFindings, type ReviewFindings } from "./findings.js";
 import type { RepoFiles, Warning } from "./work-items.js";
@@ -144,11 +145,27 @@ export function isCheckpointWarnings(value: unknown): value is CheckpointWarning
   );
 }
 export type StintEvent =
+  | {
+      type: "question_request";
+      requestId: string;
+      message: string;
+      questions: StructuredQuestion[];
+      schema: Record<string, unknown>;
+      automatic?: false;
+    }
+  | {
+      type: "question_answer";
+      requestId: string;
+      answers: Record<string, string | number | boolean | string[]>;
+      outcome: "accept" | "decline" | "cancel" | "expired";
+    }
+  | { type: "collaboration"; mode: "plan" | "default"; reason: string }
   | RichStintEvent
   | {
       type: "developer_message";
       id: string;
       text: string;
+      priority?: "plan-revision";
       delivery?: "queued" | "delivered" | "undelivered" | "uncertain";
     }
   | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" | "uncertain" }
@@ -275,6 +292,16 @@ export type StintLiveMessage = {
 };
 
 export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEvent): StintEvent[] {
+  if (
+    event.type === "question_answer" &&
+    events.some(
+      (previous) =>
+        previous.type === "question_answer" &&
+        previous.requestId === event.requestId &&
+        previous.outcome === event.outcome,
+    )
+  )
+    return [...events];
   if (event.type === "reply_delivery")
     return events.map((entry) =>
       entry.type === "developer_message" && entry.id === event.id
@@ -282,6 +309,9 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
         : entry,
     );
   if (
+    event.type === "question_request" ||
+    event.type === "question_answer" ||
+    event.type === "collaboration" ||
     event.type === "other" ||
     event.type === "developer_message" ||
     event.type === "conversation_state" ||
@@ -377,10 +407,14 @@ export function reconstructReplies(entries: StintLogEntry[], progress?: StintPro
       reply === message.id &&
       message.delivery !== "uncertain",
   );
+  const queued = messages.filter(
+    (message) => message.delivery === "queued" && !uncertain.includes(message),
+  );
   return {
-    queued: messages
-      .filter((message) => message.delivery === "queued" && !uncertain.includes(message))
-      .map(({ id, text }) => ({ id, text })),
+    queued: [
+      ...queued.filter((message) => message.priority === "plan-revision").reverse(),
+      ...queued.filter((message) => message.priority !== "plan-revision"),
+    ].map(({ id, text }) => ({ id, text })),
     uncertain: uncertain.map(({ id }) => id),
   };
 }
@@ -406,6 +440,18 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       : stint;
   if (stint?.status !== "running") return stint;
   if (entry.type === "recovery") {
+    const pendingQuestions = new Set<string>();
+    for (const event of stint.events) {
+      if (event.type === "question_request") pendingQuestions.add(event.requestId);
+      if (event.type === "question_answer") pendingQuestions.delete(event.requestId);
+    }
+    const questionOutcome =
+      entry.kind === "stop_requested"
+        ? ("cancel" as const)
+        : entry.kind === "resume" &&
+            ["resuming", "suspending", "suspended", "fallback"].includes(entry.state)
+          ? ("expired" as const)
+          : null;
     const recovery: StintRecovery = { ...stint.recovery, version: 1 };
     if (entry.kind === "resume") {
       recovery.state = entry.state;
@@ -427,13 +473,39 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
         ["resuming", "suspending", "suspended"].includes(entry.state)) ||
       entry.kind === "stop_requested"
         ? {
-            events: stint.events.map((event) =>
-              event.type === "permission_request"
-                ? { ...event, binding: "reconnecting" as const }
-                : event,
-            ),
+            events: [
+              ...stint.events.map((event) =>
+                event.type === "permission_request"
+                  ? { ...event, binding: "reconnecting" as const }
+                  : event,
+              ),
+              ...(questionOutcome
+                ? [...pendingQuestions].map(
+                    (requestId): StintEvent => ({
+                      type: "question_answer",
+                      requestId,
+                      answers: {},
+                      outcome: questionOutcome,
+                    }),
+                  )
+                : []),
+            ],
           }
-        : {}),
+        : questionOutcome
+          ? {
+              events: [
+                ...stint.events,
+                ...[...pendingQuestions].map(
+                  (requestId): StintEvent => ({
+                    type: "question_answer",
+                    requestId,
+                    answers: {},
+                    outcome: questionOutcome,
+                  }),
+                ),
+              ],
+            }
+          : {}),
       ...(entry.kind === "phase"
         ? {
             ...(entry.progress.handoff === undefined ? {} : { handoff: entry.progress.handoff }),
@@ -558,6 +630,7 @@ export function isStintEvent(value: unknown): value is StintEvent {
     return (
       typeof event.id === "string" &&
       typeof event.text === "string" &&
+      (event.priority === undefined || event.priority === "plan-revision") &&
       (event.delivery === undefined ||
         ["queued", "delivered", "undelivered", "uncertain"].includes(String(event.delivery)))
     );
@@ -570,6 +643,51 @@ export function isStintEvent(value: unknown): value is StintEvent {
     return (
       ["working", "waiting", "finishing"].includes(String(event.state)) &&
       (event.at === undefined || typeof event.at === "string")
+    );
+  if (event.type === "collaboration")
+    return (event.mode === "plan" || event.mode === "default") && typeof event.reason === "string";
+  if (event.type === "question_request")
+    return (
+      typeof event.requestId === "string" &&
+      typeof event.message === "string" &&
+      !!event.schema &&
+      typeof event.schema === "object" &&
+      !Array.isArray(event.schema) &&
+      (event.automatic === undefined || event.automatic === false) &&
+      Array.isArray(event.questions) &&
+      event.questions.every(
+        (question: Record<string, unknown>) =>
+          question &&
+          typeof question.id === "string" &&
+          typeof question.title === "string" &&
+          typeof question.prompt === "string" &&
+          typeof question.multiSelect === "boolean" &&
+          typeof question.allowOther === "boolean" &&
+          typeof question.required === "boolean" &&
+          Array.isArray(question.options) &&
+          question.options.every(
+            (option: Record<string, unknown>) =>
+              option &&
+              (typeof option.value === "string" || typeof option.value === "boolean") &&
+              typeof option.label === "string" &&
+              (option.description === undefined || typeof option.description === "string"),
+          ),
+      )
+    );
+  if (event.type === "question_answer")
+    return (
+      typeof event.requestId === "string" &&
+      ["accept", "decline", "cancel", "expired"].includes(String(event.outcome)) &&
+      !!event.answers &&
+      typeof event.answers === "object" &&
+      !Array.isArray(event.answers) &&
+      Object.values(event.answers as Record<string, unknown>).every(
+        (value) =>
+          typeof value === "string" ||
+          typeof value === "boolean" ||
+          (typeof value === "number" && Number.isFinite(value)) ||
+          (Array.isArray(value) && value.every((item) => typeof item === "string")),
+      )
     );
   if (event.type === "permission_delivery")
     return (
@@ -655,6 +773,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     typeof brief?.prompt === "string" &&
     (brief.permissionLevel === undefined || isPermissionLevel(brief.permissionLevel)) &&
     (brief.language === undefined || brief.language === "en" || brief.language === "zh-CN") &&
+    (brief.questions === undefined || typeof brief.questions === "boolean") &&
     (brief.developerNotes === undefined ||
       (Array.isArray(brief.developerNotes) &&
         brief.developerNotes.every(

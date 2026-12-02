@@ -862,3 +862,26 @@ test("conversation message spacing follows work rows without adding work divider
     "border-b",
   );
 });
+
+test("question history shows answers and expiry as read-only rows", () => {
+  const active = stint([
+    {
+      type: "question_request",
+      requestId: "q",
+      message: "Choose",
+      questions: [],
+      schema: { type: "object", properties: {} },
+    },
+    { type: "question_answer", requestId: "q", answers: {}, outcome: "expired" },
+  ]);
+  render(<StintStream stint={active} conversation />);
+  expect(screen.getByText(/Input requested/)).toHaveTextContent("Choose");
+  expect(
+    screen.getByText(/Input requested/).parentElement?.querySelector("svg"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/This question expired/).parentElement?.querySelector("svg"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/This question expired/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+});

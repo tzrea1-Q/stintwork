@@ -37,6 +37,10 @@ const samples: Record<string, unknown[][]> = {
     [1, 3],
     [2, 3],
   ],
+  "conversation.questionProgress": [
+    [1, 3],
+    [2, 3],
+  ],
   "conversation.memoryPending": [[1], [2]],
   "conversation.agentWaiting": [["Codex"], ["Agent 原文"]],
   "conversation.queued": [[1], [2]],

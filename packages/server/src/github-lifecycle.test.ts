@@ -54,6 +54,7 @@ test("every registered write route has an identity classification", async () => 
     const localSafety = [
       "/api/stints/:stintId/stop",
       "/api/stints/:stintId/permissions/:requestId",
+      "/api/stints/:stintId/questions/:requestId",
       "/api/work-items/:slug/checks/cancel",
     ];
     const freshViewer = [
@@ -63,6 +64,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/resolve-handoff",
       "/api/stints/:stintId/handoff-answer",
       "/api/stints/:stintId/replies",
+      "/api/stints/:stintId/plans/:requestId",
       "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
       "/api/github/items/:number/gates/reopen",

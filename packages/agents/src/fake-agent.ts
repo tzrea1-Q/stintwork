@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type SessionUpdate,
+  type ElicitationSchema,
 } from "@agentclientprotocol/sdk";
 import type { FakeAgentStep } from "./testing.js";
 import { toAcpReadable } from "./stdio.js";
@@ -38,6 +39,8 @@ new AgentSideConnection(
   (client) => ({
     async initialize(request) {
       assert.equal(request.protocolVersion, PROTOCOL_VERSION);
+      if (options.expectElicitation)
+        assert.deepEqual(request.clientCapabilities?.elicitation, { form: {} });
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: !(
@@ -73,14 +76,38 @@ new AgentSideConnection(
       return {
         sessionId: id,
         ...(modes ? { modes } : {}),
-        configOptions: profile.capabilities.configOptions.map((id) => ({
-          id,
-          name: id,
-          type: "select" as const,
-          currentValue: "fake",
-          options: [{ value: "fake", name: "Fake value" }],
-        })),
+        configOptions: [
+          ...(options.collaborationMode
+            ? [
+                {
+                  id: "collaboration_mode",
+                  name: "Collaboration mode",
+                  type: "select" as const,
+                  currentValue: "default",
+                  options: [
+                    { value: "default", name: "Default" },
+                    { value: "plan", name: "Plan" },
+                  ],
+                },
+              ]
+            : []),
+          ...profile.capabilities.configOptions.map((id) => ({
+            id,
+            name: id,
+            type: "select" as const,
+            currentValue: "fake",
+            options: [{ value: "fake", name: "Fake value" }],
+          })),
+        ],
       };
+    },
+    async setSessionConfigOption({ sessionId, configId, value }) {
+      assert.equal(configId, "collaboration_mode");
+      assert.equal(value, "plan");
+      const brief = briefs.get(sessionId);
+      assert.ok(brief);
+      brief.mode = "plan";
+      return { configOptions: [] };
     },
     async setSessionMode({ sessionId, modeId }) {
       assert.ok(profile.capabilities.modes.includes(modeId), "Agent must offer the selected mode.");
@@ -154,6 +181,35 @@ new AgentSideConnection(
               ],
               { cwd: brief.cwd },
             );
+          } else if (step.type === "question") {
+            if (step.crashAfterMs) setTimeout(() => process.exit(23), step.crashAfterMs);
+            const response = await client.createElicitation(
+              step.mode === "form"
+                ? {
+                    sessionId,
+                    mode: "form",
+                    message: "Choose",
+                    requestedSchema: (step.schema as ElicitationSchema | undefined) ?? {
+                      type: "object",
+                      properties: { choice: { type: "string", enum: ["one", "two"] } },
+                      required: ["choice"],
+                    },
+                    _meta: { test: true },
+                  }
+                : {
+                    sessionId,
+                    mode: "url",
+                    message: "Visit",
+                    url: "https://example.invalid",
+                    elicitationId: "url-1",
+                  },
+            );
+            if (step.resultPath) {
+              const { writeFile } = await import("node:fs/promises");
+              await writeFile(resolve(brief.cwd, step.resultPath), JSON.stringify(response));
+            }
+            assert.deepEqual(response, step.expected);
+            if (response.action === "cancel") return { stopReason: "cancelled" };
           } else if (step.type === "permission") {
             const permissionOptions = step.options ?? profile.capabilities.permissionOptions;
             assert.ok(permissionOptions?.length, "This profile needs explicit permission options.");

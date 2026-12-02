@@ -9,11 +9,12 @@
 import {
   type AgentProfile,
   pendingStintPermissions,
+  pendingStintQuestions,
   type Stint,
   type StintEvent,
   type StintToolContent,
 } from "@stintwork/core";
-import { Check, Copy, FileCode2, ListChecks, Wrench } from "lucide-react";
+import { Check, Copy, FileCode2, ListChecks, MessageCircle, Wrench } from "lucide-react";
 import { m } from "motion/react";
 import { useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
@@ -191,7 +192,10 @@ function PermissionPrompt({
     return (
       <AnimatedDisclosure
         label={
-          <span className="text-muted-foreground">
+          <span className="flex items-center gap-2 text-muted-foreground">
+            {event.kind === "switch_mode" && (
+              <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+            )}
             {subject} · {pending ? t.conversation.waitingBelow : outcome}
           </span>
         }
@@ -276,6 +280,7 @@ export function StintStream({
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
+  const waitingForQuestion = pendingStintQuestions(stint).length > 0;
   const renderEvent = (event: StintEvent, index: number, afterWork = false) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
@@ -503,6 +508,30 @@ export function StintStream({
             conversation={conversation}
           />
         )}
+        {event.type === "question_request" && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <MessageCircle className="size-icon-sm shrink-0" aria-hidden="true" />
+            {t.conversation.inputRequested} · {event.message}
+          </p>
+        )}
+        {event.type === "question_answer" && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <MessageCircle className="size-icon-sm shrink-0" aria-hidden="true" />
+            {event.outcome === "expired"
+              ? t.conversation.inputExpired
+              : `${t.conversation.inputAnswered} · ${
+                  event.outcome === "accept"
+                    ? Object.values(event.answers)
+                        .map((answer) =>
+                          Array.isArray(answer) ? answer.join(", ") : String(answer),
+                        )
+                        .join(", ")
+                    : event.outcome === "decline"
+                      ? t.conversation.declined
+                      : t.stints.cancelled
+                }`}
+          </p>
+        )}
         {event.type === "permission" && (
           <p>
             {t.stints.permission}
@@ -556,13 +585,15 @@ export function StintStream({
       </div>
       {!conversation && (
         <p
-          className={`stint-stream-status ${conversation && (waitingForPermission || (stint.waiting && !stint.finishing)) ? "text-attention-foreground" : "text-muted-foreground"}`}
+          className={`stint-stream-status ${conversation && (waitingForPermission || waitingForQuestion || (stint.waiting && !stint.finishing)) ? "text-attention-foreground" : "text-muted-foreground"}`}
           role="status"
           aria-label={t.stints.stint}
         >
           {stint.status === "running" && !replay ? (
             conversation && waitingForPermission ? (
               t.stints.waitingPermission
+            ) : waitingForQuestion ? (
+              t.conversation.inputRequested
             ) : conversation && stint.finishing ? (
               t.conversation.collectingHandoff
             ) : conversation && stint.waiting ? (
