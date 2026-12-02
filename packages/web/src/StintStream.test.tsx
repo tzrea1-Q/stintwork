@@ -55,26 +55,10 @@ function stint(events: StintLogEvent[] = []): Stint {
   ]) as Stint;
 }
 
-test("conversation status follows each turn state and highlights developer attention", () => {
-  const active = stint();
-  const view = render(<StintStream stint={active} conversation />);
-  const status = () => screen.getByRole("status", { name: "Stint" });
-  expect(status()).toHaveTextContent("Agent is working");
-  view.rerender(<StintStream stint={{ ...active, waiting: true }} conversation />);
-  expect(status()).toHaveTextContent("Waiting for your reply");
-  expect(status()).toHaveClass("text-attention-foreground");
-  view.rerender(<StintStream stint={{ ...active, events: [request] }} conversation />);
-  expect(status()).toHaveTextContent("Waiting for your permission answer");
-  expect(status()).toHaveClass("text-attention-foreground");
-  view.rerender(
-    <StintStream
-      stint={{ ...active, events: [request], recovery: { version: 1, state: "resuming" } }}
-      conversation
-    />,
-  );
-  expect(status()).toHaveTextContent("Waiting for your permission answer");
-  view.rerender(<StintStream stint={{ ...active, finishing: true }} conversation />);
-  expect(status()).toHaveTextContent("Collecting the handoff…");
+test("conversation leaves status to the composer area", () => {
+  const view = render(<StintStream stint={stint()} conversation />);
+  expect(screen.queryByText("Streaming live · Agent is working")).toBeNull();
+  expect(view.container.querySelector("[data-working-row]")).not.toBeNull();
 });
 
 test("developer messages preserve line breaks and name the speaker for screen readers", () => {
@@ -489,7 +473,6 @@ test("conversation groups steps in order, retaining late tool updates in their o
     "message",
     "work-toggle",
     "message",
-    "working",
   ]);
   expect(groups[1]).toMatchObject({
     events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
@@ -521,7 +504,7 @@ test("a developer message separates step groups and conversation state stays inv
       after,
     ],
   });
-  expect(rows.map((row) => row.kind)).toEqual(["turn-fold", "message", "work-live"]);
+  expect(rows.map((row) => row.kind)).toEqual(["turn-fold", "message", "working", "work-live"]);
 });
 
 test("permission receipts do not split consecutive steps and plans stay visible", async () => {
@@ -546,10 +529,10 @@ test("permission receipts do not split consecutive steps and plans stay visible"
     },
   ]);
   expect(deriveTimelineRows(current).map((row) => row.kind)).toEqual([
+    "working",
     "message",
     "work-toggle",
     "message",
-    "working",
   ]);
   render(<StintStream stint={current} conversation replay />);
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();

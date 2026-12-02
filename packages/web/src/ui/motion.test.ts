@@ -9,6 +9,7 @@ import {
   scale,
   shift,
   spring,
+  shimmer,
   stagger,
   staggerDelay,
   tween,
@@ -95,6 +96,8 @@ test("motion tokens match the documented table", () => {
 });
 
 test("CSS durations and curves match the tokens", () => {
+  expect(css).toContain(`--motion-duration-shimmer: ${shimmer.duration * 1000}ms;`);
+  expect(row("shimmer")).toContain("2200ms");
   for (const [name, token] of Object.entries(tween))
     expect(css).toContain(`--motion-duration-${name}: ${token.duration * 1000}ms;`);
   for (const [name, curve] of Object.entries({ ...ease, color: tween.color.ease }))

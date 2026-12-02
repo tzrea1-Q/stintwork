@@ -9,7 +9,8 @@ import { useLanguage } from "../../i18n/language";
 import { Disclosure } from "../../ui/Disclosure";
 import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
-import { liveThoughtLine, summarizeToolGroup } from "./summary";
+import { summarizeToolGroup } from "./summary";
+import { LiveThinking, LiveWork, WorkingRow } from "./LiveProgress";
 
 function TimelineDisclosure({
   label,
@@ -36,16 +37,21 @@ export function Timeline({
   stint,
   renderEvent,
   profile,
+  replay = false,
 }: {
   stint: Stint;
   profile?: AgentProfile;
+  replay?: boolean;
   renderEvent: (event: StintEvent, index: number) => ReactNode;
 }) {
   const { t } = useLanguage();
-  const rows = deriveTimelineRows(stint);
+  const rows = deriveTimelineRows(
+    replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
+  );
   const renderRow = (row: TimelineRow, index: number): ReactNode => {
     if (row.kind === "message") return renderEvent(row.event, index);
-    if (row.kind === "working" || row.kind === "attempt-fold") return null;
+    if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;
+    if (row.kind === "attempt-fold") return null;
     if (row.kind === "turn-fold")
       return (
         <TimelineDisclosure
@@ -72,16 +78,27 @@ export function Timeline({
           {row.events.map(renderEvent)}
         </TimelineDisclosure>
       );
-    const thought = [...row.events].reverse().find((event) => event.type === "thought");
-    const label =
-      row.kind === "work-live" && thought?.type === "thought"
-        ? liveThoughtLine(thought.text) || t.timeline.thinking
-        : summarizeToolGroup(row.events, t);
+    if (row.kind === "work-live")
+      return (
+        <LiveWork
+          key={`work:${key}`}
+          events={row.events}
+          renderEvent={renderEvent}
+          worktreePath={stint.worktree.path}
+        />
+      );
+    const label = summarizeToolGroup(row.events, t);
     return (
       <TimelineDisclosure key={`work:${key}`} label={label} className="border-b border-border">
         {row.events.map(renderEvent)}
       </TimelineDisclosure>
     );
   };
-  return <>{rows.map(renderRow)}</>;
+  return (
+    <>
+      {rows.map(renderRow)}
+      {rows.some((row) => row.kind === "working") &&
+        !rows.some((row) => row.kind === "work-live") && <LiveThinking />}
+    </>
+  );
 }

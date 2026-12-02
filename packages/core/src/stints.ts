@@ -197,6 +197,7 @@ export type Stint = {
   brief: Brief;
   events: StintEvent[];
   firstAgentTurnAt?: string;
+  currentTurnStartedAt?: string;
   waiting?: boolean;
   finishing?: boolean;
   handoff: BriefHandoff | null;
@@ -467,6 +468,14 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
             "stream.dependenciesReady",
           ].includes(entry.event.message?.code ?? "")))
         ? { firstAgentTurnAt: entry.at }
+        : {}),
+      ...((entry.event.type === "conversation_state" && entry.event.state === "working") ||
+      (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
+      (entry.event.type === "developer_message" && entry.event.delivery === undefined)
+        ? {
+            currentTurnStartedAt:
+              entry.event.type === "conversation_state" ? (entry.event.at ?? entry.at) : entry.at,
+          }
         : {}),
       ...(entry.event.type === "conversation_state"
         ? { waiting: entry.event.state === "waiting", finishing: entry.event.state === "finishing" }

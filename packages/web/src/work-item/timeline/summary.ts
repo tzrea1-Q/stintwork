@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code packages/client-runtime/src/work-log/presentation.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { StintEvent } from "@stintwork/core";
@@ -54,4 +55,34 @@ export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): s
     .filter((kind) => counts[kind] > 0)
     .map((kind) => t.timeline[kind](counts[kind]));
   return labels.length ? labels.join(" · ") : t.timeline.thoughts(counts.thought);
+}
+
+// Prefer the command or file location retained from the tool input.
+export function liveWorkEntryLabel(
+  entry: Extract<StintEvent, { type: "tool_call" | "file_edit" }>,
+  worktreePath: string | undefined,
+  t: Catalog,
+): string {
+  if (entry.type === "tool_call" && entry.command?.trim()) return entry.command.trim();
+  const path = entry.type === "file_edit" ? entry.path : entry.locations?.[0]?.path;
+  if (
+    path &&
+    (entry.type === "file_edit" || ["read", "edit", "delete", "move"].includes(entry.kind ?? ""))
+  ) {
+    const normalized = path.replaceAll("\\", "/");
+    const root = worktreePath?.replaceAll("\\", "/").replace(/\/+$/, "");
+    const windows = /^[A-Za-z]:\//.test(root ?? "");
+    const compare = windows ? normalized.toLowerCase() : normalized;
+    const prefix = windows ? root?.toLowerCase() : root;
+    const relative =
+      prefix && compare.startsWith(`${prefix}/`)
+        ? normalized.slice(prefix.length + 1)
+        : normalized.replace(/^\.\//, "");
+    return entry.type === "tool_call" && entry.kind === "read"
+      ? t.timeline.readingFile(relative)
+      : relative;
+  }
+  return entry.type === "tool_call"
+    ? entry.title?.trim() || t.timeline.liveAction
+    : path || t.timeline.liveAction;
 }
