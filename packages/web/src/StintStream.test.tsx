@@ -64,15 +64,14 @@ test("conversation status follows each turn state and highlights developer atten
   expect(status()).toHaveTextContent("Waiting for your reply");
   expect(status()).toHaveClass("text-attention-foreground");
   view.rerender(<StintStream stint={{ ...active, events: [request] }} conversation />);
-  expect(status()).toHaveTextContent("Waiting for your permission answer");
-  expect(status()).toHaveClass("text-attention-foreground");
+  expect(screen.queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
   view.rerender(
     <StintStream
       stint={{ ...active, events: [request], recovery: { version: 1, state: "resuming" } }}
       conversation
     />,
   );
-  expect(status()).toHaveTextContent("Waiting for your permission answer");
+  expect(screen.queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
   view.rerender(<StintStream stint={{ ...active, finishing: true }} conversation />);
   expect(status()).toHaveTextContent("Collecting the handoff…");
 });
@@ -737,4 +736,21 @@ test("permission history identifies the requested command", () => {
   };
   render(<StintStream stint={stint([command, decision])} conversation replay />);
   expect(screen.getByText("git status · Yes, proceed")).toBeVisible();
+});
+
+test("question history shows answers and expiry as read-only rows", () => {
+  const active = stint([
+    {
+      type: "question_request",
+      requestId: "q",
+      message: "Choose",
+      questions: [],
+      schema: { type: "object", properties: {} },
+    },
+    { type: "question_answer", requestId: "q", answers: {}, outcome: "expired" },
+  ]);
+  render(<StintStream stint={active} conversation />);
+  expect(screen.getByText(/Input requested/)).toHaveTextContent("Choose");
+  expect(screen.getByText(/This question expired/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
 });

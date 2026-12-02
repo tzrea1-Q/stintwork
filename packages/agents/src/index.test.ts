@@ -328,3 +328,193 @@ test.each([false, true])(
     expect(events.some((event) => "text" in event && event.text.includes("Handoff"))).toBe(false);
   },
 );
+
+test("question stages select only an advertised Codex collaboration Plan mode", async () => {
+  for (const advertised of [true, false]) {
+    const events: StintLogEvent[] = [];
+    const stint = createFakeAgentLauncher(
+      [{ type: "expect-mode", mode: advertised ? "plan" : "workspace-write" }, { type: "end" }],
+      [],
+      { collaborationMode: advertised },
+    )({
+      agent: "codex",
+      cwd: await fixture(),
+      prompt: "Work",
+      questions: true,
+      onEvent: (event) => events.push(event),
+    });
+    expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+    expect(events).toContainEqual({
+      type: "collaboration",
+      mode: advertised ? "plan" : "default",
+      reason: advertised ? "question stage" : "plan collaboration mode not advertised",
+    });
+  }
+});
+
+test("question stages do not set Codex collaboration options on Claude", async () => {
+  const events: StintLogEvent[] = [];
+  const stint = createFakeAgentLauncher(
+    [{ type: "expect-mode", mode: "acceptEdits" }, { type: "end" }],
+    [],
+    { profile: "claude", collaborationMode: true },
+  )({
+    agent: "claude",
+    cwd: await fixture(),
+    prompt: "Work",
+    questions: true,
+    onEvent: (event) => events.push(event),
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+  expect(events.some((event) => event.type === "collaboration")).toBe(false);
+});
+
+test("advertises form elicitation and returns the developer's form answer", async () => {
+  const requests: unknown[] = [];
+  const expected = { action: "accept" as const, content: { choice: "two" } };
+  const stint = createFakeAgentLauncher(
+    [{ type: "question", mode: "form", expected }, { type: "end" }],
+    [],
+    { expectElicitation: true },
+  )({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: async (request) => {
+      requests.push(request);
+      return expected;
+    },
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+  expect(requests).toEqual([
+    expect.objectContaining({
+      mode: "form",
+      message: "Choose",
+      _meta: { test: true },
+      requestedSchema: {
+        type: "object",
+        properties: { choice: { type: "string", enum: ["one", "two"] } },
+        required: ["choice"],
+      },
+    }),
+  ]);
+});
+
+test("declines URL elicitation without invoking the question callback", async () => {
+  let called = false;
+  const stint = createFakeAgentLauncher([
+    { type: "question", mode: "url", expected: { action: "decline" } },
+    { type: "end" },
+  ])({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: async () => {
+      called = true;
+      return { action: "accept", content: {} };
+    },
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+  expect(called).toBe(false);
+});
+
+test("cancelling a pending question returns cancel to the agent", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const cwd = await fixture();
+  let received = false;
+  const stint = createFakeAgentLauncher([
+    { type: "question", mode: "form", expected: { action: "cancel" }, resultPath: "answer.json" },
+  ])({
+    agent: "codex",
+    cwd,
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: () => {
+      received = true;
+      return new Promise(() => {});
+    },
+  });
+  await expect.poll(() => received).toBe(true);
+  await stint.cancel();
+  expect(await stint.done).toMatchObject({ stopReason: "cancelled" });
+  expect(JSON.parse(await readFile(join(cwd, "answer.json"), "utf8"))).toEqual({
+    action: "cancel",
+  });
+});
+
+test("passes a switch-mode plan through the permission callback unchanged", async () => {
+  const plan = "# Plan\n\n- Keep this **exact**.\n";
+  let received: unknown;
+  const stint = createFakeAgentLauncher([
+    {
+      type: "permission",
+      toolCall: {
+        toolCallId: "plan",
+        kind: "switch_mode",
+        title: "Implement this plan?",
+        rawInput: { plan },
+      },
+      options: [{ optionId: "implement_plan", name: "Implement", kind: "allow_once" }],
+      expectedOptionId: "implement_plan",
+    },
+    { type: "end" },
+  ])({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onPermission: async (request) => {
+      received = request.toolCall.rawInput;
+      return { outcome: { outcome: "selected", optionId: "implement_plan" } };
+    },
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+  expect(received).toEqual({ plan });
+});
+
+test("a developer may decline a form question", async () => {
+  const stint = createFakeAgentLauncher([
+    { type: "question", mode: "form", expected: { action: "decline" } },
+    { type: "end" },
+  ])({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: async () => ({ action: "decline" }),
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+});
+
+test("an agent exit settles a pending question and fails the stint", async () => {
+  let received = false;
+  const stint = createFakeAgentLauncher([
+    { type: "question", mode: "form", expected: { action: "cancel" }, crashAfterMs: 100 },
+  ])({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: () => {
+      received = true;
+      return new Promise(() => {});
+    },
+  });
+  await expect.poll(() => received).toBe(true);
+  await expect(stint.done).rejects.toThrow(/exited|transport|connection closed/i);
+});
+
+test("a developer may cancel a form question", async () => {
+  const stint = createFakeAgentLauncher([
+    { type: "question", mode: "form", expected: { action: "cancel" } },
+  ])({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    onEvent: () => {},
+    onQuestion: async () => ({ action: "cancel" }),
+  });
+  expect(await stint.done).toMatchObject({ stopReason: "cancelled" });
+});

@@ -1207,3 +1207,55 @@ test("Open gate closes the queue and opens the associated work item", async () =
     snapshot.attentionItems[0].id,
   );
 });
+
+test("Needs you lists the plan before the question and opens the question", async () => {
+  const snapshot = attentionSnapshot();
+  const item = snapshot.workItems[0];
+  const active = item.activeStint;
+  if (!active) throw new Error("Missing active stint");
+  active.events = active.events.map((event) =>
+    event.type === "permission_request"
+      ? {
+          ...event,
+          kind: "switch_mode",
+          title: "Implement this plan?",
+          details: JSON.stringify({ rawInput: { plan: "# Plan\nMake changes" } }),
+          options: [
+            { optionId: "implement_plan", name: "Implement", kind: "allow_once" },
+            { optionId: "revise_plan", name: "Revise", kind: "reject_once" },
+          ],
+        }
+      : event,
+  );
+  active.events.push({
+    type: "question_request",
+    requestId: "q",
+    message: "Choose",
+    questions: [
+      {
+        id: "answer",
+        title: "Format",
+        prompt: "Choose a format",
+        options: [{ value: "short", label: "Short" }],
+        multiSelect: false,
+        allowOther: false,
+        required: true,
+      },
+    ],
+    schema: {
+      type: "object",
+      properties: { answer: { type: "string", enum: ["short"] } },
+      required: ["answer"],
+    },
+  });
+  snapshot.attentionItems = deriveAttentionItems(snapshot);
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: "Needs you 2" }));
+  const queue = screen.getByRole("dialog", { name: "Needs you 2" });
+  const articles = within(queue).getAllByRole("article");
+  expect(articles[0]).toHaveAttribute("data-attention-kind", "permission");
+  expect(articles[1]).toHaveAttribute("data-attention-kind", "question");
+  await user.click(within(articles[1]).getByRole("button", { name: /First work item/ }));
+  expect(await screen.findByText("Choose a format")).toBeVisible();
+});

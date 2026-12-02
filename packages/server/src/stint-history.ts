@@ -3,6 +3,7 @@ import {
   coreTextWire,
   coreText,
   indexStints,
+  pendingStintQuestions,
   type RepoFiles,
   type StintLogEntry,
   type Stint,
@@ -136,11 +137,35 @@ export function projectStintPermissions(
     : stint;
 }
 
+export function projectStintQuestions(
+  stint: Stint,
+  hasQuestionBinding: (stintId: string, requestId: string) => boolean,
+): Stint {
+  const expired = pendingStintQuestions(stint).filter(
+    ({ requestId }) => !hasQuestionBinding(stint.id, requestId),
+  );
+  return expired.length
+    ? {
+        ...stint,
+        events: [
+          ...stint.events,
+          ...expired.map(({ requestId }) => ({
+            type: "question_answer" as const,
+            requestId,
+            answers: {},
+            outcome: "expired" as const,
+          })),
+        ],
+      }
+    : stint;
+}
+
 export function addStintHistoryRoute(
   app: Hono,
   files: RepoFiles,
   hasPermissionBinding: (stintId: string, requestId: string, attemptId?: string) => boolean = () =>
     false,
+  hasQuestionBinding: (stintId: string, requestId: string) => boolean = () => false,
 ) {
   app.get("/api/stints/:stintId", (context) => {
     context.header("Cache-Control", "no-store");
@@ -148,7 +173,14 @@ export function addStintHistoryRoute(
       (candidate) => candidate.id === context.req.param("stintId"),
     );
     return stint
-      ? context.json(coreTextWire({ stint: projectStintPermissions(stint, hasPermissionBinding) }))
+      ? context.json(
+          coreTextWire({
+            stint: projectStintQuestions(
+              projectStintPermissions(stint, hasPermissionBinding),
+              hasQuestionBinding,
+            ),
+          }),
+        )
       : context.json(coreTextWire({ reason: coreText({ code: "server.stintNotFound" }) }), 404);
   });
 }

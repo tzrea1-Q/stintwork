@@ -31,6 +31,7 @@ import {
   addStintHistoryRoute,
   recoverInterruptedStints,
   projectStintPermissions,
+  projectStintQuestions,
 } from "./stint-history.js";
 import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availability.js";
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
@@ -72,6 +73,7 @@ export type { StintServerOptions } from "./stints.js";
 const localSafetyRoutes = [
   /^\/api\/stints\/[^/]+\/stop$/,
   /^\/api\/stints\/[^/]+\/permissions\/[^/]+$/,
+  /^\/api\/stints\/[^/]+\/questions\/[^/]+$/,
   /^\/api\/work-items\/[^/]+\/checks\/cancel$/,
 ];
 
@@ -110,6 +112,7 @@ export function createProjectServer(
   );
   const readReviewEvidence = createReviewEvidenceReader(root, checks);
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;
+  let hasQuestionBinding = (_stintId: string, _requestId: string) => false;
   let gateWriteActive = (_slug: string) => false;
   let watchedPaths = new Set<string>();
   let scannedScopes = new Set<string>();
@@ -426,7 +429,10 @@ export function createProjectServer(
     );
     for (const item of snapshot.workItems)
       if (item.activeStint)
-        item.activeStint = projectStintPermissions(item.activeStint, hasPermissionBinding);
+        item.activeStint = projectStintQuestions(
+          projectStintPermissions(item.activeStint, hasPermissionBinding),
+          hasQuestionBinding,
+        );
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
@@ -1521,7 +1527,12 @@ export function createProjectServer(
   };
   addProjectLanguageRoute(app, root);
   addBriefPreviewRoute(app, readProjectFiles, root, agentRegistry, refresh, githubBriefSource);
-  addStintHistoryRoute(app, files, (...args) => hasPermissionBinding(...args));
+  addStintHistoryRoute(
+    app,
+    files,
+    (...args) => hasPermissionBinding(...args),
+    (...args) => hasQuestionBinding(...args),
+  );
   addWorkItemDiffRoute(app, root, readProjectFiles, () => snapshot);
   addRoadmapRoute(app, root, readProjectFiles, refresh, () => snapshot);
   addWorkItemCreationRoutes(app, root, readProjectFiles, refresh);
@@ -1584,6 +1595,7 @@ export function createProjectServer(
     () => githubBriefSource.discoveryFailed() || githubRateLimitCoolingDown(github),
   );
   hasPermissionBinding = stopStints.hasPermissionBinding;
+  hasQuestionBinding = stopStints.hasQuestionBinding;
   addCheckRoutes(app, checks, readProjectFiles, stopStints.isActive, () => snapshot);
   const live = upgradeWebSocket(() => ({}));
   app.get("/api/live", async (context, next) => {

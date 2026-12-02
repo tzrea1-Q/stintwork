@@ -71,3 +71,32 @@ test("ending the transport rejects unanswered and unwritten permission receipts"
   await expect(unanswered.forwarded).rejects.toThrow("The stint ended.");
   await expect(unwritten.forwarded).rejects.toThrow("The stint ended.");
 });
+
+test("a form response receipt settles only after its ACP write", async () => {
+  let finish: (() => void) | undefined;
+  const forwarding = createPermissionForwarding({
+    readable: new ReadableStream(),
+    writable: new WritableStream({
+      write: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    }),
+  });
+  const receipt = forwarding.prepare();
+  const answer = { action: "accept", content: { choice: "one" } };
+  receipt.respond(answer);
+  let delivered = false;
+  void receipt.forwarded.then(() => {
+    delivered = true;
+  });
+  const write = forwarding.stream.writable
+    .getWriter()
+    .write({ jsonrpc: "2.0", id: 1, result: answer });
+  await expect.poll(() => finish !== undefined).toBe(true);
+  expect(delivered).toBe(false);
+  finish?.();
+  await write;
+  await receipt.forwarded;
+  expect(delivered).toBe(true);
+});

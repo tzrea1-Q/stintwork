@@ -274,14 +274,16 @@ export function NeedsYouQueue({
               .sort((a, b) => {
                 const rank = (entry: typeof a) =>
                   "request" in entry
-                    ? 1
+                    ? entry.request.request.kind === "question"
+                      ? 1
+                      : 2
                     : entry.item.kind === "permission"
                       ? 0
                       : entry.item.kind === "memory-proposal"
-                        ? 2
+                        ? 3
                         : entry.item.kind === "gate-ready"
-                          ? 3
-                          : 4;
+                          ? 4
+                          : 5;
                 return rank(a) - rank(b);
               })
               .map((entry) => {
@@ -299,9 +301,11 @@ export function NeedsYouQueue({
                       className="attention-item border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
                     >
                       <h3>
-                        {t.conversation.agentWaiting(
-                          agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
-                        )}
+                        {request.kind === "question"
+                          ? t.conversation.inputRequested
+                          : t.conversation.agentWaiting(
+                              agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                            )}
                       </h3>
                       <Button
                         variant="ghost"
@@ -446,19 +450,25 @@ export function NeedsYouQueue({
                         )}
                       </Button>
                     )}
-                    {item.kind === "permission" && (
-                      <PermissionAnswer
-                        onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}
-                        showContext={false}
-                        stintId={item.stintId}
-                        request={item}
-                        profile={profile}
-                        onError={(reason) => {
-                          setAnswerError(reason);
-                          setAnswerItem(reason ? item : null);
-                        }}
-                      />
-                    )}
+                    {item.kind === "permission" &&
+                      !workItem?.activeStint?.events.some(
+                        (event) =>
+                          event.type === "permission_request" &&
+                          event.requestId === item.requestId &&
+                          event.kind === "switch_mode",
+                      ) && (
+                        <PermissionAnswer
+                          onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}
+                          showContext={false}
+                          stintId={item.stintId}
+                          request={item}
+                          profile={profile}
+                          onError={(reason) => {
+                            setAnswerError(reason);
+                            setAnswerItem(reason ? item : null);
+                          }}
+                        />
+                      )}
                     {item.kind === "handoff-unresolved" && (
                       <HandoffAnswer
                         item={item}

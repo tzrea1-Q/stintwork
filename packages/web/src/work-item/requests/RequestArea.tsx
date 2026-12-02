@@ -15,6 +15,8 @@ import { Composer } from "../Composer";
 import { ConversationGate } from "../Conversation";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
+import { QuestionPanel } from "./QuestionPanel";
+import { PlanCard } from "./PlanCard";
 
 export function RequestArea({
   state,
@@ -106,7 +108,13 @@ export function RequestArea({
         </div>
       </div>
       <div data-request-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
-        {current.kind === "permission" && active && (
+        {current.kind === "question" && active && (
+          <QuestionPanel key={current.id} stintId={active.id} request={current.request} />
+        )}
+        {current.kind === "permission" && active && current.request.kind === "switch_mode" && (
+          <PlanCard key={current.id} stintId={active.id} request={current.request} />
+        )}
+        {current.kind === "permission" && active && current.request.kind !== "switch_mode" && (
           <>
             <p className="font-semibold">{current.request.title ?? current.request.toolCallId}</p>
             <PermissionAnswer

@@ -117,3 +117,35 @@ test("reconstructs queued replies and marks only the interrupted turn uncertain"
   expect(reconstructReplies(entries, { phase: "waiting" }).uncertain).toEqual([]);
   expect(reconstructReplies(entries, { phase: "work", reply: "b" }).uncertain).toEqual(["b"]);
 });
+
+test("recovery keeps a plan revision ahead of older queued replies", async () => {
+  const { reconstructReplies } = await import("./stints.js");
+  const at = "2026-12-02T00:00:00Z";
+  const entries = [
+    {
+      type: "event" as const,
+      at,
+      event: {
+        type: "developer_message" as const,
+        id: "older",
+        text: "Earlier",
+        delivery: "queued" as const,
+      },
+    },
+    {
+      type: "event" as const,
+      at,
+      event: {
+        type: "developer_message" as const,
+        id: "revision",
+        text: "Change the design",
+        priority: "plan-revision" as const,
+        delivery: "queued" as const,
+      },
+    },
+  ];
+  expect(reconstructReplies(entries).queued).toEqual([
+    { id: "revision", text: "Change the design" },
+    { id: "older", text: "Earlier" },
+  ]);
+});

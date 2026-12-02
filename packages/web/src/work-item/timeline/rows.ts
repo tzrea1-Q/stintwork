@@ -97,6 +97,8 @@ export function deriveTimelineRows(
       event.type === "file_edit" ||
       event.type === "plan" ||
       event.type === "permission_request" ||
+      event.type === "question_request" ||
+      event.type === "question_answer" ||
       event.type === "developer_message" ||
       (event.type === "message" && !isSetup(event) && /^\d+$/.test(event.id)) ||
       (event.type === "conversation_state" && event.state !== "working"),
@@ -191,6 +193,8 @@ export function deriveTimelineRows(
       rows.push({ kind: "message", event });
     } else if (
       event.type === "permission_request" ||
+      event.type === "question_request" ||
+      event.type === "question_answer" ||
       event.type === "permission" ||
       event.type === "plan"
     ) {
@@ -198,7 +202,13 @@ export function deriveTimelineRows(
       rows.push({ kind: "message", event });
     } else turn.push({ kind: "message", event });
   }
-  const working = stint.status === "running" && !stint.waiting && !stint.finishing;
+  const pendingQuestions = new Set<string>();
+  for (const event of stint.events) {
+    if (event.type === "question_request") pendingQuestions.add(event.requestId);
+    if (event.type === "question_answer") pendingQuestions.delete(event.requestId);
+  }
+  const working =
+    stint.status === "running" && !stint.waiting && !stint.finishing && pendingQuestions.size === 0;
   flushTurn(!working, stint.endedAt);
   if (!working) setTurnDuration(stint.endedAt);
   if (working && !rows.some((row) => row.kind === "work-live")) rows.push({ kind: "working" });

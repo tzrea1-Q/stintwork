@@ -536,3 +536,26 @@ test("implementation tickets must be unblocked and unresolved; skill stages can 
     briefAvailability({ type: "effort", stage: undefined }, ticket)?.text ?? null,
   ).not.toBeNull();
 });
+
+test("question stages request structured choices without preselecting", () => {
+  const clarify = builtInWorkflows.feature.stages[0];
+  expect(clarify.questions).toBe(true);
+  const local = compileBrief({ ...input(), stage: clarify });
+  const github = compileBrief({
+    ...input(),
+    stage: clarify,
+    github: {
+      repository: "owner/repo",
+      repositoryId: "R_1",
+      parent: { number: 7, url: "https://github.com/owner/repo/issues/7", id: "I_7" },
+      blockers: [],
+      fetchedAt: "2026-12-02T00:00:00Z",
+    },
+  });
+  for (const brief of [local, github]) {
+    expect(brief.questions).toBe(true);
+    expect(brief.prompt).toContain("use your structured question tool");
+    expect(brief.prompt).toContain("mark one as recommended; do not preselect an answer");
+  }
+  expect(compileBrief(input()).questions).toBeUndefined();
+});

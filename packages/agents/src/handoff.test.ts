@@ -365,3 +365,39 @@ test("a pending handoff permission is cancelled and logged before the handoff ti
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(events).toEqual(completed);
 });
+
+test("cancelling a work question still permits a handoff question", async () => {
+  let startWork: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    startWork = resolve;
+  });
+  let count = 0;
+  const stint = createFakeAgentLauncher(
+    [{ type: "question", mode: "form", expected: { action: "cancel" } }],
+    [
+      {
+        type: "question",
+        mode: "form",
+        expected: { action: "accept", content: { choice: "one" } },
+      },
+      { type: "message", text },
+    ],
+  )({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    handoffTimeoutMs: 1000,
+    onEvent: () => {},
+    onQuestion: async () => {
+      if (++count === 1) {
+        startWork();
+        return new Promise(() => {});
+      }
+      return { action: "accept", content: { choice: "one" } };
+    },
+  });
+  await waiting;
+  await stint.cancel();
+  expect(await stint.done).toEqual({ stopReason: "cancelled", handoff });
+  expect(count).toBe(2);
+});

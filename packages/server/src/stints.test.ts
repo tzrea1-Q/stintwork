@@ -30,6 +30,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import * as git from "@stintwork/git";
 import { WebSocket } from "ws";
 import { codexProfile } from "../../agents/src/profiles.js";
+import { codexSchema, claudeSchema } from "../test/question-schemas.js";
 import type { StintServerOptions } from "./stints.js";
 import { createProjectServer } from "./index.js";
 import * as stintHistory from "./stint-history.js";
@@ -1749,3 +1750,555 @@ test.each(["worktree", "worktree-created", "brief", "brief-failure"] as const)(
     }
   },
 );
+
+test("a live form question is persisted, exposed and cancelled by stop", async () => {
+  const { root, project } = await fixture(
+    createFakeAgentLauncher(
+      [{ type: "question", mode: "form", expected: { action: "cancel" } }],
+      [],
+      { expectElicitation: true },
+    ),
+  );
+  const started = await start(project);
+  expect(started.status).toBe(201);
+  const { stint }: { stint: Stint } = await started.json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+      const question = snapshot.workItems[0].activeStint?.events.find(
+        (event) => event.type === "question_request",
+      );
+      if (question?.type === "question_request") requestId = question.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const before = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+    stint: Stint;
+  };
+  expect(before.stint.events).toContainEqual(
+    expect.objectContaining({
+      type: "question_request",
+      requestId,
+      message: "Choose",
+      schema: expect.objectContaining({ required: ["choice"] }),
+    }),
+  );
+  expect(before.stint.events).not.toContainEqual(
+    expect.objectContaining({ type: "question_answer", requestId, outcome: "expired" }),
+  );
+  expect(
+    (await project.app.request(`/api/stints/${stint.id}/stop`, { method: "POST" })).status,
+  ).toBe(202);
+  const path = join(root, `.stintwork/local/stints/${stint.id}.jsonl`);
+  await expect
+    .poll(async () => (await readFile(path, "utf8")).includes('"outcome":"cancel"'))
+    .toBe(true);
+});
+
+test.each([
+  {
+    provider: "codex",
+    schema: {
+      type: "object" as const,
+      properties: {
+        reply: {
+          type: "string" as const,
+          oneOf: [
+            { const: "A", title: "A" },
+            { const: "None of the above", title: "Other" },
+          ],
+          _meta: { codex: { isOther: true } },
+        },
+        reply_note: { type: "string" as const },
+      },
+      required: ["reply"],
+    },
+    answers: { reply: "custom" },
+    expected: { reply: "None of the above", reply_note: "custom" },
+  },
+  {
+    provider: "claude",
+    schema: {
+      type: "object" as const,
+      properties: {
+        question_0: {
+          type: "string" as const,
+          oneOf: [
+            { const: "A", title: "A" },
+            { const: "B", title: "B" },
+          ],
+        },
+        question_0_custom: { type: "string" as const },
+      },
+    },
+    answers: { question_0: "custom" },
+    expected: { question_0_custom: "custom" },
+  },
+])(
+  "$provider forms validate, deliver exact content and return the recorded answer on duplicate",
+  async ({ schema, answers, expected }) => {
+    const { project } = await fixture(
+      createFakeAgentLauncher(
+        [
+          {
+            type: "question",
+            mode: "form",
+            schema,
+            expected: { action: "accept", content: expected },
+          },
+          { type: "end" },
+        ],
+        [],
+        { expectElicitation: true },
+      ),
+    );
+    const { stint }: { stint: Stint } = await (await start(project)).json();
+    let requestId = "";
+    await expect
+      .poll(async () => {
+        const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+          stint: Stint;
+        };
+        const q = data.stint.events.find((event) => event.type === "question_request");
+        if (q?.type === "question_request") requestId = q.requestId;
+        return requestId;
+      })
+      .not.toBe("");
+    const path = `/api/stints/${stint.id}/questions/${requestId}`;
+    const post = (value: unknown) =>
+      project.app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(value),
+      });
+    expect((await post({ answers: { bad: "x" } })).status).toBe(400);
+    const [response, concurrent] = await Promise.all([post({ answers }), post({ answers })]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ requestId, outcome: "accept", answers: expected });
+    expect(concurrent.status).toBe(200);
+    expect(await concurrent.json()).toEqual({ requestId, outcome: "accept", answers: expected });
+    const duplicate = await post({ answers: { conflicting: "ignored" } });
+    expect(duplicate.status).toBe(200);
+    expect(await duplicate.json()).toEqual({ requestId, outcome: "accept", answers: expected });
+    await finished(project, stint.id);
+    const afterEnd = await post({ answers });
+    expect(afterEnd.status).toBe(200);
+    expect(await afterEnd.json()).toEqual({ requestId, outcome: "accept", answers: expected });
+  },
+);
+
+test("a form can be declined through the public action", async () => {
+  const { project } = await fixture(
+    createFakeAgentLauncher([
+      { type: "question", mode: "form", expected: { action: "decline" } },
+      { type: "end" },
+    ]),
+  );
+  const { stint }: { stint: Stint } = await (await start(project)).json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      const q = data.stint.events.find((event) => event.type === "question_request");
+      if (q?.type === "question_request") requestId = q.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const result = await project.app.request(`/api/stints/${stint.id}/questions/${requestId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decline: true }),
+  });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ requestId, outcome: "decline", answers: {} });
+});
+
+test.each(["implement", "revise"] as const)(
+  "plan %s uses its offered permission option and revise sends the next reply",
+  async (action) => {
+    const optionId = action === "implement" ? "implement_plan" : "revise_plan";
+    const { project } = await fixture(
+      createFakeAgentLauncher(
+        [
+          {
+            type: "permission",
+            toolCall: {
+              toolCallId: "plan",
+              kind: "switch_mode",
+              title: "Implement this plan?",
+              rawInput: { plan: "# Proposed plan\n\nMake it work." },
+            },
+            options: [
+              { optionId: "implement_plan", name: "Implement", kind: "allow_once" },
+              { optionId: "revise_plan", name: "Revise", kind: "reject_once" },
+            ],
+            expectedOptionId: optionId,
+          },
+          { type: "end" },
+        ],
+        [],
+        {
+          afterTurnRequests: [
+            [
+              { type: "expect-prompt", includes: "Change the design" },
+              { type: "write", path: "revised.txt", content: "received" },
+              { type: "end" },
+            ],
+            [
+              { type: "expect-prompt", includes: "Older reply" },
+              { type: "write", path: "older.txt", content: "received" },
+              { type: "end" },
+            ],
+          ],
+        },
+      ),
+    );
+    const response = await start(project, {
+      workItem: "first",
+      ticket: 1,
+      agent: "codex",
+      conversational: action === "revise",
+    });
+    expect(response.status).toBe(201);
+    const { stint }: { stint: Stint } = await response.json();
+    let request: Extract<Stint["events"][number], { type: "permission_request" }> | undefined;
+    await expect
+      .poll(async () => {
+        const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+        request = snapshot.workItems[0].activeStint?.events.find(
+          (event) => event.type === "permission_request",
+        ) as typeof request;
+        return request?.requestId;
+      })
+      .toBeTruthy();
+    if (action === "revise") {
+      const generic = await project.app.request(
+        `/api/stints/${stint.id}/permissions/${request?.requestId}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ optionId: "revise_plan", attemptId: request?.attemptId }),
+        },
+      );
+      expect(generic.status).toBe(400);
+      expect(await generic.json()).toEqual({ code: "plan-revision-required" });
+    }
+    if (action === "revise")
+      expect(
+        (
+          await project.app.request(`/api/stints/${stint.id}/replies`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: "older", text: "Older reply" }),
+          })
+        ).status,
+      ).toBe(202);
+    const result = await project.app.request(
+      `/api/stints/${stint.id}/plans/${request?.requestId}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          attemptId: request?.attemptId,
+          ...(action === "revise" ? { text: "Change the design" } : {}),
+        }),
+      },
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ optionId });
+    if (action === "revise")
+      await expect
+        .poll(async () =>
+          readFile(join(stint.worktree.path, "revised.txt"), "utf8").catch(() => ""),
+        )
+        .toBe("received");
+    if (action === "revise")
+      await expect
+        .poll(async () => readFile(join(stint.worktree.path, "older.txt"), "utf8").catch(() => ""))
+        .toBe("received");
+  },
+);
+
+test("question action refuses missing required and invalid enum or multi-select values", async () => {
+  const schema = {
+    type: "object" as const,
+    properties: {
+      choice: { type: "string" as const, enum: ["a", "b"] },
+      many: { type: "array" as const, items: { type: "string" as const, enum: ["x", "y"] } },
+    },
+    required: ["choice", "many"],
+  };
+  const { project } = await fixture(
+    createFakeAgentLauncher([
+      {
+        type: "question",
+        mode: "form",
+        schema,
+        expected: { action: "accept", content: { choice: "a", many: ["x"] } },
+      },
+      { type: "end" },
+    ]),
+  );
+  const { stint }: { stint: Stint } = await (await start(project)).json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      const question = data.stint.events.find((event) => event.type === "question_request");
+      if (question?.type === "question_request") requestId = question.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const post = (answers: unknown) =>
+    project.app.request(`/api/stints/${stint.id}/questions/${requestId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers }),
+    });
+  for (const answers of [
+    { choice: "a" },
+    { choice: "bad", many: ["x"] },
+    { choice: "a", many: ["bad"] },
+    { choice: "a", many: "x" },
+    { choice: "a", many: ["x", "x"] },
+  ])
+    expect((await post(answers)).status).toBe(400);
+  expect((await post({ choice: "a", many: ["x"] })).status).toBe(200);
+});
+
+test("a question left pending at restart is expired and refuses answers", async () => {
+  const { root, project } = await fixture();
+  const path = join(root, ".stintwork/local/stints/restarted.jsonl");
+  await mkdir(dirname(path), { recursive: true });
+  const at = new Date().toISOString();
+  const records = [
+    {
+      type: "started",
+      at,
+      stint: {
+        id: "restarted",
+        workItem: "first",
+        stage: "implement",
+        ticket: 1,
+        agent: "codex",
+        worktree: { path: root, branch: "stintwork/first" },
+        baseCommit: "base",
+        brief: { skill: null, pointers: [], lastHandoff: null, changedPaths: [], prompt: "Work" },
+      },
+    },
+    {
+      type: "event",
+      at,
+      event: {
+        type: "question_request",
+        requestId: "old",
+        message: "Choose",
+        questions: [],
+        schema: { type: "object", properties: {} },
+      },
+    },
+    { type: "recovery", version: 1, at, kind: "resume", state: "resuming" },
+  ];
+  await writeFile(path, `${records.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  const response = await project.app.request("/api/stints/restarted/questions/old", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ answers: {} }),
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: "question-expired" });
+});
+
+test.each([
+  {
+    provider: "Codex",
+    schema: codexSchema,
+    content: {
+      reply_format: "Confirm receipt",
+      reply_format_note: "notes",
+      test_phrase: "Skip the phrase",
+      test_phrase_note: "",
+    },
+  },
+  {
+    provider: "Claude",
+    schema: claudeSchema,
+    content: {
+      question_0: "Option A",
+      question_0_custom: "notes",
+      question_1: "No notes",
+      question_1_custom: "",
+    },
+  },
+])("the exact $provider probe form returns unchanged ACP content", async ({ schema, content }) => {
+  const { project } = await fixture(
+    createFakeAgentLauncher(
+      [
+        { type: "question", mode: "form", schema, expected: { action: "accept", content } },
+        { type: "end" },
+      ],
+      [],
+      { expectElicitation: true },
+    ),
+  );
+  const { stint }: { stint: Stint } = await (await start(project)).json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      const q = data.stint.events.find((event) => event.type === "question_request");
+      if (q?.type === "question_request") requestId = q.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const result = await project.app.request(`/api/stints/${stint.id}/questions/${requestId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ answers: content }),
+  });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ requestId, outcome: "accept", answers: content });
+});
+
+test("a pending form expires after an abrupt restart from the captured log", async () => {
+  const { root, project } = await fixture(
+    createFakeAgentLauncher([{ type: "question", mode: "form", expected: { action: "cancel" } }]),
+  );
+  const { stint }: { stint: Stint } = await (await start(project)).json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      const question = data.stint.events.find((event) => event.type === "question_request");
+      if (question?.type === "question_request") requestId = question.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const logPath = join(root, `.stintwork/local/stints/${stint.id}.jsonl`);
+  const crashLog = await readFile(logPath, "utf8");
+  await project.stop();
+  await writeFile(logPath, crashLog);
+  const restarted = createProjectServer(root, join(root, "web"));
+  try {
+    const history = (await (await restarted.app.request(`/api/stints/${stint.id}`)).json()) as {
+      stint: Stint;
+    };
+    expect(history.stint.events).toContainEqual(
+      expect.objectContaining({ type: "question_answer", requestId, outcome: "expired" }),
+    );
+    const response = await restarted.app.request(`/api/stints/${stint.id}/questions/${requestId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers: { choice: "one" } }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ code: "question-expired" });
+  } finally {
+    await restarted.stop();
+  }
+});
+
+test("question action does not report success if the ACP response write fails", async () => {
+  let failWrite: (error: Error) => void = () => {};
+  const forwarded = new Promise<void>((_resolve, reject) => {
+    failWrite = reject;
+  });
+  void forwarded.catch(() => {});
+  const launcher: AgentLauncher = (options) => ({
+    done: (async () => {
+      await options.onQuestion?.(
+        {
+          sessionId: "fake",
+          mode: "form",
+          message: "Choose",
+          requestedSchema: {
+            type: "object",
+            properties: { choice: { type: "string", enum: ["one"] } },
+            required: ["choice"],
+          },
+        },
+        { forwarded },
+      );
+      return { stopReason: "end_turn" };
+    })(),
+    cancel: async () => {},
+  });
+  const { project } = await fixture(launcher);
+  const { stint }: { stint: Stint } = await (await start(project)).json();
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      const q = data.stint.events.find((event) => event.type === "question_request");
+      if (q?.type === "question_request") requestId = q.requestId;
+      return requestId;
+    })
+    .not.toBe("");
+  const result = project.app.request(`/api/stints/${stint.id}/questions/${requestId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ answers: { choice: "one" } }),
+  });
+  setTimeout(() => failWrite(new Error("pipe failed")), 20);
+  const response = await result;
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ code: "question-delivery-failed" });
+});
+
+test("a non-conversational stint sends a plan revision and then finishes normally", async () => {
+  const launcher = createFakeAgentLauncher(
+    [
+      {
+        type: "permission",
+        toolCall: { toolCallId: "plan", kind: "switch_mode", rawInput: { plan: "# Plan" } },
+        options: [{ optionId: "revise_plan", name: "Revise", kind: "reject_once" }],
+        expectedOptionId: "revise_plan",
+      },
+    ],
+    [
+      { type: "expect-prompt", includes: "Revise this" },
+      { type: "write", path: "revision-received", content: "yes" },
+      { type: "end" },
+    ],
+  );
+  const { project } = await fixture(launcher);
+  const response = await start(project);
+  expect(response.status).toBe(201);
+  const { stint }: { stint: Stint } = await response.json();
+  let request: Extract<Stint["events"][number], { type: "permission_request" }> | undefined;
+  await expect
+    .poll(async () => {
+      const data = (await (await project.app.request(`/api/stints/${stint.id}`)).json()) as {
+        stint: Stint;
+      };
+      request = data.stint.events.find(
+        (event) => event.type === "permission_request",
+      ) as typeof request;
+      return request?.requestId;
+    })
+    .toBeTruthy();
+  const answer = await project.app.request(`/api/stints/${stint.id}/plans/${request?.requestId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "revise", attemptId: request?.attemptId, text: "Revise this" }),
+  });
+  expect(answer.status).toBe(200);
+  await expect
+    .poll(async () =>
+      readFile(join(stint.worktree.path, "revision-received"), "utf8").catch(() => ""),
+    )
+    .toBe("yes");
+  await finished(project, stint.id);
+});

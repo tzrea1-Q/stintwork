@@ -286,3 +286,20 @@ test("preparation keeps install output together before agent work and after a la
   expect(legacyRows[0]).toMatchObject({ kind: "worktree-setup", events: [events[6]] });
   expect(JSON.stringify(legacyRows.slice(1))).toContain("Early agent output");
 });
+
+test("a pending question pauses the working indicator", () => {
+  const events = [
+    {
+      type: "question_request" as const,
+      requestId: "q",
+      message: "Choose",
+      questions: [],
+      schema: { type: "object", properties: {} },
+    },
+  ];
+  expect(
+    deriveTimelineRows({ events, status: "running", waiting: false, finishing: false }).some(
+      (row) => row.kind === "working",
+    ),
+  ).toBe(false);
+});

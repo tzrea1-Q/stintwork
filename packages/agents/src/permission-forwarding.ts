@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { RequestPermissionResponse, Stream } from "@agentclientprotocol/sdk";
+import type { Stream } from "@agentclientprotocol/sdk";
 
 export function createPermissionForwarding(stream: Stream) {
   type Receipt = ReturnType<typeof prepare>;
   const waiting = new Set<Receipt>();
-  const responses = new Map<RequestPermissionResponse, Receipt>();
+  const responses = new Map<unknown, Receipt>();
   const writer = stream.writable.getWriter();
 
   function prepare() {
@@ -17,7 +17,7 @@ export function createPermissionForwarding(stream: Stream) {
     void forwarded.catch(() => {});
     const receipt = {
       forwarded,
-      respond(response: RequestPermissionResponse) {
+      respond(response: unknown) {
         responses.set(response, receipt);
       },
       delivered() {
@@ -44,7 +44,7 @@ export function createPermissionForwarding(stream: Stream) {
       writable: new WritableStream({
         async write(message) {
           const response = "result" in message ? message.result : undefined;
-          const receipt = responses.get(response as RequestPermissionResponse);
+          const receipt = responses.get(response);
           try {
             await writer.write(message);
             receipt?.delivered();
@@ -52,7 +52,7 @@ export function createPermissionForwarding(stream: Stream) {
             receipt?.failed(error instanceof Error ? error : new Error(String(error)));
             throw error;
           } finally {
-            responses.delete(response as RequestPermissionResponse);
+            responses.delete(response);
           }
         },
       }),

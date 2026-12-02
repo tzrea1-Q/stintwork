@@ -20,6 +20,7 @@ export function languageInstruction(language: Language = "en") {
 }
 export type Brief = {
   language?: Language;
+  questions?: boolean;
   permissionLevel?: PermissionLevel;
   agent?: string;
   warnings?: readonly CoreText[];
@@ -214,10 +215,16 @@ export function compileBrief({
           ? ["- Leave gate approval to the developer."]
           : []),
       ].join("\n"),
+      ...(stage.questions
+        ? [
+            "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
+          ]
+        : []),
       languageInstruction(language),
     ].join("\n\n");
     return {
       language,
+      ...(stage.questions ? { questions: true } : {}),
       skill: stage.skill,
       pointers,
       lastHandoff: handoff,
@@ -311,10 +318,16 @@ export function compileBrief({
           ]),
       "- Record only checks actually run, with their results.",
     ].join("\n"),
+    ...(stage.questions
+      ? [
+          "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
+        ]
+      : []),
     languageInstruction(language),
   ].join("\n\n");
   return {
     language,
+    ...(stage.questions ? { questions: true } : {}),
     skill: stage.skill,
     pointers,
     lastHandoff: handoff,

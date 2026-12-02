@@ -7,6 +7,7 @@
 
 import {
   pendingStintPermissions,
+  pendingStintQuestions,
   gateReadiness,
   stageUnresolvedHandoff,
   stageAgent,
@@ -214,7 +215,10 @@ function Segment({
               ? "success"
               : stint.status === "failed"
                 ? "danger"
-                : active && (active.waiting || pendingStintPermissions(active).length > 0)
+                : active &&
+                    (active.waiting ||
+                      pendingStintPermissions(active).length > 0 ||
+                      pendingStintQuestions(active).length > 0)
                   ? "warning"
                   : stint.status === "running"
                     ? "accent"
@@ -223,11 +227,13 @@ function Segment({
         >
           {active && pendingStintPermissions(active).length
             ? state.t.conversation.permissionPending
-            : active?.finishing
-              ? state.t.conversation.collectingHandoff
-              : active?.waiting
-                ? state.t.conversation.waiting
-                : state.t.stints.statuses[stint.status]}
+            : active && pendingStintQuestions(active).length
+              ? state.t.conversation.inputRequested
+              : active?.finishing
+                ? state.t.conversation.collectingHandoff
+                : active?.waiting
+                  ? state.t.conversation.waiting
+                  : state.t.stints.statuses[stint.status]}
         </Badge>
         <time className="text-xs text-muted-foreground" dateTime={stint.startedAt}>
           {fullTime(stint.startedAt, language)}

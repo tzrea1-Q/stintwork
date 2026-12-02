@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import type { CreateElicitationResponse, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { type AgentLauncher, createAgentLauncher } from "./index.js";
 import { fakeAgentProfiles } from "./profiles.js";
 import { sourceNodeArgs } from "./source-node-args.js";
@@ -18,6 +18,14 @@ export type FakeAgentStep =
   | { type: "commit"; message: string }
   | { type: "expect-prompt"; includes: string }
   | { type: "expect-mode"; mode: string | null }
+  | {
+      type: "question";
+      mode: "form" | "url";
+      expected: CreateElicitationResponse;
+      schema?: unknown;
+      resultPath?: string;
+      crashAfterMs?: number;
+    }
   | { type: "crash" }
   | { type: "hang"; ignoreCancellation?: boolean }
   | { type: "error"; message: string }
@@ -38,6 +46,8 @@ export function createFakeAgentLauncher(
     verifyGitDirectories?: boolean;
     handoffFailures?: number;
     afterTurnRequests?: readonly (readonly FakeAgentStep[])[];
+    collaborationMode?: boolean;
+    expectElicitation?: boolean;
     profile?: keyof typeof fakeAgentProfiles;
     agentId?: string;
   } = {},

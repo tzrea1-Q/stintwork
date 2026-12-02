@@ -3,6 +3,7 @@
 import {
   gateReadiness,
   pendingStintPermissions,
+  pendingStintQuestions,
   stageUnresolvedHandoff,
   type AttentionItem,
   type ProjectSnapshot,
@@ -14,6 +15,7 @@ type Permission = ReturnType<typeof pendingStintPermissions>[number];
 type Gate = ReturnType<typeof gateReadiness>;
 export type DeveloperRequest =
   | { kind: "permission"; id: string; request: Permission }
+  | { kind: "question"; id: string; request: ReturnType<typeof pendingStintQuestions>[number] }
   | { kind: "reply"; id: string; excerpt: string; rowId: string | null }
   | { kind: "finish"; id: string }
   | {
@@ -35,6 +37,14 @@ export function developerRequests(
     id: `permission:${JSON.stringify([active?.id, request.logicalRequestId ?? request.requestId])}`,
     request,
   }));
+  if (active)
+    requests.push(
+      ...pendingStintQuestions(active).map((request) => ({
+        kind: "question" as const,
+        id: `question:${JSON.stringify([active.id, request.requestId])}`,
+        request,
+      })),
+    );
   if (active?.status === "running" && active.waiting && !active.finishing) {
     const last = [...active.events].reverse().find((event) => event.type === "message");
     requests.push({
@@ -85,8 +95,8 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
   return snapshot.workItems.flatMap((workItem) =>
     developerRequests(workItem, snapshot.workflows, snapshot.attentionItems)
       .filter(
-        (request): request is Extract<DeveloperRequest, { kind: "reply" }> =>
-          request.kind === "reply",
+        (request): request is Extract<DeveloperRequest, { kind: "reply" | "question" }> =>
+          request.kind === "reply" || request.kind === "question",
       )
       .map((request) => ({ workItem, request })),
   );
