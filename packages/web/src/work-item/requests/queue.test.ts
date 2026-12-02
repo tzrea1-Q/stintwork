@@ -2,7 +2,7 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
-import { additionalRequests, developerRequests } from "./queue";
+import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 
 test("orders simultaneous requests and retains reconnecting permissions until resolved", () => {
   const request = recoveryPermission();
@@ -122,12 +122,24 @@ test("orders permission then questions before replies and removes expired questi
     questions: [],
     schema: { type: "object", properties: {} },
   };
-  const stint = { ...recoveryStint("resumed"), waiting: true, events: [question, permission] };
+  const plan = {
+    ...permission,
+    requestId: "plan",
+    logicalRequestId: "plan",
+    toolCallId: "plan",
+    kind: "switch_mode" as const,
+  };
+  const stint = {
+    ...recoveryStint("resumed"),
+    waiting: true,
+    events: [question, permission, plan],
+  };
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
     "permission",
     "question",
+    "permission",
     "reply",
     "close-stage",
   ]);
@@ -144,6 +156,7 @@ test("orders permission then questions before replies and removes expired questi
     ],
   };
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
     "permission",
     "reply",
     "close-stage",
@@ -181,4 +194,34 @@ test("saved progress remains visible even when the originating stint is absent f
       (entry) => entry.kind === "close-stage",
     ),
   ).toBe(true);
+});
+
+test("stage close retains unresolved ticket handoffs", () => {
+  const stint = { ...recoveryStint("resumed"), waiting: true };
+  const snapshot = recoverySnapshot(stint);
+  snapshot.attentionItems = [
+    {
+      kind: "handoff-unresolved",
+      id: "ticket",
+      workItem: snapshot.workItems[0].slug,
+      ticket: 1,
+      stintId: "ticket-stint",
+      agent: stint.agent,
+      title: "Unresolved",
+      details: "Question",
+      raisedAt: stint.startedAt,
+    },
+    {
+      kind: "handoff-unresolved",
+      id: "stage",
+      workItem: snapshot.workItems[0].slug,
+      ticket: null,
+      stintId: stint.id,
+      agent: stint.agent,
+      title: "Unresolved",
+      details: "Question",
+      raisedAt: stint.startedAt,
+    },
+  ];
+  expect(conversationAttentionItems(snapshot).map(({ id }) => id)).toEqual(["ticket"]);
 });

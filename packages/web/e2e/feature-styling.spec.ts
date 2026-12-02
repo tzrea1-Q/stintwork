@@ -240,8 +240,18 @@ for (const language of ["en", "zh-CN"] as const) {
         });
 
         test("local stale approval survives the stage advance", async ({ page }, info) => {
-          await page.route("**/api/work-items/*/gates/spec/approve", async (route) => {
-            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
+          await page.route("**/api/work-items/*/close-stage", async (route) => {
+            if (route.request().method() === "GET") {
+              await route.fulfill({
+                json: { proposals: [], blockers: [], unresolved: recorded.handoff?.unresolved },
+              });
+              return;
+            }
+            expect(route.request().postDataJSON()).toEqual({
+              decisions: {},
+              previewHashes: {},
+              unresolvedConfirmed: true,
+            });
             snapshot.workItems[0] = {
               ...snapshot.workItems[0],
               stage: "tickets",
@@ -275,11 +285,15 @@ for (const language of ["en", "zh-CN"] as const) {
             name: dialogItem.title,
             exact: true,
           });
-          await drawer
-            .locator(".drawer-footer")
-            .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
+          const close = drawer.getByRole("region", {
+            name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
+          });
+          await close.getByRole("checkbox", { name: t.conversation.closeStage.confirm }).check();
+          await close
+            .getByRole("button", {
+              name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
+            })
             .click();
-          await confirmUnresolved(page);
           await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.tickets),

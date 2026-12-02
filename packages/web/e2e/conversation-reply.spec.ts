@@ -38,9 +38,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.route("**/api/stints/waiting/replies", (route) =>
         route.fulfill({ status: 202, json: {} }),
       );
-      await page.route("**/api/stints/waiting/finish", (route) =>
-        route.fulfill({ status: 202, json: {} }),
-      );
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
       await expect(main.getByRole("region", { name: t.conversation.requests })).toBeVisible();
@@ -69,11 +66,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await input.fill("Answer");
       await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
       await main.getByRole("button", { name: t.conversation.send }).click();
-      await main.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await expect(main.getByRole("button", { name: t.conversation.finish })).toBeEnabled();
+      await expect(input).toHaveValue("");
       await assertLayout(page);
-      await main.getByRole("button", { name: t.conversation.finish }).click();
-      await expect(main.getByText(t.conversation.finishing)).toBeVisible();
     });
     test(`queued and delivered replies at ${width}px ${language}`, async ({ page }, info) => {
       const t = language === "en" ? en : zhCN;

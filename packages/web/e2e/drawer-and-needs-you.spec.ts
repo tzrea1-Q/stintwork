@@ -8,7 +8,7 @@ import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 import { longPath, prepareDrawerFixture, wideCode } from "./drawer.fixture";
-import { richClock, richSnapshotWithEveryKind, waitingStintCount } from "./rich.fixture";
+import { richClock, richSnapshotWithEveryKind } from "./rich.fixture";
 import { expectNoFocusRing } from "./support/focus-ring";
 
 import { stubLanguagePreference } from "./support/language-preference";
@@ -594,11 +594,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.locator("#needs-you-trigger").click();
       const sheet = page.locator(".needs-you-queue");
       const items = sheet.locator("[data-attention-kind]");
-      const waitingCount = waitingStintCount(snapshot);
-      await expect(items).toHaveCount(snapshot.attentionItems.length + waitingCount);
+      await expect(items).toHaveCount(8);
       const priority = [
         "permission",
         "reply",
+        "close-stage",
         "memory-proposal",
         "gate-ready",
         "login-required",
@@ -612,8 +612,13 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(kinds.length).toBeGreaterThanOrEqual(7);
       expect(new Set(kinds)).toEqual(
         new Set([
-          ...snapshot.attentionItems.map((item) => item.kind),
-          ...(waitingCount ? ["reply"] : []),
+          "permission",
+          "close-stage",
+          "gate-ready",
+          "login-required",
+          "handoff-unresolved",
+          "checkpoint-warning",
+          "approval-stale",
         ]),
       );
       expect(kinds.map((kind) => priority.indexOf(kind ?? ""))).toEqual(

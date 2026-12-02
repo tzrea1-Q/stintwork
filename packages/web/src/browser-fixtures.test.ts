@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
 import { readSnapshot } from "./useProjectSnapshot";
-import { developerRequests } from "./work-item/requests/queue";
+import {
+  additionalRequests,
+  conversationAttentionItems,
+  developerRequests,
+} from "./work-item/requests/queue";
 import { recoveryPermission } from "./recovery-test-fixtures";
 import { attentionSnapshot } from "./attention-test-fixtures";
 import { prepareDrawerFixture } from "../e2e/drawer.fixture";
@@ -12,7 +16,6 @@ import {
   overviewStatesFixture,
   richSnapshot,
   richSnapshotWithEveryKind,
-  waitingStintCount,
 } from "../e2e/rich.fixture";
 import {
   decideFixtureProposal,
@@ -82,7 +85,9 @@ test("Needs you rich and badge browser snapshots pass the reader", () => {
   valid(richSnapshotWithEveryKind());
   for (const count of [7, 42, 150]) {
     const snapshot = badgeSnapshot(count);
-    expect(snapshot.attentionItems.length + waitingStintCount(snapshot)).toBe(count);
+    expect(conversationAttentionItems(snapshot).length + additionalRequests(snapshot).length).toBe(
+      count,
+    );
     valid(snapshot);
   }
 });

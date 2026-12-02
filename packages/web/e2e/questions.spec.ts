@@ -69,9 +69,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const area = page.getByRole("region", { name: t.conversation.requests });
-        await expect(area.getByText("Edit the fixture.")).toBeVisible();
-        await page.screenshot({ path: info.outputPath(`plan-${language}-${width}-${scheme}.png`) });
-        await area.getByRole("button", { name: t.conversation.nextRequest }).click();
         await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
         await page.screenshot({
           path: info.outputPath(`codex-${language}-${width}-${scheme}.png`),
@@ -82,6 +79,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({
           path: info.outputPath(`claude-${language}-${width}-${scheme}.png`),
         });
+        await area.getByRole("button", { name: t.conversation.nextRequest }).click();
+        await expect(area.getByText("Edit the fixture.")).toBeVisible();
+        await page.screenshot({ path: info.outputPath(`plan-${language}-${width}-${scheme}.png`) });
         await assertLayout(page);
       });
     }

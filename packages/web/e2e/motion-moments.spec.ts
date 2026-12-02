@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { additionalRequests, conversationAttentionItems } from "../src/work-item/requests/queue";
 import { richSnapshot } from "./rich.fixture";
 import { sampleFrames, waitForRest } from "./support/frames";
 
@@ -91,7 +92,9 @@ for (const width of [1440, 390]) {
     socket?.send(JSON.stringify(snapshot));
     await expect(page.locator("#needs-you-trigger")).toHaveAttribute(
       "aria-label",
-      new RegExp(`^Needs you ${snapshot.attentionItems.length}(?:\\D|$)`),
+      new RegExp(
+        `^Needs you ${conversationAttentionItems(snapshot).length + additionalRequests(snapshot).length}(?:\\D|$)`,
+      ),
     );
     expect((await badgeFrames).some((f) => scaleX(f.transform) > 1.01)).toBe(true);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -110,7 +113,9 @@ for (const width of [1440, 390]) {
     socket?.send(JSON.stringify(snapshot));
     await expect(page.locator("#needs-you-trigger")).toHaveAttribute(
       "aria-label",
-      new RegExp(`^Needs you ${snapshot.attentionItems.length}(?:\\D|$)`),
+      new RegExp(
+        `^Needs you ${conversationAttentionItems(snapshot).length + additionalRequests(snapshot).length}(?:\\D|$)`,
+      ),
     );
     expect((await sampleFrames(page, badge, 500)).every((f) => identity(f.transform))).toBe(true);
   });

@@ -2,6 +2,7 @@
 import { type AttentionItem, type ProjectSnapshot, summarizeStint } from "@stintwork/core";
 import { attentionSnapshot } from "../src/attention-test-fixtures";
 import { recoveryStint } from "../src/recovery-test-fixtures";
+import { additionalRequests } from "../src/work-item/requests/queue";
 import { dialogReview, dialogSnapshot } from "./dialogs.fixture";
 
 export const richClock = "2026-11-12T12:00:00Z";
@@ -215,10 +216,13 @@ export function badgeSnapshot(count: number): ProjectSnapshot {
   if (!permission) throw new Error("Rich fixture is missing a permission item");
   return {
     ...structuredClone(richSnapshot),
-    attentionItems: Array.from({ length: count - waitingStintCount(richSnapshot) }, (_, index) => ({
-      ...structuredClone(permission),
-      id: `permission-${index}`,
-    })),
+    attentionItems: Array.from(
+      { length: count - additionalRequests(richSnapshot).length },
+      (_, index) => ({
+        ...structuredClone(permission),
+        id: `permission-${index}`,
+      }),
+    ),
   };
 }
 

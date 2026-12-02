@@ -13,7 +13,6 @@ import {
   overviewStatesFixture,
   richClock,
   richSnapshot,
-  waitingStintCount,
 } from "./rich.fixture";
 
 import { stubLanguagePreference } from "./support/language-preference";
@@ -232,8 +231,6 @@ test("Needs you badge fits 7, 42 and 99+", async ({ page }) => {
     await page.goto("/?view=overview");
     const trigger = page.locator("#needs-you-trigger");
     const badge = trigger.locator("[data-needs-you-badge]");
-    const expectedCount = snapshot.attentionItems.length + waitingStintCount(snapshot);
-    expect(expectedCount).toBe(count);
     await expect(badge).toHaveText(text);
     const bounds = await badge.evaluate((element) => {
       const badge = element.getBoundingClientRect();

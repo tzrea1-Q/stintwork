@@ -136,6 +136,7 @@ export function conversationAttentionItems(
       !(
         item.workItem &&
         closeItems.has(item.workItem) &&
+        item.ticket === null &&
         ["memory-proposal", "gate-ready", "handoff-unresolved"].includes(item.kind)
       ),
   );
