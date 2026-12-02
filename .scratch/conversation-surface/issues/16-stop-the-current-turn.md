@@ -1,6 +1,6 @@
 # 16 — Stop interrupts the current turn
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -26,3 +26,13 @@ Use Variant D and Stintwork's vocabulary. For source copied or closely adapted f
 Focused verification passed for public interruption, failure/retry, a natural-end race, queued and subsequent same-session replies, restart recovery, agent permission retirement, the composer and confirmation menu. Typecheck and standalone Biome lint passed; Playwright listed 760 cases. Browser execution was blocked by `listen EPERM` on 127.0.0.1:4178, so screenshots and the coordinator's reference comparison remain pending. Repository lint/format wrappers encounter the user's ignored `packages/web/t3-open.mjs` and `t3-replay.mjs`; changed-file formatting passed. The full four-package unit run is in progress; final results follow.
 
 **Codex, 2026-12-02 — verification:** At base `0729d25cfb3d738273f500853b56fb6157a82bb2`, the requested four-package run completed: 3,617 passed, 78 failed, 24 skipped. The final web rerun passed 1,143/1,143; the focused ACP handoff/conversation run passed 45/45, and the interrupt, idempotency, failure, natural-end and recovery checks passed. Of the original failures, 32 report `listen EPERM`, nine adapter-cache tests report inaccessible native process inspection, nine report watcher `EMFILE`, one is the ignored stray-file licence check, two explicitly timed out, and 25 report recovery/launch assertion mismatches. The shipping timeout passed on a one-worker retry. A watcher still reported `EMFILE` alone after the full run. Five representative recovery/launch assertion failures also reproduced on a clean archive of the base commit; the remaining assertion failures have not been independently classified. The full run preceded final web test and layout adjustments, which were covered by the final web rerun. Typecheck passed; standalone Biome lint passed with 14 warnings and nine infos. The full lint and format wrappers remain affected by the two ignored stray files; changed source formatting passed. Playwright lists 760 cases, but execution was blocked by `listen EPERM` on 127.0.0.1:4178. The screenshot matrix and coordinator reference comparison remain to be run outside this sandbox. Status unchanged; no commit.
+
+**Coordinator, 2026-12-02 — side-by-side check, merged:**
+
+- **Reference** (`showcase` replay scene): while the agent works, the send button becomes a round red Stop.
+- **Stintwork:** Stop is in the composer with pending, timed-out-and-retry and landed phases. With the composer empty the primary action is Stop. Once the developer types, it is Send, so a reply can still be queued; this was restored in the regression fix `04433c0`. Queued replies show one hint, "Sends after stop". The header Stop is gone, and "End stint without approving" sits in the overflow menu behind a confirmation. While a question or permission waits for the developer, the composer does not offer Stop.
+- **Merge:** Codex resolved the `stints.ts` conflict with ticket 13.
+- **Checks outside the sandbox:**
+  - `stop-turn.spec.ts` 12/12.
+  - Questions, requests and live-progress pass together with it.
+  - The targeted rerun after the regression fixes passed 85/85.
