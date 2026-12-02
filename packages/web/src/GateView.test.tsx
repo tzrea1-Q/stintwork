@@ -1121,3 +1121,26 @@ test("Needs you gate asks for confirmation before posting", async () => {
     expect.objectContaining({ body: JSON.stringify({ confirmUnresolved: true }) }),
   );
 });
+
+test("gate evidence scopes warnings to the work item and hides an absent handoff while running", () => {
+  const item = project().workItems[0];
+  item.activeStint = {
+    ...stint,
+    status: "running",
+    events: [],
+    baseCommit: "abc",
+    worktree: { path: "/worktree", branch: "branch" },
+    brief: { skill: null, pointers: [], lastHandoff: null, changedPaths: [], prompt: "" },
+  };
+  item.stints = [{ ...stint, status: "running", handoff: null, checkpointCommit: "abc" }];
+  const warnings = [
+    { path: `.scratch/${item.slug}/spec.md`, message: "Current warning" },
+    { path: ".scratch/other/spec.md", message: "Other warning" },
+  ];
+  const view = render(<GateView item={item} warnings={warnings} />);
+  expect(screen.getByText(/Current warning/)).toBeInTheDocument();
+  expect(screen.queryByText(/Other warning/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Last handoff")).not.toBeInTheDocument();
+  view.rerender(<GateView item={{ ...item, activeStint: null }} warnings={warnings} />);
+  expect(screen.getByText("Last handoff")).toBeInTheDocument();
+});

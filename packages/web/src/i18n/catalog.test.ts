@@ -19,6 +19,11 @@ const samples: Record<string, unknown[][]> = {
   "timeline.elapsedMinutes": [[1, "01"]],
   "timeline.elapsedHours": [[1, "00"]],
   "timeline.workingFor": [["1 min 14 s"]],
+  "stints.stageSummary": [
+    ["Clarify", "grill with docs"],
+    ["Do", ""],
+  ],
+  "stints.readsFiles": [[0], [1], [31]],
   "timeline.workedFor": [["1 min 14 s"]],
   "timeline.ready": [["Codex"]],
   "timeline.execute": [[1], [3]],

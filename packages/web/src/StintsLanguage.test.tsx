@@ -436,14 +436,14 @@ test("Chinese gate approval keeps ticket titles, warning paths and warning messa
     <LanguageProvider>
       <WorkItemDrawer
         item={{ ...item, tickets: item.tickets.map((ticket) => ({ ...ticket, resolved: true })) }}
-        warnings={[{ path: ".scratch/中文/spec.md", message: "Core warning 原文" }]}
+        warnings={[{ path: ".scratch/example/spec.md", message: "Core warning 原文" }]}
         onClose={() => {}}
       />
     </LanguageProvider>,
   );
   const gate = within(screen.getByRole("region", { name: "实现关卡" }));
   expect(gate.getByText("Core warning 原文", { exact: false })).toHaveTextContent(
-    ".scratch/中文/spec.md",
+    ".scratch/example/spec.md",
   );
   await user.click(screen.getByRole("tab", { name: "工单" }));
   expect(screen.getByText("01 · Ticket title 原文")).toBeInTheDocument();

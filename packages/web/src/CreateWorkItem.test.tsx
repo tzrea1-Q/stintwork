@@ -280,6 +280,8 @@ test.each([
     await user.type(dialog.getByRole("textbox", { name: titleLabel }), "修复登录");
     const folder = dialog.getByRole("textbox", { name: folderLabel });
     expect(folder).toHaveValue("");
+    expect(folder).toHaveAttribute("aria-invalid", "true");
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
     expect(folder).toHaveAccessibleDescription(hint);
     expect(
       dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
@@ -570,7 +572,7 @@ test.each([
         <CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />
       </LanguageProvider>,
     );
-    await user.type(screen.getByRole("textbox", { name: "标题" }), "中文标题");
+    await user.type(screen.getByRole("textbox", { name: "标题" }), "Idea");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
   },
@@ -795,9 +797,9 @@ test.each([
 });
 
 test.each([
-  ["en", "workItem.titleSlug", "Title"],
+  ["en", "workItem.titleSlug", "Folder name"],
   ["en", "creation.exists", "Folder name"],
-  ["zh-CN", "workItem.titleSlug", "标题"],
+  ["zh-CN", "workItem.titleSlug", "文件夹名称"],
   ["zh-CN", "creation.exists", "文件夹名称"],
 ])("%s places %s error by its field using its code", async (language, code, field) => {
   localStorage.setItem(languageStorageKey, language);

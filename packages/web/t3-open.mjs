@@ -1,0 +1,14 @@
+import { chromium } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const [out, log, state] = process.argv.slice(2);
+const url = /pairingUrl: (\S+)/.exec(readFileSync(log, "utf8"))[1];
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await context.newPage();
+await page.goto(url, { waitUntil: "domcontentloaded", timeout: 180000 });
+await page.waitForTimeout(15000);
+await page.screenshot({ path: `${out}/home.png` });
+console.log(page.url());
+console.log((await page.locator("body").innerText()).slice(0, 1500));
+await context.storageState({ path: state });
+await browser.close();

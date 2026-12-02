@@ -566,6 +566,45 @@ for (const language of ["en", "zh-CN"] as const) {
             name: new RegExp(`^(${t.stints.start}|${t.stints.preparation.retry})$`),
           });
           await expect(start).toBeEnabled();
+          const agent = dialog.getByRole("combobox", { name: t.stints.agent, exact: true });
+          const permission = dialog.getByRole("combobox", {
+            name: t.stints.permissionLevel,
+            exact: true,
+          });
+          const badge = dialog.getByText(t.stints.preparation.states["not-prepared"], {
+            exact: true,
+          });
+          const agentBox = await agent.boundingBox();
+          const permissionBox = await permission.boundingBox();
+          const badgeBox = await badge.boundingBox();
+          expect(agentBox && permissionBox && badgeBox).toBeTruthy();
+          if (!agentBox || !permissionBox || !badgeBox)
+            throw new Error("Missing settings geometry");
+          expect(
+            Math.abs(agentBox.y + agentBox.height / 2 - (badgeBox.y + badgeBox.height / 2)),
+          ).toBeLessThan(2);
+          if (width >= 768) {
+            expect(Math.abs(agentBox.y - permissionBox.y)).toBeLessThan(2);
+            const permissionCell = await permission.locator("xpath=ancestor::dd[1]").boundingBox();
+            if (!permissionCell) throw new Error("Missing permission cell geometry");
+            expect(permissionBox.width).toBeLessThan(permissionCell.width - 8);
+          } else expect(permissionBox.y).toBeGreaterThan(agentBox.y);
+          for (const control of [agent, permission]) {
+            const row = control.locator('xpath=ancestor::*[@role="group"][1]');
+            const iconBox = await row.locator("svg").first().boundingBox();
+            const labelBox = await row.locator("dt").boundingBox();
+            if (!iconBox || !labelBox) throw new Error("Missing settings label geometry");
+            expect(
+              Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2)),
+            ).toBeLessThan(2);
+            const controlBox = await control.boundingBox();
+            if (!controlBox) throw new Error("Missing settings control geometry");
+            expect(
+              Math.abs(labelBox.y + labelBox.height / 2 - (controlBox.y + controlBox.height / 2)),
+            ).toBeLessThan(2);
+          }
+          await expect(dialog.getByText(t.stints.notPreparedExplanation)).toBeVisible();
+          await expect(dialog.getByText(t.stints.chooseAgent)).toHaveCount(0);
           for (const label of [t.stints.agent, t.stints.permissionLevel]) {
             const picker = dialog.getByRole("combobox", { name: label, exact: true });
             await picker.scrollIntoViewIfNeeded();
@@ -582,17 +621,22 @@ for (const language of ["en", "zh-CN"] as const) {
           }
           await reachable(page, start);
           const content = dialog.locator(".brief-preview-content");
+          const promptHeading = dialog.getByRole("heading", { name: t.stints.fullPrompt });
+          const disclosure = promptHeading.locator("xpath=ancestor::details");
+          await expect(disclosure).not.toHaveAttribute("open");
+          await promptHeading.scrollIntoViewIfNeeded();
+          await disclosure.locator("summary").focus();
+          await page.keyboard.press("Enter");
+          await expect(disclosure).toHaveAttribute("open", "");
           expect(
             await content.evaluate((element) => element.scrollHeight > element.clientHeight),
           ).toBe(true);
-          await dialog.getByRole("heading", { name: t.stints.fullPrompt }).scrollIntoViewIfNeeded();
-          const prompt = dialog.locator(".brief-prompt").last();
-          await expect(prompt).toHaveCSS("overflow", "auto");
-          await prompt.focus();
-          await page.keyboard.press("ArrowDown");
-          await expect
-            .poll(() => prompt.evaluate((element) => element.scrollTop))
-            .toBeGreaterThan(0);
+          await reachable(page, start);
+          const prompt = disclosure.locator(".brief-prompt");
+          await expect(prompt).toHaveCSS("white-space", "pre-wrap");
+          expect(
+            await prompt.evaluate((element) => element.scrollWidth <= element.clientWidth),
+          ).toBe(true);
           await expect(dialog.getByRole("region", { name: t.stints.changedPaths })).toHaveCSS(
             "overflow",
             "auto",

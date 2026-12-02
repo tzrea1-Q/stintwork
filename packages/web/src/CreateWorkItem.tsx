@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/T
 function errorFieldFor(cause: unknown): "title" | "slug" | "form" {
   const reason = cause instanceof CoreTextError ? cause.reasonMessage : null;
   const code = reason && typeof reason === "object" && "code" in reason ? reason.code : null;
-  if (code === "workItem.titleSlug") return "title";
+  if (code === "workItem.titleSlug") return "slug";
   if (
     code === "creation.exists" ||
     code === "creation.existsInGit" ||
@@ -84,7 +84,7 @@ export function CreateWorkItem({
     setPreview(null);
     setErrorField("slug");
     setError("");
-    if (!JSON.parse(input).title.trim() || (editedSlug !== null && !validSlug)) return;
+    if (!JSON.parse(input).title.trim() || !validSlug) return;
     const controller = new AbortController();
     let disposed = false;
     const timer = setTimeout(async () => {
@@ -112,7 +112,7 @@ export function CreateWorkItem({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [input, validSlug, editedSlug, setError]);
+  }, [input, validSlug, setError]);
 
   async function create() {
     if (saving || !slug) return;
@@ -212,7 +212,7 @@ export function CreateWorkItem({
                 required
                 value={folderName}
                 aria-describedby={derivedSlug ? undefined : slugHintId}
-                aria-invalid={editedSlug !== null && !validSlug ? true : undefined}
+                aria-invalid={title.trim() && !validSlug ? true : undefined}
                 onChange={(event) => setEditedSlug(event.target.value)}
               />
             </label>

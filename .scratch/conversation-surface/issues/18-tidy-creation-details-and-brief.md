@@ -1,6 +1,6 @@
 # 18 — Tidy creation, details and brief preview
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -38,3 +38,37 @@ Target layout:
 - Read first collapses to a count ("Reads 31 files"). The full prompt is collapsed by default.
 - Use one heading style, even 16/24 px spacing and no nested cards.
 - Keep Start pinned.
+
+**Codex, 2026-12-02 — implementation and verification**
+
+- Implemented folder-name boundary feedback, scoped gate warnings and running-handoff suppression, and revised the brief preview. No reference source was copied or adapted.
+- Core suite: 36 files, 1,021 tests passed. Web suite: 109 files, 1,124 tests passed; after the final warning-scope adjustment, the focused GateView suite passed 64 tests. The public creation suite passed 39 tests and failed its live-connection test because binding 127.0.0.1 returned EPERM. The public two-item checkpoint-warning test passed.
+- Typecheck, lint (14 existing warnings, 8 infos), format:check, and git diff --check passed. Playwright --list discovered 736 tests in 28 files.
+- The full server suite was started with the requested command; it reported failures in stints, GitHub lifecycle, and stint history and had not finished at handoff. Some tests require a localhost listener, which this sandbox rejects with EPERM; other failures still need diagnosis.
+- Browser execution was attempted after building the web app but its server could not bind 127.0.0.1:4178 (EPERM). No screenshots or browser layout results were produced. The new matrix covers creation and brief preview; running/ended details and all loading/error cases still need complete matrix coverage and execution. Coordinator reference comparison and visual review remain outstanding.
+
+**Codex, 2026-12-02:** Refined brief settings, readiness, first-stint copy and spacing; web 1,127 tests, typecheck, lint, format:check and Playwright --list passed; updated browser geometry assertions await coordinator execution (sandbox localhost bind returns EPERM).
+
+**Codex, 2026-12-02:** Fixed two-item warning fixtures; isolated local-data 18/18 and web 1,127/1,127 passed, as did typecheck, lint and format:check; isolated work-item-files 11/19 passed, with five watcher EMFILE and three localhost bind EPERM failures.
+
+**Codex, 2026-12-02:** Corrected the expanded-prompt scroll assertion and settings alignment/sizing; web 1,127/1,127, typecheck, lint, format:check and Playwright --list passed; updated browser assertions await outside-sandbox execution.
+
+**Coordinator, 2026-12-02 — audit and checks, merged:** The reference has no equivalent of these Stintwork-only surfaces, so I audited them against the findings above on the maintainer's real project (`conversation-surface` in Clarify) at 1440 and 390 px in zh-CN and en. Two review rounds fixed the following:
+- The settings row wrapped once loaded.
+- Icons sat off their labels' baseline.
+- The first-stint empty state was centred.
+- The text mixed "智能体" and "Agent".
+- Section spacing was uneven.
+- The permission-level select stretched to fill the row.
+
+**Final state:**
+- One sentence says what the agent will do, followed by the developer's intent.
+- One settings row holds the agent with its readiness badge and the permission level. The readiness explanation sits below the row, and the warning is shown in full.
+- "Reads 29 files" and the full prompt are collapsed.
+- A first stint shows a single line instead of the handoff sections.
+
+**Checks outside the sandbox:**
+- `creation-details-brief.spec.ts` and `dialogs.spec.ts`: 152/152.
+- Server `local-data`, `work-item-files` and `create-work-item`: 77/77.
+- The first review found one deterministic failure, a test that asserted on a second work item it never created; it is fixed.
+- The other server failures under machine load were timing-sensitive WebSocket and watcher tests that differed between runs.

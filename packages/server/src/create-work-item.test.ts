@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentRegistry } from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
-import { parseRoadmap, type ProjectSnapshot } from "@stintwork/core";
+import { type ProjectSnapshot, parseRoadmap } from "@stintwork/core";
 import { ensureWorktree } from "@stintwork/git";
 import { afterEach, expect, test } from "vitest";
 import { WebSocket } from "ws";
@@ -118,6 +118,23 @@ test("previews and creates a Chinese-only title with an explicit slug in one com
   const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
   expect(snapshot.workItems.find(({ slug }) => slug === "fix-login")?.title).toBe("修复登录");
 });
+
+test.each([true, false])(
+  "public creation validates a missing or invalid folder name (preview=%s)",
+  async (preview) => {
+    const { project } = fixture();
+    for (const input of [
+      { title: "修复登录", workflow: "bug" },
+      { title: "修复登录", slug: "bad--name", workflow: "bug" },
+    ]) {
+      const response = await action(project, input, preview);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        reasonMessage: { code: "creation.invalidSlug" },
+      });
+    }
+  },
+);
 
 test("GitHub tracker refuses local creation without changing the repository", async () => {
   const { root, project } = fixture();

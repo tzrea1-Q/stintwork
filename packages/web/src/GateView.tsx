@@ -4,8 +4,8 @@ import {
   builtInWorkflows,
   deriveAttentionItems,
   gateReadiness,
-  stageUnresolvedHandoff,
   type StageId,
+  stageUnresolvedHandoff,
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -23,14 +23,14 @@ import {
   useLanguage,
 } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
-import { Button } from "./ui/Button";
-import { Checkbox } from "./ui/Checkbox";
 import {
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogTitle,
 } from "./ui/AlertDialog";
+import { Button } from "./ui/Button";
+import { Checkbox } from "./ui/Checkbox";
 import { Markdown } from "./ui/Markdown";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { SegmentedProgress } from "./ui/SegmentedProgress";
@@ -248,6 +248,11 @@ export function GateView({
   const position = stages.findIndex(({ id }) => id === item.stage);
   const current = stages[position];
   if (!current) return null;
+  warnings = warnings.filter(
+    ({ path, message }) =>
+      path.startsWith(`.scratch/${item.slug}/`) ||
+      item.outputWarnings?.some((warning) => warning.path === path && warning.message === message),
+  );
   const checkpoint = item.stints.find(({ checkpointCommit }) => checkpointCommit)?.checkpointCommit;
   const lastHandoff = item.stints.find(({ handoff }) => handoff);
   const unresolved = deriveAttentionItems({ workItems: [item], workflows }).find(
@@ -330,11 +335,15 @@ export function GateView({
                   }
                 />
               </PropertyList>
-              <h4>{t.stints.lastHandoff}</h4>
-              {lastHandoff ? (
-                <HandoffCard stint={lastHandoff} />
-              ) : (
-                <p>{t.stints.noHandoffRecorded}</p>
+              {(lastHandoff || !item.activeStint) && (
+                <>
+                  <h4>{t.stints.lastHandoff}</h4>
+                  {lastHandoff ? (
+                    <HandoffCard stint={lastHandoff} />
+                  ) : (
+                    <p>{t.stints.noHandoffRecorded}</p>
+                  )}
+                </>
               )}
               {showHandoffAnswer && unresolved?.kind === "handoff-unresolved" && (
                 <HandoffAnswer

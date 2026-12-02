@@ -42,7 +42,7 @@ test.each(permissionLevels)(
     await sheet.findByRole("heading", { name: "Full prompt" });
     const selector = sheet.getByRole("combobox", { name: "Permission level" });
     expect(selector).toHaveTextContent(en.stints.permissionLevels[level]);
-    expect(sheet.getByRole("button", { name: "Use as project default" })).toBeDisabled();
+    expect(sheet.queryByRole("button", { name: "Use as project default" })).not.toBeInTheDocument();
     await chooseOption(user, selector, "Autonomous");
     await user.click(sheet.getByRole("button", { name: "Start" }));
     expect(fetch).toHaveBeenCalledWith(
@@ -93,7 +93,9 @@ test("Edit freely is the fallback and changing the project default is explicit a
   expect(sheet.getByText("Project default: Edit freely")).toBeInTheDocument();
   failure = false;
   await user.click(sheet.getByRole("button", { name: "Use as project default" }));
-  expect(await sheet.findByText("Project default: Ask")).toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(sheet.queryByRole("button", { name: "Use as project default" })).not.toBeInTheDocument(),
+  );
   expect(fetch).toHaveBeenCalledWith(
     "/api/project/permission-level",
     expect.objectContaining({ body: '{"permissionLevel":"ask"}' }),
