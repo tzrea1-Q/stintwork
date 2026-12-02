@@ -5,18 +5,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
 import {
-  gateReadiness,
-  parseReviewDecisions,
   type CheckpointWarning,
+  gateReadiness,
   type ProjectSnapshot,
+  parseReviewDecisions,
   type Stint,
   type StintLogEntry,
 } from "@stintwork/core";
 import { ensureWorktree, mergeLocalWorkItem } from "@stintwork/git";
 import { afterEach, expect, test, vi } from "vitest";
+import { fakeGh } from "../test/fake-gh.js";
 import { createProjectServer } from "./index.js";
 import { fetchPullRequestChecks } from "./pull-requests.js";
-import { fakeGh } from "../test/fake-gh.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
 function git(root: string, ...args: string[]) {
@@ -101,6 +101,8 @@ test("an agent's own commit still warns about .env and build output", async () =
     { type: "write", path: "dist/bundle.js", content: "generated output\n" },
     { type: "commit", message: "Resolve .scratch/first/issues/01-first.md" },
   ]);
+  await mkdir(join(root, ".scratch/second"), { recursive: true });
+  await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
   const stint = await start(project);
   const commit = git(stint.worktree.path, "rev-parse", "HEAD");
   expect(git(stint.worktree.path, "status", "--porcelain")).toBe("");
@@ -122,7 +124,7 @@ test("an agent's own commit still warns about .env and build output", async () =
   ]);
   const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
   expect(snapshot.attentionItems).toContainEqual(
-    expect.objectContaining({ kind: "checkpoint-warning" }),
+    expect.objectContaining({ kind: "checkpoint-warning", workItem: "first", stintId: stint.id }),
   );
   expect(snapshot.workItems[0].riskyPaths?.map(({ path }) => path)).toEqual([
     ".env",
@@ -133,6 +135,12 @@ test("an agent's own commit still warns about .env and build output", async () =
       ({ id }) => id === "risky-paths",
     )?.ready,
   ).toBe(false);
+  expect(snapshot.workItems.map(({ slug }) => slug)).toContain("second");
+  expect(
+    snapshot.attentionItems.filter(
+      (entry) => entry.kind === "checkpoint-warning" && entry.workItem === "second",
+    ),
+  ).toEqual([]);
   const diff = await (await project.app.request("/api/work-items/first/diff")).json();
   expect(JSON.stringify(diff)).not.toContain("API_TOKEN=dummy");
   expect(diff.files.find((file: { path: string }) => file.path === ".env")).toMatchObject({
@@ -278,6 +286,8 @@ test("a checkpoint excludes a stray .env and records a metadata-only warning", a
     { type: "write", path: "code.txt", content: "Work\n" },
     { type: "write", path: ".env", content: "PRIVATE_VALUE=not-for-the-branch\n" },
   ]);
+  await mkdir(join(root, ".scratch/second"), { recursive: true });
+  await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
   const stint = await start(project);
   expect(git(stint.worktree.path, "ls-tree", "--name-only", "HEAD").split("\n")).not.toContain(
     ".env",
@@ -296,10 +306,17 @@ test("a checkpoint excludes a stray .env and records a metadata-only warning", a
   expect(snapshot.attentionItems).toContainEqual(
     expect.objectContaining({
       kind: "checkpoint-warning",
+      workItem: "first",
       stintId: stint.id,
       warnings: [{ path: ".env", reasons: ["likely-secret"], excluded: true }],
     }),
   );
+  expect(snapshot.workItems.map(({ slug }) => slug)).toContain("second");
+  expect(
+    snapshot.attentionItems.filter(
+      (entry) => entry.kind === "checkpoint-warning" && entry.workItem === "second",
+    ),
+  ).toEqual([]);
   const diff = await (await project.app.request("/api/work-items/first/diff")).json();
   expect(diff.files.map((file: { path: string }) => file.path)).not.toContain(".env");
   expect(JSON.stringify(diff)).not.toContain("PRIVATE_VALUE");

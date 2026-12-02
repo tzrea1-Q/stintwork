@@ -45,8 +45,8 @@ test("the stage action previews the stage skill, starts with ticket null, and re
   await user.click(action);
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
-  expect(sheet.getByText("planning · Spec")).toBeInTheDocument();
-  expect(sheet.getByText("/to-spec .scratch/planning/", { selector: "code" })).toBeInTheDocument();
+  expect(sheet.getByText(`${item.title} · Spec`)).toBeInTheDocument();
+  expect(sheet.getByText(/using the to spec skill/)).toBeInTheDocument();
   expect(sheet.getByText(/Working instructions:/, { selector: "pre" })).toHaveTextContent(
     "No spec yet.",
   );
@@ -124,7 +124,9 @@ test.each(["quick", "bug"] as const)(
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
     await sheet.findByRole("heading", { name: "Full prompt" });
     expect(
-      sheet.getByText(`${firstStage.skill} .scratch/planning/`, { selector: "code" }),
+      sheet.getByText(
+        new RegExp(`using the ${firstStage.skill?.slice(1).replaceAll("-", " ")} skill`),
+      ),
     ).toBeInTheDocument();
     expect(sheet.getByText(/Working instructions:/, { selector: "pre" })).toHaveTextContent(
       `What the developer asked for: ${intent}`,

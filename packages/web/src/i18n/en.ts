@@ -1000,6 +1000,12 @@ export const en = {
     projectDefault: "Project default:",
     useProjectDefault: "Use as project default",
     saveDefaultFailed: "Could not save the project default.",
+    stageSummary: (stage: string, skill: string) =>
+      skill
+        ? `The agent will work on ${stage} using the ${skill} skill.`
+        : `The agent will work on ${stage}.`,
+    readsFiles: (count: number) => `Reads ${count} ${count === 1 ? "file" : "files"}`,
+    notPreparedExplanation: "The agent will be prepared when you start the stint.",
     readingBrief: "Reading the brief…",
     skill: "Skill",
     noSkill: "None — Do has no skill.",
@@ -1008,7 +1014,7 @@ export const en = {
     whereStopped: "Where it stopped",
     whatUnresolved: "What is unresolved",
     nextStep: "Suggested next step",
-    firstHandoff: "None — start from the project conventions and work item scope.",
+    firstHandoff: "First stint: no earlier handoff.",
     developerNotes: "Developer notes",
     changedPaths: "Changed since the last handoff",
     changedWorkflow: "Gate and workflow decisions",

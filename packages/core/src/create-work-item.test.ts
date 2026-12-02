@@ -23,10 +23,19 @@ test.each([
   expect(deriveWorkItemSlug(title)).toBe(slug);
 });
 
-test.each([undefined, null, 3, "", "   ", "---", "中文", "🚀", "a\nb", "a\u0000b", "a\u2028b"])(
+test.each([undefined, null, 3, "", "   ", "a\nb", "a\u0000b", "a\u2028b"])(
   "refuses an invalid title %s",
   (title) => {
     expect(() => deriveWorkItemSlug(title)).toThrow();
+  },
+);
+
+test.each(["---", "中文", "🚀"])(
+  "a title without a slug fails at the folder boundary: %s",
+  (title) => {
+    expect(() => deriveWorkItemSlug(title)).toThrow(
+      "Folder name must use lowercase English letters, digits and single hyphens, with at most 48 characters.",
+    );
   },
 );
 

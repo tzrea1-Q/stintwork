@@ -1006,6 +1006,12 @@ export const zhCN: Catalog = {
     projectDefault: "项目默认值：",
     useProjectDefault: "设为项目默认值",
     saveDefaultFailed: "无法保存项目默认值。",
+    stageSummary: (stage, skill) =>
+      skill
+        ? `Agent 将使用 ${skill} 技能开展${stage}阶段的工作。`
+        : `Agent 将开展${stage}阶段的工作。`,
+    readsFiles: (count) => `读取 ${count} 个文件`,
+    notPreparedExplanation: "开始 Stint 时将准备 Agent。",
     readingBrief: "正在读取简报…",
     skill: "技能",
     noSkill: "无 — 执行阶段没有技能。",
@@ -1014,7 +1020,7 @@ export const zhCN: Catalog = {
     whereStopped: "停止位置",
     whatUnresolved: "未解决的事项",
     nextStep: "建议的下一步",
-    firstHandoff: "无 — 从项目约定和工作项范围开始。",
+    firstHandoff: "首次 Stint：没有此前的交接。",
     developerNotes: "开发者备注",
     changedPaths: "上次交接后的变更",
     changedWorkflow: "关卡和工作流决定",

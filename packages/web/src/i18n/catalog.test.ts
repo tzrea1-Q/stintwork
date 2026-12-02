@@ -14,6 +14,11 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "stints.stageSummary": [
+    ["Clarify", "grill with docs"],
+    ["Do", ""],
+  ],
+  "stints.readsFiles": [[0], [1], [31]],
   "timeline.workedFor": [["1 min 14 s"]],
   "timeline.ready": [["Codex"]],
   "timeline.execute": [[1], [3]],

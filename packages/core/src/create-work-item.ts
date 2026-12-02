@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError } from "./core-text.js";
+
 import { stringify } from "yaml";
+import { CoreTextError } from "./core-text.js";
 import { editRoadmap } from "./roadmap-editing.js";
 import type { WorkflowDefinitions } from "./workflows.js";
 
@@ -30,7 +31,7 @@ export function deriveWorkItemSlug(title: unknown, explicitSlug?: unknown): stri
     .replace(/^-/, "")
     .slice(0, 48)
     .replace(/-$/, "");
-  if (!slug) throw new CoreTextError({ code: "workItem.titleSlug" });
+  if (!slug) throw new CoreTextError({ code: "creation.invalidSlug" });
   return slug;
 }
 
