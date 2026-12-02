@@ -31,6 +31,32 @@ function isSetup(event: StintEvent): boolean {
   );
 }
 
+/** Translate only handoff headings for display; the recorded machine headings remain unchanged. */
+export function localizeHandoffHeadings(
+  text: string,
+  labels: { whereIStopped: string; unresolved: string; suggestedNext: string },
+) {
+  const headings: Record<string, string> = {
+    "Where I stopped": labels.whereIStopped,
+    Unresolved: labels.unresolved,
+    "Suggested next": labels.suggestedNext,
+  };
+  let fence = "";
+  return text
+    .split("\n")
+    .map((line) => {
+      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker) {
+        if (!fence) fence = marker;
+        else if (marker[0] === fence[0] && marker.length >= fence.length) fence = "";
+        return line;
+      }
+      const match = !fence && /^(## )(Where I stopped|Unresolved|Suggested next)(\s*)$/.exec(line);
+      return match ? `${match[1]}${headings[match[2]]}${match[3]}` : line;
+    })
+    .join("\n");
+}
+
 /** Group work on either side of messages, retaining pending permission records outside folds. */
 export function deriveTimelineRows(
   stint: Pick<Stint, "events" | "status" | "waiting" | "finishing"> &

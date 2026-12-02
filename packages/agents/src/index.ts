@@ -2,6 +2,7 @@
 import {
   CoreTextError,
   coreText,
+  stageCloseInstruction,
   permissionPaths,
   permissionPolicy,
   type PermissionLevel,
@@ -155,8 +156,7 @@ export type AdapterLauncher = (
   nativeExecutable?: string,
 ) => ChildProcessWithoutNullStreams;
 
-export const continuationInstruction =
-  "Continue the interrupted turn in this session from the current worktree. Read current project files where needed; they remain authoritative. Do not restart the stage skill or repeat completed work.";
+export const continuationInstruction = `Continue the interrupted turn in this session from the current worktree. Read current project files where needed; they remain authoritative. Do not restart the stage skill or repeat completed work.\n\n${stageCloseInstruction}`;
 
 const agentReadyTimeoutMs = 60_000;
 
@@ -780,7 +780,9 @@ export function createAgentLauncher(
               prompt: [
                 {
                   type: "text",
-                  text: [action.text, languageInstruction].filter(Boolean).join("\n\n"),
+                  text: [action.text, stageCloseInstruction, languageInstruction]
+                    .filter(Boolean)
+                    .join("\n\n"),
                 },
               ],
             });

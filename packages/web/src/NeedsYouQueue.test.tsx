@@ -346,12 +346,16 @@ test("failed answers stay visible with the server's reason and can be retried", 
   const user = userEvent.setup();
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ reason: "The agent is unavailable" }), { status: 503 }),
-      )
-      .mockResolvedValueOnce(new Response("{}")),
+    (() => {
+      let attempts = 0;
+      return vi.fn(async (url: string) =>
+        String(url).includes("close-stage")
+          ? new Response("{}")
+          : ++attempts === 1
+            ? new Response(JSON.stringify({ reason: "The agent is unavailable" }), { status: 503 })
+            : new Response("{}"),
+      );
+    })(),
   );
   render(<Board snapshot={attentionSnapshot()} />);
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
@@ -801,17 +805,17 @@ test.each(["en", "zh-CN"] as const)(
       ({ kind }) => kind === "approval-stale",
     );
     let resolve!: (response: Response) => void;
-    const fetchMock = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((done) => {
-            resolve = done;
-          }),
-      )
-      .mockResolvedValueOnce(
+    let calls = 0;
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/close-stage")) return Promise.resolve(new Response("{}"));
+      if (++calls === 1)
+        return new Promise<Response>((done) => {
+          resolve = done;
+        });
+      return Promise.resolve(
         new Response(JSON.stringify({ reason: "Refused to reopen" }), { status: 409 }),
       );
+    });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(
@@ -828,7 +832,9 @@ test.each(["en", "zh-CN"] as const)(
     expect(sheet.getByText(t.needsYou.staleApprovalDetails(stage))).toBeVisible();
     const button = sheet.getByRole("button", { name: t.needsYou.reopenStage(stage) });
     await user.click(button);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/gates/spec/reopen")),
+    ).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/work-items/first/gates/spec/reopen", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1094,7 +1100,7 @@ test("compact gate approves and opens the work item", async () => {
     }),
     { name: "Test" },
   );
-  const fetcher = vi.fn().mockResolvedValue(new Response('{"stage":"review"}'));
+  const fetcher = vi.fn(async () => new Response('{"stage":"review"}'));
   vi.stubGlobal("fetch", fetcher);
   const user = userEvent.setup();
   const { rerender } = render(<Board snapshot={snapshot} />);
@@ -1147,10 +1153,16 @@ test("permission failure is inline and a handoff success has one status without 
   const success = vi.spyOn(toast, "success");
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(new Response('{"reason":"Denied"}', { status: 409 }))
-      .mockResolvedValueOnce(new Response("{}")),
+    (() => {
+      let attempts = 0;
+      return vi.fn(async (url: string) =>
+        String(url).includes("close-stage")
+          ? new Response("{}")
+          : ++attempts === 1
+            ? new Response('{"reason":"Denied"}', { status: 409 })
+            : new Response("{}"),
+      );
+    })(),
   );
   const user = userEvent.setup();
   render(<Board snapshot={mixedAttentionSnapshot()} />);
@@ -1208,7 +1220,7 @@ test("Open gate closes the queue and opens the associated work item", async () =
   );
 });
 
-test("Needs you lists the plan before the question and opens the question", async () => {
+test("Needs you lists the question before the plan and opens the question", async () => {
   const snapshot = attentionSnapshot();
   const item = snapshot.workItems[0];
   const active = item.activeStint;
@@ -1254,8 +1266,8 @@ test("Needs you lists the plan before the question and opens the question", asyn
   await user.click(screen.getByRole("button", { name: "Needs you 2" }));
   const queue = screen.getByRole("dialog", { name: "Needs you 2" });
   const articles = within(queue).getAllByRole("article");
-  expect(articles[0]).toHaveAttribute("data-attention-kind", "permission");
-  expect(articles[1]).toHaveAttribute("data-attention-kind", "question");
-  await user.click(within(articles[1]).getByRole("button", { name: /First work item/ }));
+  expect(articles[0]).toHaveAttribute("data-attention-kind", "question");
+  expect(articles[1]).toHaveAttribute("data-attention-kind", "permission");
+  await user.click(within(articles[0]).getByRole("button", { name: /First work item/ }));
   expect(await screen.findByText("Choose a format")).toBeVisible();
 });

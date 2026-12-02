@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { mergeStintEvent, type StintEvent } from "@stintwork/core";
 import {
   deriveTimelineRows,
+  localizeHandoffHeadings,
   followAfterDisclosureScroll,
   followAfterScroll,
   resolveDisclosureScrollTop,
@@ -413,4 +414,37 @@ test("answering a question resumes the active turn indicator", () => {
       (row) => row.kind === "working",
     ),
   ).toBe(true);
+});
+
+test.each([
+  ["Finished.", "None", "Review."],
+  ["已完成。", "需确认范围。", "检查结果。"],
+])(
+  "matching old and new handoffs keep machine headings out of the replay",
+  (stoppedAt, unresolved, nextStep) => {
+    const handoff = { stint: "a", agent: "codex", stoppedAt, unresolved, nextStep };
+    const text = `## Where I stopped\n${stoppedAt}\n## Unresolved\n${unresolved}\n## Suggested next\n${nextStep}`;
+    const events: StintEvent[] = [{ type: "message", id: "handoff", text }];
+    expect(JSON.stringify(deriveTimelineRows({ ...base, events, handoff }))).not.toContain(
+      "## Where I stopped",
+    );
+    expect(
+      JSON.stringify(
+        deriveTimelineRows({ ...base, events, handoff: { ...handoff, nextStep: "different" } }),
+      ),
+    ).toContain("## Where I stopped");
+  },
+);
+
+test("display translation leaves fenced machine headings unchanged", () => {
+  const text =
+    "## Where I stopped\n完成\n```md\n## Unresolved\n```\n## Unresolved\n无\n## Suggested next\n检查";
+  const translated = localizeHandoffHeadings(text, {
+    whereIStopped: "停在哪里",
+    unresolved: "未解决",
+    suggestedNext: "建议的下一步",
+  });
+  expect(translated).toContain("## 停在哪里\n完成");
+  expect(translated).toContain("```md\n## Unresolved\n```");
+  expect(translated).toContain("## 未解决\n无\n## 建议的下一步");
 });

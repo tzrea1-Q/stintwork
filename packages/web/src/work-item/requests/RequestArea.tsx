@@ -4,7 +4,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
@@ -12,7 +12,7 @@ import { PermissionAnswer } from "../../PermissionAnswer";
 import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
-import { ConversationGate } from "../Conversation";
+import { CloseStageCard } from "./CloseStageCard";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
@@ -20,26 +20,17 @@ import { PlanCard } from "./PlanCard";
 
 export function RequestArea({
   state,
-  secondaryActions,
+  hasProgress = false,
 }: {
   state: DrawerState;
-  secondaryActions?: ReactNode;
+  hasProgress?: boolean;
 }) {
   const { item, workflows, t } = state;
-  const requests = developerRequests(item, workflows);
+  const requests = developerRequests(item, workflows, [], hasProgress);
   const [selected, setSelected] = useState(() =>
     new URL(window.location.href).searchParams.get("request"),
   );
   const [error, setError] = useErrorText();
-  const proposalHeading = useRef<HTMLHeadingElement>(null);
-  const focusProposal = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Focus the newly selected proposal after it renders.
-  useEffect(() => {
-    if (focusProposal.current && proposalHeading.current) {
-      proposalHeading.current.focus();
-      focusProposal.current = false;
-    }
-  }, [selected]);
   useEffect(() => {
     const select = (event: Event) => setSelected((event as CustomEvent<string>).detail);
     window.addEventListener("stintwork:request", select);
@@ -56,7 +47,7 @@ export function RequestArea({
       key={active.id}
       stint={active}
       agent={agentName(active.agent, state.agents)}
-      mode={current?.kind === "finish" ? "finish" : "reply"}
+      mode="reply"
     />
   );
   if (!current) return composer;
@@ -145,14 +136,9 @@ export function RequestArea({
             {composer}
           </>
         )}
-        {current.kind === "finish" && composer}
         {current.kind === "memory-proposal" && (
           <>
-            <h4
-              ref={proposalHeading}
-              tabIndex={-1}
-              className="break-all pt-3 font-mono font-semibold"
-            >
+            <h4 tabIndex={-1} className="break-all pt-3 font-mono font-semibold">
               {current.proposal.path}
             </h4>
             <MemoryProposal
@@ -167,24 +153,28 @@ export function RequestArea({
             {error && <p role="alert">{error}</p>}
           </>
         )}
-        {current.kind === "gate" && (
-          <ConversationGate
+        {current.kind === "close-stage" && (
+          <CloseStageCard
+            key={current.id}
             state={state}
-            onReviewProposals={() => {
-              const proposal = requests.find((request) => request.kind === "memory-proposal");
-              if (proposal) {
-                focusProposal.current = true;
-                setSelected(proposal.id);
+            onJump={(kind) => {
+              const target = requests.find((request) => request.kind === kind);
+              if (target) setSelected(target.id);
+              else if (kind === "reply" || kind === "working") {
+                const rows = document.querySelectorAll<HTMLElement>(
+                  kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",
+                );
+                const row = rows.item(rows.length - 1);
+                if (row) {
+                  row.tabIndex = -1;
+                  row.scrollIntoView({ block: "center" });
+                  row.focus();
+                }
               }
             }}
           />
         )}
       </div>
-      {secondaryActions && (
-        <div data-request-secondary className="shrink-0 border-t border-border px-3 py-2">
-          {secondaryActions}
-        </div>
-      )}
     </section>
   );
 }

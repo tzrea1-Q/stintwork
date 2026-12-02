@@ -493,7 +493,10 @@ test("in-progress evidence disables approval and explains the refusal", () => {
 
 test("the Needs-you gate item contains evidence and an approval action", async () => {
   const user = userEvent.setup();
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"stage":"review"}')));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response('{"stage":"review"}')),
+  );
   render(<Board snapshot={project()} />);
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   const queue = within(screen.getByRole("dialog", { name: "Needs you 1" }));

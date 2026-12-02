@@ -46,7 +46,15 @@ for (const language of ["en", "zh-CN"] as const) {
           route.fulfill({ json: { stint } }),
         );
         const requests: unknown[] = [];
-        await page.route("**/api/work-items/recovery/gates/do/approve", (route) => {
+        await page.route("**/api/work-items/recovery/close-stage", (route) => {
+          if (route.request().method() === "GET")
+            return route.fulfill({
+              json: {
+                proposals: [],
+                blockers: [],
+                unresolved: unresolved === "None" ? null : unresolved,
+              },
+            });
           requests.push(route.request().postDataJSON());
           item.stage = "review";
           item.column = "review";
@@ -62,29 +70,35 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto("/?view=pipeline&item=recovery");
         const gate = page.getByRole("region", {
-          name: t.stints.conversationGate(language === "en" ? "Do" : "执行"),
+          name: t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
         });
         const approve = gate.getByRole("button", {
-          name: t.stints.approve(language === "en" ? "Do" : "执行"),
+          name: t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
         });
         await expect(gate).toBeVisible();
+        if (unresolved !== "None")
+          await gate.getByRole("checkbox", { name: t.conversation.closeStage.confirm }).check();
         await expect(approve).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("gate.png") });
         await approve.click();
-        if (unresolved !== "None") {
-          const dialog = page.getByRole("alertdialog");
-          await dialog.getByRole("checkbox", { name: t.stints.confirmUnresolved }).check();
-          await dialog
-            .getByRole("button", { name: t.stints.approve(language === "en" ? "Do" : "执行") })
-            .click();
-        }
         await expect.poll(() => requests.length).toBe(1);
-        expect(requests[0]).toEqual(unresolved === "None" ? {} : { confirmUnresolved: true });
+        expect(requests[0]).toEqual({
+          decisions: {},
+          previewHashes: {},
+          unresolvedConfirmed: unresolved !== "None",
+        });
         await page.reload();
         const conversation = page.getByRole("region", { name: t.conversation.title });
         await expect(conversation.getByText(unresolved, { exact: true })).toBeVisible();
-        await expect(conversation.getByText(/Developer.*abcdef0/)).toBeVisible();
+        await expect(
+          conversation.getByText(
+            t.conversation.closeStage.approved(
+              language === "en" ? "Do" : "执行",
+              language === "en" ? "Review" : "审查",
+            ),
+          ),
+        ).toBeVisible();
       });
     }
   }

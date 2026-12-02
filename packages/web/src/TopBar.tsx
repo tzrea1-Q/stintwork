@@ -23,7 +23,8 @@ import { Logo } from "./ui/Logo";
 import { Kbd } from "./ui/Kbd";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 
-import { additionalRequests } from "./work-item/requests/queue";
+import { additionalRequests, conversationAttentionItems } from "./work-item/requests/queue";
+import { useCloseStageProgress } from "./work-item/requests/useCloseStageProgress";
 
 export function TopBar({
   snapshot,
@@ -48,7 +49,10 @@ export function TopBar({
   const ready = checks.filter((check) => check.status === "ready").length;
   const needsChange = checks.some((check) => check.status === "needs-change");
   const warnings = snapshot.warnings.length;
-  const attentionCount = snapshot.attentionItems.length + additionalRequests(snapshot).length;
+  const progress = useCloseStageProgress(snapshot.workItems, snapshot.workflows);
+  const attentionCount =
+    conversationAttentionItems(snapshot, progress).length +
+    additionalRequests(snapshot, progress).length;
   const previousCount = useRef(attentionCount);
   const pop = rose(previousCount.current, attentionCount);
   const badgeScale = useMotionValue(1);

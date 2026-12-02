@@ -31,12 +31,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
     },
   ];
   const queue = () => developerRequests(item, builtInWorkflows, snapshot.attentionItems);
-  expect(queue().map((entry) => entry.kind)).toEqual([
-    "permission",
-    "reply",
-    "finish",
-    "memory-proposal",
-  ]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "reply", "close-stage"]);
   expect(queue()[0]).toMatchObject({ request: { binding: "reconnecting" } });
   expect(queue()[1]).toMatchObject({ excerpt: "What next?", rowId: "question" });
   item.activeStint = {
@@ -46,7 +41,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       { type: "developer_message", id: "reply", text: "answer", delivery: "queued" },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "reply", "memory-proposal"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "reply", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -59,7 +54,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["reply", "finish", "memory-proposal"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["reply", "close-stage"]);
   item.memoryProposals = [];
   item.activeStint = { ...stint, waiting: false, events: [] };
   expect(queue()).toEqual([]);
@@ -99,10 +94,9 @@ test("keeps memory ahead of a pending gate and updates after a decision", () => 
     },
   ];
   const requests = () => developerRequests(item, builtInWorkflows);
-  expect(requests().map((request) => request.kind)).toEqual(["memory-proposal", "gate"]);
-  expect(requests()[1]).toMatchObject({ unresolved: "Which format?" });
+  expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
   item.memoryProposals = [];
-  expect(requests().map((request) => request.kind)).toEqual(["gate"]);
+  expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
 });
 
 test("Needs you counts one waiting stint while composer retains reply and finish", () => {
@@ -110,10 +104,13 @@ test("Needs you counts one waiting stint while composer retains reply and finish
   const snapshot = recoverySnapshot(stint);
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map((request) => request.kind),
-  ).toEqual(["reply", "finish"]);
-  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual(["reply"]);
+  ).toEqual(["reply", "close-stage"]);
+  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
+    "reply",
+    "close-stage",
+  ]);
   snapshot.workItems[0].activeStint = { ...stint, finishing: true };
-  expect(additionalRequests(snapshot)).toEqual([]);
+  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual(["close-stage"]);
 });
 
 test("orders permission then questions before replies and removes expired questions", () => {
@@ -132,11 +129,12 @@ test("orders permission then questions before replies and removes expired questi
     "permission",
     "question",
     "reply",
-    "finish",
+    "close-stage",
   ]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
     "question",
     "reply",
+    "close-stage",
   ]);
   item.activeStint = {
     ...stint,
@@ -148,6 +146,39 @@ test("orders permission then questions before replies and removes expired questi
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
     "permission",
     "reply",
-    "finish",
+    "close-stage",
   ]);
+});
+
+test("a failed stage stint appears only when close progress exists", () => {
+  const stint = {
+    ...recoveryStint("resumed"),
+    status: "failed" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+  };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  expect(
+    developerRequests(item, snapshot.workflows).some((entry) => entry.kind === "close-stage"),
+  ).toBe(false);
+  expect(
+    developerRequests(item, snapshot.workflows, [], true).some(
+      (entry) => entry.kind === "close-stage",
+    ),
+  ).toBe(true);
+});
+
+test("saved progress remains visible even when the originating stint is absent from the snapshot", () => {
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = [];
+  expect(
+    developerRequests(item, snapshot.workflows).some((entry) => entry.kind === "close-stage"),
+  ).toBe(false);
+  expect(
+    developerRequests(item, snapshot.workflows, [], true).some(
+      (entry) => entry.kind === "close-stage",
+    ),
+  ).toBe(true);
 });

@@ -8,6 +8,9 @@ import {
   reconstructReplies,
   indexStints,
   pendingStintPermissions,
+  pendingStintQuestions,
+  gateReadiness,
+  stageUnresolvedHandoff,
   questionsFromSchema,
   agentUnavailable,
   type BriefHandoff,
@@ -79,12 +82,20 @@ import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
 import { assertWorkflowUnchanged } from "./workflow-writes.js";
 import { addGateRoutes } from "./gates.js";
-import { addMemoryProposalRoutes } from "./memory-proposals.js";
+import { addMemoryProposalRoutes, createMemoryProposalReader } from "./memory-proposals.js";
 import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { addShipRoutes } from "./ship.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
+import { closeStageProposals } from "./close-stage-proposals.js";
+import {
+  discardCloseProgress,
+  readCloseProgress,
+  writeCloseProgress,
+  type CloseProgress,
+  type CloseStepId,
+} from "./close-stage-progress.js";
 
 export type StintServerOptions = {
   launchAgent?: AgentLauncher;
@@ -161,6 +172,321 @@ export function addStintRoutes(
   if (!Number.isFinite(recoverySetupTimeoutMs) || recoverySetupTimeoutMs < 0)
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
   const active = new Map<string, ActiveStint>();
+  app.get("/api/work-items/:slug/close-stage", (context) => {
+    const slug = context.req.param("slug");
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    if (!item) return context.json({ code: "work-item-not-found" }, 404);
+    let progress: CloseProgress | undefined;
+    try {
+      progress = readCloseProgress(root, slug);
+      if (progress && progress.stage !== item.stage) {
+        discardCloseProgress(root, slug);
+        progress = undefined;
+      }
+    } catch (error) {
+      return context.json({ code: "close-progress-unavailable", reason: String(error) }, 503);
+    }
+    const stages = snapshot.workflows[item.workflow].stages;
+    const position = stages.findIndex((stage) => stage.id === item.stage);
+    const stage = stages[position];
+    const stint = indexStints(project.files).stints.find(
+      (entry) =>
+        entry.workItem === slug &&
+        entry.stage === item.stage &&
+        entry.ticket === null &&
+        entry.status !== "preparation-failed",
+    );
+    const blockers: string[] = [];
+    if (!stage || !stages[position + 1] || stage.gate === "evidence" || stage.gate === "merge")
+      blockers.push("not-manual-gate");
+    if (!stint) blockers.push("no-stage-stint");
+    else if (stint.status === "running") {
+      const state = active.get(slug);
+      if (pendingStintPermissions(stint).length) blockers.push("permission-pending");
+      if (pendingStintQuestions(stint).length) blockers.push("question-pending");
+      if (
+        stint.events.some(
+          (event) => event.type === "developer_message" && event.delivery === "queued",
+        )
+      )
+        blockers.push("reply-queued");
+      if (!state?.waiter || state.finishing || state.ending) blockers.push("agent-working");
+    } else if (stint.status !== "finished" && stint.status !== "stopped")
+      blockers.push("stint-not-ended");
+    else {
+      if (!stint.checkpointCommit) blockers.push("checkpoint-missing");
+      if (!stint.handoff) blockers.push("handoff-missing");
+    }
+    const requirements = gateReadiness(item, snapshot.workflows).conditions;
+    if (requirements.some((condition) => condition.id !== "memory" && !condition.ready))
+      blockers.push("gate-requirements-unmet");
+    if (item.merged) blockers.push("work-item-shipped");
+    const worktree = project.worktreePaths.get(slug);
+    if (!worktree) blockers.push("worktree-unavailable");
+    try {
+      const proposals = stint && worktree ? closeStageProposals(worktree, stint.baseCommit) : [];
+      return context.json({
+        stage: item.stage,
+        nextStage: stages[position + 1]?.id ?? null,
+        blockers,
+        proposals,
+        unresolved: item.stage ? (stageUnresolvedHandoff(item, item.stage) ?? null) : null,
+        canClose: blockers.length === 0,
+        requirements,
+        ...(progress ? { progress } : {}),
+      });
+    } catch (error) {
+      return context.json({ code: "preview-failed", error: String(error) }, 409);
+    }
+  });
+  const closingStages = new Set<string>();
+  const readCloseProposals = createMemoryProposalReader(root);
+  app.post("/api/work-items/:slug/close-stage", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-close-request" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    const record = (value: unknown): value is Record<string, unknown> =>
+      !!value && typeof value === "object" && !Array.isArray(value);
+    if (
+      !record(body) ||
+      !record(body.decisions) ||
+      !record(body.previewHashes) ||
+      typeof body.unresolvedConfirmed !== "boolean" ||
+      Object.values(body.decisions).some((value) => value !== "accept" && value !== "reject") ||
+      Object.values(body.previewHashes).some(
+        (value) => typeof value !== "string" || !/^[a-f\d]{64}$/.test(value),
+      )
+    )
+      return context.json({ code: "invalid-close-request" }, 400);
+    const slug = context.req.param("slug");
+    if (closingStages.has(slug)) return context.json({ code: "close-in-progress" }, 409);
+    closingStages.add(slug);
+    const request = (path: string, data?: unknown) =>
+      app.request(
+        new URL(path, context.req.url),
+        data === undefined
+          ? undefined
+          : {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(data),
+            },
+      );
+    let progress: CloseProgress | undefined;
+    let currentStep: CloseStepId = "handoff";
+    const save = () => {
+      if (!progress) throw new Error("Missing close progress");
+      progress.updatedAt = new Date().toISOString();
+      writeCloseProgress(root, progress);
+    };
+    const mark = (id: CloseStepId, status: "pending" | "done" | "failed", error?: string) => {
+      if (!progress) throw new Error("Missing close progress");
+      const step = progress.steps.find((entry) => entry.id === id);
+      if (!step) throw new Error("Missing close step");
+      step.status = status;
+      if (error) step.error = error;
+      else delete step.error;
+      currentStep = id;
+      save();
+    };
+    const fail = (id: CloseStepId, code: string, extra: Record<string, unknown> = {}) => {
+      mark(id, "failed", code);
+      return context.json({ code, progress, ...extra }, 409);
+    };
+    try {
+      let project = readProjectFiles();
+      let snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      let item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return context.json({ code: "work-item-not-found" }, 404);
+      progress = readCloseProgress(root, slug);
+      if (progress && item.stage !== progress.stage) {
+        const steps = progress.steps.map((step) => ({ id: step.id, status: "done" as const }));
+        discardCloseProgress(root, slug);
+        return context.json({ steps, stage: item.stage });
+      }
+      const previewResponse = await request(
+        `/api/work-items/${encodeURIComponent(slug)}/close-stage`,
+      );
+      if (!previewResponse.ok) return previewResponse;
+      const preview = (await previewResponse.json()) as {
+        stage: string;
+        nextStage: string;
+        blockers: string[];
+      };
+      const stints = indexStints(project.files).stints;
+      let stint = progress
+        ? stints.find(
+            (entry) =>
+              entry.id === progress?.stintId &&
+              entry.workItem === slug &&
+              entry.stage === progress?.stage,
+          )
+        : stints.find(
+            (entry) =>
+              entry.workItem === slug &&
+              entry.stage === preview.stage &&
+              entry.ticket === null &&
+              entry.status !== "preparation-failed",
+          );
+      if (!stint) return context.json({ code: "no-stage-stint" }, 409);
+      const inFinish =
+        stint.status === "running" && (stint.finishing || active.get(slug)?.finishing);
+      const blocker =
+        ["permission-pending", "question-pending", "reply-queued", "agent-working"].find(
+          (code) => preview.blockers.includes(code) && !(code === "agent-working" && inFinish),
+        ) ??
+        preview.blockers.find(
+          (code) =>
+            !["agent-working", "stint-not-ended", "checkpoint-missing", "handoff-missing"].includes(
+              code,
+            ),
+        );
+      if (blocker) return context.json({ code: blocker, ...(progress ? { progress } : {}) }, 409);
+      if (!["running", "finished", "stopped", "failed"].includes(stint.status))
+        return context.json({ code: "stint-not-ended", ...(progress ? { progress } : {}) }, 409);
+      const now = new Date().toISOString();
+      progress ??= {
+        workItem: slug,
+        stage: preview.stage,
+        stintId: stint.id,
+        previewHashes: {},
+        decisions: {},
+        unresolvedConfirmed: false,
+        steps: (["handoff", "checkpoint", "memory", "approval"] as const).map((id) => ({
+          id,
+          status: "pending",
+        })),
+        startedAt: now,
+        updatedAt: now,
+      };
+      progress.previewHashes = { ...progress.previewHashes, ...body.previewHashes } as Record<
+        string,
+        string
+      >;
+      progress.decisions = { ...progress.decisions, ...body.decisions } as Record<
+        string,
+        "accept" | "reject"
+      >;
+      progress.unresolvedConfirmed ||= body.unresolvedConfirmed;
+      save();
+      mark("handoff", "pending");
+      mark("checkpoint", "pending");
+      if (stint.status === "running") {
+        const completion = active.get(slug)?.completion;
+        if (!completion) return fail("handoff", inFinish ? "finish-in-progress" : "agent-working");
+        if (!inFinish) {
+          const finished = await request(`/api/stints/${encodeURIComponent(stint.id)}/finish`, {});
+          if (!finished.ok) return fail("handoff", "finish-failed");
+        }
+        await completion;
+        project = readProjectFiles();
+        stint = indexStints(project.files).stints.find((entry) => entry.id === progress?.stintId);
+      }
+      if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
+      mark("handoff", "done");
+      if (!stint.checkpointCommit)
+        return fail("checkpoint", "no-checkpoint", {
+          reason:
+            "The stint ended without a checkpoint. Use the available end-without-approving or recovery actions.",
+        });
+      mark("checkpoint", "done");
+      const worktree = project.worktreePaths.get(slug);
+      if (!worktree) return fail("memory", "worktree-unavailable");
+      mark("memory", "pending");
+      const proposals = closeStageProposals(worktree, stint.baseCommit, stint.checkpointCommit);
+      if (
+        proposals.some(
+          ({ path, hash }) =>
+            !Object.hasOwn(progress?.previewHashes ?? {}, path) ||
+            progress?.previewHashes[path] !== hash,
+        )
+      )
+        return fail("memory", "proposals-changed", { proposals });
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      readCloseProposals(project.files, snapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item || item.memoryProposalError) return fail("memory", "proposals-unavailable");
+      for (const proposal of proposals) {
+        const id = `memory-proposal:${JSON.stringify([stint.id, proposal.path])}`;
+        if (
+          item.reviewDecisions?.some(
+            (entry) =>
+              entry.kind === "memory-proposal" && entry.id === id && entry.status !== "open",
+          )
+        )
+          continue;
+        const decision = progress.decisions[proposal.path] === "reject" ? "rejected" : "accepted";
+        save();
+        const result = await request(
+          `/api/work-items/${encodeURIComponent(slug)}/memory-proposals/decision`,
+          { id, status: decision },
+        );
+        if (!result.ok) return fail("memory", "memory-failed");
+        save();
+      }
+      mark("memory", "done");
+      mark("approval", "pending");
+      project = readProjectFiles();
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return fail("approval", "work-item-not-found");
+      if (item.stage !== progress.stage || item.stages[progress.stage]?.approved) {
+        mark("approval", "done");
+        return context.json({ steps: progress.steps, stage: item.stage });
+      }
+      const unresolved = stageUnresolvedHandoff(item, progress.stage);
+      if (unresolved && !progress.unresolvedConfirmed)
+        return fail("approval", "unresolved-unconfirmed", { unresolved });
+      const githubNumber = /^github-(\d+)$/.exec(slug)?.[1];
+      const gatePath = githubNumber
+        ? `/api/github/items/${githubNumber}/gates/approve`
+        : `/api/work-items/${encodeURIComponent(slug)}/gates/${encodeURIComponent(progress.stage)}/approve`;
+      const gateBody = githubNumber
+        ? {
+            stage: progress.stage,
+            reviewedDigest: item.github?.reviewDigest,
+            reviewedHead: execFileSync("git", ["rev-parse", "HEAD"], {
+              cwd: worktree,
+              encoding: "utf8",
+            }).trim(),
+            confirmUnresolved: progress.unresolvedConfirmed,
+          }
+        : { confirmUnresolved: progress.unresolvedConfirmed };
+      const approved = await request(gatePath, gateBody);
+      if (!approved.ok) return fail("approval", "approval-failed");
+      const result = (await approved.json()) as { stage: string; approval?: string };
+      if (result.approval === "stale") return fail("approval", "approval-stale");
+      if (githubNumber && result.approval !== "current")
+        return fail("approval", "approval-unverified");
+      mark("approval", "done");
+      return context.json({
+        steps: progress.steps,
+        stage: githubNumber ? preview.nextStage : result.stage,
+      });
+    } catch (error) {
+      if (progress) {
+        try {
+          return fail(currentStep, "close-failed", { reason: String(error) });
+        } catch {
+          /* The progress write itself failed. */
+        }
+      }
+      return context.json(
+        { code: "close-failed", reason: String(error), ...(progress ? { progress } : {}) },
+        409,
+      );
+    } finally {
+      closingStages.delete(slug);
+    }
+  });
+
   const confirmedSources = new Set<string>();
   const workflowWrites = new Set<string>();
   const addWrite = workflowWrites.add.bind(workflowWrites);

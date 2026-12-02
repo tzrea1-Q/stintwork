@@ -18,6 +18,8 @@ export type Language = "en" | "zh-CN";
 export function languageInstruction(language: Language = "en") {
   return `Write to the developer in ${language === "zh-CN" ? "Simplified Chinese" : "English"}. Code, identifiers, commit messages and repository documents follow project conventions.`;
 }
+export const stageCloseInstruction =
+  "For a stage with a developer approval gate, the developer closes the stage using Stintwork's approval card. Never tell the developer to click buttons or name Stintwork controls. During a work or reply turn, when you believe the stage's work is done, say so in one sentence and stop. When asked for a handoff, follow the handoff format.";
 export type Brief = {
   language?: Language;
   questions?: boolean;
@@ -220,6 +222,7 @@ export function compileBrief({
             "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
           ]
         : []),
+      stageCloseInstruction,
       languageInstruction(language),
     ].join("\n\n");
     return {
@@ -323,6 +326,7 @@ export function compileBrief({
           "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
         ]
       : []),
+    stageCloseInstruction,
     languageInstruction(language),
   ].join("\n\n");
   return {

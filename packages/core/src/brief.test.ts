@@ -7,6 +7,7 @@ import {
   compileBrief,
   createMemoryRepoFiles,
   indexProject,
+  stageCloseInstruction,
   stageAgent,
 } from "./index.js";
 
@@ -165,6 +166,7 @@ test("GitHub briefs preserve paths supplied in handoffs, notes, changes and work
   });
   expect(brief.prompt.match(/\.scratch\/notes\/x\.md/g)).toHaveLength(5);
   expect(brief.prompt).toContain("/tmp/.scratch/project");
+  expect(brief.prompt).toContain(stageCloseInstruction);
   expect(brief.pointers.map((pointer) => pointer.path)).not.toContain(specPath);
   expect(brief.pointers.map((pointer) => pointer.path)).not.toContain(ticketPath);
 });
@@ -311,6 +313,7 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +
       `\n- Commit referencing the ticket (${ticketPath}); do not push.` +
       "\n- Record only checks actually run, with their results." +
+      `\n\n${stageCloseInstruction}` +
       "\n\nWrite to the developer in English. Code, identifiers, commit messages and repository documents follow project conventions.",
   );
   expect(brief.lastHandoff).toBeNull();

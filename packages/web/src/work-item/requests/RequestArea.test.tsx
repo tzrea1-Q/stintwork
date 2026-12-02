@@ -29,7 +29,7 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   expect(within(area).getByText("What next?")).toBeVisible();
   expect(within(area).getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   await user.click(within(area).getByRole("button", { name: "Next request" }));
-  expect(within(area).getByRole("button", { name: "Finish stint" })).toBeDisabled();
+  expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
@@ -48,7 +48,7 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   const view = render(<Board snapshot={snapshot} />);
   await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const queue = screen.getByRole("dialog", { name: /Needs you/ });
-  expect(within(queue).getAllByRole("article")).toHaveLength(snapshot.attentionItems.length + 1);
+  expect(within(queue).getAllByRole("article")).toHaveLength(snapshot.attentionItems.length + 2);
   const waiting = within(queue).getByRole("heading", { name: "Codex is waiting for you" });
   expect(waiting).toBeVisible();
   expect(within(queue).queryByText("Finish stint")).toBeNull();
@@ -90,146 +90,196 @@ test("opening a request returns an already open work item to its conversation", 
   const view = render(<Board snapshot={snapshot} />);
   await user.click(screen.getByRole("button", { name: "Work item details" }));
   await user.click(screen.getByRole("button", { name: /^Needs you/ }));
-  await user.click(
-    within(screen.getByRole("dialog", { name: /^Needs you/ })).getByRole("button", {
-      name: /Recovery/,
-    }),
-  );
+  const queue = screen.getByRole("dialog", { name: /^Needs you/ });
+  const waiting = within(queue)
+    .getByRole("heading", { name: "Codex is waiting for you" })
+    .closest("article");
+  if (!waiting) throw new Error("Missing waiting request");
+  await user.click(within(waiting).getByRole("button", { name: /Recovery/ }));
   expect(await screen.findByRole("region", { name: "Conversation" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Requests" })).toHaveTextContent("What next?");
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
 
-test.each(["en", "zh-CN"] as const)(
-  "%s gate points to pending proposals without repeating its hint",
-  async (language) => {
-    const { summarizeStint } = await import("@stintwork/core");
-    const { LanguageProvider, languageStorageKey } = await import("../../i18n/language");
-    const { en } = await import("../../i18n/en");
-    const { zhCN } = await import("../../i18n/zh-CN");
-    const t = language === "en" ? en : zhCN;
-    localStorage.setItem(languageStorageKey, language);
-    const stint = {
-      ...recoveryStint("resumed"),
-      stage: "clarify",
-      status: "finished" as const,
-      endedAt: "2026-10-26T11:00:00Z",
-      checkpointCommit: "abc123",
-      handoff: {
-        stint: "recovery-stint",
-        agent: "codex" as const,
-        stoppedAt: "Done",
-        unresolved: "Question?",
-        nextStep: "Approve",
-      },
-    };
-    const snapshot = recoverySnapshot(stint);
-    const item = snapshot.workItems[0];
-    item.workflow = "feature";
-    item.stage = "clarify";
-    item.activeStint = null;
-    item.stints = [summarizeStint(stint)];
-    item.memoryProposals = ["GLOSSARY.md", "AGENTS.md"].map((path) => ({
-      kind: "memory-proposal" as const,
-      id: path,
-      workItem: item.slug,
-      stintId: stint.id,
-      agent: stint.agent,
-      ticket: null,
-      title: path,
-      details:
-        "Accept this project memory change, or reject it to restore the file to the stint's base commit.",
-      raisedAt: stint.endedAt,
-      path,
-      diff: "+change",
-      baseCommit: "base",
-      checkpointCommit: "head",
-    }));
-    const fetcher = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(JSON.stringify({ stint })));
-    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
-    const user = userEvent.setup();
-    const view = render(
-      <LanguageProvider>
-        <Board snapshot={snapshot} />
-      </LanguageProvider>,
-    );
-    const area = screen.getByRole("region", { name: t.conversation.requests });
-    expect(
-      within(area).getByRole("status", { name: t.conversation.requestCount(1, 3) }),
-    ).toHaveTextContent("1 / 3");
-    expect(area).not.toHaveTextContent("Accept this project memory change");
-    await user.click(within(area).getByRole("button", { name: t.conversation.nextRequest }));
-    await user.click(within(area).getByRole("button", { name: t.conversation.nextRequest }));
-    expect(
-      within(area).getByRole("status", { name: t.conversation.requestCount(3, 3) }),
-    ).toHaveTextContent("3 / 3");
-    expect(within(area).getByText(t.conversation.memoryPending(2))).toBeVisible();
-    expect(within(area).getAllByText(t.conversation.decideMemoryHere)).toHaveLength(1);
-    expect(area).not.toHaveTextContent(language === "en" ? "in Needs you" : "在待你处理列表中");
-    await user.click(within(area).getByRole("button", { name: t.conversation.reviewMemoryHere }));
-    expect(within(area).getByText("GLOSSARY.md")).toHaveFocus();
-    expect(area.querySelectorAll('[data-slot="card"]')).toHaveLength(0);
-    view.unmount();
-    fetcher.mockRestore();
-    localStorage.removeItem(languageStorageKey);
-    window.history.replaceState(null, "", "/");
-  },
-);
+test("Needs you opens the close-stage request", async () => {
+  const stint = { ...recoveryStint("resumed"), waiting: true, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ proposals: [], blockers: [], unresolved: null })),
+  );
+  window.history.replaceState(null, "", "/?view=overview");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+  const queue = screen.getByRole("dialog", { name: /Needs you/ });
+  const close = within(queue)
+    .getByRole("heading", { name: "Approve and move to Review" })
+    .closest("article");
+  if (!close) throw new Error("Missing close request");
+  await user.click(within(close).getByRole("button", { name: /Recovery/ }));
+  expect(await screen.findByRole("region", { name: "Approve and move to Review" })).toBeVisible();
+  view.unmount();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
 
-test("each proposal has independent pending and submitted state", async () => {
+test("saved failed close remains reachable from Needs you", async () => {
   const { summarizeStint } = await import("@stintwork/core");
-  const finished = {
+  const failed = {
     ...recoveryStint("resumed"),
-    status: "finished" as const,
+    status: "failed" as const,
     endedAt: "2026-10-26T11:00:00Z",
-    checkpointCommit: "head",
+    checkpointCommit: null,
   };
-  const snapshot = recoverySnapshot(finished);
+  const snapshot = recoverySnapshot(failed);
   const item = snapshot.workItems[0];
-  item.stints = [summarizeStint(finished)];
   item.activeStint = null;
-  item.memoryProposals = ["GLOSSARY.md", "AGENTS.md"].map((path) => ({
-    kind: "memory-proposal" as const,
-    id: path,
-    workItem: item.slug,
-    stintId: finished.id,
-    agent: finished.agent,
-    ticket: null,
-    title: path,
-    details: "",
-    raisedAt: finished.endedAt,
-    path,
-    diff: "+change",
-    baseCommit: "base",
-    checkpointCommit: "head",
-  }));
+  item.stints = [summarizeStint(failed)];
+  const progress = {
+    stage: item.stage,
+    stintId: failed.id,
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "done" },
+      { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(
       async (url) =>
         new Response(
-          JSON.stringify(String(url).includes("memory-proposals") ? {} : { stint: finished }),
+          JSON.stringify(
+            String(url).includes("close-stage")
+              ? { proposals: [], blockers: ["stint-not-ended"], unresolved: null, progress }
+              : { stint: failed },
+          ),
         ),
     );
-  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  window.history.replaceState(null, "", "/?view=overview");
   const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
-  const area = screen.getByRole("region", { name: "Requests" });
-  expect(within(area).getByText("GLOSSARY.md")).toBeVisible();
-  await user.click(within(area).getByRole("button", { name: "Accept memory proposal" }));
-  expect(within(area).getByRole("button", { name: "Reject memory proposal" })).toBeDisabled();
-  item.memoryProposals = item.memoryProposals.slice(1);
-  view.rerender(<Board snapshot={{ ...snapshot }} />);
-  expect(within(area).getByText("AGENTS.md")).toBeVisible();
-  expect(within(area).getByRole("button", { name: "Reject memory proposal" })).toBeEnabled();
-  expect(
-    within(area)
-      .getByRole("button", { name: "Reject memory proposal" })
-      .closest("[data-request-actions]"),
-  ).not.toBeNull();
+  await user.click(await screen.findByRole("button", { name: /^Needs you [1-9]/ }));
+  const queue = screen.getByRole("dialog", { name: /Needs you/ });
+  const heading = await within(queue).findByRole("heading", { name: "Approve and move to Review" });
+  const article = heading.closest("article");
+  if (!article) throw new Error("Missing request");
+  await user.click(within(article).getByRole("button", { name: /Recovery/ }));
+  const card = await screen.findByRole("region", { name: "Approve and move to Review" });
+  expect(await within(card).findByText(/ended without a checkpoint/)).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([undefined, "previous-stint"])(
+  "working stage shows saved close progress (recorded stint %s)",
+  async (recordedStint) => {
+    const stint = { ...recoveryStint("resumed"), waiting: false, finishing: false, events: [] };
+    const snapshot = recoverySnapshot(stint);
+    const progress = {
+      ...(recordedStint ? { stage: snapshot.workItems[0].stage, stintId: recordedStint } : {}),
+      decisions: {},
+      unresolvedConfirmed: false,
+      steps: [
+        { id: "handoff", status: "done" },
+        { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+        { id: "memory", status: "pending" },
+        { id: "approval", status: "pending" },
+      ],
+    };
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            stage: snapshot.workItems[0].stage,
+            proposals: [],
+            blockers: ["agent-working"],
+            unresolved: null,
+            progress,
+          }),
+        ),
+    );
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(<Board snapshot={snapshot} />);
+    const card = await screen.findByRole("region", { name: "Approve and move to Review" });
+    expect(within(card).getByText("The agent is working")).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(within(card).getByText(/ended without a checkpoint/)).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    window.history.replaceState(null, "", "/");
+  },
+);
+
+test("current-stage progress is reachable when the originating stint is unavailable", async () => {
+  const snapshot = recoverySnapshot();
+  snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
+  const progress = {
+    stage: "do",
+    stintId: "missing",
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "failed", error: "finish-failed" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          stage: "do",
+          proposals: [],
+          blockers: ["no-stage-stint"],
+          unresolved: null,
+          progress,
+        }),
+      ),
+  );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Review" });
+  expect(within(card).getByText("Could not collect the handoff.")).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Retry" })).toBeDisabled();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("progress from a different stage does not create a close request", async () => {
+  const { waitFor } = await import("@testing-library/react");
+  const stint = { ...recoveryStint("resumed"), waiting: false, finishing: false, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          stage: "do",
+          proposals: [],
+          blockers: [],
+          unresolved: null,
+          progress: {
+            stage: "spec",
+            stintId: stint.id,
+            decisions: {},
+            unresolvedConfirmed: false,
+            steps: [],
+          },
+        }),
+      ),
+  );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  await waitFor(() => expect(fetcher).toHaveBeenCalled());
+  expect(screen.queryByRole("region", { name: "Approve and move to Review" })).toBeNull();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
