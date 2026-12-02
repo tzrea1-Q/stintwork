@@ -14,6 +14,11 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "timeline.readingFile": [["src/index.ts"]],
+  "timeline.elapsedSeconds": [[59]],
+  "timeline.elapsedMinutes": [[1, "01"]],
+  "timeline.elapsedHours": [[1, "00"]],
+  "timeline.workingFor": [["1 min 14 s"]],
   "timeline.workedFor": [["1 min 14 s"]],
   "timeline.ready": [["Codex"]],
   "timeline.execute": [[1], [3]],

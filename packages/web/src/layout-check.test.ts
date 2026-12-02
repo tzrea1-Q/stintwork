@@ -61,3 +61,20 @@ test.each(["data-radix-popper-content-wrapper", 'role="dialog"', 'role="menu"'])
     document.body.innerHTML = "";
   },
 );
+
+test("decorative overlays do not duplicate text or hide unmarked clipping", () => {
+  document.body.innerHTML =
+    '<div style="overflow:hidden" data-truncate title="Read README"><span>Read README</span><span data-layout-decoration aria-hidden="true" style="overflow:hidden">Read README</span></div>';
+  const label = document.body.firstElementChild as HTMLElement;
+  const decoration = label.querySelector<HTMLElement>("[data-layout-decoration]");
+  if (!decoration) throw new Error("Missing overlay");
+  for (const node of [label, decoration]) {
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 20, 100, 20));
+    Object.defineProperties(node, { clientWidth: { value: 100 }, scrollWidth: { value: 200 } });
+  }
+  expect(collectLayoutIssues()).toEqual([]);
+  label.removeAttribute("data-truncate");
+  expect(collectLayoutIssues()).toEqual([
+    "Clipped text without full-text truncation marker: Read README",
+  ]);
+});

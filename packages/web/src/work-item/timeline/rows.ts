@@ -11,7 +11,7 @@ export type TimelineRow =
   | { kind: "work-toggle" | "work-live"; events: WorkEvent[] }
   | { kind: "worktree-setup"; events: StintEvent[]; duration?: number }
   | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number }
-  | { kind: "working" }
+  | { kind: "working"; startedAt?: string }
   | { kind: "attempt-fold" };
 
 function isSetup(event: StintEvent): boolean {
@@ -34,7 +34,9 @@ function isSetup(event: StintEvent): boolean {
 /** Group work on either side of messages, retaining pending permission records outside folds. */
 export function deriveTimelineRows(
   stint: Pick<Stint, "events" | "status" | "waiting" | "finishing"> &
-    Partial<Pick<Stint, "startedAt" | "endedAt" | "firstAgentTurnAt" | "handoff">>,
+    Partial<
+      Pick<Stint, "startedAt" | "endedAt" | "firstAgentTurnAt" | "currentTurnStartedAt" | "handoff">
+    >,
 ): TimelineRow[] {
   if (stint.status === "preparation-failed") return [{ kind: "attempt-fold" }];
   const rows: TimelineRow[] = [];
@@ -201,7 +203,32 @@ export function deriveTimelineRows(
   const working = stint.status === "running" && !stint.waiting && !stint.finishing;
   flushTurn(!working, stint.endedAt);
   if (!working) setTurnDuration(stint.endedAt);
-  if (working && !rows.some((row) => row.kind === "work-live")) rows.push({ kind: "working" });
+  const visibleLive = working && !pendingPermission;
+  const lastLive = visibleLive ? rows.map((row) => row.kind).lastIndexOf("work-live") : rows.length;
+  for (let index = 0; index < lastLive; index++) {
+    const row = rows[index];
+    if (row.kind === "work-live") rows[index] = { ...row, kind: "work-toggle" };
+  }
+  if (visibleLive) {
+    const latestWorking = [...stint.events]
+      .reverse()
+      .find((event) => event.type === "conversation_state" && event.state === "working");
+    const turnStart =
+      stint.currentTurnStartedAt ??
+      (latestWorking?.type === "conversation_state" ? latestWorking.at : undefined) ??
+      (!stint.events.some((event) => event.type === "developer_message")
+        ? stint.firstAgentTurnAt
+        : undefined);
+    const header = rows
+      .map(
+        (row) =>
+          row.kind === "message" &&
+          row.event.type === "developer_message" &&
+          (row.event.delivery === undefined || row.event.delivery === "delivered"),
+      )
+      .lastIndexOf(true);
+    rows.splice(header + 1, 0, { kind: "working", startedAt: turnStart });
+  }
   if (setup.length) {
     const firstWorking = stint.events.find(
       (event) => event.type === "conversation_state" && event.state === "working" && event.at,

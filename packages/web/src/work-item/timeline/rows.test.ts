@@ -111,7 +111,7 @@ test("a queued reply does not make the active turn look finished", () => {
       { type: "developer_message", id: "queued", text: "Later", delivery: "queued" },
     ],
   });
-  expect(rows.map((row) => row.kind)).toEqual(["work-toggle", "message", "working"]);
+  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "message"]);
 });
 
 test("a completed turn retains its duration around a permission record", () => {
@@ -285,4 +285,97 @@ test("preparation keeps install output together before agent work and after a la
   const legacyRows = deriveTimelineRows({ ...base, events: [events[6], earlyAgent[3]] });
   expect(legacyRows[0]).toMatchObject({ kind: "worktree-setup", events: [events[6]] });
   expect(JSON.stringify(legacyRows.slice(1))).toContain("Early agent output");
+});
+
+test("only the latest live group remains live across pending records and late updates", () => {
+  const events: StintEvent[] = [
+    { type: "thought", id: "first", text: "First" },
+    { type: "plan", id: "plan", entries: [] },
+    { type: "tool_call", toolCallId: "later", title: "New command", status: "in_progress" },
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  expect(rows.filter((row) => row.kind === "work-live")).toHaveLength(1);
+  expect(rows.filter((row) => row.kind === "working")).toHaveLength(1);
+});
+
+test("working starts at the current turn boundary, never the old stint start", () => {
+  const events: StintEvent[] = [
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:02Z" },
+    { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:10Z" },
+    { type: "developer_message", id: "r", text: "Continue", delivery: "queued" },
+    { type: "conversation_state", state: "working", at: "2026-02-01T00:00:00Z" },
+  ];
+  const stint = {
+    status: "running" as const,
+    waiting: false,
+    finishing: false,
+    startedAt: "2025-01-01T00:00:00Z",
+    events,
+  };
+  expect(deriveTimelineRows(stint).find((row) => row.kind === "working")).toEqual({
+    kind: "working",
+    startedAt: "2026-02-01T00:00:00Z",
+  });
+  expect(
+    deriveTimelineRows({ ...stint, currentTurnStartedAt: "2026-02-01T00:00:30Z" }).find(
+      (row) => row.kind === "working",
+    ),
+  ).toEqual({ kind: "working", startedAt: "2026-02-01T00:00:30Z" });
+  expect(deriveTimelineRows({ ...stint, events: [] }).at(-1)).toEqual({
+    kind: "working",
+    startedAt: undefined,
+  });
+});
+
+test("active turn begins with working after the delivered reply, before its work", () => {
+  const events: StintEvent[] = [
+    { type: "message", id: "agent-preparation-1", text: "Preparing" },
+    { type: "thought", id: "old-thought", text: "Earlier work" },
+    { type: "message", id: "old-answer", text: "Earlier answer" },
+    { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:10Z" },
+    { type: "developer_message", id: "reply", text: "Continue", delivery: "delivered" },
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:12Z" },
+    { type: "thought", id: "new-thought", text: "Current work" },
+    { type: "message", id: "new-answer", text: "Progress" },
+    { type: "tool_call", toolCallId: "cmd", title: "pnpm test", status: "in_progress" },
+  ];
+  const live = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  expect(live.map((row) => row.kind)).toEqual([
+    "worktree-setup",
+    "turn-fold",
+    "message",
+    "message",
+    "working",
+    "work-toggle",
+    "message",
+    "work-live",
+  ]);
+  expect(live[3]).toMatchObject({ event: { id: "reply" } });
+  expect(live[4]).toMatchObject({ startedAt: "2026-01-01T00:00:12Z" });
+  const finished = deriveTimelineRows({
+    ...base,
+    events: [
+      ...events,
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:30Z" },
+    ],
+  });
+  expect(finished.map((row) => row.kind)).toEqual([
+    "worktree-setup",
+    "turn-fold",
+    "message",
+    "message",
+    "turn-fold",
+    "message",
+  ]);
+});
+
+test("first active turn starts after preparation and before its first work", () => {
+  const events: StintEvent[] = [
+    { type: "message", id: "agent-preparation-1", text: "Preparing" },
+    { type: "conversation_state", state: "working" },
+    { type: "thought", id: "thought", text: "Thinking" },
+    { type: "tool_call", toolCallId: "cmd", title: "Run", status: "in_progress" },
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  expect(rows.map((row) => row.kind)).toEqual(["worktree-setup", "working", "work-live"]);
 });

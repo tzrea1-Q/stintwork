@@ -154,7 +154,7 @@ export function Composer({
       {error && <p role="alert">{error}</p>}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 text-xs text-muted-foreground" role={reason ? "status" : undefined}>
-          {reason || t.conversation.replyShortcut}
+          {reason === t.conversation.working ? "" : reason || t.conversation.replyShortcut}
         </p>
         {mode === "finish" && (
           <Button

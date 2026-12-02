@@ -117,3 +117,39 @@ test("reconstructs queued replies and marks only the interrupted turn uncertain"
   expect(reconstructReplies(entries, { phase: "waiting" }).uncertain).toEqual([]);
   expect(reconstructReplies(entries, { phase: "work", reply: "b" }).uncertain).toEqual(["b"]);
 });
+
+test("live and replayed turn start follows delivery, not the queued reply", () => {
+  const entries: StintLogEntry[] = [
+    {
+      type: "started",
+      at: "2025-01-01T00:00:00Z",
+      stint: {
+        id: "s",
+        workItem: "item",
+        stage: "clarify",
+        ticket: null,
+        agent: "codex",
+        worktree: { path: "/tmp/item", branch: "branch" },
+        baseCommit: "base",
+        brief: { skill: null, pointers: [], lastHandoff: null, changedPaths: [], prompt: "Brief" },
+      },
+    },
+    {
+      type: "event",
+      at: "2026-01-01T00:00:00Z",
+      event: { type: "conversation_state", state: "working" },
+    },
+    {
+      type: "event",
+      at: "2026-01-01T00:00:05Z",
+      event: { type: "developer_message", id: "r", text: "Continue", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: "2026-02-01T00:00:00Z",
+      event: { type: "reply_delivery", id: "r", delivery: "delivered" },
+    },
+  ];
+  expect(foldStintLog(entries.slice(0, 3))?.currentTurnStartedAt).toBe("2026-01-01T00:00:00Z");
+  expect(foldStintLog(entries)?.currentTurnStartedAt).toBe("2026-02-01T00:00:00Z");
+});

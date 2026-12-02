@@ -5,14 +5,14 @@ import { expect, test, vi } from "vitest";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { Composer } from "./Composer";
 
-test("composer explains work, sends a multiline reply and closes on finish", async () => {
+test("composer sends a multiline reply and closes on finish", async () => {
   const user = userEvent.setup();
   const stint = { ...recoveryStint("resumed"), events: [], waiting: false };
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const view = render(<Composer stint={stint} agent="Codex" />);
-  expect(screen.getByText("The agent is working")).toBeVisible();
+  expect(screen.queryByText("The agent is working")).toBeNull();
   expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   view.rerender(<Composer stint={{ ...stint, waiting: true }} agent="Codex" />);
   const input = screen.getByRole("textbox", { name: "Reply to the agent" });

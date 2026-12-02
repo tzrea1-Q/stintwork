@@ -18,7 +18,6 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
-import { deriveTimelineRows } from "./work-item/timeline/rows";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
@@ -222,8 +221,6 @@ export function StintStream({
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
-  const hasLiveWork =
-    conversation && deriveTimelineRows(stint).some((row) => row.kind === "work-live");
   const renderEvent = (event: StintEvent, index: number) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
@@ -456,7 +453,7 @@ export function StintStream({
         aria-live="polite"
       >
         {conversation ? (
-          <Timeline stint={stint} profile={profile} renderEvent={renderEvent} />
+          <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
         ) : (
           stint.events.map(renderEvent)
         )}
@@ -466,10 +463,7 @@ export function StintStream({
           </p>
         )}
       </div>
-      {(!conversation ||
-        (stint.status === "running" &&
-          !replay &&
-          (!hasLiveWork || waitingForPermission || stint.waiting || stint.finishing))) && (
+      {!conversation && (
         <p
           className={`stint-stream-status ${conversation && (waitingForPermission || (stint.waiting && !stint.finishing)) ? "text-attention-foreground" : "text-muted-foreground"}`}
           role="status"
