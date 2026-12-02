@@ -10,6 +10,15 @@ import { createFakeAgentLauncher } from "./testing.js";
 const text =
   "## Where I stopped\nWritten **code**.\n## Unresolved\nTests.\n## Suggested next\nCheck it.";
 const handoff = { stoppedAt: "Written **code**.", unresolved: "Tests.", nextStep: "Check it." };
+
+test("English machine headings parse both older English and new Chinese handoff content", () => {
+  expect(parseHandoff(text)).toEqual(handoff);
+  expect(
+    parseHandoff(
+      "## Where I stopped\n完成代码。\n## Unresolved\n需确认范围。\n## Suggested next\n检查结果。",
+    ),
+  ).toEqual({ stoppedAt: "完成代码。", unresolved: "需确认范围。", nextStep: "检查结果。" });
+});
 const fixtures: string[] = [];
 async function fixture() {
   const cwd = await mkdtemp(join(tmpdir(), "stintwork-handoff-"));

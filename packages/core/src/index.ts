@@ -221,6 +221,6 @@ export * from "./pull-requests.js";
 export { pendingStintPermissions } from "./stint-permissions.js";
 export { approvalReopenState } from "./gates.js";
 
-export { languageInstruction, type Language } from "./brief.js";
+export { languageInstruction, stageCloseInstruction, type Language } from "./brief.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
 export { pendingStintQuestions } from "./stint-questions.js";

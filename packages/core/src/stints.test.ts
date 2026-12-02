@@ -957,3 +957,30 @@ test("preparation timing uses the first work phase or agent event, in live and r
   expect(foldStintLog([started, preparation, work, output])?.firstAgentTurnAt).toBe(work.at);
   expect(foldStintLog([started, preparation, output])?.firstAgentTurnAt).toBe(output.at);
 });
+
+test.each([
+  ["Finished.", "None", "Review."],
+  ["已完成。", "需确认范围。", "检查结果。"],
+])(
+  "old and new handoff logs preserve machine headings and content",
+  (stoppedAt, unresolved, nextStep) => {
+    const handoff = { stint: "first", agent: "codex", stoppedAt, unresolved, nextStep };
+    const text = `## Where I stopped\n${stoppedAt}\n## Unresolved\n${unresolved}\n## Suggested next\n${nextStep}`;
+    const event: StintLogEntry = {
+      type: "event",
+      at: "2026-10-09T10:01:00Z",
+      event: { type: "message", id: "handoff", text },
+    };
+    const ended: StintLogEntry = {
+      type: "ended",
+      at: "2026-10-09T10:01:01Z",
+      status: "finished",
+      checkpointCommit: "checkpoint",
+      handoff,
+    };
+    expect(isStintLogEntry(event)).toBe(true);
+    const saved = foldStintLog(JSON.parse(JSON.stringify([started, event, ended])));
+    expect(saved?.handoff).toEqual(handoff);
+    expect(saved?.events).toContainEqual({ type: "message", id: "handoff", text });
+  },
+);

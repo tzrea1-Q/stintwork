@@ -886,3 +886,47 @@ test("question history shows answers and expiry as read-only rows", () => {
   expect(screen.getByText(/This question expired/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
 });
+
+test("Chinese live handoff headings are localized while machine text and unrelated headings remain unchanged", () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  const text =
+    "## Where I stopped\n已完成。\n## Unresolved\n需确认范围。\n## Suggested next\n检查结果。";
+  const live = stint([
+    { type: "message", id: "earlier", text: "## Where I stopped\nA normal message" },
+    { type: "conversation_state", state: "finishing" },
+    { type: "message", id: "handoff", text },
+  ]);
+  render(
+    <LanguageProvider>
+      <StintStream stint={live} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "Where I stopped" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "停在哪里" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "未解决" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "建议的下一步" })).toBeVisible();
+  expect(
+    live.events.find((event) => event.type === "message" && event.id === "handoff"),
+  ).toMatchObject({ text });
+});
+
+test("Chinese conversation localizes the live handoff without changing its event", () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  const text =
+    "## Where I stopped\n已完成。\n## Unresolved\n需确认范围。\n## Suggested next\n检查结果。";
+  const live = stint([
+    { type: "conversation_state", state: "finishing" },
+    { type: "message", id: "handoff", text },
+  ]);
+  render(
+    <LanguageProvider>
+      <StintStream stint={live} conversation />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "停在哪里" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "未解决" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "建议的下一步" })).toBeVisible();
+  expect(
+    live.events.find((event) => event.type === "message" && event.id === "handoff"),
+  ).toMatchObject({ text });
+});

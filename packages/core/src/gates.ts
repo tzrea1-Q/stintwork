@@ -114,7 +114,15 @@ export function gateReadiness(
           : [],
       )
       .filter(Number.isFinite);
-    if (stageStint?.status !== "finished") reason = coreText({ code: "gate.stintUnfinished" });
+    if (
+      stageStint?.status !== "finished" &&
+      !(
+        stages[position].gate !== "evidence" &&
+        stageStint?.status === "stopped" &&
+        stageStint.checkpointCommit
+      )
+    )
+      reason = coreText({ code: "gate.stintUnfinished" });
     else if (
       evidenceAfter.some((at) => !stageStint.endedAt || Date.parse(stageStint.endedAt) <= at)
     )

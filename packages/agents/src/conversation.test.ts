@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createFakeAgentLauncher } from "./testing.js";
+import { stageCloseInstruction } from "@stintwork/core";
+import { continuationInstruction } from "./index.js";
+import { handoffPrompt } from "./handoff.js";
 
 test("interrupting a turn keeps the session open for a reply", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-interrupt-"));
@@ -175,9 +178,13 @@ test("language instruction accompanies replies and the handoff", async () => {
     const instruction = "Write to the developer in Simplified Chinese.";
     const launcher = createFakeAgentLauncher([{ type: "expect-prompt", includes: "Brief" }], [], {
       afterTurnRequests: [
-        [{ type: "expect-prompt", includes: instruction }],
         [
           { type: "expect-prompt", includes: instruction },
+          { type: "expect-prompt", includes: stageCloseInstruction },
+        ],
+        [
+          { type: "expect-prompt", includes: instruction },
+          { type: "expect-prompt", includes: stageCloseInstruction },
           {
             type: "message",
             text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
@@ -202,4 +209,11 @@ test("language instruction accompanies replies and the handoff", async () => {
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+test("continuation and handoff instructions preserve stage-close guidance and machine headings", () => {
+  expect(continuationInstruction).toContain(stageCloseInstruction);
+  expect(handoffPrompt).toContain(stageCloseInstruction);
+  expect(handoffPrompt).toContain("Keep the following headings in English exactly");
+  expect(handoffPrompt).toContain("## Where I stopped\n## Unresolved\n## Suggested next");
 });

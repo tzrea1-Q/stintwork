@@ -39,12 +39,12 @@ test("request browser snapshots are accepted in live and completed states", () =
   valid(snapshot);
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),
-  ).toEqual(["permission", "reply", "finish"]);
+  ).toEqual(["permission", "reply", "close-stage"]);
   finishRequestPanel(snapshot, pending);
   valid(snapshot);
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),
-  ).toEqual(["memory-proposal", "memory-proposal", "gate"]);
+  ).toEqual(["close-stage"]);
   const broken = structuredClone(snapshot);
   broken.workItems[0].column = "spec";
   expect(() => readSnapshot(broken)).toThrow();

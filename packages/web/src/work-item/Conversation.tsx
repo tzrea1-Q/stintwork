@@ -8,23 +8,19 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
-  gateReadiness,
-  stageUnresolvedHandoff,
   stageAgent,
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
-import { useGateAction } from "../GateView";
 import { HandoffCard } from "../HandoffCard";
 import {
   CoreTextError,
   readResponseJson,
   renderCoreText,
-  translateCoreText,
   useErrorText,
   useLanguage,
 } from "../i18n/language";
@@ -40,8 +36,6 @@ import {
   resolveDisclosureScrollTop,
   resolveTimelineIsAtEnd,
 } from "./timeline/rows";
-import { Markdown } from "../ui/Markdown";
-import { shortHash } from "../short-id";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
 
@@ -60,94 +54,6 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-export function ConversationGate({
-  state,
-  onReviewProposals,
-}: {
-  state: DrawerState;
-  onReviewProposals: () => void;
-}) {
-  const { item, workflows, workflow, t } = state;
-  const stage = workflow.stages.find((entry) => entry.id === item.stage);
-  const gate = gateReadiness(item, workflows);
-  const action = useGateAction(item, workflows);
-  const unresolved = stage ? stageUnresolvedHandoff(item, stage.id) : undefined;
-  const reasonId = useId();
-  if (!stage || !gate.nextStage) return null;
-  const name = stageName(workflow, stage, t);
-  const proposalCount = item.memoryProposals?.length ?? 0;
-  const memoryPending = proposalCount > 0 && !item.memoryProposalError;
-  const hints = gate.conditions
-    .filter((condition) => !condition.ready)
-    .map((condition) => translateCoreText(condition.action, t));
-  const reason = translateCoreText(gate.reason, t);
-  const separateReason = !gate.ready && !hints.includes(reason);
-  return (
-    <section aria-label={t.stints.conversationGate(name)} className="space-y-3 pt-3">
-      <h3 className="font-semibold">{t.stints.conversationGate(name)}</h3>
-      <ul id={!separateReason ? reasonId : undefined} className="divide-y divide-border">
-        {gate.conditions.map((condition) => (
-          <li key={condition.id} className="py-2">
-            <strong>
-              {condition.id === "memory" && memoryPending
-                ? t.conversation.memoryPending(proposalCount)
-                : translateCoreText(condition.label, t)}
-            </strong>
-            {" · "}
-            {condition.ready ? t.stints.ready : t.stints.blocked}
-            {!condition.ready && (
-              <p>
-                {condition.id === "memory" && !item.memoryProposalError
-                  ? t.conversation.decideMemoryHere
-                  : translateCoreText(condition.action, t)}
-              </p>
-            )}
-            {condition.id === "memory" && memoryPending && (
-              <Button size="sm" onClick={onReviewProposals}>
-                {t.conversation.reviewMemoryHere}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {separateReason && (
-        <p id={reasonId} role="status">
-          {reason}
-        </p>
-      )}
-      {unresolved && (
-        <>
-          <h4 className="font-semibold">{t.stints.unresolved}</h4>
-          <Markdown>{unresolved}</Markdown>
-        </>
-      )}
-      <div
-        data-request-actions
-        className="sticky bottom-0 z-10 border-t border-border bg-card py-2"
-      >
-        <Button
-          variant="primary"
-          aria-describedby={!gate.ready ? reasonId : undefined}
-          disabled={
-            !gate.ready ||
-            action.saving ||
-            !!action.message ||
-            action.refreshNeeded ||
-            state.githubReadOnly ||
-            (!!item.github && !item.github.reviewHead)
-          }
-          onClick={() => void action.act(stage.id, "approve")}
-        >
-          {t.stints.approve(name)}
-        </Button>
-        {action.message && <p role="status">{action.message}</p>}
-        {action.error && <p role="alert">{action.error}</p>}
-      </div>
-      {action.confirmationDialog}
-    </section>
-  );
 }
 
 function Segment({
@@ -295,6 +201,10 @@ function Segment({
         (() => {
           const approval = state.item.stages[stint.stage]?.approved;
           const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+          const next =
+            state.workflow.stages[
+              state.workflow.stages.findIndex((entry) => entry.id === stint.stage) + 1
+            ];
           if (
             !stage ||
             !approval ||
@@ -309,15 +219,10 @@ function Segment({
             return null;
           return (
             <div className="my-4 border-t border-border pt-3 text-sm text-muted-foreground">
-              {state.t.stints.approvalDivider(
+              {state.t.conversation.closeStage.approved(
                 stageName(state.workflow, stage, state.t),
-                approval.by,
-                fullTime(approval.at, language),
-                shortHash(approval.commit),
+                next ? stageName(state.workflow, next, state.t) : "",
               )}
-              {"unresolvedConfirmed" in approval && approval.unresolvedConfirmed === true
-                ? ` · ${state.t.stints.unresolvedConfirmed}`
-                : ""}
             </div>
           );
         })()}

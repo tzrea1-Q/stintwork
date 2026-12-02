@@ -6,6 +6,7 @@ import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
 import { RequestArea } from "./requests/RequestArea";
 import { developerRequests } from "./requests/queue";
+import { useCloseStageProgress } from "./requests/useCloseStageProgress";
 import type { DrawerState } from "./useDrawerState";
 export function Footer({
   state,
@@ -32,11 +33,13 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
-  const requestsPending = conversation && developerRequests(item, workflows).length > 0;
+  const progress = useCloseStageProgress(conversation ? [item] : [], workflows, starting);
+  const requestsPending =
+    conversation && developerRequests(item, workflows, [], progress.has(item.slug)).length > 0;
   const composer =
     conversation &&
-    !starting &&
-    (!!item.activeStint || developerRequests(item, workflows).length > 0);
+    (!starting || progress.has(item.slug)) &&
+    (!!item.activeStint || requestsPending);
   const stageAction =
     showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
@@ -121,19 +124,19 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col lg:max-h-[60%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >
       {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
-        {composer && (
-          <RequestArea
-            state={state}
-            secondaryActions={requestsPending && !item.activeStint ? secondaryActions : undefined}
-          />
+        {composer && <RequestArea state={state} hasProgress={progress.has(item.slug)} />}
+        {((requestsPending && !item.activeStint) ||
+          ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
+          <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>
+            {secondaryActions}
+          </div>
         )}
-        {(!requestsPending || starting) && (!composer || !item.activeStint) && secondaryActions}
       </div>
     </m.footer>
   );

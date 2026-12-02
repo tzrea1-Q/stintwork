@@ -25,6 +25,7 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
+import { localizeHandoffHeadings } from "./work-item/timeline/rows";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
@@ -281,6 +282,13 @@ export function StintStream({
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
   const waitingForQuestion = pendingStintQuestions(stint).length > 0;
+  const handoffMessages = new Set<StintEvent>();
+  let collectingHandoff = false;
+  for (const entry of stint.events) {
+    if (entry.type === "conversation_state") collectingHandoff = entry.state === "finishing";
+    else if (entry.type === "developer_message") collectingHandoff = false;
+    else if (entry.type === "message" && collectingHandoff) handoffMessages.add(entry);
+  }
   const renderEvent = (event: StintEvent, index: number, afterWork = false) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
@@ -409,7 +417,24 @@ export function StintStream({
                     : undefined
               }
             >
-              {event.type === "message" ? renderCoreText(event.message, event.text, t) : event.text}
+              {event.type === "message"
+                ? (() => {
+                    const recorded =
+                      stint.handoff &&
+                      [
+                        ["Where I stopped", stint.handoff.stoppedAt],
+                        ["Unresolved", stint.handoff.unresolved],
+                        ["Suggested next", stint.handoff.nextStep],
+                      ].some(
+                        ([heading, section]) =>
+                          event.text.includes(`## ${heading}`) && event.text.includes(section),
+                      );
+                    const text = renderCoreText(event.message, event.text, t);
+                    return handoffMessages.has(event) || recorded
+                      ? localizeHandoffHeadings(text, t.stints)
+                      : text;
+                  })()
+                : event.text}
             </Markdown>
             {conversation && event.type === "message" && (
               <CopyMessage text={renderCoreText(event.message, event.text, t)} />

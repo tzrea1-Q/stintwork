@@ -30,7 +30,8 @@ import { Sheet, SheetClose, SheetContent, SheetTitle } from "./ui/Sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { WarningCallout } from "./ui/WarningCallout";
 import { attentionTitle, type useAttentionAlerts } from "./useAttentionAlerts";
-import { additionalRequests } from "./work-item/requests/queue";
+import { additionalRequests, conversationAttentionItems } from "./work-item/requests/queue";
+import { useCloseStageProgress } from "./work-item/requests/useCloseStageProgress";
 import { agentName } from "./agent-name";
 
 const kindOrder: AttentionItem["kind"][] = [
@@ -69,7 +70,9 @@ export function NeedsYouQueue({
   focusAttentionId?: string | null;
 }) {
   const { t, language } = useLanguage();
-  const conversationRequests = additionalRequests(snapshot);
+  const progress = useCloseStageProgress(snapshot.workItems, snapshot.workflows);
+  const conversationRequests = additionalRequests(snapshot, progress);
+  const attentionItems = conversationAttentionItems(snapshot, progress);
   function selectRequest(id: string) {
     const url = new URL(window.location.href);
     url.searchParams.set("request", id);
@@ -93,20 +96,20 @@ export function NeedsYouQueue({
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const answered = useRef(new Map<string, string>());
-  const presentIds = useRef(new Set(snapshot.attentionItems.map(({ id }) => id)));
-  presentIds.current = new Set(snapshot.attentionItems.map(({ id }) => id));
+  const presentIds = useRef(new Set(attentionItems.map(({ id }) => id)));
+  presentIds.current = new Set(attentionItems.map(({ id }) => id));
   function answeredItem(id: string, message: string) {
     if (presentIds.current.has(id)) answered.current.set(id, message);
     else toast.success(message);
   }
   useEffect(() => {
     for (const [id, message] of answered.current) {
-      if (!snapshot.attentionItems.some((item) => item.id === id)) {
+      if (!attentionItems.some((item) => item.id === id)) {
         toast.success(message);
         answered.current.delete(id);
       }
     }
-  }, [snapshot.attentionItems]);
+  }, [attentionItems]);
 
   async function reopen(item: Extract<AttentionItem, { kind: "approval-stale" }>) {
     setSaving(item.id);
@@ -140,7 +143,7 @@ export function NeedsYouQueue({
       if (!response.ok) throw new Error(t.needsYou.refreshFailed);
     } catch {
       setAnswerError(t.needsYou.refreshRetry);
-      setAnswerItem(snapshot.attentionItems.find((item) => item.kind === "login-required") ?? null);
+      setAnswerItem(attentionItems.find((item) => item.kind === "login-required") ?? null);
     } finally {
       setRefreshing(false);
     }
@@ -196,7 +199,7 @@ export function NeedsYouQueue({
                 <Inbox className="size-icon-md shrink-0" aria-hidden="true" />
                 {t.needsYou.heading}{" "}
                 <span className="count min-w-5 rounded-sm bg-muted px-1 text-center text-xs text-muted-foreground">
-                  {snapshot.attentionItems.length + conversationRequests.length}
+                  {attentionItems.length + conversationRequests.length}
                 </span>
               </SheetTitle>
             </div>
@@ -262,33 +265,47 @@ export function NeedsYouQueue({
             ref={contentRef}
             className="needs-you-content min-h-0 flex-1 overflow-auto overscroll-contain p-4 sm:p-6"
           >
-            {snapshot.attentionItems.length + conversationRequests.length === 0 && (
+            {attentionItems.length + conversationRequests.length === 0 && (
               <p role="status" className="needs-you-empty py-4 text-center text-muted-foreground">
                 {t.needsYou.empty}
               </p>
             )}
             {[
-              ...sortAttentionItems(snapshot.attentionItems).map((item) => ({ item })),
+              ...sortAttentionItems(attentionItems).map((item) => ({ item })),
               ...conversationRequests.map((request) => ({ request })),
             ]
               .sort((a, b) => {
-                const rank = (entry: typeof a) =>
-                  "request" in entry
-                    ? entry.request.request.kind === "question"
+                const rank = (entry: typeof a) => {
+                  if ("request" in entry)
+                    return entry.request.request.kind === "question"
                       ? 1
-                      : 2
-                    : entry.item.kind === "permission"
-                      ? 0
-                      : entry.item.kind === "memory-proposal"
-                        ? 3
-                        : entry.item.kind === "gate-ready"
-                          ? 4
-                          : 5;
+                      : entry.request.request.kind === "close-stage"
+                        ? 4
+                        : 3;
+                  const item = entry.item;
+                  if (item.kind === "permission")
+                    return snapshot.workItems
+                      .find((workItem) => workItem.slug === item.workItem)
+                      ?.activeStint?.events.some(
+                        (event) =>
+                          event.type === "permission_request" &&
+                          event.requestId === item.requestId &&
+                          event.kind === "switch_mode",
+                      )
+                      ? 2
+                      : 0;
+                  return item.kind === "memory-proposal" ? 5 : item.kind === "gate-ready" ? 6 : 7;
+                };
                 return rank(a) - rank(b);
               })
               .map((entry) => {
                 if ("request" in entry) {
                   const { workItem, request } = entry.request;
+                  const workflow = snapshot.workflows[workItem.workflow];
+                  const next =
+                    request.kind === "close-stage"
+                      ? workflow.stages.find((stage) => stage.id === request.gate.nextStage)
+                      : undefined;
                   return (
                     <article
                       key={request.id}
@@ -303,9 +320,13 @@ export function NeedsYouQueue({
                       <h3>
                         {request.kind === "question"
                           ? t.conversation.inputRequested
-                          : t.conversation.agentWaiting(
-                              agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
-                            )}
+                          : request.kind === "close-stage"
+                            ? t.conversation.closeStage.title(
+                                next ? stageName(workflow, next, t) : "",
+                              )
+                            : t.conversation.agentWaiting(
+                                agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                              )}
                       </h3>
                       <Button
                         variant="ghost"
@@ -513,7 +534,7 @@ export function NeedsYouQueue({
               })}
             {answerError &&
               answerItem &&
-              !snapshot.attentionItems.some(({ id }) => id === answerItem.id) && (
+              !attentionItems.some(({ id }) => id === answerItem.id) && (
                 <article
                   aria-label={attentionTitle(answerItem, t, language)}
                   className="attention-item py-3"
@@ -527,9 +548,7 @@ export function NeedsYouQueue({
             {snapshot.warnings.length > 0 && (
               <section
                 aria-labelledby="project-warnings-heading"
-                className={
-                  snapshot.attentionItems.length ? "mt-6 border-t border-border pt-4" : "mt-4"
-                }
+                className={attentionItems.length ? "mt-6 border-t border-border pt-4" : "mt-4"}
               >
                 <h3 id="project-warnings-heading" className="mb-3 text-sm font-medium">
                   {t.topBar.projectWarnings}

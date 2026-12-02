@@ -63,6 +63,24 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.route("**/api/stints/panel", (route) =>
         route.fulfill({ json: { stint: recorded } }),
       );
+      await page.route("**/api/work-items/recovery/close-stage", (route) =>
+        route.fulfill({
+          json: {
+            stage: "clarify",
+            nextStage: "spec",
+            blockers: [],
+            proposals:
+              recorded.status === "running"
+                ? []
+                : [
+                    { path: "GLOSSARY.md", kind: "modified", hash: "a".repeat(64) },
+                    { path: "AGENTS.md", kind: "added", hash: "b".repeat(64) },
+                  ],
+            unresolved:
+              recorded.status === "running" ? null : "Long unresolved question.\n\n".repeat(100),
+          },
+        }),
+      );
       await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
       await page.goto("/?view=pipeline&item=recovery");
       const area = page.getByRole("region", { name: t.conversation.requests });
@@ -91,35 +109,20 @@ for (const language of ["en", "zh-CN"] as const) {
       await area.getByRole("button", { name: t.conversation.nextRequest }).click();
       await checkActions(t.conversation.send);
       await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await checkActions(t.conversation.finish);
+      await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));
       recorded = finishRequestPanel(snapshot, pending);
       await page.reload();
       await expect(
-        area.getByRole("status", { name: t.conversation.requestCount(1, 3) }),
-      ).toHaveText("1 / 3");
-      await checkActions(t.review.memory.accept);
-      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await expect(area.getByText(t.conversation.memoryPending(2))).toBeVisible();
-      expect(
-        await area
-          .locator("[data-request-body]")
-          .evaluate((node) => node.scrollHeight > node.clientHeight),
-      ).toBe(true);
-      await expect(area.getByText(t.conversation.decideMemoryHere)).toHaveCount(1);
-      await checkActions(t.stints.approve(language === "en" ? "Clarify" : "澄清"));
-      const start = area
-        .locator("[data-request-secondary]")
+        area.getByRole("status", { name: t.conversation.requestCount(1, 1) }),
+      ).toHaveText("1 / 1");
+      await expect(area.getByRole("checkbox", { name: /GLOSSARY/ })).toBeVisible();
+      await expect(area.getByRole("checkbox", { name: /AGENTS/ })).toBeVisible();
+      await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));
+      await expect(area.locator("[data-request-secondary]")).toHaveCount(0);
+      const start = page
+        .locator(".drawer-footer [data-request-secondary]")
         .getByRole("button", { name: t.stints.startStint });
       await expect(start).toBeVisible();
-      const startBounds = await start.boundingBox();
-      expect(startBounds).not.toBeNull();
-      expect(startBounds?.y).toBeGreaterThanOrEqual(0);
-      expect((startBounds?.y ?? height) + (startBounds?.height ?? height)).toBeLessThanOrEqual(
-        height,
-      );
-      await area.getByRole("button", { name: t.conversation.reviewMemoryHere }).click();
-      await expect(area.getByRole("heading", { name: "GLOSSARY.md" })).toBeVisible();
     });
   }
 }
