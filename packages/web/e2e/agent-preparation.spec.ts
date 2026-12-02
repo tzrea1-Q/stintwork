@@ -153,7 +153,6 @@ for (const language of ["en", "zh-CN"] as const) {
             });
             const trigger = parent.getByRole("button", { name: t.stints.startStint, exact: true });
             const dialog = page.getByRole("dialog", { name: t.stints.briefPreview });
-            const agentSection = dialog.getByRole("region", { name: t.stints.agent, exact: true });
             if (state === "not-prepared") {
               await trigger.click();
               await expect(dialog.getByText(t.stints.readingBrief)).toBeVisible();
@@ -191,15 +190,31 @@ for (const language of ["en", "zh-CN"] as const) {
             if (state === "login-required")
               await expect(dialog.getByText("codex login", { exact: true })).toBeVisible();
             if (state === "ready") {
+              await dialog
+                .getByText(`Codex 0.163.0 · ${t.stints.preparation.adapter} 2.1.1`)
+                .locator("xpath=ancestor::details[1]/summary")
+                .click();
               await expect(
                 dialog.getByText(`Codex 0.163.0 · ${t.stints.preparation.adapter} 2.1.1`),
               ).toBeVisible();
-              await expect(agentSection.locator("details").getByText(/long-path/)).toBeHidden();
+              await expect(
+                dialog.getByText(
+                  `${t.stints.preparation.source}: ${t.stints.preparation.installed}`,
+                ),
+              ).toBeVisible();
+              await expect(
+                dialog.getByText(`/fixture/${"long-path/".repeat(20)}codex`),
+              ).toBeHidden();
             }
             await capture(page, testInfo, state === "ready" ? "installed-ready" : state);
             if (state === "ready") {
-              await dialog.getByText(t.stints.preparation.details, { exact: true }).click();
-              await expect(agentSection.locator("details").getByText(/long-path/)).toBeVisible();
+              await dialog
+                .locator("details details")
+                .getByText(t.stints.preparation.details, { exact: true })
+                .click();
+              await expect(
+                dialog.getByText(`/fixture/${"long-path/".repeat(20)}codex`),
+              ).toBeVisible();
               await assertLayout(page, { region: ".brief-preview-sheet" });
             }
             const picker = dialog.getByRole("combobox", { name: t.stints.agent, exact: true });

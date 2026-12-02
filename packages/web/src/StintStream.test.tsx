@@ -469,9 +469,9 @@ test("conversation groups steps in order, retaining late tool updates in their o
   const groups = deriveTimelineRows(current);
   expect(groups.map((group) => group.kind)).toEqual([
     "message",
-    "work-live",
+    "work-toggle",
     "message",
-    "work-live",
+    "work-single",
     "message",
   ]);
   expect(groups[1]).toMatchObject({
@@ -479,11 +479,12 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[3]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  const disclosure = screen.getByText("Run");
+  const disclosure = screen.getByText("Performed 1 action");
   expect(disclosure.closest("details")).not.toHaveAttribute("open");
   expect(screen.getByText(/git add · Waiting for you/)).toBeVisible();
   await userEvent.setup().click(disclosure);
   expect(screen.getByText("Thinking")).toBeVisible();
+  await userEvent.setup().click(screen.getByText("Run"));
   expect(screen.getByText(/completed/)).toBeVisible();
 });
 
@@ -531,7 +532,7 @@ test("permission receipts do not split consecutive steps and plans stay visible"
   expect(deriveTimelineRows(current).map((row) => row.kind)).toEqual([
     "working",
     "message",
-    "work-live",
+    "work-toggle",
     "message",
   ]);
   render(<StintStream stint={current} conversation replay />);

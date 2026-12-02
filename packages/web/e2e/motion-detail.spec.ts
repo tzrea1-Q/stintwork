@@ -7,7 +7,7 @@ import { sampleFrames, waitForRest } from "./support/frames";
 import { stubLanguagePreference } from "./support/language-preference";
 
 test.beforeEach(async ({ page }) => {
-  await stubLanguagePreference(page);
+  await stubLanguagePreference(page, "en");
 });
 
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
@@ -28,13 +28,14 @@ test("closing the conversation restores board position and focus", async ({ page
   await expect(card).toBeVisible();
   await waitForRest(page, '[data-work-item="motion-0"]');
   const before = await card.boundingBox();
-  await card.focus();
-  await page.keyboard.press("Enter");
+  await card.press("Enter");
   const conversation = page.getByRole("region", { name: "Conversation" });
   await expect(conversation).toBeVisible();
   await expect(page.locator(".pipeline-main")).toBeHidden();
   await page.getByRole("button", { name: "Close work item" }).click();
+  await expect(page.locator(".work-item-drawer")).toHaveCount(0);
   await expect(card).toBeFocused();
+  await waitForRest(page, '[data-work-item="motion-0"]');
   const after = await card.boundingBox();
   expect(
     before && after && Math.abs(before.x - after.x) <= 1 && Math.abs(before.y - after.y) <= 1,

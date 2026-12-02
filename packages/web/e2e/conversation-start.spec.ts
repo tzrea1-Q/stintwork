@@ -84,7 +84,7 @@ for (const language of ["en", "zh-CN"] as const) {
       if (!socket) throw new Error("Live socket did not connect");
       socket.send(JSON.stringify(snapshot));
       await expect(
-        main.getByRole("status", { name: t.stints.stint, includeHidden: true }),
+        main.locator("h3").locator("..").getByText(t.conversation.waiting, { exact: true }),
       ).toBeVisible();
       await expect(
         preview.getByText(t.stints.preparation.preparing, { exact: true }),

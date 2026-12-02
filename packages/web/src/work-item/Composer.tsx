@@ -106,7 +106,7 @@ export function Composer({
           : working
             ? t.conversation.working
             : "";
-  const showStop = working || stopPhase === "pending" || stopPhase === "timedOut";
+  const showStop = (working && !text.trim()) || stopPhase === "pending" || stopPhase === "timedOut";
   const actionLabel = showStop
     ? stopPhase === "pending"
       ? t.conversation.stoppingTurn
@@ -242,14 +242,13 @@ export function Composer({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-      {queued && (stopPhase === "pending" || stopPhase === "timedOut") && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {t.conversation.sendsAfterStop}
-        </p>
-      )}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 text-xs text-muted-foreground" role={reason ? "status" : undefined}>
-          {reason === t.conversation.working ? "" : reason || t.conversation.replyShortcut}
+          {queued && (stopPhase === "pending" || stopPhase === "timedOut")
+            ? t.conversation.sendsAfterStop
+            : reason === t.conversation.working
+              ? ""
+              : reason || t.conversation.replyShortcut}
         </p>
         {mode === "finish" && (
           <Button

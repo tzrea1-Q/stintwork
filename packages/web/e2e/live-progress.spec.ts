@@ -60,7 +60,10 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
-        const activity = main.getByRole("button", { name: /^pnpm test/ });
+        const activity = main.getByRole("button", {
+          name: `pnpm test ${"long-content-".repeat(30)} · ${t.timeline.liveAction}`,
+          exact: true,
+        });
         await expect(activity).toContainText("pnpm test");
         await expect(activity.locator("[title]")).toHaveAttribute(
           "title",
@@ -126,7 +129,10 @@ for (const language of ["en", "zh-CN"] as const) {
           }),
         );
         await expect(
-          main.getByRole("button", { name: t.timeline.readingFile("README") }),
+          main.getByRole("button", {
+            name: `${t.timeline.readingFile("README")} · ${t.timeline.liveAction}`,
+            exact: true,
+          }),
         ).toBeVisible();
         expect(
           await working.evaluate((element) => {

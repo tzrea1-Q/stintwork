@@ -25,6 +25,7 @@ test("stop prevents duplicate clicks, retries after timeout, and guards the land
     fireEvent.click(screen.getByRole("button", { name: "Stopping…" }));
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Sends after stop")).toBeVisible();
+    expect(screen.queryByText("Replies are queued")).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(10000));
     fireEvent.click(screen.getByRole("button", { name: "Retry stopping" }));
     expect(fetcher).toHaveBeenCalledTimes(2);
@@ -135,7 +136,9 @@ test("queued replies block finish while sending remains available", async () => 
   render(<Composer stint={stint} agent="Codex" />);
   expect(screen.getByText("Replies are queued")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
-  await user.type(screen.getByRole("textbox"), "Second{Enter}");
+  expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
+  await user.type(screen.getByRole("textbox"), "Second");
+  await user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
   fetcher.mockRestore();
 });

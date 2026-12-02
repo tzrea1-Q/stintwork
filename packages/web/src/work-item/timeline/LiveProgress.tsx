@@ -49,9 +49,7 @@ function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) 
       <span className="flex size-6 shrink-0 items-center justify-center">
         <Icon aria-hidden="true" className="size-4" />
       </span>
-      <span className="min-w-0 truncate" title={label}>
-        {label}
-      </span>
+      <span className="min-w-0 truncate">{label}</span>
     </span>
   );
   return (
@@ -66,12 +64,8 @@ function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) 
       <span
         aria-hidden="true"
         data-layout-decoration
-        className="live-activity-focus pointer-events-none absolute inset-y-0 select-none"
-      >
-        <span className="live-activity-focus-counter block">
-          <span className="live-activity-focus-aligned block text-foreground">{content}</span>
-        </span>
-      </span>
+        className="live-activity-focus pointer-events-none absolute inset-y-0"
+      />
     </div>
   );
 }
@@ -92,21 +86,9 @@ export function LiveWork({
 }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
-  const thought = [...events].reverse().find((event) => event.type === "thought");
-  const tool =
-    [...events]
-      .reverse()
-      .find(
-        (event): event is Extract<WorkEvent, { type: "tool_call" }> =>
-          event.type === "tool_call" &&
-          (event.status === "in_progress" || event.status === "pending"),
-      ) ??
-    [...events]
-      .reverse()
-      .find(
-        (event): event is Exclude<WorkEvent, { type: "thought" }> =>
-          event.type === "tool_call" || event.type === "file_edit",
-      );
+  const latest = events.at(-1);
+  const thought = latest?.type === "thought" ? latest : undefined;
+  const tool = latest?.type !== "thought" ? latest : undefined;
   const icon = !tool
     ? Brain
     : tool.type === "file_edit"
@@ -123,12 +105,17 @@ export function LiveWork({
   const label = tool ? liveWorkEntryLabel(tool, worktreePath, t) : t.timeline.thinking;
   const thoughtLabel = thought ? liveThoughtLine(thought.text) : "";
   return (
-    <div className="border-b border-border pb-2">
-      <button
-        type="button"
+    <details open={open} className="border-b border-border pb-2">
+      {/* biome-ignore lint/a11y/useSemanticElements: summary supplies native keyboard disclosure behavior. */}
+      <summary
+        role="button"
+        aria-label={`${thoughtLabel || label} · ${t.timeline.liveAction}`}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="w-full min-w-0 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={(event) => {
+          event.preventDefault();
+          setOpen(!open);
+        }}
+        className="w-full min-w-0 cursor-pointer list-none rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
       >
         {thought && (
           <span className="flex min-w-0 items-start gap-1.5 px-0.5 text-sm text-muted-foreground">
@@ -141,9 +128,9 @@ export function LiveWork({
           </span>
         )}
         <Activity label={label} icon={icon} />
-      </button>
+      </summary>
       {open && <div>{events.map(renderEvent)}</div>}
-    </div>
+    </details>
   );
 }
 

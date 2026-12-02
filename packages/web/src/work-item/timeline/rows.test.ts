@@ -112,6 +112,22 @@ test("a queued reply does not make the active turn look finished", () => {
     ],
   });
   expect(rows.map((row) => row.kind)).toEqual(["working", "work-live", "message"]);
+  const continued = deriveTimelineRows({
+    status: "running",
+    waiting: false,
+    finishing: false,
+    events: [
+      { type: "tool_call", toolCallId: "command", kind: "execute" },
+      { type: "developer_message", id: "queued", text: "Later", delivery: "queued" },
+      { type: "message", id: "progress", text: "Progress" },
+    ],
+  });
+  expect(continued.map((row) => row.kind)).toEqual([
+    "working",
+    "work-single",
+    "message",
+    "message",
+  ]);
 });
 
 test("a completed turn retains its duration around a permission record", () => {
@@ -287,15 +303,42 @@ test("preparation keeps install output together before agent work and after a la
   expect(JSON.stringify(legacyRows.slice(1))).toContain("Early agent output");
 });
 
-test("live work stays flat across plans and late updates", () => {
+test("completed work folds across plans while the latest run stays live", () => {
   const events: StintEvent[] = [
     { type: "thought", id: "first", text: "First" },
     { type: "plan", id: "plan", entries: [] },
     { type: "tool_call", toolCallId: "later", title: "New command", status: "in_progress" },
   ];
   const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
-  expect(rows.filter((row) => row.kind === "work-live")).toHaveLength(2);
+  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "message", "work-live"]);
   expect(rows.filter((row) => row.kind === "working")).toHaveLength(1);
+});
+
+test("active turns compact completed runs and retain an expandable latest run", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "single", title: "One", status: "completed" },
+    { type: "message", id: "first", text: "First" },
+    { type: "tool_call", toolCallId: "a", kind: "execute", status: "completed" },
+    { type: "tool_call", toolCallId: "b", kind: "read", status: "completed" },
+    { type: "message", id: "second", text: "Second" },
+    ...Array.from({ length: 600 }, (_, index) => ({
+      type: "thought" as const,
+      id: String(index),
+      text: `Thinking ${index}`,
+    })),
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  expect(rows.map((row) => row.kind)).toEqual([
+    "working",
+    "work-single",
+    "message",
+    "work-toggle",
+    "message",
+    "work-live",
+  ]);
+  expect(rows.at(-1)).toMatchObject({
+    events: expect.arrayContaining([expect.objectContaining({ id: "599" })]),
+  });
 });
 
 test("working starts at the current turn boundary, never the old stint start", () => {
@@ -346,7 +389,7 @@ test("active turn begins with working after the delivered reply, before its work
     "message",
     "message",
     "working",
-    "work-live",
+    "work-toggle",
     "message",
     "work-live",
   ]);

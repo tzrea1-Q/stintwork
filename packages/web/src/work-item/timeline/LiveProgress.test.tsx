@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { setMotion } from "../../appearance";
 import { LiveWork, WorkingRow } from "./LiveProgress";
@@ -20,12 +20,15 @@ test("live activity follows tool changes and remains visible in reduced motion",
     status: "in_progress" as const,
   };
   const view = render(<LiveWork events={[thought, command]} renderEvent={() => null} />);
-  expect(screen.getAllByText("pnpm test")[0]).toBeVisible();
+  expect(screen.getByText("pnpm test")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "pnpm test · Working…" }).querySelectorAll("[title]"),
+  ).toHaveLength(1);
   expect(view.container.querySelector("[data-live-activity]")).toHaveAttribute(
     "title",
     "pnpm test",
   );
-  expect(screen.getByText("Inspecting files")).toBeVisible();
+  expect(screen.queryByText("Inspecting files")).toBeNull();
   setMotion("reduced");
   expect(document.documentElement.dataset.motion).toBe("reduced");
   view.rerender(
@@ -38,7 +41,7 @@ test("live activity follows tool changes and remains visible in reduced motion",
       renderEvent={() => null}
     />,
   );
-  expect(screen.getAllByText("Read README")[0]).toBeVisible();
+  expect(screen.getByText("Read README")).toBeVisible();
   expect(screen.queryByText("pnpm test")).toBeNull();
 });
 
@@ -61,6 +64,27 @@ test("working elapsed time ticks and finished replay has no live rows", () => {
       deriveTimelineRows({ events, status: "finished", waiting: false, finishing: false }),
     ),
   ).not.toMatch(/work-live|working/);
+});
+
+test("live work disclosure opens and closes its entries", () => {
+  render(
+    <LiveWork
+      events={[{ type: "tool_call", toolCallId: "c", title: "Command" }]}
+      renderEvent={() => (
+        <button key="details" type="button">
+          Command
+        </button>
+      )}
+    />,
+  );
+  const summary = screen.getByRole("button", { name: "Command · Working…" });
+  expect(summary).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(summary);
+  expect(summary).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "Command" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Command · Working…" })).toBe(summary);
+  fireEvent.click(summary);
+  expect(screen.queryByRole("button", { name: "Command" })).toBeNull();
 });
 
 test("shimmer pauses outside the viewport and when the document is hidden", () => {

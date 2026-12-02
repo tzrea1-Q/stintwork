@@ -120,9 +120,11 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           heading.locator("..").getByText(t.conversation.permissionPending, { exact: true }),
         ).toHaveClass(/bg-attention-soft/);
-        await expect(live.getByRole("status", { name: t.stints.stint })).toHaveText(
-          t.stints.waitingPermission,
-        );
+        await expect(
+          drawer
+            .getByRole("region", { name: t.conversation.requests })
+            .getByText(t.needsYou.reconnectingPermission),
+        ).toBeVisible();
         await expect(drawer.getByRole("button", { name: t.stints.closeWorkItem })).toBeFocused();
         await expect(
           drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
@@ -149,14 +151,18 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByText(t.stints.recovery.states.resuming, { exact: true });
         await recoveryState.scrollIntoViewIfNeeded();
         await expect(recoveryState).toBeInViewport({ ratio: 1 });
-        await heading.scrollIntoViewIfNeeded();
+        await heading.evaluate((element) =>
+          element.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
         await expect(heading).toBeInViewport({ ratio: 1 });
         await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByText(t.drawerIdentity.agentsByStage).click();
         for (const picker of await drawer.locator(".stage-rail").getByRole("combobox").all())
           await expect(picker).toBeDisabled();
         await drawer.getByRole("button", { name: t.conversation.back }).click();
-        await heading.scrollIntoViewIfNeeded();
+        await heading.evaluate((element) =>
+          element.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
         await expect(heading).toBeInViewport({ ratio: 1 });
         await expect(
           live

@@ -8,7 +8,7 @@ import type { Stint, StintEvent } from "@stintwork/core";
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =
   | { kind: "message"; event: StintEvent }
-  | { kind: "work-toggle" | "work-live"; events: WorkEvent[] }
+  | { kind: "work-toggle" | "work-live" | "work-single"; events: WorkEvent[] }
   | { kind: "worktree-setup"; events: StintEvent[]; duration?: number }
   | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number }
   | { kind: "working"; startedAt?: string }
@@ -128,14 +128,6 @@ export function deriveTimelineRows(
   }
   const working = stint.status === "running" && !stint.waiting && !stint.finishing;
 
-  const currentTurnBoundary = stint.events.reduce(
-    (last, event, index) =>
-      (event.type === "conversation_state" && event.state === "waiting") ||
-      (event.type === "developer_message" && event.delivery !== "queued")
-        ? index
-        : last,
-    -1,
-  );
   let turn: TimelineRow[] = [];
   let work: WorkEvent[] = [];
   let startedAt = stint.startedAt;
@@ -151,12 +143,23 @@ export function deriveTimelineRows(
     turnFolds = [];
   };
   const flushWork = (live = false) => {
-    if (work.length) turn.push({ kind: live ? "work-live" : "work-toggle", events: work });
+    if (work.length)
+      turn.push({
+        kind: live
+          ? "work-live"
+          : work.length === 1 && work[0].type !== "thought"
+            ? "work-single"
+            : "work-toggle",
+        events: work,
+      });
     work = [];
   };
   const flushTurn = (finished: boolean, endedAt?: string | null) => {
     flushWork(!finished);
     if (finished) {
+      turn = turn.map((row) =>
+        row.kind === "work-single" ? { ...row, kind: "work-toggle" } : row,
+      );
       const last = turn
         .map((row) => row.kind === "message" && row.event.type === "message")
         .lastIndexOf(true);
@@ -203,7 +206,7 @@ export function deriveTimelineRows(
       work.push(event);
       continue;
     }
-    flushWork(working && index > currentTurnBoundary);
+    flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
     if (event.type === "developer_message") {
       // A queued reply has not started another turn yet.
       flushTurn(event.delivery !== "queued");
@@ -220,6 +223,28 @@ export function deriveTimelineRows(
     } else turn.push({ kind: "message", event });
   }
   flushTurn(!working, stint.endedAt);
+  const lastLive = rows.map((row) => row.kind).lastIndexOf("work-live");
+  for (let index = 0; index <= lastLive; index++) {
+    const row = rows[index];
+    if (
+      row.kind === "work-live" &&
+      (index < lastLive ||
+        rows
+          .slice(index + 1)
+          .some(
+            (next) =>
+              next.kind === "message" &&
+              (next.event.type !== "developer_message" || next.event.delivery !== "queued"),
+          ))
+    )
+      rows[index] = {
+        ...row,
+        kind:
+          row.events.length === 1 && row.events[0].type !== "thought"
+            ? "work-single"
+            : "work-toggle",
+      };
+  }
   if (!working) setTurnDuration(stint.endedAt);
   const visibleLive = working && !pendingPermission && pendingQuestions.size === 0;
   if (visibleLive) {

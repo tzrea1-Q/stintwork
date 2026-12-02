@@ -329,7 +329,7 @@
   }
 }
 
-/* Adapted shimmer needs a moving mask and counter-movement, which utilities cannot express.
+/* The live shimmer uses a moving gradient, which utilities cannot express.
  * SPDX-License-Identifier: Apache-2.0 AND MIT
  * SPDX-FileCopyrightText: 2026 T3 Tools Inc.
  * Adapted from pingdotgg/t3code apps/web/src/index.css @ f98130d9b5518d36d789b0c718ba7e96a55c4397
@@ -342,40 +342,22 @@
     transform: translateX(100%);
   }
 }
-@keyframes live-activity-focus-counter {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-100%);
-  }
-}
 .live-activity-focus {
   --live-activity-focus-width: 4.5rem;
   left: calc(-1 * var(--live-activity-focus-width));
   width: calc(100% + 2 * var(--live-activity-focus-width));
-  mask-image: linear-gradient(
+  background: linear-gradient(
     to right,
     transparent,
-    black 2.25rem,
+    var(--background) 2.25rem,
     transparent 4.5rem,
     transparent
   );
-  mask-repeat: no-repeat;
+  opacity: 0.35;
   animation: live-activity-focus var(--motion-duration-shimmer) steps(30) infinite;
   animation-play-state: var(--visible-animation-state, paused);
 }
-.live-activity-focus-counter {
-  width: 100%;
-  animation: live-activity-focus-counter var(--motion-duration-shimmer) steps(30) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-}
-.live-activity-focus-aligned {
-  width: calc(100% - 2 * var(--live-activity-focus-width));
-  margin-inline-start: var(--live-activity-focus-width);
-}
-:root[data-motion="reduced"] .live-activity-focus,
-:root[data-motion="reduced"] .live-activity-focus-counter {
+:root[data-motion="reduced"] .live-activity-focus {
   animation: none;
   display: none;
 }

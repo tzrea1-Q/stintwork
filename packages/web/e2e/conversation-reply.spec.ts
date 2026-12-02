@@ -43,12 +43,7 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
-      await expect(main.getByRole("status", { name: t.stints.stint })).toHaveText(
-        t.conversation.waiting,
-      );
-      await expect(main.getByRole("status", { name: t.stints.stint })).toHaveClass(
-        /text-attention-foreground/,
-      );
+      await expect(main.getByRole("region", { name: t.conversation.requests })).toBeVisible();
       await expect(main.getByText(t.conversation.waiting, { exact: true }).first()).toHaveClass(
         /bg-attention-soft/,
       );

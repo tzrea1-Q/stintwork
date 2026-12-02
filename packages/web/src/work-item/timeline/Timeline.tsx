@@ -10,7 +10,7 @@ import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { summarizeToolGroup } from "./summary";
-import { LiveThinking, WorkingRow } from "./LiveProgress";
+import { LiveThinking, LiveWork, WorkingRow } from "./LiveProgress";
 import { QuestionEntry, WorkEntry } from "./WorkEntry";
 
 export function Timeline({
@@ -41,6 +41,7 @@ export function Timeline({
       const afterWork =
         previous?.kind === "work-live" ||
         previous?.kind === "work-toggle" ||
+        previous?.kind === "work-single" ||
         previous?.kind === "turn-fold" ||
         (previous?.kind === "message" &&
           (previous.event.type === "plan" ||
@@ -80,21 +81,22 @@ export function Timeline({
       );
     if (row.kind === "work-live")
       return (
-        <div key={`work:${key}`}>
-          {row.events.map((event) => (
+        <LiveWork
+          key={`work:${key}`}
+          events={row.events}
+          worktreePath={stint.worktree.path}
+          renderEvent={(event, eventIndex) => (
             <WorkEntry
-              key={
-                event.type === "thought"
-                  ? `thought:${event.id}`
-                  : event.type === "file_edit"
-                    ? `edit:${event.toolCallId}:${event.path}`
-                    : `tool:${event.toolCallId}`
-              }
-              event={event}
+              key={eventIndex}
+              event={event as (typeof row.events)[number]}
               worktreePath={stint.worktree.path}
             />
-          ))}
-        </div>
+          )}
+        />
+      );
+    if (row.kind === "work-single")
+      return (
+        <WorkEntry key={`work:${key}`} event={row.events[0]} worktreePath={stint.worktree.path} />
       );
     const label = summarizeToolGroup(row.events, t);
     return (
