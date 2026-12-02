@@ -5,6 +5,96 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createFakeAgentLauncher } from "./testing.js";
 
+test("interrupting a turn keeps the session open for a reply", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-interrupt-"));
+  try {
+    let working = false;
+    const phases: Array<{ phase: string; interrupted: unknown }> = [];
+    const launcher = createFakeAgentLauncher([{ type: "delay", milliseconds: 10000 }], [], {
+      afterTurnRequests: [[{ type: "expect-prompt", includes: "Next reply" }]],
+    });
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Brief",
+      onEvent: () => {},
+      onPhase: (phase, result) => {
+        if (phase === "work") working = true;
+        phases.push({ phase, interrupted: result.interrupted });
+      },
+      awaitDeveloper: async ({ turn }) =>
+        turn === 1 ? { kind: "reply", id: "next", text: "Next reply" } : { kind: "finish" },
+    });
+    await expect.poll(() => working).toBe(true);
+    const first = stint.interruptTurn?.();
+    expect(stint.interruptTurn?.()).toBe(first);
+    expect(await first).toBe(true);
+    expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+    expect(phases).toContainEqual({ phase: "waiting", interrupted: true });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a naturally completed turn and interrupt settle only once", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-interrupt-race-"));
+  try {
+    const phases: string[] = [];
+    let requested: Promise<boolean> | undefined;
+    const launcher = createFakeAgentLauncher([{ type: "message", text: "Ending" }]);
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Brief",
+      onEvent: (event) => {
+        if (event.type === "message_delta" && event.text === "Ending")
+          requested = stint.interruptTurn?.();
+      },
+      onPhase: (phase) => phases.push(phase),
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+    expect(await requested).toBe(false);
+    expect(phases.filter((phase) => phase === "waiting")).toHaveLength(1);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("interrupt retires a pending permission without cancelling the next turn's permission", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-interrupt-permission-"));
+  try {
+    let requests = 0;
+    const permission = {
+      type: "permission" as const,
+      toolCall: { toolCallId: "tool" },
+      options: [{ optionId: "yes", name: "Allow", kind: "allow_once" as const }],
+    };
+    const launcher = createFakeAgentLauncher([permission], [], {
+      afterTurnRequests: [[permission]],
+    });
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Brief",
+      onEvent: () => {},
+      onPermission: async () => {
+        requests++;
+        if (requests === 1) return new Promise(() => {});
+        return { outcome: { outcome: "selected", optionId: "yes" } };
+      },
+      awaitDeveloper: async ({ turn }) =>
+        turn === 1 ? { kind: "reply", id: "next", text: "Continue" } : { kind: "finish" },
+    });
+    await expect.poll(() => requests).toBe(1);
+    expect(await stint.interruptTurn?.()).toBe(true);
+    expect(await stint.done).toMatchObject({ stopReason: "end_turn" });
+    expect(requests).toBe(2);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("replies and handoff use the same session and cancellation works while waiting", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-conversation-"));
   try {

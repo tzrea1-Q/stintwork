@@ -187,6 +187,7 @@ test("conversation replies, finish, stop and failure through project actions", a
       .poll(async () => (await read(stopped.id)).status, { timeout: 10000 })
       .toBe("stopped");
     expect((await read(stopped.id)).checkpointCommit).toBe(cleanHead);
+    expect((await read(stopped.id)).handoff?.stoppedAt).toBe("Done");
     const failed = await start();
     await expect
       .poll(async () => (await read(failed.id)).status, { timeout: 10000 })

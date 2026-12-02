@@ -71,6 +71,7 @@ export type { StintServerOptions } from "./stints.js";
 // Local safety actions must remain available without GitHub. Stop also cancels
 // preparation and recovery; permission answers include both denial and allowance.
 const localSafetyRoutes = [
+  /^\/api\/stints\/[^/]+\/interrupt$/,
   /^\/api\/stints\/[^/]+\/stop$/,
   /^\/api\/stints\/[^/]+\/permissions\/[^/]+$/,
   /^\/api\/stints\/[^/]+\/questions\/[^/]+$/,

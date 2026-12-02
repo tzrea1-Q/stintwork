@@ -4512,7 +4512,7 @@ test.each(["timeout", "turn", "stop", "shutdown"] as const)(
   },
 );
 
-test.each(["waiting", "work", "fallback"] as const)(
+test.each(["waiting", "work", "interrupt", "fallback"] as const)(
   "conversational recovery accounts for replies after %s",
   async (scenario) => {
     const { project, root, registered, logged, entries, started, calls } = await savedRecovery(
@@ -4565,6 +4565,13 @@ test.each(["waiting", "work", "fallback"] as const)(
             },
           ];
     entries.splice(entries.indexOf(phase), 0, ...messages);
+    if (scenario === "interrupt")
+      entries.push({
+        type: "recovery",
+        version: 1,
+        at: "2026-01-01T00:05:00Z",
+        kind: "interrupt_requested",
+      });
     await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
     if (scenario === "fallback")
       registered.verifyRecovery = async () => {
@@ -4635,9 +4642,16 @@ test.each(["waiting", "work", "fallback"] as const)(
         const prompt = (await calls()).filter((call) => call.method === "session/prompt").at(-1);
         expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
       } else {
+        if (scenario === "interrupt")
+          await expect
+            .poll(
+              async () => (await calls()).filter((call) => call.method === "session/prompt").length,
+            )
+            .toBe(2);
         const prompts = (await calls())
           .filter((call) => call.method === "session/prompt")
           .map((call) => call.params.prompt[0].text);
+        if (scenario === "interrupt") expect(prompts).toHaveLength(2);
         expect(prompts.slice(-2)).toEqual([
           `First queued\n\n${languageInstruction("zh-CN")}`,
           `Second queued\n\n${languageInstruction("zh-CN")}`,

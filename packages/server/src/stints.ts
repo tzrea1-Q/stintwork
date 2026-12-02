@@ -109,6 +109,10 @@ type ActiveStint = {
   ending?: boolean;
   suspending?: boolean;
   interrupting?: boolean;
+  turnInterrupt?: Promise<boolean>;
+  interruptIds?: Map<string, Promise<boolean>>;
+  turnWorking?: boolean;
+  recordInterrupt?: (kind: "requested" | "failed" | "landed") => void;
   suspend?: () => Promise<void> | undefined;
   recoveryBlocked?: boolean;
   ownsRecoveryReservation?: boolean;
@@ -376,6 +380,12 @@ export function addStintRoutes(
       if (state.stopRecorded) return;
       recordRecovery({ kind: "stop_requested" });
       state.stopRecorded = true;
+    };
+    state.recordInterrupt = (kind) => {
+      if (kind === "landed") append({ type: "interrupted", at: new Date().toISOString() });
+      else
+        recordRecovery({ kind: kind === "requested" ? "interrupt_requested" : "interrupt_failed" });
+      refresh();
     };
     if (state.stopRequested) state.recordStop();
     if (selected && !recovery) {
@@ -877,6 +887,12 @@ export function addStintRoutes(
         onPhase: (phase, result) => {
           if (state.ending || state.suspending || (state.stopRequested && phase === "work")) return;
           if (!attempt) throw new Error("Agent phase has no recorded process attempt.");
+          if (phase === "work") state.turnWorking = true;
+          else if (phase === "waiting") state.turnWorking = false;
+          if (phase === "waiting" && state.turnInterrupt) {
+            state.recordInterrupt?.("landed");
+            state.turnInterrupt = undefined;
+          }
           const output = collectedOutput(result);
           const progress = {
             phase,
@@ -897,6 +913,8 @@ export function addStintRoutes(
           recordRecovery({ kind: "phase", attemptId: attempt.id, progress });
           if (state.conversational && phase === "work")
             state.appendConversation?.({ type: "conversation_state", state: "working" });
+          if (state.conversational && phase === "waiting")
+            state.appendConversation?.({ type: "conversation_state", state: "waiting" });
           if (phase === "work") workStarted = true;
           savedProgress = { ...savedProgress, ...progress, reply: progress.reply };
         },
@@ -1297,6 +1315,52 @@ export function addStintRoutes(
       }
     }
     return context.json({ requestId: context.req.param("requestId"), optionId: result.optionId });
+  });
+  app.post("/api/stints/:stintId/interrupt", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    const id = context.req.param("stintId");
+    const state = [...active.values()].find((entry) => entry.id === id);
+    const requestId = context.req.header("idempotency-key");
+    if (requestId !== undefined && (!requestId.trim() || requestId.length > 200))
+      return context.json({ code: "invalid-interrupt-id" }, 400);
+    if (
+      !state?.conversational ||
+      !state.handle?.interruptTurn ||
+      !state.recordInterrupt ||
+      state.ending ||
+      state.suspending ||
+      state.stopRequested ||
+      state.finishing
+    )
+      return context.json({ code: "interrupt-unavailable" }, 409);
+    const previous = requestId ? state.interruptIds?.get(requestId) : undefined;
+    if (state.waiter && !state.turnInterrupt && !previous)
+      return context.json({ stintId: id }, 202);
+    if (!state.turnWorking && !state.turnInterrupt && !previous)
+      return context.json({ code: "interrupt-unavailable" }, 409);
+    if (!state.turnInterrupt && !previous) {
+      state.recordInterrupt("requested");
+      state.turnInterrupt = state.handle.interruptTurn();
+    }
+    const pending = previous ?? state.turnInterrupt;
+    if (!pending) return context.json({ code: "interrupt-unavailable" }, 409);
+    if (requestId) {
+      state.interruptIds ??= new Map();
+      state.interruptIds.set(requestId, pending);
+    }
+    try {
+      await pending;
+      return context.json({ stintId: id }, 202);
+    } catch {
+      if (requestId) state.interruptIds?.delete(requestId);
+      if (state.turnInterrupt === pending) {
+        state.recordInterrupt("failed");
+        state.turnInterrupt = undefined;
+      }
+      return context.json({ code: "interrupt-failed" }, 502);
+    }
   });
   app.post("/api/stints/:stintId/confirm-agent", (context) => {
     const origin = context.req.header("origin");
@@ -2188,6 +2252,24 @@ export function addStintRoutes(
             at: new Date().toISOString(),
             event: { type: "reply_delivery", id, delivery: "uncertain" },
           });
+        if (recovery.interruptRequestedAt && recovery.progress && recovery.attempt) {
+          appendRecovery({ type: "interrupted", at: new Date().toISOString() });
+          appendRecovery({
+            type: "recovery",
+            version: 1,
+            at: new Date().toISOString(),
+            kind: "phase",
+            attemptId: recovery.attempt.id,
+            progress: { phase: "waiting" },
+          });
+          appendRecovery({
+            type: "event",
+            at: new Date().toISOString(),
+            event: { type: "conversation_state", state: "waiting" },
+          });
+          recovery.progress = { ...recovery.progress, phase: "waiting", reply: undefined };
+          recovery.interruptRequestedAt = undefined;
+        }
         const entry: StintLogEntry = {
           type: "recovery",
           version: 1,

@@ -163,6 +163,33 @@ test("active conversation keeps review in More and removes the start action from
   window.history.replaceState(null, "", "/");
 });
 
+test("ending without approval asks for confirmation and uses the stop action", async () => {
+  const { render, screen, within, waitFor } = await import("@testing-library/react");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const active = { ...recoveryStint("resumed"), waiting: true };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(active)} />);
+  const user = userEvent.setup();
+  const main = screen.getByRole("main", { name: "Recovery 原文" });
+  await user.click(within(main).getByRole("button", { name: "More actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "End stint without approving" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(fetcher).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button", { name: "End stint without approving" }));
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(`/api/stints/${active.id}/stop`, { method: "POST" }),
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
 test("inspection discards a late diff when the work item changes and refreshes on HEAD", async () => {
   const { render, screen, waitFor } = await import("@testing-library/react");
   const { default: userEvent } = await import("@testing-library/user-event");

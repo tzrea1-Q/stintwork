@@ -53,6 +53,7 @@ test("every registered write route has an identity classification", async () => 
     ];
     const localSafety = [
       "/api/stints/:stintId/stop",
+      "/api/stints/:stintId/interrupt",
       "/api/stints/:stintId/permissions/:requestId",
       "/api/stints/:stintId/questions/:requestId",
       "/api/work-items/:slug/checks/cancel",

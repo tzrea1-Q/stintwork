@@ -30,7 +30,6 @@ import {
 } from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
 import { StintStream } from "../StintStream";
-import { StopStint } from "../StopStint";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -239,7 +238,6 @@ function Segment({
           {fullTime(stint.startedAt, language)}
         </time>
       </div>
-      {active && <StopStint stintId={active.id} recovering={!!active.recovery?.state} />}
       {recorded && (
         <StintStream
           stint={recorded}

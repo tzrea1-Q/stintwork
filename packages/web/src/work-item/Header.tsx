@@ -4,10 +4,17 @@ import { builtInWorkflows } from "@stintwork/core";
 import { Maximize2, Minimize2, MoreHorizontal, X } from "lucide-react";
 import { m } from "motion/react";
 import { type RefObject, useRef, useState } from "react";
+import { toast } from "sonner";
 import { stageName, workflowName } from "../i18n/workflow-names";
 import { MarkShipped } from "../MarkShipped";
 import { recoveryStatus } from "../StintRecovery";
 import { Button } from "../ui/Button";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogTitle,
+} from "../ui/AlertDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,6 +66,10 @@ export function Header({
   const reviewPending = useRef(false);
   const shippedPending = useRef(false);
   const [shippedOpen, setShippedOpen] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState(false);
+  const endPending = useRef(false);
   const canMarkShipped =
     state.localTracker &&
     !item.github &&
@@ -147,7 +158,10 @@ export function Header({
             {t.conversation.inspect}
           </Button>
         )}
-        {(canCustomise || showReview || canMarkShipped) && (
+        {(canCustomise ||
+          showReview ||
+          canMarkShipped ||
+          item.activeStint?.status === "running") && (
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -173,6 +187,11 @@ export function Header({
                   moreButton.current?.focus();
                   setShippedOpen(true);
                 }
+                if (endPending.current) {
+                  endPending.current = false;
+                  event.preventDefault();
+                  setEndOpen(true);
+                }
                 if (reviewPending.current) {
                   reviewPending.current = false;
                   event.preventDefault();
@@ -187,6 +206,15 @@ export function Header({
                 }
               }}
             >
+              {item.activeStint?.status === "running" && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    endPending.current = true;
+                  }}
+                >
+                  {t.conversation.endWithoutApproving}
+                </DropdownMenuItem>
+              )}
               {canMarkShipped && (
                 <DropdownMenuItem
                   onSelect={() => {
@@ -264,6 +292,55 @@ export function Header({
         onOpenChange={setShippedOpen}
         returnFocus={moreButton}
       />
+      <AlertDialog
+        open={endOpen}
+        onOpenChange={(open) => {
+          if (!ending) setEndOpen(open);
+        }}
+      >
+        <AlertDialogContent
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            moreButton.current?.focus();
+          }}
+        >
+          <AlertDialogTitle className="mb-3 text-lg font-medium">
+            {t.conversation.endWithoutApproving}
+          </AlertDialogTitle>
+          <p className="mb-4">{t.conversation.endWithoutApprovingDescription}</p>
+          {endError && <p role="alert">{t.conversation.actionFailed}</p>}
+          <div className="flex gap-2">
+            <AlertDialogCancel asChild>
+              <Button disabled={ending}>{t.stints.cancel}</Button>
+            </AlertDialogCancel>
+            <Button
+              variant="danger"
+              disabled={ending}
+              onClick={() => {
+                if (ending || !item.activeStint) return;
+                setEnding(true);
+                setEndError(false);
+                void fetch(`/api/stints/${encodeURIComponent(item.activeStint.id)}/stop`, {
+                  method: "POST",
+                })
+                  .then((response) => {
+                    if (!response.ok) throw new Error();
+                    toast.success(t.actionToast.stintStopped);
+                    setEndOpen(false);
+                  })
+                  .catch(() => {
+                    toast.error(t.actionToast.failed);
+                    setEndError(true);
+                  })
+                  .finally(() => setEnding(false));
+              }}
+            >
+              {t.conversation.endWithoutApproving}
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
       {refreshing && (
         <p role="status" className="px-4 text-sm text-muted-foreground sm:px-7">
           {t.board.githubStatus.pending}

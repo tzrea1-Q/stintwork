@@ -15,6 +15,27 @@ import {
   type StintLogEvent,
 } from "./stints.js";
 
+test("an interrupted log entry atomically restores waiting recovery state", () => {
+  const entries: StintLogEntry[] = [
+    started,
+    {
+      type: "recovery",
+      version: 1,
+      at: "2026-12-02T00:00:00Z",
+      kind: "phase",
+      attemptId: "attempt",
+      progress: { phase: "work", reply: "reply" },
+    },
+    { type: "recovery", version: 1, at: "2026-12-02T00:00:01Z", kind: "interrupt_requested" },
+    { type: "interrupted", at: "2026-12-02T00:00:02Z" },
+  ];
+  expect(entries.every(isStintLogEntry)).toBe(true);
+  expect(foldStintLog(entries)).toMatchObject({
+    waiting: true,
+    recovery: { progress: { phase: "waiting", reply: undefined }, interruptRequestedAt: undefined },
+  });
+});
+
 test("stint log folding retains structured notes, old English and future message codes", () => {
   const entries = [
     {

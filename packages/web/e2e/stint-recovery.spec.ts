@@ -130,9 +130,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           drawer.getByRole("button", { name: t.conversation.finish, exact: true }),
         ).toHaveCount(0);
-        await expect(
-          live.getByRole("button", { name: t.stints.stopStint, exact: true }),
-        ).toBeEnabled();
+        await expect(drawer.getByRole("button", { name: t.stints.moreActions })).toBeEnabled();
         const conversation = drawer.getByRole("region", { name: t.conversation.title });
         await expect
           .poll(() =>
@@ -441,11 +439,15 @@ for (const language of ["en", "zh-CN"] as const) {
       stopped++;
       await route.fulfill({ json: {} });
     });
-    const stop = live.getByRole("button", { name: t.stints.stopStint, exact: true });
-    await stop.focus();
+    const more = drawer.getByRole("button", { name: t.stints.moreActions });
+    await more.focus();
     await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: t.conversation.endWithoutApproving }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: t.conversation.endWithoutApproving })
+      .click();
     await expect.poll(() => stopped).toBe(1);
-    await expect(live.getByRole("button", { name: t.stints.stopping })).toBeDisabled();
     await capture(page, info, "stop-during-resuming", ".work-item-drawer");
     f.publish({ ...f.stint, status: "stopped", endedAt: "2026-10-26T10:05:00Z", events: [] });
     await expect(live.getByRole("button", { name: t.stints.stopStint, exact: true })).toHaveCount(
