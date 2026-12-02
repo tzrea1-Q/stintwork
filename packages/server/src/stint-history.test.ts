@@ -42,6 +42,7 @@ import {
 import {
   gateReadiness,
   languageInstruction,
+  stageCloseInstruction,
   indexStints,
   summarizeStint,
   type ProjectSnapshot,
@@ -4653,8 +4654,8 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
           .map((call) => call.params.prompt[0].text);
         if (scenario === "interrupt") expect(prompts).toHaveLength(2);
         expect(prompts.slice(-2)).toEqual([
-          `First queued\n\n${languageInstruction("zh-CN")}`,
-          `Second queued\n\n${languageInstruction("zh-CN")}`,
+          `First queued\n\n${stageCloseInstruction}\n\n${languageInstruction("zh-CN")}`,
+          `Second queued\n\n${stageCloseInstruction}\n\n${languageInstruction("zh-CN")}`,
         ]);
         expect(prompts).not.toContain("In flight");
         expect(read().events).toContainEqual(
