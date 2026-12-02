@@ -1,4 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineUserMessageRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ProposedPlanCard.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineAssistantRows.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
   type AgentProfile,
@@ -7,7 +13,7 @@ import {
   type StintEvent,
   type StintToolContent,
 } from "@stintwork/core";
-import { Check, FileCode2, ListChecks, Wrench } from "lucide-react";
+import { Check, Copy, FileCode2, ListChecks, Wrench } from "lucide-react";
 import { m } from "motion/react";
 import { useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
@@ -18,12 +24,45 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
+import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Disclosure } from "./ui/Disclosure";
 import { Markdown } from "./ui/Markdown";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { blur, shift, spring, useReducedMotionSafe } from "./ui/motion";
+
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+function CopyMessage({ text }: { text: string }) {
+  const { t } = useLanguage();
+  const [message, setMessage] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage(t.stints.copied);
+    } catch {
+      setMessage(t.timeline.copyMessageFailed);
+    }
+  }
+  return (
+    <div className="absolute right-0 top-0 flex items-center gap-2 opacity-0 transition-opacity duration-(--motion-duration-color) group-hover/message:opacity-100 group-focus-within/message:opacity-100 [@media(hover:none)]:opacity-100">
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={t.timeline.copyMessage} onClick={copy}>
+              <Copy aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{t.timeline.copyMessage}</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+      <span role="status" className="sr-only">
+        {message}
+      </span>
+    </div>
+  );
+}
 
 function SendAgain({ stintId, text }: { stintId: string; text: string }) {
   const { t } = useLanguage();
@@ -150,9 +189,25 @@ function PermissionPrompt({
       }
     }
     return (
-      <p className="text-sm text-muted-foreground" role="status">
-        {subject} · {pending ? t.conversation.waitingBelow : outcome}
-      </p>
+      <AnimatedDisclosure
+        label={
+          <span className="text-muted-foreground">
+            {subject} · {pending ? t.conversation.waitingBelow : outcome}
+          </span>
+        }
+      >
+        <div className="ml-7 min-w-0 text-sm">
+          {event.kind && <p>{stintEventKind(event.kind, t.stints.toolKinds)}</p>}
+          {event.options.length > 0 && (
+            <ul>
+              {event.options.map((option) => (
+                <li key={option.optionId}>{option.name}</li>
+              ))}
+            </ul>
+          )}
+          <PermissionDetails details={event.details} />
+        </div>
+      </AnimatedDisclosure>
     );
   }
   return (
@@ -221,60 +276,85 @@ export function StintStream({
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
-  const renderEvent = (event: StintEvent, index: number) => {
+  const renderEvent = (event: StintEvent, index: number, afterWork = false) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
-      return (
-        event.type === "plan" && (
-          <section
-            key={event.id}
-            className="stint-plan rounded-md border border-input bg-muted p-3 [&_h4]:mb-3 [&_h4]:flex [&_h4]:items-center [&_h4]:gap-2 [&_li]:flex [&_li]:items-center [&_li]:gap-2 [&_li]:py-1 [&_ol]:m-0 [&_ol]:list-none [&_ol]:p-0 [&_small]:ml-auto [&_small]:text-muted-foreground"
-            aria-label={t.stints.stintPlan}
-          >
-            <h4>
-              <ListChecks className="size-icon-sm shrink-0" aria-hidden="true" />
-              {t.stints.plan}{" "}
-              <span className="muted text-muted-foreground">
-                {event.entries.filter((entry) => entry.status === "completed").length}/
-                {event.entries.length}
+      const completed = event.entries.filter((entry) => entry.status === "completed").length;
+      const current =
+        event.entries.find((entry) => entry.status === "in_progress") ??
+        event.entries.find((entry) => entry.status === "pending");
+      const card = (
+        <section
+          key={event.id}
+          className="stint-plan rounded-md border border-input bg-muted p-3 [&_h4]:mb-3 [&_h4]:flex [&_h4]:items-center [&_h4]:gap-2 [&_li]:flex [&_li]:items-center [&_li]:gap-2 [&_li]:py-1 [&_ol]:m-0 [&_ol]:list-none [&_ol]:p-0 [&_small]:ml-auto [&_small]:text-muted-foreground"
+          aria-label={t.stints.stintPlan}
+        >
+          <h4>
+            <ListChecks className="size-icon-sm shrink-0" aria-hidden="true" />
+            {t.stints.plan}{" "}
+            <span className="muted text-muted-foreground">
+              {event.entries.filter((entry) => entry.status === "completed").length}/
+              {event.entries.length}
+            </span>
+          </h4>
+          <ol>
+            {event.entries.map((entry) => {
+              const occurrence = (occurrences.get(entry.content) ?? 0) + 1;
+              occurrences.set(entry.content, occurrence);
+              return (
+                <li
+                  key={`${entry.content}:${occurrence}`}
+                  className={
+                    entry.status === "completed"
+                      ? "stint-step-completed text-success-foreground"
+                      : ""
+                  }
+                >
+                  {entry.status === "completed" && (
+                    <Check className="size-icon-sm shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{entry.content}</span>
+                  <small>
+                    <span className="mr-2">{t.timeline.priority[entry.priority]}</span>
+                    <Badge
+                      variant={
+                        entry.status === "completed"
+                          ? "success"
+                          : entry.status === "in_progress"
+                            ? "accent"
+                            : "secondary"
+                      }
+                    >
+                      {t.stints.progress[entry.status]}
+                    </Badge>
+                  </small>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      );
+      return conversation ? (
+        <AnimatedDisclosure
+          key={event.id}
+          label={
+            <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+              <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+              <span
+                className="truncate"
+                data-truncate
+                title={`${t.timeline.tasks(completed, event.entries.length)}${current ? ` · ${current.content}` : ""}`}
+              >
+                {t.timeline.tasks(completed, event.entries.length)}
+                {current ? ` · ${current.content}` : ""}
               </span>
-            </h4>
-            <ol>
-              {event.entries.map((entry) => {
-                const occurrence = (occurrences.get(entry.content) ?? 0) + 1;
-                occurrences.set(entry.content, occurrence);
-                return (
-                  <li
-                    key={`${entry.content}:${occurrence}`}
-                    className={
-                      entry.status === "completed"
-                        ? "stint-step-completed text-success-foreground"
-                        : ""
-                    }
-                  >
-                    {entry.status === "completed" && (
-                      <Check className="size-icon-sm shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{entry.content}</span>
-                    <small>
-                      <Badge
-                        variant={
-                          entry.status === "completed"
-                            ? "success"
-                            : entry.status === "in_progress"
-                              ? "accent"
-                              : "secondary"
-                        }
-                      >
-                        {t.stints.progress[entry.status]}
-                      </Badge>
-                    </small>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        )
+            </span>
+          }
+        >
+          {card}
+        </AnimatedDisclosure>
+      ) : (
+        card
       );
     }
     if (
@@ -309,19 +389,30 @@ export function StintStream({
         }
         animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
         transition={spring.arrive}
-        className={`stint-event min-w-0 border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring [overflow-wrap:anywhere] stint-event-${event.type}`}
+        className={`stint-event group/message min-w-0 focus:outline focus:outline-2 focus:outline-ring [overflow-wrap:anywhere] stint-event-${event.type} ${conversation && event.type === "message" ? `pt-2 ${afterWork ? "pb-2" : "pb-4"}` : conversation && event.type === "developer_message" ? "pb-4" : conversation ? "" : "border-b border-border py-3"}`}
         key={`${event.type}:${key}`}
       >
         {(event.type === "message" || event.type === "thought") && (
-          <div>
+          <div className={conversation && event.type === "message" ? "relative" : undefined}>
             {event.type === "thought" && <small>{t.stints.agentThought}</small>}
-            <Markdown className={event.type === "thought" ? "text-muted-foreground" : undefined}>
+            <Markdown
+              className={
+                event.type === "thought"
+                  ? "text-muted-foreground"
+                  : conversation
+                    ? "pr-10 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+                    : undefined
+              }
+            >
               {event.type === "message" ? renderCoreText(event.message, event.text, t) : event.text}
             </Markdown>
+            {conversation && event.type === "message" && (
+              <CopyMessage text={renderCoreText(event.message, event.text, t)} />
+            )}
           </div>
         )}
         {event.type === "developer_message" && (
-          <div className="ml-auto w-fit max-w-[80%] rounded-lg bg-muted p-3 text-sm">
+          <div className="ml-auto w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-sm">
             <span className="sr-only">{t.conversation.developer}</span>
             <p className="m-0 whitespace-pre-wrap">{event.text}</p>
             {event.delivery && (
@@ -455,7 +546,7 @@ export function StintStream({
         {conversation ? (
           <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
         ) : (
-          stint.events.map(renderEvent)
+          stint.events.map((event, index) => renderEvent(event, index))
         )}
         {stint.error && stint.recovery?.state !== "fallback" && (
           <p role="alert" className="warning text-attention-foreground">

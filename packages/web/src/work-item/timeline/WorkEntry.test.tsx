@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { WorkEntry } from "./WorkEntry";
+
+test("shows command output and status in a keyboard disclosure", () => {
+  render(
+    <WorkEntry
+      event={{
+        type: "tool_call",
+        toolCallId: "1",
+        kind: "execute",
+        command: "npm test",
+        status: "failed",
+        output: "failure output",
+      }}
+    />,
+  );
+  const summary = screen.getByText("npm test", { selector: "span" }).closest("summary");
+  expect(summary).not.toBeNull();
+  fireEvent.click(summary as HTMLElement);
+  expect(screen.getByText("failure output")).toBeVisible();
+  expect(screen.getByText(/failed/)).toBeVisible();
+});
+
+test("shows file content and thought text on expansion", () => {
+  render(
+    <>
+      <WorkEntry
+        event={{
+          type: "file_edit",
+          toolCallId: "1",
+          path: "/repo/file.ts",
+          oldText: "before",
+          newText: "after",
+        }}
+        worktreePath="/repo"
+      />
+      <WorkEntry event={{ type: "thought", id: "2", text: "A thought. More detail." }} />
+    </>,
+  );
+  fireEvent.click(screen.getByText("file.ts"));
+  expect(screen.getByText(/before/)).toBeVisible();
+  fireEvent.click(screen.getByText("A thought."));
+  expect(screen.getByText("A thought. More detail.")).toBeVisible();
+});
+
+test("reports changed line counts without counting unchanged lines", () => {
+  render(
+    <WorkEntry
+      event={{
+        type: "file_edit",
+        toolCallId: "edit",
+        path: "a.ts",
+        oldText: "same\nold\n",
+        newText: "same\nnew\nextra\n",
+      }}
+    />,
+  );
+  expect(screen.getByRole("group", { name: "2 additions, 1 deletions" })).toBeVisible();
+});
+
+test("keyboard opens and closes details with reduced motion", async () => {
+  const { setMotion } = await import("../../appearance");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  setMotion("reduced");
+  try {
+    render(
+      <WorkEntry
+        event={{ type: "tool_call", toolCallId: "c", title: "Inspect", output: "output" }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Inspect" });
+    trigger.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("output")).toBeVisible();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    setMotion("system");
+  }
+});
+
+test.each(["read", "edit", "search", "delete", "move", "fetch", "other"])(
+  "retains %s tool details",
+  async (kind) => {
+    const userEvent = (await import("@testing-library/user-event")).default;
+    render(
+      <WorkEntry
+        event={{
+          type: "tool_call",
+          toolCallId: "tool",
+          kind,
+          title: `Tool ${kind}`,
+          status: "failed",
+          locations: [{ path: "file.ts", line: 7 }],
+          content: [{ type: "text", text: "content" }],
+          output: "raw output",
+        }}
+      />,
+    );
+    const trigger = screen.getByRole("button");
+    await userEvent.setup().click(trigger);
+    expect(screen.getByText(/file.ts:7/)).toBeVisible();
+    expect(screen.getByText("content")).toBeVisible();
+    expect(screen.getByText("raw output")).toBeVisible();
+    expect(screen.getByText(/failed/)).toBeVisible();
+  },
+);

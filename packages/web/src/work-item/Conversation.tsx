@@ -33,7 +33,7 @@ import { StopStint } from "../StopStint";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { Disclosure } from "../ui/Disclosure";
+import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
 import {
   followAfterDisclosureScroll,
   followAfterScroll,
@@ -196,12 +196,12 @@ function Segment({
   if (stint.status === "preparation-failed")
     return (
       <li className="min-w-0 border-t border-border py-2 text-muted-foreground">
-        <Disclosure
+        <AnimatedDisclosure
           label={`${segmentLabel(stint, state)} · ${state.t.stints.statuses[stint.status]}`}
         >
           <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
           {stint.error && <p>{renderCoreText(stint.errorMessage, stint.error, state.t)}</p>}
-        </Disclosure>
+        </AnimatedDisclosure>
       </li>
     );
   return (

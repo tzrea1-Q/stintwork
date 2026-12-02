@@ -119,6 +119,15 @@ export function deriveTimelineRows(
           !stint.events.slice(0, firstBoundary).some(isSetup)
         ? -1
         : firstBoundary;
+  const working = stint.status === "running" && !stint.waiting && !stint.finishing;
+  const currentTurnBoundary = stint.events.reduce(
+    (last, event, index) =>
+      (event.type === "conversation_state" && event.state === "waiting") ||
+      (event.type === "developer_message" && event.delivery !== "queued")
+        ? index
+        : last,
+    -1,
+  );
   let turn: TimelineRow[] = [];
   let work: WorkEvent[] = [];
   let startedAt = stint.startedAt;
@@ -186,7 +195,7 @@ export function deriveTimelineRows(
       work.push(event);
       continue;
     }
-    flushWork();
+    flushWork(working && index > currentTurnBoundary);
     if (event.type === "developer_message") {
       // A queued reply has not started another turn yet.
       flushTurn(event.delivery !== "queued");
@@ -200,15 +209,9 @@ export function deriveTimelineRows(
       rows.push({ kind: "message", event });
     } else turn.push({ kind: "message", event });
   }
-  const working = stint.status === "running" && !stint.waiting && !stint.finishing;
   flushTurn(!working, stint.endedAt);
   if (!working) setTurnDuration(stint.endedAt);
   const visibleLive = working && !pendingPermission;
-  const lastLive = visibleLive ? rows.map((row) => row.kind).lastIndexOf("work-live") : rows.length;
-  for (let index = 0; index < lastLive; index++) {
-    const row = rows[index];
-    if (row.kind === "work-live") rows[index] = { ...row, kind: "work-toggle" };
-  }
   if (visibleLive) {
     const latestWorking = [...stint.events]
       .reverse()

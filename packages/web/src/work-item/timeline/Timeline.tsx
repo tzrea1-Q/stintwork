@@ -3,35 +3,15 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, Stint, StintEvent } from "@stintwork/core";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
-import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { summarizeToolGroup } from "./summary";
-import { LiveThinking, LiveWork, WorkingRow } from "./LiveProgress";
-
-function TimelineDisclosure({
-  label,
-  className,
-  children,
-}: {
-  label: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Disclosure
-      label={label}
-      className={className}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      {open ? children : null}
-    </Disclosure>
-  );
-}
+import { LiveThinking, WorkingRow } from "./LiveProgress";
+import { WorkEntry } from "./WorkEntry";
 
 export function Timeline({
   stint,
@@ -42,56 +22,88 @@ export function Timeline({
   stint: Stint;
   profile?: AgentProfile;
   replay?: boolean;
-  renderEvent: (event: StintEvent, index: number) => ReactNode;
+  renderEvent: (event: StintEvent, index: number, afterWork?: boolean) => ReactNode;
 }) {
   const { t } = useLanguage();
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
-  const renderRow = (row: TimelineRow, index: number): ReactNode => {
-    if (row.kind === "message") return renderEvent(row.event, index);
+  const renderRow = (row: TimelineRow, index: number, siblings: TimelineRow[]): ReactNode => {
+    if (row.kind === "message") {
+      const previous = siblings[index - 1];
+      const afterWork =
+        previous?.kind === "work-live" ||
+        previous?.kind === "work-toggle" ||
+        previous?.kind === "turn-fold" ||
+        (previous?.kind === "message" &&
+          (previous.event.type === "plan" ||
+            previous.event.type === "permission_request" ||
+            previous.event.type === "permission"));
+      return renderEvent(row.event, index, afterWork);
+    }
     if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;
     if (row.kind === "attempt-fold") return null;
     if (row.kind === "turn-fold")
       return (
-        <TimelineDisclosure
+        <AnimatedDisclosure
           key={`turn:${index}`}
           label={
             row.duration === undefined
               ? t.timeline.worked
               : t.timeline.workedFor(formatDuration(row.duration, t))
           }
-          className="border-b border-border"
+          className="[&>summary]:border-b [&>summary]:border-border [&>summary]:pb-1.5"
         >
           {row.rows.map(renderRow)}
-        </TimelineDisclosure>
+        </AnimatedDisclosure>
       );
     const first = row.events[0];
     const key =
       first && "id" in first ? first.id : first && "toolCallId" in first ? first.toolCallId : index;
     if (row.kind === "worktree-setup")
       return (
-        <TimelineDisclosure
+        <AnimatedDisclosure
           key={`setup:${key}`}
           label={`${t.timeline.ready(agentName(stint.agent, profile ? [profile] : []))}${row.duration === undefined ? "" : ` · ${formatDuration(row.duration, t)}`}`}
         >
-          {row.events.map(renderEvent)}
-        </TimelineDisclosure>
+          {row.events.map((event, eventIndex) => renderEvent(event, eventIndex))}
+        </AnimatedDisclosure>
       );
     if (row.kind === "work-live")
       return (
-        <LiveWork
-          key={`work:${key}`}
-          events={row.events}
-          renderEvent={renderEvent}
-          worktreePath={stint.worktree.path}
-        />
+        <div key={`work:${key}`}>
+          {row.events.map((event) => (
+            <WorkEntry
+              key={
+                event.type === "thought"
+                  ? `thought:${event.id}`
+                  : event.type === "file_edit"
+                    ? `edit:${event.toolCallId}:${event.path}`
+                    : `tool:${event.toolCallId}`
+              }
+              event={event}
+              worktreePath={stint.worktree.path}
+            />
+          ))}
+        </div>
       );
     const label = summarizeToolGroup(row.events, t);
     return (
-      <TimelineDisclosure key={`work:${key}`} label={label} className="border-b border-border">
-        {row.events.map(renderEvent)}
-      </TimelineDisclosure>
+      <AnimatedDisclosure key={`work:${key}`} label={label}>
+        {row.events.map((event) => (
+          <WorkEntry
+            key={
+              event.type === "thought"
+                ? `thought:${event.id}`
+                : event.type === "file_edit"
+                  ? `edit:${event.toolCallId}:${event.path}`
+                  : `tool:${event.toolCallId}`
+            }
+            event={event}
+            worktreePath={stint.worktree.path}
+          />
+        ))}
+      </AnimatedDisclosure>
     );
   };
   return (

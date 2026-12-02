@@ -226,7 +226,7 @@ test("Chinese history formats dates with Intl and replays original non-ASCII out
   expect(log.getByText("Agent output 原文 café 🚀")).toBeInTheDocument();
   expect(log.getByText("Agent thought 原文")).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Stint 计划" })).toHaveTextContent(
-    "Agent plan 原文已完成",
+    "Agent plan 原文高优先级已完成",
   );
   expect(log.getByText("printf 原文")).toBeInTheDocument();
   await user.click(log.getByText("工具输出", { selector: "summary" }));

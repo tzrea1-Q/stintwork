@@ -469,9 +469,9 @@ test("conversation groups steps in order, retaining late tool updates in their o
   const groups = deriveTimelineRows(current);
   expect(groups.map((group) => group.kind)).toEqual([
     "message",
-    "work-toggle",
+    "work-live",
     "message",
-    "work-toggle",
+    "work-live",
     "message",
   ]);
   expect(groups[1]).toMatchObject({
@@ -479,12 +479,12 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[3]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  const disclosure = screen.getByText("Performed 1 action");
+  const disclosure = screen.getByText("Run");
   expect(disclosure.closest("details")).not.toHaveAttribute("open");
   expect(screen.getByText(/git add · Waiting for you/)).toBeVisible();
   await userEvent.setup().click(disclosure);
   expect(screen.getByText("Thinking")).toBeVisible();
-  expect(screen.getByText("completed")).toBeVisible();
+  expect(screen.getByText(/completed/)).toBeVisible();
 });
 
 test("a developer message separates step groups and conversation state stays invisible", async () => {
@@ -531,10 +531,11 @@ test("permission receipts do not split consecutive steps and plans stay visible"
   expect(deriveTimelineRows(current).map((row) => row.kind)).toEqual([
     "working",
     "message",
-    "work-toggle",
+    "work-live",
     "message",
   ]);
   render(<StintStream stint={current} conversation replay />);
+  await userEvent.setup().click(screen.getByText("Tasks 0/1 · Plan"));
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
   expect(screen.getByText(/git add · Yes, proceed/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Allow/ })).not.toBeInTheDocument();
@@ -546,8 +547,8 @@ test("an open group stays open as a tool update arrives after the next message",
     { type: "message", id: "next", text: "Next message" },
   ];
   const { rerender } = render(<StintStream stint={stint(events)} conversation />);
-  await userEvent.setup().click(screen.getByText("Performed 1 action"));
-  const disclosure = screen.getByText("Performed 1 action").closest("details");
+  await userEvent.setup().click(screen.getByText("Command"));
+  const disclosure = screen.getByText("Command").closest("details");
   expect(disclosure).toHaveAttribute("open");
   rerender(
     <StintStream
@@ -558,8 +559,8 @@ test("an open group stays open as a tool update arrives after the next message",
       conversation
     />,
   );
-  expect(screen.getByText("Performed 1 action").closest("details")).toHaveAttribute("open");
-  expect(screen.getByText("completed")).toBeVisible();
+  expect(screen.getByText("Command").closest("details")).toHaveAttribute("open");
+  expect(screen.getByText(/completed/)).toBeVisible();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -720,4 +721,144 @@ test("permission history identifies the requested command", () => {
   };
   render(<StintStream stint={stint([command, decision])} conversation replay />);
   expect(screen.getByText("git status · Yes, proceed")).toBeVisible();
+});
+
+test("live plan summary expands into the status card", async () => {
+  render(
+    <StintStream
+      conversation
+      stint={stint([
+        {
+          type: "plan",
+          id: "plan",
+          entries: [
+            { content: "Done", priority: "high", status: "completed" },
+            { content: "Next", priority: "medium", status: "in_progress" },
+          ],
+        },
+      ])}
+    />,
+  );
+  await userEvent.setup().click(screen.getByText("Tasks 1/2 · Next"));
+  expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
+  expect(screen.getByText("Next", { exact: true })).toBeVisible();
+});
+
+test("copies an assistant message", async () => {
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  render(
+    <StintStream
+      conversation
+      stint={stint([{ type: "message", id: "answer", text: "Copy this" }])}
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "Copy message" }));
+  expect(write).toHaveBeenCalledWith("Copy this");
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  write.mockRestore();
+});
+
+test("plan disclosure focus followed by Enter opens the plan", async () => {
+  render(
+    <StintStream
+      conversation
+      stint={stint([
+        {
+          type: "plan",
+          id: "plan",
+          entries: [{ content: "Scene task", priority: "medium", status: "in_progress" }],
+        },
+      ])}
+    />,
+  );
+  const label = screen.getByRole("button", { name: "Tasks 0/1 · Scene task" });
+  label.focus();
+  expect(label).toHaveFocus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
+});
+
+test.each(["full", "reduced"] as const)(
+  "plan and command entries expand by pointer with %s motion",
+  async (motion) => {
+    const { setMotion } = await import("./appearance");
+    setMotion(motion);
+    const current = stint([
+      {
+        type: "plan",
+        id: "plan",
+        entries: [{ content: "Scene task", priority: "medium", status: "in_progress" }],
+      },
+      {
+        type: "tool_call",
+        toolCallId: "command",
+        kind: "execute",
+        command: "printf scene",
+        output: "Long output",
+      },
+      { type: "message", id: "answer", text: "Scene answer" },
+    ]);
+    const user = userEvent.setup();
+    render(<StintStream stint={current} conversation />);
+    await user.click(screen.getByRole("button", { name: "Tasks 0/1 · Scene task" }));
+    expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "printf scene" }));
+    expect(screen.getByText("Long output")).toBeVisible();
+    setMotion("system");
+  },
+);
+
+test("a finished work group exposes its entries after keyboard expansion", async () => {
+  const current = {
+    ...stint([
+      {
+        type: "tool_call" as const,
+        toolCallId: "command",
+        kind: "execute",
+        title: "Command 1",
+        output: "done",
+      },
+      { type: "message" as const, id: "answer", text: "Final answer" },
+    ]),
+    waiting: true,
+  };
+  const user = userEvent.setup();
+  render(<StintStream stint={current} conversation />);
+  const turn = screen.getByRole("button", { name: "Worked" });
+  turn.focus();
+  await user.keyboard("{Enter}");
+  const group = screen.getByRole("button", { name: "Ran 1 command" });
+  group.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Command 1" })).toBeVisible();
+});
+
+test("conversation message copy control does not occupy a separate row", () => {
+  const { container } = render(
+    <StintStream conversation stint={stint([{ type: "message", id: "answer", text: "Answer" }])} />,
+  );
+  const copy = screen.getByRole("button", { name: "Copy message" });
+  expect(copy.parentElement).toHaveClass("absolute");
+  expect(container.querySelector(".stint-event-message")).toHaveClass("pb-4", "pt-2");
+});
+
+test("conversation message spacing follows work rows without adding work dividers", () => {
+  const current = stint([
+    { type: "tool_call", toolCallId: "command", kind: "execute", title: "Inspect" },
+    { type: "message", id: "after-work", text: "After work" },
+    { type: "developer_message", id: "reply", text: "Reply", delivery: "queued" },
+    { type: "message", id: "after-reply", text: "After reply" },
+  ]);
+  render(<StintStream stint={current} conversation />);
+  expect(screen.getByText("After work").closest(".stint-event-message")).toHaveClass(
+    "pt-2",
+    "pb-2",
+  );
+  expect(screen.getByText("After reply").closest(".stint-event-message")).toHaveClass(
+    "pt-2",
+    "pb-4",
+  );
+  expect(screen.getByRole("button", { name: "Inspect" }).closest("details")).not.toHaveClass(
+    "border-b",
+  );
 });

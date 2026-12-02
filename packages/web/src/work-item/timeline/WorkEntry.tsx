@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/DiffStatLabel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/CommandOutputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+
+import { diffLines } from "diff";
+import type { StintEvent, StintToolContent } from "@stintwork/core";
+import {
+  Brain,
+  CircleAlert,
+  Eye,
+  FilePenLine,
+  Globe,
+  Search,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { stintEventKind, useLanguage } from "../../i18n/language";
+import { CodeBlock } from "../../ui/CodeBlock";
+import { AnimatedDisclosure } from "./AnimatedDisclosure";
+import { readableToolOutput } from "../../tool-output";
+import { liveThoughtLine, liveWorkEntryLabel } from "./summary";
+
+type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
+
+export function WorkEntry({ event, worktreePath }: { event: WorkEvent; worktreePath?: string }) {
+  const { t } = useLanguage();
+  const kind = event.type === "tool_call" ? event.kind : event.type;
+  const Icon =
+    event.type === "tool_call" && event.status === "failed"
+      ? CircleAlert
+      : kind === "thought"
+        ? Brain
+        : kind === "execute"
+          ? Terminal
+          : kind === "read"
+            ? Eye
+            : kind === "search"
+              ? Search
+              : kind === "fetch"
+                ? Globe
+                : ["file_edit", "edit", "delete", "move"].includes(kind ?? "")
+                  ? FilePenLine
+                  : Wrench;
+  const label =
+    event.type === "thought"
+      ? liveThoughtLine(event.text)
+      : liveWorkEntryLabel(event, worktreePath, t);
+  const content = event.type === "tool_call" ? (event.content ?? []) : [];
+  const output = event.type === "tool_call" ? event.output : undefined;
+  const diff =
+    event.type === "file_edit" && event.oldText !== undefined && event.newText !== undefined
+      ? diffLines(event.oldText ?? "", event.newText)
+      : undefined;
+  const additions = diff?.reduce((sum, part) => sum + (part.added ? part.count : 0), 0);
+  const deletions = diff?.reduce((sum, part) => sum + (part.removed ? part.count : 0), 0);
+  const line = (
+    <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+      <Icon aria-hidden="true" className="size-4 shrink-0" />
+      <span className="truncate" data-truncate title={label}>
+        {label}
+      </span>
+      {diff && (
+        // biome-ignore lint/a11y/useSemanticElements: a compact inline diff statistic is not a form fieldset.
+        <span
+          role="group"
+          className="inline-flex gap-1 font-mono tabular-nums"
+          aria-label={t.timeline.diffStats(additions ?? 0, deletions ?? 0)}
+        >
+          <span className="text-success-foreground">+{additions}</span>
+          <span className="text-destructive">−{deletions}</span>
+        </span>
+      )}
+    </span>
+  );
+  const formatContent = (item: StintToolContent) =>
+    item.type === "text"
+      ? readableToolOutput(item.text)
+      : item.type === "diff"
+        ? `${item.path}\n${item.oldText !== null ? `${t.stints.previousContent}\n${item.oldText}\n` : ""}${t.stints.newContent}\n${item.newText}`
+        : item.type === "terminal"
+          ? t.stints.terminalOutput(item.terminalId)
+          : JSON.stringify(item.content, null, 2);
+  return (
+    <AnimatedDisclosure label={line}>
+      <div className="ml-7 min-w-0">
+        {event.type === "thought" && <p className="whitespace-pre-wrap text-sm">{event.text}</p>}
+        {event.type === "file_edit" && (
+          <CodeBlock className="max-h-80">{`${t.stints.previousContent}\n${event.oldText ?? ""}\n${t.stints.newContent}\n${event.newText ?? ""}`}</CodeBlock>
+        )}
+        {event.type === "tool_call" && (
+          <p className="text-sm text-muted-foreground">
+            {event.title ?? event.toolCallId} ·{" "}
+            {stintEventKind(event.kind ?? "other", t.stints.toolKinds)} ·{" "}
+            {t.stints.progress[event.status ?? "pending"]}
+          </p>
+        )}
+        {event.type === "tool_call" && event.command && <CodeBlock>{event.command}</CodeBlock>}
+        {event.type === "tool_call" &&
+          event.locations?.map((location) => (
+            <p key={`${location.path}:${location.line}`}>
+              <code>
+                {location.path}
+                {location.line === undefined ? "" : `:${location.line}`}
+              </code>
+            </p>
+          ))}
+        {content.length > 0 && (
+          <CodeBlock className="max-h-80">{content.map(formatContent).join("\n\n")}</CodeBlock>
+        )}
+        {output && <CodeBlock className="max-h-80">{readableToolOutput(output)}</CodeBlock>}
+      </div>
+    </AnimatedDisclosure>
+  );
+}
