@@ -1,7 +1,7 @@
 # 09 — Verify the one-stint Clarify exit
 
 Status: ready-for-agent
-Blocked by: 04, 05, 06, 08, 10, 11, 12
+Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18
 
 ## What to build
 
@@ -9,12 +9,12 @@ Complete Feature Clarify from its conversation with a developer’s signed-in ag
 
 ## Acceptance criteria
 
-- [ ] Open a Feature work item in Clarify, preview the brief and start one stint. Record the work item, branch, starting commit and stint ID. Answer the first question in the composer, then send a follow-up while the agent works. Observe it queued and then received. Verify the agent uses both answers in the same stint without an intervening handoff or checkpoint.
-- [ ] Answer a live permission request in the composer area. Expand the surrounding steps to inspect the command and reported project-memory edit. Open Diff before the checkpoint and verify it still identifies the preceding committed revision.
-- [ ] Choose Finish once the agent is waiting and the queue is empty. Read the handoff, verify its checkpoint on the work item branch and inspect the updated committed Diff. Decide each memory proposal in the composer area. Observe what the gate still requires before the final decision.
-- [ ] The developer approves Clarify from the conversation, confirming any remaining Unresolved items. Verify the recorded approval, current stage of Spec, and exactly one Clarify stint for this walkthrough. Record the checkpoint and approval commit IDs. End the walkthrough at approval.
-- [ ] On the same revision, run the repeatable public-action and browser fixtures from the spec. Record actual results separately from the signed-in walkthrough. Check 1440, 1024, 768 and 390 px in English and Simplified Chinese, with both colour schemes at 1440 and 390 px. Save screenshots and check long-output scrolling, reachable composer and decision controls, and focus return from the narrow sheet. [Repeatable checks](../spec.md#repeatable-checks) · [Frontend guide](../../../docs/agents/frontend.md)
-- [ ] Rerun on the reworked surface; the agent’s questions and handoff are in the interface language.
+- [ ] Open a Feature work item in Clarify, preview the brief and start one signed-in stint. Record work item, branch, starting commit and stint ID. Answer the first question, using the structured panel if the probe shows this agent can send one; send a follow-up while the agent works and verify it is queued and received in the same stint. Exercise composer Stop during a turn, verify the stint remains open, then continue with a reply. No handoff or checkpoint occurs between replies.
+- [ ] Answer a live permission request in the request area. Expand the steps to inspect the command and reported project-memory edit. Before checkpoint, Diff identifies the preceding committed revision.
+- [ ] While the agent waits, choose **Approve and move to Spec**. Review the handoff, memory checklist and any newly discovered proposals in the same card, confirm Unresolved items and observe progress through checkpoint and approval. Verify the checkpoint on the work item branch and inspect the committed Diff. The handoff and questions use the interface language.
+- [ ] Verify recorded approval, current stage Spec and exactly one Clarify stint. Record checkpoint and approval commit IDs. End at approval.
+- [ ] On the same revision run the repeatable public-action and browser fixtures from the spec, separately from the signed-in walkthrough. Use the existing large timeline fixture at 1440, 1024, 768 and 390 px in en and zh-CN, with both colour schemes at 1440 and 390 px. Save screenshots and check scrolling, reachable controls and focus return. [Frontend guide](../../../docs/agents/frontend.md)
+- [ ] Before merge the coordinator captures the same scenes in the reference dev replay agent (`apps/web/src/components/DevReplayHost.tsx`, `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`) and Stintwork, compares them side by side, and records screenshots, differences and disposition in Comments. Explain any scene the reference cannot represent.
 
 ## Comments
 

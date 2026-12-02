@@ -297,7 +297,7 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 
 - Build the T3-style layout. Open a work item as its conversation, with stints as segments and messages to the running agent.
 - Show permission requests inline and provide a right panel for spec, tickets and the work item's committed diff.
-- The gate card lists the handoff's Unresolved items; approving while any remain asks the developer to confirm, and nothing is dismissed silently.
+- Composer Stop interrupts the current turn and leaves the stint open. One stage-close card collects the handoff, checkpoint, memory decisions and gate approval; it confirms Unresolved items without dismissing them silently.
 - Organise each stint segment: the agent's messages and permission requests stay visible; consecutive thoughts, commands and reported edits fold into expandable steps as they happen, and the handoff closes the segment.
 
 **Exit test:** complete a feature's Clarify stage in one stint inside the conversation, including replies, permission requests, memory-proposal decisions, the handoff and the developer's approval. Starting Spec automatically belongs to M23.
