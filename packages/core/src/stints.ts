@@ -64,6 +64,7 @@ export type StintRecovery = {
   sessionId?: string;
   progress?: StintProgress;
   stopRequestedAt?: string;
+  interruptRequestedAt?: string;
   state?: "resuming" | "resumed" | "fallback" | "suspended" | "suspending";
   reason?: string;
 };
@@ -74,6 +75,7 @@ export type StintRecoveryData =
   | { kind: "phase"; attemptId: string; progress: StintProgress }
   | { kind: "cleanup"; attemptId: string }
   | { kind: "stop_requested" }
+  | { kind: "interrupt_requested" | "interrupt_failed" }
   | {
       kind: "resume";
       state: "resuming" | "resumed" | "fallback" | "suspended" | "suspending";
@@ -233,6 +235,7 @@ export type StintSummary = Pick<
 > & { lastHandoffStintId?: string; worktree?: Stint["worktree"] };
 export type StintLogEntry =
   | StintRecoveryEntry
+  | { type: "interrupted"; at: string }
   | {
       type: "started";
       at: string;
@@ -405,6 +408,20 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       ? { ...stint, handoffAnswer: { at: entry.at, note: entry.note } }
       : stint;
   if (stint?.status !== "running") return stint;
+  if (entry.type === "interrupted")
+    return {
+      ...stint,
+      waiting: true,
+      finishing: false,
+      recovery: {
+        ...stint.recovery,
+        version: 1,
+        interruptRequestedAt: undefined,
+        ...(stint.recovery?.progress
+          ? { progress: { ...stint.recovery.progress, phase: "waiting", reply: undefined } }
+          : {}),
+      },
+    };
   if (entry.type === "recovery") {
     const recovery: StintRecovery = { ...stint.recovery, version: 1 };
     if (entry.kind === "resume") {
@@ -417,6 +434,8 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     if (entry.kind === "phase")
       recovery.progress = { ...recovery.progress, ...entry.progress, reply: entry.progress.reply };
     if (entry.kind === "stop_requested") recovery.stopRequestedAt ??= entry.at;
+    if (entry.kind === "interrupt_requested") recovery.interruptRequestedAt = entry.at;
+    if (entry.kind === "interrupt_failed") recovery.interruptRequestedAt = undefined;
     return {
       ...stint,
       recovery,
@@ -608,6 +627,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   if (typeof entry.at !== "string") return false;
+  if (entry.type === "interrupted") return !Number.isNaN(Date.parse(entry.at));
   if (entry.type === "recovery") return isStintRecoveryEntry(entry);
   if (entry.type === "handoff_answered")
     return (
@@ -706,7 +726,8 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
   const date = (value: unknown) => text(value) && !Number.isNaN(Date.parse(value));
   const common = ["type", "version", "at", "kind"];
   if (entry.version !== 1 || !date(entry.at)) return false;
-  if (entry.kind === "stop_requested") return keys(entry, common);
+  if (["stop_requested", "interrupt_requested", "interrupt_failed"].includes(String(entry.kind)))
+    return keys(entry, common);
   if (entry.kind === "resume")
     return (
       keys(entry, [...common, "state", "reason"]) &&

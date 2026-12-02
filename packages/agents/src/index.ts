@@ -127,6 +127,7 @@ export type AgentStint = {
   ready?: Promise<void>;
   done: Promise<AgentStintResult>;
   cancel: () => Promise<void>;
+  interruptTurn?: () => Promise<boolean>;
   suspend?: () => Promise<void>;
 };
 export type AgentLauncher = (options: AgentStintOptions) => AgentStint;
@@ -228,6 +229,20 @@ export function createAgentLauncher(
     const afterTurnCancellation = new AbortController();
     let afterTurnMessages: string[] | undefined;
     let workTurn: Promise<{ stopReason: string }> | undefined;
+    let workActive = false;
+    let turnInterrupt: Promise<boolean> | undefined;
+    async function awaitWorkTurn() {
+      const result = await Promise.race([workTurn as Promise<{ stopReason: string }>, failure]);
+      const interruptRequested = !!turnInterrupt;
+      const interrupted = turnInterrupt ? await turnInterrupt.catch(() => false) : false;
+      workActive = false;
+      turnInterrupt = undefined;
+      if (interruptRequested)
+        permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
+          cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
+        });
+      return interrupted ? { ...result, stopReason: "end_turn", interrupted: true } : result;
+    }
     let waitingForDeveloper = false;
     let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
@@ -627,10 +642,14 @@ export function createAgentLauncher(
                 : {}),
             }
           : {};
-        let result = { stopReason: saved?.stopReason ?? "end_turn", ...completed };
+        let result: AgentStintResult = {
+          stopReason: saved?.stopReason ?? "end_turn",
+          ...completed,
+        };
         if (!saved || saved.phase === "work" || saved.phase === "waiting") {
           if (saved?.phase !== "waiting") {
             onPhase?.("work", resume?.progress.reply ? { reply: resume.progress.reply } : {});
+            workActive = true;
             workTurn = acp.prompt({
               sessionId: acpId as string,
               prompt: [
@@ -642,7 +661,7 @@ export function createAgentLauncher(
                 },
               ],
             });
-            result = { ...result, ...(await Promise.race([workTurn, failure])) };
+            result = { ...result, ...(await awaitWorkTurn()) };
             if (!suspended) retirePermissions();
             restoringManualPermission = false;
           }
@@ -663,6 +682,7 @@ export function createAgentLauncher(
             if (action.kind === "finish") break;
             onPhase?.("work", { reply: action.id });
             chunk = undefined;
+            workActive = true;
             workTurn = acp.prompt({
               sessionId: acpId as string,
               prompt: [
@@ -672,7 +692,7 @@ export function createAgentLauncher(
                 },
               ],
             });
-            result = { ...result, ...(await Promise.race([workTurn, failure])) };
+            result = { ...result, interrupted: false, ...(await awaitWorkTurn()) };
             if (!suspended) retirePermissions();
             turn++;
           }
@@ -824,6 +844,33 @@ export function createAgentLauncher(
     return {
       ready,
       done,
+      interruptTurn() {
+        if (turnInterrupt) return turnInterrupt;
+        if (
+          !awaitDeveloper ||
+          !workActive ||
+          !workTurn ||
+          !connection ||
+          !acpId ||
+          cancelled ||
+          suspended
+        )
+          return Promise.resolve(false);
+        const turn = workTurn;
+        const acp = connection;
+        const sessionId = acpId;
+        turnInterrupt = (async () => {
+          try {
+            await acp.cancel({ sessionId });
+            cancelPermission();
+            return (await turn).stopReason === "cancelled";
+          } catch (error) {
+            turnInterrupt = undefined;
+            throw error;
+          }
+        })();
+        return turnInterrupt;
+      },
       async suspend() {
         suspended = true;
         cancelled = true;

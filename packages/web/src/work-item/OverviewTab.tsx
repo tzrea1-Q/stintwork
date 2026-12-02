@@ -7,7 +7,6 @@ import { stageName } from "../i18n/workflow-names";
 import { ShipActions } from "../ShipActions";
 import { StageAgentRail } from "../StageAgentRail";
 import { StintStream } from "../StintStream";
-import { StopStint } from "../StopStint";
 import { Badge } from "../ui/Badge";
 import { PropertyList, PropertyRow } from "../ui/PropertyRow";
 import { TabsContent } from "../ui/Tabs";
@@ -55,11 +54,6 @@ export function OverviewTab({ state }: { state: DrawerState }) {
                 )}{" "}
                 · <Badge variant="accent">{t.stints.statuses[item.activeStint.status]}</Badge>
               </p>
-              <StopStint
-                key={`stop:${item.activeStint.id}`}
-                stintId={item.activeStint.id}
-                recovering={!!item.activeStint.recovery?.state}
-              />
             </div>
             <StintStream
               key={`stream:${item.activeStint.id}`}

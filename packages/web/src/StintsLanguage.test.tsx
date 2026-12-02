@@ -9,7 +9,7 @@ import {
   type Stint,
   summarizeStint,
 } from "@stintwork/core";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { codexProfile } from "../../agents/src/profiles";
@@ -101,11 +101,15 @@ test("Chinese drawer sections, stage agents and Stop keep repo content verbatim"
   expect(drawer.getByText("Spec body café 中文")).toBeInTheDocument();
   await user.click(sections.getByRole("tab", { name: "概览" }));
   expect(drawer.getByRole("button", { name: "开始 Stint" })).toBeDisabled();
-  await user.click(drawer.getByRole("button", { name: "停止" }));
+  await user.click(drawer.getByRole("button", { name: "更多操作" }));
+  await user.click(screen.getByRole("menuitem", { name: "结束 Stint，暂不批准" }));
+  await user.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", { name: "结束 Stint，暂不批准" }),
+  );
   expect(fetch).toHaveBeenCalledWith("/api/stints/stint-%E4%B8%AD%E6%96%87/stop", {
     method: "POST",
   });
-  expect(drawer.getByRole("button", { name: "正在停止 Stint…" })).toBeDisabled();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   await user.click(drawer.getByRole("button", { name: "关闭工作项" }));
   expect(onClose).toHaveBeenCalledOnce();
 });

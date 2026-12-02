@@ -1,9 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { Composer } from "./Composer";
+
+test("stop prevents duplicate clicks, retries after timeout, and guards the landed action", async () => {
+  vi.useFakeTimers();
+  try {
+    let resolve!: (response: Response) => void;
+    const pending = new Promise<Response>((done) => {
+      resolve = done;
+    });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValue(pending);
+    const stint = {
+      ...recoveryStint("resumed"),
+      events: [
+        { type: "developer_message" as const, id: "q", text: "Later", delivery: "queued" as const },
+      ],
+      waiting: false,
+    };
+    const view = render(<Composer stint={stint} agent="Codex" />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop current turn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stopping…" }));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Sends after stop")).toBeVisible();
+    act(() => vi.advanceTimersByTime(10000));
+    fireEvent.click(screen.getByRole("button", { name: "Retry stopping" }));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[0][1]?.headers).toEqual(fetcher.mock.calls[1][1]?.headers);
+    await act(async () => resolve(new Response("{}", { status: 202 })));
+    view.rerender(<Composer stint={{ ...stint, waiting: true }} agent="Codex" />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "next" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockRestore();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Escape interrupts from the focused composer", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const stint = { ...recoveryStint("resumed"), events: [], waiting: false };
+  render(<Composer stint={stint} agent="Codex" />);
+  const input = screen.getByRole("textbox", { name: "Reply to the agent" });
+  input.focus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      `/api/stints/${stint.id}/interrupt`,
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  fetcher.mockRestore();
+});
 
 test("composer sends a multiline reply and closes on finish", async () => {
   const user = userEvent.setup();
