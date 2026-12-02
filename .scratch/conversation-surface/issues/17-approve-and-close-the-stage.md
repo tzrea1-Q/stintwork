@@ -1,6 +1,6 @@
 # 17 — Approve and close a stage in one action
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 16
 
 ## What to build
@@ -41,3 +41,5 @@ Checks: focused `packages/core/src/gates.test.ts` passed 29/29; workspace typech
 **Codex, 2026-12-02:** Fixed current-stage progress discovery for working or missing stints and added blocked-Retry coverage; briefs, replies, continuations and handoffs now carry stage-close guidance while handoff logs retain English machine headings and the UI localizes their display; core/web suites passed 2,223/2,223, agent prompt/handoff tests 30/30, focused stream/rows 62/62 and request tests 16/16, typecheck, lint (14 warnings, 8 infos), format:check and Playwright collection (48 cases) passed; an attempted browser run was blocked by `listen EPERM` on 127.0.0.1:4178, so the outside-sandbox rerun and screenshots remain pending; no additional reference files adapted, Status unchanged and no commit.
 
 **Codex, 2026-12-02:** Moved close progress, errors and disabled-Retry reasons above the checklist, raised the desktop request-area cap to 60%, and moved secondary actions outside the border; web suite passed 1,189/1,189, focused current card tests 6/6, workspace typecheck, lint (14 warnings, 8 infos), format:check and 48-case Playwright collection passed; browser execution remains blocked by `listen EPERM` on 127.0.0.1:4178, so the updated visuals need an outside-sandbox rerun; no reference files adapted, Status unchanged and no commit.
+
+**Coordinator, 2026-12-02:** Outside the sandbox, `close-stage.spec.ts` and `requests.spec.ts` passed 48/48 on the final build. Screenshots reviewed at zh-CN 390 (failed) and 1440 (stopped): progress and the reason Retry is disabled appear above the checklist; Unresolved and its confirmation are visible; Start stint and Open review sit outside the bordered request area. Merged into M22.
