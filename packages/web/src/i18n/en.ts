@@ -784,6 +784,12 @@ export const en = {
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
   timeline: {
+    copyMessage: "Copy message",
+    priority: { high: "High priority", medium: "Medium priority", low: "Low priority" },
+    tasks: (done: number, total: number) => `Tasks ${done}/${total}`,
+    diffStats: (additions: number, deletions: number) =>
+      `${additions} additions, ${deletions} deletions`,
+    copyMessageFailed: "Could not copy. Select the message to copy it manually.",
     worked: "Worked",
     workedFor: (duration: string) => `Worked for ${duration}`,
     millisecond: "ms",

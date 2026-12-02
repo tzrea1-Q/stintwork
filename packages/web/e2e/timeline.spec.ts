@@ -93,8 +93,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(
         conversation.getByText(t.coreText["agent.preparationConnectionClosed"]),
       ).toBeVisible();
-      const group = conversation.getByText(t.timeline.execute(100), { exact: false }).first();
+      const group = conversation
+        .getByRole("button", { name: t.timeline.execute(100), exact: false })
+        .first();
       await group.focus();
+      await expect(group).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(conversation.getByText("Command 1", { exact: true })).toBeVisible();
       await page.keyboard.press("Enter");

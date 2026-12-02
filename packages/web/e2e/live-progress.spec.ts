@@ -60,9 +60,12 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
-        const activity = main.locator("[data-live-activity]");
+        const activity = main.getByRole("button", { name: /^pnpm test/ });
         await expect(activity).toContainText("pnpm test");
-        await expect(activity).toHaveAttribute("title", `pnpm test ${"long-content-".repeat(30)}`);
+        await expect(activity.locator("[title]")).toHaveAttribute(
+          "title",
+          `pnpm test ${"long-content-".repeat(30)}`,
+        );
         await assertLayout(page);
         const working = main.locator("[data-working-row]");
         await expect(working).toBeVisible();
@@ -70,7 +73,9 @@ for (const language of ["en", "zh-CN"] as const) {
           await working.evaluate((element) => {
             const log = element.closest('[role="log"]');
             const setup = log?.querySelector("details");
-            const live = log?.querySelector("[data-live-activity]");
+            const live = Array.from(log?.querySelectorAll("summary") ?? []).find((row) =>
+              row.textContent?.includes("pnpm test"),
+            );
             return (
               !!setup &&
               !!live &&
@@ -80,7 +85,7 @@ for (const language of ["en", "zh-CN"] as const) {
           }),
         ).toBe(true);
         await expect(main.locator("[data-conversation-status]")).toHaveCount(0);
-        const toggle = activity.locator("xpath=..");
+        const toggle = activity;
         await toggle.focus();
         await page.keyboard.press("Enter");
         await expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -120,14 +125,18 @@ for (const language of ["en", "zh-CN"] as const) {
             entry: { type: "event", at: "2026-10-26T10:05:00Z", event: next },
           }),
         );
-        await expect(activity).toContainText(t.timeline.readingFile("README"));
+        await expect(
+          main.getByRole("button", { name: t.timeline.readingFile("README") }),
+        ).toBeVisible();
         expect(
           await working.evaluate((element) => {
             const log = element.closest('[role="log"]');
             const replyRow = Array.from(
               log?.querySelectorAll(".stint-event-developer_message") ?? [],
             ).find((row) => row.textContent?.includes("Continue fixture turn"));
-            const live = log?.querySelector("[data-live-activity]");
+            const live = Array.from(log?.querySelectorAll("summary") ?? []).find((row) =>
+              row.textContent?.includes("README"),
+            );
             return (
               !!replyRow &&
               !!live &&

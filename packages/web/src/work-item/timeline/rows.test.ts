@@ -111,7 +111,7 @@ test("a queued reply does not make the active turn look finished", () => {
       { type: "developer_message", id: "queued", text: "Later", delivery: "queued" },
     ],
   });
-  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "message"]);
+  expect(rows.map((row) => row.kind)).toEqual(["working", "work-live", "message"]);
 });
 
 test("a completed turn retains its duration around a permission record", () => {
@@ -287,14 +287,14 @@ test("preparation keeps install output together before agent work and after a la
   expect(JSON.stringify(legacyRows.slice(1))).toContain("Early agent output");
 });
 
-test("only the latest live group remains live across pending records and late updates", () => {
+test("live work stays flat across plans and late updates", () => {
   const events: StintEvent[] = [
     { type: "thought", id: "first", text: "First" },
     { type: "plan", id: "plan", entries: [] },
     { type: "tool_call", toolCallId: "later", title: "New command", status: "in_progress" },
   ];
   const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
-  expect(rows.filter((row) => row.kind === "work-live")).toHaveLength(1);
+  expect(rows.filter((row) => row.kind === "work-live")).toHaveLength(2);
   expect(rows.filter((row) => row.kind === "working")).toHaveLength(1);
 });
 
@@ -346,7 +346,7 @@ test("active turn begins with working after the delivered reply, before its work
     "message",
     "message",
     "working",
-    "work-toggle",
+    "work-live",
     "message",
     "work-live",
   ]);

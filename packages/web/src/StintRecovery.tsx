@@ -5,6 +5,7 @@ import type { Catalog } from "./i18n/en";
 import { renderCoreText, translateCoreText, useLanguage } from "./i18n/language";
 import { Card, CardContent, CardHeader } from "./ui/Card";
 import { Disclosure } from "./ui/Disclosure";
+import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { IconChip } from "./ui/IconChip";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { StatusChip } from "./ui/StatusChip";
@@ -53,6 +54,7 @@ export function StintRecovery({
       )}
     </>
   );
+  const RecoveryDisclosure = variant === "history" ? AnimatedDisclosure : Disclosure;
   const content = (
     <>
       {fallback && (
@@ -71,7 +73,7 @@ export function StintRecovery({
                   )}
         </p>
       )}
-      <Disclosure label={t.stints.recovery.details}>
+      <RecoveryDisclosure label={t.stints.recovery.details}>
         <PropertyList className="mt-2 px-2 pb-2">
           {reason && (
             <PropertyRow
@@ -141,7 +143,7 @@ export function StintRecovery({
             </>
           )}
         </PropertyList>
-      </Disclosure>
+      </RecoveryDisclosure>
     </>
   );
   if (variant === "inline")

@@ -787,6 +787,11 @@ export const zhCN: Catalog = {
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
   timeline: {
+    copyMessage: "复制消息",
+    priority: { high: "高优先级", medium: "中优先级", low: "低优先级" },
+    tasks: (done, total) => `任务 ${done}/${total}`,
+    diffStats: (additions, deletions) => `新增 ${additions} 行，删除 ${deletions} 行`,
+    copyMessageFailed: "无法复制。请选中消息并手动复制。",
     worked: "已完成工作",
     workedFor: (duration) => `工作了 ${duration}`,
     millisecond: "毫秒",
