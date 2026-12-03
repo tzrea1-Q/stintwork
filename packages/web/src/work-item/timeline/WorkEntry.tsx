@@ -6,6 +6,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/CommandOutputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import { diffLines } from "diff";
+import type { ReactNode } from "react";
 import type { StintEvent, StintToolContent } from "@stintwork/core";
 import {
   Brain,
@@ -54,7 +55,15 @@ export function QuestionEntry({
   );
 }
 
-export function WorkEntry({ event, worktreePath }: { event: WorkEvent; worktreePath?: string }) {
+export function WorkEntry({
+  event,
+  worktreePath,
+  approval,
+}: {
+  event: WorkEvent;
+  worktreePath?: string;
+  approval?: ReactNode;
+}) {
   const { t } = useLanguage();
   const kind = event.type === "tool_call" ? event.kind : event.type;
   const Icon =
@@ -113,34 +122,37 @@ export function WorkEntry({ event, worktreePath }: { event: WorkEvent; worktreeP
           ? t.stints.terminalOutput(item.terminalId)
           : JSON.stringify(item.content, null, 2);
   return (
-    <AnimatedDisclosure label={line}>
-      <div className="ml-7 min-w-0">
-        {event.type === "thought" && <p className="whitespace-pre-wrap text-sm">{event.text}</p>}
-        {event.type === "file_edit" && (
-          <CodeBlock className="max-h-80">{`${t.stints.previousContent}\n${event.oldText ?? ""}\n${t.stints.newContent}\n${event.newText ?? ""}`}</CodeBlock>
-        )}
-        {event.type === "tool_call" && (
-          <p className="text-sm text-muted-foreground">
-            {event.title ?? event.toolCallId} ·{" "}
-            {stintEventKind(event.kind ?? "other", t.stints.toolKinds)} ·{" "}
-            {t.stints.progress[event.status ?? "pending"]}
-          </p>
-        )}
-        {event.type === "tool_call" && event.command && <CodeBlock>{event.command}</CodeBlock>}
-        {event.type === "tool_call" &&
-          event.locations?.map((location) => (
-            <p key={`${location.path}:${location.line}`}>
-              <code>
-                {location.path}
-                {location.line === undefined ? "" : `:${location.line}`}
-              </code>
+    <div className="min-w-0">
+      <AnimatedDisclosure label={line}>
+        <div className="ml-7 min-w-0">
+          {event.type === "thought" && <p className="whitespace-pre-wrap text-sm">{event.text}</p>}
+          {event.type === "file_edit" && (
+            <CodeBlock className="max-h-80">{`${t.stints.previousContent}\n${event.oldText ?? ""}\n${t.stints.newContent}\n${event.newText ?? ""}`}</CodeBlock>
+          )}
+          {event.type === "tool_call" && (
+            <p className="text-sm text-muted-foreground">
+              {event.title ?? event.toolCallId} ·{" "}
+              {stintEventKind(event.kind ?? "other", t.stints.toolKinds)} ·{" "}
+              {t.stints.progress[event.status ?? "pending"]}
             </p>
-          ))}
-        {content.length > 0 && (
-          <CodeBlock className="max-h-80">{content.map(formatContent).join("\n\n")}</CodeBlock>
-        )}
-        {output && <CodeBlock className="max-h-80">{readableToolOutput(output)}</CodeBlock>}
-      </div>
-    </AnimatedDisclosure>
+          )}
+          {event.type === "tool_call" && event.command && <CodeBlock>{event.command}</CodeBlock>}
+          {event.type === "tool_call" &&
+            event.locations?.map((location) => (
+              <p key={`${location.path}:${location.line}`}>
+                <code>
+                  {location.path}
+                  {location.line === undefined ? "" : `:${location.line}`}
+                </code>
+              </p>
+            ))}
+          {content.length > 0 && (
+            <CodeBlock className="max-h-80">{content.map(formatContent).join("\n\n")}</CodeBlock>
+          )}
+          {output && <CodeBlock className="max-h-80">{readableToolOutput(output)}</CodeBlock>}
+        </div>
+      </AnimatedDisclosure>
+      {approval}
+    </div>
   );
 }

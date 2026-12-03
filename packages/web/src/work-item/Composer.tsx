@@ -105,10 +105,8 @@ export function Composer({
   const key = useRef(saved.current);
   const permissions = pendingStintPermissions(stint);
   const permission = permissions.length > 0;
-  const canInterrupt =
-    !stint.waiting &&
-    (!permission || (!!question && permissions.every((request) => request.kind === "switch_mode")));
-  const working = canInterrupt && pendingStintQuestions(stint).length === 0;
+  const canInterrupt = !stint.waiting;
+  const working = canInterrupt && !permission && pendingStintQuestions(stint).length === 0;
   const queued = stint.events.some(
     (event) => event.type === "developer_message" && event.delivery === "queued",
   );
@@ -119,11 +117,14 @@ export function Composer({
       : queued
         ? t.conversation.repliesQueued
         : permission
-          ? t.conversation.permissionPending
+          ? ""
           : working
             ? t.conversation.working
             : "";
-  const showStop = (working && !text.trim()) || stopPhase === "pending" || stopPhase === "timedOut";
+  const showStop =
+    (canInterrupt && (permission || (working && !text.trim()))) ||
+    stopPhase === "pending" ||
+    stopPhase === "timedOut";
   const actionLabel = showStop
     ? stopPhase === "pending"
       ? t.conversation.stoppingTurn
@@ -136,7 +137,7 @@ export function Composer({
       sending.current ||
       stopPhaseRef.current === "landed" ||
       closed ||
-      (action === "finish" && reason) ||
+      (action === "finish" && (reason || permission)) ||
       (action === "replies" && !text.trim())
     )
       return;
@@ -290,43 +291,67 @@ export function Composer({
               )}
             </div>
           ) : (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant={showStop ? "danger" : "primary"}
-                    aria-label={actionLabel}
-                    disabled={
-                      !!closed || pending || stopPhase === "pending" || (!showStop && !text.trim())
-                    }
-                    onClick={() => {
-                      if (showStop) void interrupt();
-                      else void act("replies");
-                    }}
-                  >
-                    {showStop ? (
-                      stopPhase === "pending" ? (
-                        <LoaderCircle className="animate-spin" aria-hidden="true" />
+            <div className="flex items-center gap-2">
+              {permission && text.trim() && (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="secondary"
+                        aria-label={t.conversation.send}
+                        disabled={!!closed || pending || stopPhase === "landed"}
+                        onClick={() => void act("replies")}
+                      >
+                        <ArrowUp aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t.conversation.send}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant={showStop ? "danger" : "primary"}
+                      aria-label={actionLabel}
+                      disabled={
+                        !!closed ||
+                        pending ||
+                        stopPhase === "pending" ||
+                        (!showStop && !text.trim())
+                      }
+                      onClick={() => {
+                        if (showStop) void interrupt();
+                        else void act("replies");
+                      }}
+                    >
+                      {showStop ? (
+                        stopPhase === "pending" ? (
+                          <LoaderCircle className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Square fill="currentColor" aria-hidden="true" />
+                        )
                       ) : (
-                        <Square fill="currentColor" aria-hidden="true" />
-                      )
-                    ) : (
-                      <ArrowUp aria-hidden="true" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{actionLabel}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+                        <ArrowUp aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{actionLabel}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
           ))}
         {mode === "finish" && (
           <Button
             type="button"
             size="sm"
             variant="secondary"
-            disabled={!!reason || pending}
+            disabled={!!reason || permission || pending}
             onClick={() => void act("finish")}
           >
             {t.conversation.finish}

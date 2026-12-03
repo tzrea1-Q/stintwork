@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelinePendingApprovalRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineUserMessageRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ProposedPlanCard.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
@@ -16,7 +17,7 @@ import {
 } from "@stintwork/core";
 import { Check, Copy, FileCode2, ListChecks, MessageCircle, Wrench } from "lucide-react";
 import { m } from "motion/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
 import { renderCoreText, stintEventKind, useLanguage } from "./i18n/language";
 import { newlyArrived } from "./moments";
@@ -118,9 +119,11 @@ function PermissionPrompt({
   replay,
   profile,
   conversation,
+  attachedTool,
 }: {
   stint: Stint;
   conversation: boolean;
+  attachedTool?: Extract<StintEvent, { type: "tool_call" }>;
   event: Extract<StintEvent, { type: "permission_request" }>;
   replay: boolean;
   profile?: AgentProfile;
@@ -139,6 +142,33 @@ function PermissionPrompt({
         request.requestId === event.requestId &&
         (event.attemptId === undefined || request.attemptId === event.attemptId),
     );
+
+  const isPending = !!pending;
+  const row = useRef<HTMLDivElement>(null);
+  const identity = `permission:${JSON.stringify([stint.id, event.logicalRequestId ?? event.requestId])}`;
+  useEffect(() => {
+    if (!conversation || !isPending || event.kind === "switch_mode") return;
+    const focus = () => {
+      row.current?.scrollIntoView?.({ block: "nearest" });
+      row.current
+        ?.querySelector<HTMLButtonElement>("[data-permission-primary]")
+        ?.focus({ preventScroll: true });
+    };
+    const selected = new URL(window.location.href).searchParams.get("request");
+    let mounted = true;
+    if (!selected || selected === identity)
+      queueMicrotask(() => {
+        if (mounted) focus();
+      });
+    const open = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === identity) focus();
+    };
+    window.addEventListener("stintwork:request", open);
+    return () => {
+      mounted = false;
+      window.removeEventListener("stintwork:request", open);
+    };
+  }, [conversation, isPending, event.kind, identity]);
 
   let outcome = event.automatic
     ? !replay && stint.status === "running"
@@ -190,29 +220,45 @@ function PermissionPrompt({
         // Older permission details may be plain text.
       }
     }
-    return (
-      <AnimatedDisclosure
-        label={
-          <span className="flex items-center gap-2 text-muted-foreground">
-            {event.kind === "switch_mode" && (
-              <ListChecks className="size-4 shrink-0" aria-hidden="true" />
-            )}
-            {subject} · {pending ? t.conversation.waitingBelow : outcome}
-          </span>
-        }
-      >
-        <div className="ml-7 min-w-0 text-sm">
-          {event.kind && <p>{stintEventKind(event.kind, t.stints.toolKinds)}</p>}
-          {event.options.length > 0 && (
-            <ul>
-              {event.options.map((option) => (
-                <li key={option.optionId}>{option.name}</li>
-              ))}
-            </ul>
-          )}
+    if (event.kind === "switch_mode")
+      return (
+        <AnimatedDisclosure
+          label={
+            <span>
+              {subject} · {pending ? t.conversation.waitingBelow : outcome}
+            </span>
+          }
+        >
           <PermissionDetails details={event.details} />
-        </div>
-      </AnimatedDisclosure>
+        </AnimatedDisclosure>
+      );
+    return (
+      <div
+        ref={row}
+        data-permission-id={pending ? identity : undefined}
+        className={`min-w-0 py-1 text-sm ${attachedTool ? "ml-6" : ""}`}
+      >
+        {pending ? (
+          (!attachedTool ||
+            (!attachedTool.command && event.title && event.title !== attachedTool.title)) && (
+            <p className="min-w-0 break-words text-muted-foreground">{subject}</p>
+          )
+        ) : (
+          <p role="status" className="text-muted-foreground">
+            {subject} · {outcome}
+          </p>
+        )}
+        {pending ? (
+          <PermissionAnswer
+            timeline
+            notify={false}
+            showContext={false}
+            stintId={stint.id}
+            request={pending}
+            profile={profile}
+          />
+        ) : null}
+      </div>
     );
   }
   return (
@@ -289,7 +335,12 @@ export function StintStream({
     else if (entry.type === "developer_message") collectingHandoff = false;
     else if (entry.type === "message" && collectingHandoff) handoffMessages.add(entry);
   }
-  const renderEvent = (event: StintEvent, index: number, afterWork = false) => {
+  const renderEvent = (
+    event: StintEvent,
+    index: number,
+    afterWork = false,
+    attachedTool?: Extract<StintEvent, { type: "tool_call" }>,
+  ) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
       const completed = event.entries.filter((entry) => entry.status === "completed").length;
@@ -531,6 +582,7 @@ export function StintStream({
             replay={replay}
             profile={profile}
             conversation={conversation}
+            attachedTool={attachedTool}
           />
         )}
         {event.type === "question_request" && (

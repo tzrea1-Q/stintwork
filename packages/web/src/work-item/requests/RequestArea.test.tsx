@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { Board } from "../../Board";
@@ -20,12 +20,12 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
-  expect(within(area).getByText("Agent command 原文")).toBeVisible();
-  expect(within(area).getByText("1 / 2")).toBeVisible();
-  await user.click(within(area).getByRole("button", { name: /Proceed 原文/ }));
-  expect(await within(area).findByRole("alert")).toHaveTextContent("Try again");
-  expect(within(area).getByRole("button", { name: /Proceed 原文/ })).toBeEnabled();
-  await user.click(within(area).getByRole("button", { name: "Next request" }));
+  const row = document.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing permission row");
+  expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
+  await user.click(within(row).getByRole("button", { name: "Approve" }));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Try again");
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   view.unmount();
@@ -54,7 +54,7 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   if (!waitingItem) throw new Error("Missing waiting item");
   await user.click(within(waitingItem).getByRole("button", { name: /Recovery/ }));
   const area = await screen.findByRole("region", { name: "Requests" });
-  expect(within(area).getByText("1 / 2")).toBeVisible();
+  expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
@@ -66,11 +66,13 @@ test("recovered permission stays visible and disabled until its live binding ret
   const snapshot = recoverySnapshot(active);
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
-  const area = screen.getByRole("region", { name: "Requests" });
-  expect(within(area).getByRole("button", { name: /Proceed 原文/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
   snapshot.workItems[0].activeStint = { ...active, events: [old, recoveryPermission("live")] };
   view.rerender(<Board snapshot={{ ...snapshot }} />);
-  expect(within(area).getByRole("button", { name: /Proceed 原文/ })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -447,5 +449,62 @@ test("a question and pending plan keep Submit and Stop available together", asyn
   );
   view.unmount();
   fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("handoff permission is inline with secondary options and a durable answer", async () => {
+  const request = {
+    ...recoveryPermission("live"),
+    options: [
+      { optionId: "yes", name: "Allow once", kind: "allow_once" as const },
+      { optionId: "no", name: "Reject", kind: "reject_once" as const },
+      { optionId: "always", name: "Always allow", kind: "allow_always" as const },
+    ],
+  };
+  const stint = { ...recoveryStint("resumed"), finishing: true, waiting: false, events: [request] };
+  const snapshot = recoverySnapshot(stint);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  const row = document.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing handoff permission");
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Approve" })).toHaveFocus());
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Decline" })).toBeEnabled();
+  expect(within(row).queryByRole("button", { name: "Always approve" })).toBeNull();
+  expect(within(row).queryByText("Full permission JSON")).toBeNull();
+  await user.click(within(row).getByRole("button", { name: "More" }));
+  expect(within(row).getByRole("button", { name: "Always approve" })).toBeVisible();
+  expect(within(row).getByText("Full permission JSON")).toBeVisible();
+  await user.click(within(row).getByRole("button", { name: "Approve" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    `/api/stints/${stint.id}/permissions/${request.requestId}`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ optionId: "yes", attemptId: "current" }),
+    }),
+  );
+  expect(await within(row).findByText(/Answered.*Allow once/)).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("Needs you opens and focuses the selected permission in the timeline", async () => {
+  const request = recoveryPermission("live");
+  const stint = { ...recoveryStint("resumed"), events: [request] };
+  window.history.replaceState(null, "", "/?view=overview");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={recoverySnapshot(stint)} />);
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+  const queue = screen.getByRole("dialog", { name: /Needs you/ });
+  await user.click(within(queue).getByRole("button", { name: /Recovery 原文/ }));
+  const row = document.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing permission row");
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Approve" })).toHaveFocus());
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeVisible();
+  view.unmount();
   window.history.replaceState(null, "", "/");
 });

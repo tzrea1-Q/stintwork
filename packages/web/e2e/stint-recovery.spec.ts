@@ -121,11 +121,13 @@ for (const language of ["en", "zh-CN"] as const) {
           heading.locator("..").getByText(t.conversation.permissionPending, { exact: true }),
         ).toHaveClass(/bg-attention-soft/);
         await expect(
-          drawer
-            .getByRole("region", { name: t.conversation.requests })
-            .getByText(t.needsYou.reconnectingPermission),
+          drawer.locator("[data-permission-id]").getByText(t.needsYou.reconnectingPermission),
         ).toBeVisible();
-        await expect(drawer.getByRole("button", { name: t.stints.closeWorkItem })).toBeFocused();
+        await expect(
+          drawer
+            .locator("[data-permission-id]")
+            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeFocused();
         await expect(
           drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
         ).toHaveCount(0);
@@ -141,11 +143,7 @@ for (const language of ["en", "zh-CN"] as const) {
             ),
           )
           .toBeLessThanOrEqual(40);
-        await expect(
-          drawer
-            .getByRole("region", { name: t.conversation.requests })
-            .getByText("Agent command 原文"),
-        ).toBeInViewport();
+        await expect(drawer.locator("[data-permission-id]")).toBeInViewport();
         const recoveryState = live
           .locator(".stint-recovery")
           .getByText(t.stints.recovery.states.resuming, { exact: true });
@@ -170,12 +168,15 @@ for (const language of ["en", "zh-CN"] as const) {
             .getByText(t.stints.recovery.states.resuming, { exact: true }),
           "The full recovery badge must remain visible with its active stint heading",
         ).toBeInViewport({ ratio: 1 });
-        const requestArea = drawer.getByRole("region", { name: t.conversation.requests });
+        const requestArea = drawer.locator("[data-permission-id]");
         await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
-        await expect(requestArea.getByRole("button", { name: /Proceed 原文/ })).toBeDisabled();
-        await expect(requestArea.getByRole("button", { name: /Reject 原文/ })).toBeDisabled();
-        await expect(live.getByText(t.conversation.waitingBelow, { exact: false })).toBeVisible();
-        await expect(live.getByRole("button", { name: /Proceed 原文|Reject 原文/ })).toHaveCount(0);
+        await expect(
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toHaveAttribute("aria-disabled", "true");
+        await expect(
+          requestArea.getByRole("button", { name: t.conversation.approvalDecline }),
+        ).toHaveAttribute("aria-disabled", "true");
+        await expect(live.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
         await capture(page, info, "slow-load-reconnecting", ".work-item-drawer");
         const details = live.getByText(t.stints.recovery.details, { exact: true });
         await details.focus();
@@ -243,9 +244,20 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(queue.getByRole("button", { name: /Reject 原文/ })).toBeEnabled();
         await expect(queue.locator('[data-attention-kind="permission"]')).toHaveCount(1);
         await capture(page, info, "queue-live", ".needs-you-queue");
-        await page.keyboard.press("Escape");
-        await expect(queueTrigger).toBeFocused();
-        await opener.click();
+        await queue
+          .locator('[data-attention-kind="permission"]')
+          .getByRole("button", { name: /Recovery 原文/ })
+          .click();
+        await expect(
+          drawer
+            .locator("[data-permission-id]")
+            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeFocused();
+        await expect(
+          drawer
+            .locator("[data-permission-id]")
+            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeEnabled();
         await live.scrollIntoViewIfNeeded();
         await expect(
           live.getByText(t.stints.recovery.states.resumed, { exact: true }),

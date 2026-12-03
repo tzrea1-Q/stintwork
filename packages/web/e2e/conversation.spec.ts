@@ -385,7 +385,7 @@ for (const language of ["en", "zh-CN"] as const) {
       running.events = events;
       await expect(live.getByText("Opening message")).toBeVisible();
       await expect(live.getByText("Closing message")).toBeVisible();
-      const summary = live.getByRole("button", { name: t.timeline.other(1), exact: true });
+      const summary = live.getByRole("button", { name: t.timeline.thoughts(1), exact: true });
       await summary.focus();
       await page.keyboard.press("Enter");
       await expect(live.getByText("Thinking here")).toBeVisible();
@@ -397,11 +397,15 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
         true,
       );
-      const permission = main.getByRole("region", { name: t.conversation.requests });
-      await expect(permission.getByText("Run command")).toBeVisible();
-      await permission.getByRole("button", { name: /Proceed/ }).click();
+      const permission = live.locator("[data-permission-id]");
+      await expect(permission.locator(":scope > p").first()).toHaveText("echo hello");
+      await permission
+        .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
+        .click();
       expect(answers).toBe(1);
-      await expect(logs.nth(0).getByRole("button", { name: /Proceed/ })).toHaveCount(0);
+      await expect(
+        logs.nth(0).getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+      ).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
       await expect(

@@ -134,7 +134,7 @@ test("keyboard navigation from Needs you focuses the drawer, then returns to the
   screen.getByRole("button", { name: "First work item · first" }).focus();
   await user.keyboard("{Enter}");
   const close = await screen.findByRole("button", { name: "Close work item" });
-  await waitFor(() => expect(close).toHaveFocus());
+  await waitFor(() => expect(document.activeElement).toHaveAttribute("data-permission-primary"));
   expect(screen.queryByRole("dialog", { name: "Needs you 1" })).not.toBeInTheDocument();
   await user.click(close);
   await waitFor(() => expect(document.activeElement).toHaveAttribute("data-work-item", "first"));
@@ -153,7 +153,7 @@ test("selecting the open work item returns focus to the page permission banner",
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
   await user.click(within(queue).getByRole("button", { name: "First work item · first" }));
   expect(screen.queryByRole("dialog", { name: "Needs you 1" })).not.toBeInTheDocument();
-  await waitFor(() => expect(banner).toHaveFocus());
+  await waitFor(() => expect(document.activeElement).toHaveAttribute("data-permission-primary"));
 });
 
 test("permission answer refusals retain their code through the queue", async () => {

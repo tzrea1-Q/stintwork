@@ -72,33 +72,22 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByRole("button", { name: t.timeline.execute(100), exact: false })
           .first();
         const message = conversation.getByText("Message 100 continued", { exact: true });
-        const permission = conversation.getByRole("button", {
-          name: `Fixture permission · ${t.conversation.waitingBelow}`,
-        });
+        const permission = conversation.locator("[data-permission-id]");
         const groupBox = await group.boundingBox();
         const messageBox = await message.boundingBox();
         const labelBox = await group.locator(":scope > span").boundingBox();
         const chevronBox = await group.locator(":scope > svg").boundingBox();
-        const permissionLabel = await permission.locator(":scope > span").boundingBox();
-        const permissionChevron = await permission.locator(":scope > svg").boundingBox();
         expect(
-          groupBox && messageBox && labelBox && chevronBox && permissionLabel && permissionChevron,
+          groupBox && messageBox && labelBox && chevronBox && (await permission.boundingBox()),
         ).toBeTruthy();
-        if (
-          !groupBox ||
-          !messageBox ||
-          !labelBox ||
-          !chevronBox ||
-          !permissionLabel ||
-          !permissionChevron
-        )
+        if (!groupBox || !messageBox || !labelBox || !chevronBox)
           throw new Error("Missing timeline geometry");
         expect(Math.abs(messageBox.x - groupBox.x)).toBeLessThanOrEqual(1);
         expect(messageBox.y - (groupBox.y + groupBox.height)).toBeGreaterThanOrEqual(7);
         expect(chevronBox.x - (labelBox.x + labelBox.width)).toBeLessThanOrEqual(5);
-        expect(
-          permissionChevron.x - (permissionLabel.x + permissionLabel.width),
-        ).toBeLessThanOrEqual(5);
+        await expect(
+          permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeVisible();
         await expect(group).toHaveCSS("border-bottom-width", "0px");
         await expect(permission).toHaveCSS("border-bottom-width", "0px");
         const plan = conversation.getByRole("button", {

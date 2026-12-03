@@ -31,8 +31,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
     },
   ];
   const queue = () => developerRequests(item, builtInWorkflows, snapshot.attentionItems);
-  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
-  expect(queue()[0]).toMatchObject({ request: { binding: "reconnecting" } });
+  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -40,7 +39,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       { type: "developer_message", id: "reply", text: "answer", delivery: "queued" },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -136,7 +135,6 @@ test("orders permission then questions before replies and removes expired questi
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
-    "permission",
     "question",
     "permission",
     "close-stage",
@@ -154,7 +152,6 @@ test("orders permission then questions before replies and removes expired questi
     ],
   };
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
-    "permission",
     "permission",
     "close-stage",
   ]);

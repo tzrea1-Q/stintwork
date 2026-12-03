@@ -232,6 +232,19 @@ export function deriveTimelineRows(
       work.push(event);
       continue;
     }
+    // Keep the tool that raised a pending approval beside its approval row.
+    const lastWork = work.at(-1);
+    if (
+      event.type === "permission_request" &&
+      event.kind !== "switch_mode" &&
+      work.length > 1 &&
+      lastWork?.type === "tool_call" &&
+      lastWork.toolCallId === event.toolCallId
+    ) {
+      work.pop();
+      flushWork();
+      work.push(lastWork);
+    }
     flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
     if (event.type === "developer_message") {
       // A queued reply has not started another turn yet.

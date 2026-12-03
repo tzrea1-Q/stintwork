@@ -35,9 +35,7 @@ export function developerRequests(
     id: `permission:${JSON.stringify([active?.id, request.logicalRequestId ?? request.requestId])}`,
     request,
   });
-  const requests: DeveloperRequest[] = permissions
-    .filter((request) => request.kind !== "switch_mode")
-    .map(permissionRequest);
+  const requests: DeveloperRequest[] = [];
   if (active)
     requests.push(
       ...pendingStintQuestions(active).map((request) => ({

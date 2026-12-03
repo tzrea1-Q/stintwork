@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AttentionItem, ProjectSnapshot } from "@stintwork/core";
+import { PermissionAnswer } from "./PermissionAnswer";
 import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react";
 import { m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +20,6 @@ import {
 } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { MemoryProposal } from "./MemoryProposal";
-import { PermissionAnswer } from "./PermissionAnswer";
 import { StintRecovery } from "./StintRecovery";
 import { Button } from "./ui/Button";
 import { Eyebrow } from "./ui/Card";
@@ -191,8 +191,18 @@ export function NeedsYouQueue({
             const reply =
               request?.startsWith("reply:") &&
               document.querySelector<HTMLTextAreaElement>("[data-composer-reply]");
+            const permission =
+              request?.startsWith("permission:") &&
+              [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
+                (row) => row.dataset.permissionId === request,
+              );
             if (reply) reply.focus();
-            else if (!navigating.current && opener.current?.isConnected) opener.current.focus();
+            else if (permission) {
+              permission.scrollIntoView?.({ block: "nearest" });
+              permission
+                .querySelector<HTMLButtonElement>("[data-permission-primary]")
+                ?.focus({ preventScroll: true });
+            } else if (!navigating.current && opener.current?.isConnected) opener.current.focus();
           }}
         >
           <header className="needs-you-heading flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card p-4 sm:p-6">

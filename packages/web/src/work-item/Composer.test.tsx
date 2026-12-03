@@ -106,8 +106,15 @@ test("permission blocks finish and an uncertain reply retains its id across remo
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const view = render(<Composer stint={{ ...stint, events: [request] }} agent="Codex" />);
-  expect(screen.getByText("Answer the permission request first")).toBeVisible();
+  expect(
+    screen.getByPlaceholderText(
+      "Answer the permission request above; replies are queued until then",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText("Answer the permission request first")).toBeNull();
   expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
+  view.rerender(<Composer stint={{ ...stint, events: [request] }} agent="Codex" mode="finish" />);
+  expect(screen.getByRole("button", { name: "Finish stint" })).toBeDisabled();
   view.rerender(<Composer stint={stint} agent="Codex" />);
   await user.type(screen.getByRole("textbox"), "Reply{Enter}");
   await screen.findByRole("alert");
@@ -143,7 +150,7 @@ test("queued replies block finish while sending remains available", async () => 
   fetcher.mockRestore();
 });
 
-test("a pending question offers Stop while permissions remain protected", () => {
+test("pending questions and permissions offer Stop", () => {
   const stint = { ...recoveryStint("resumed"), waiting: false };
   const question = {
     type: "question_request" as const,
@@ -165,8 +172,7 @@ test("a pending question offers Stop while permissions remain protected", () => 
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
   view.unmount();
   const next = render(<Composer stint={{ ...stint, events: [permission] }} agent="Codex" />);
-  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   next.rerender(
     <Composer
       stint={{ ...stint, events: [permission, question] }}
@@ -175,6 +181,32 @@ test("a pending question offers Stop while permissions remain protected", () => 
     />,
   );
   expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   next.unmount();
+});
+
+test("a pending permission keeps Stop and queues typed replies", async () => {
+  const user = userEvent.setup();
+  const permission = {
+    type: "permission_request" as const,
+    requestId: "p",
+    toolCallId: "t",
+    title: null,
+    kind: null,
+    automatic: false,
+    options: [],
+  };
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [permission] };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  render(<Composer stint={stint} agent="Codex" />);
+  await user.type(screen.getByRole("textbox"), "Queued reply");
+  expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("/replies"),
+    expect.objectContaining({ method: "POST", body: expect.stringContaining("Queued reply") }),
+  );
+  fetcher.mockRestore();
 });

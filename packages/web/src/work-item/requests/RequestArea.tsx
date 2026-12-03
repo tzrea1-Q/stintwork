@@ -8,7 +8,6 @@ import { useEffect, useState } from "react";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
-import { PermissionAnswer } from "../../PermissionAnswer";
 import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
@@ -111,20 +110,6 @@ export function RequestArea({ state }: { state: DrawerState }) {
             {current.kind === "permission" && active && current.request.kind === "switch_mode" && (
               <PlanCard key={current.id} stintId={active.id} request={current.request} />
             )}
-            {current.kind === "permission" && active && current.request.kind !== "switch_mode" && (
-              <>
-                <p className="font-semibold">
-                  {current.request.title ?? current.request.toolCallId}
-                </p>
-                <PermissionAnswer
-                  composer
-                  stintId={active.id}
-                  request={current.request}
-                  profile={state.activeProfile}
-                  showContext={false}
-                />
-              </>
-            )}
             {current.kind === "memory-proposal" && (
               <>
                 <h4 tabIndex={-1} className="break-all pt-3 font-mono font-semibold">
@@ -148,8 +133,16 @@ export function RequestArea({ state }: { state: DrawerState }) {
                 state={state}
                 openRequest={selected === current.id}
                 onJump={(kind) => {
+                  const permission =
+                    kind === "permission" &&
+                    document.querySelector<HTMLElement>("[data-permission-id]");
                   const target = requests.find((request) => request.kind === kind);
-                  if (target) setSelected(target.id);
+                  if (permission) {
+                    permission.scrollIntoView?.({ block: "nearest" });
+                    permission
+                      .querySelector<HTMLButtonElement>("[data-permission-primary]")
+                      ?.focus({ preventScroll: true });
+                  } else if (target) setSelected(target.id);
                   else if (kind === "reply" || kind === "working") {
                     const rows = document.querySelectorAll<HTMLElement>(
                       kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",

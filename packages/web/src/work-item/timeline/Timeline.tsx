@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, Stint, StintEvent } from "@stintwork/core";
 import type { ReactNode } from "react";
@@ -22,14 +23,46 @@ export function Timeline({
   stint: Stint;
   profile?: AgentProfile;
   replay?: boolean;
-  renderEvent: (event: StintEvent, index: number, afterWork?: boolean) => ReactNode;
+  renderEvent: (
+    event: StintEvent,
+    index: number,
+    afterWork?: boolean,
+    attachedTool?: Extract<StintEvent, { type: "tool_call" }>,
+  ) => ReactNode;
 }) {
   const { t } = useLanguage();
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
   const renderRow = (row: TimelineRow, index: number, siblings: TimelineRow[]): ReactNode => {
+    const next = siblings[index + 1];
+    if (
+      row.kind === "work-single" &&
+      row.events[0].type === "tool_call" &&
+      next?.kind === "message" &&
+      next.event.type === "permission_request" &&
+      next.event.kind !== "switch_mode" &&
+      next.event.toolCallId === row.events[0].toolCallId
+    )
+      return null;
     if (row.kind === "message") {
+      const previous = siblings[index - 1];
+      if (
+        row.event.type === "permission_request" &&
+        row.event.kind !== "switch_mode" &&
+        previous?.kind === "work-single" &&
+        previous.events[0].type === "tool_call" &&
+        previous.events[0].toolCallId === row.event.toolCallId
+      ) {
+        return (
+          <WorkEntry
+            key={`permission-step:${index}`}
+            event={previous.events[0]}
+            worktreePath={stint.worktree.path}
+            approval={renderEvent(row.event, index, false, previous.events[0])}
+          />
+        );
+      }
       if (row.event.type === "question_request" || row.event.type === "question_answer")
         return (
           <QuestionEntry
@@ -37,7 +70,6 @@ export function Timeline({
             event={row.event}
           />
         );
-      const previous = siblings[index - 1];
       const afterWork =
         previous?.kind === "work-live" ||
         previous?.kind === "work-toggle" ||

@@ -102,10 +102,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(conversation.getByText("Command 1", { exact: true })).toBeVisible();
       await page.keyboard.press("Enter");
       await main.getByRole("button", { name: t.timeline.latest }).click();
-      await main
-        .getByRole("region", { name: t.conversation.requests })
-        .getByRole("button", { name: /Proceed/ })
+      await conversation
+        .locator("[data-permission-id]")
+        .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
         .click();
+      const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });
+      if (await latestAfterAnswer.isVisible()) await latestAfterAnswer.click();
       await expect(conversation.getByText("Fixture reply")).toBeVisible();
       await expect(conversation.getByText("Latest fixture message")).toBeVisible();
       const followed = { type: "message" as const, id: "followed-append", text: "Followed output" };
