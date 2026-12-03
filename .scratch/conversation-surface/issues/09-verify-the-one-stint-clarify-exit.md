@@ -1,7 +1,7 @@
 # 09 — Verify the one-stint Clarify exit
 
 Status: ready-for-agent
-Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18
+Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
 
 ## What to build
 
@@ -10,7 +10,7 @@ Complete Feature Clarify from its conversation with a developer’s signed-in ag
 ## Acceptance criteria
 
 - [ ] Open a Feature work item in Clarify, preview the brief and start one signed-in stint. Record work item, branch, starting commit and stint ID. Answer the first question, using the structured panel if the probe shows this agent can send one; send a follow-up while the agent works and verify it is queued and received in the same stint. Exercise composer Stop during a turn, verify the stint remains open, then continue with a reply. No handoff or checkpoint occurs between replies.
-- [ ] Answer a live permission request in the request area. Expand the steps to inspect the command and reported project-memory edit. Before checkpoint, Diff identifies the preceding committed revision.
+- [ ] Answer a live permission request on the step that asked for it. Expand the steps to inspect the command and reported project-memory edit. Before checkpoint, Diff identifies the preceding committed revision.
 - [ ] While the agent waits, choose **Approve and move to Spec**. Review the handoff, memory checklist and any newly discovered proposals in the same card, confirm Unresolved items and observe progress through checkpoint and approval. Verify the checkpoint on the work item branch and inspect the committed Diff. The handoff and questions use the interface language.
 - [ ] Verify recorded approval, current stage Spec and exactly one Clarify stint. Record checkpoint and approval commit IDs. End at approval.
 - [ ] On the same revision run the repeatable public-action and browser fixtures from the spec, separately from the signed-in walkthrough. Use the existing large timeline fixture at 1440, 1024, 768 and 390 px in en and zh-CN, with both colour schemes at 1440 and 390 px. Save screenshots and check scrolling, reachable controls and focus return. [Frontend guide](../../../docs/agents/frontend.md)

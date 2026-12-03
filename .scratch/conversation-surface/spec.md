@@ -27,7 +27,7 @@ Opening a work item opens its conversation. The developer reads what the agent s
 
 ## Implementation Decisions
 
-**Opening and reading.** Use existing work item entry points, brief preview and manual start. Reconnect to an active stint. Port the reference timeline row model and scroll behaviour: one chronological conversation opens at the latest row, follows output unless the developer scrolls up, and offers jump to latest. Slim stint dividers identify stage, agent, time and status. Fold preparation, work groups and finished turns; keep final messages visible, telemetry out of the timeline and failed preparation as a single expandable row. Keep handoffs compact and review, checks and actions reachable.
+**Opening and reading.** Use existing work item entry points, brief preview and manual start. Reconnect to an active stint. Port the reference timeline row model and scroll behaviour: one chronological conversation opens at the latest row, follows output unless the developer scrolls up, and offers jump to latest. Each stint opens with its brief as a developer bubble, under one slim divider (stage, agent, time). A finished turn folds into one "Worked for" row that hides its steps and intermediate messages; keep final messages visible, telemetry out of the timeline and failed preparation as a single expandable row. Keep handoffs compact and review, checks and actions reachable.
 
 **Messages and steps.** Show developer replies as right-aligned bubbles and agent messages as the main text. Expand work to inspect reported thoughts, commands, output and edits. Apply the same row model to live output and replay, including older logs. Localize coded preparation failures.
 
@@ -37,7 +37,7 @@ Opening a work item opens its conversation. The developer reads what the agent s
 
 **History and recovery.** Extend the work item's existing local JSONL stint history to cover developer messages and their delivery state. The server owns delivery across window closes and reconnects. A stint waiting for a reply is unfinished at shutdown. On supported recovery, resume the same session and preserve that waiting state. Never silently resend a reply whose delivery is uncertain. Show that uncertainty so the developer can decide whether to send it again. Use the existing interrupted/checkpoint fallback when recovery fails. [ADR 0012](../../docs/adr/0012-resume-unfinished-stints-after-server-restart.md)
 
-**Decisions in the conversation.** One request area orders permissions and questions with replies and the stage-close card. Needs you uses the same order and opens the selected request. Decisions leave read-only timeline records. Preserve live permission bindings, including during handoff; recovered requests are actionable only when renewed. The close card shows memory proposals as a checklist accepted by default; unchecking rejects and warns that rejection restores the whole file to the stint's base. Proposals currently derive from the checkpoint diff, so the card pauses for decisions on proposals discovered after handoff and checkpoint. Never silently accept newly discovered proposals.
+**Decisions in the conversation.** The composer stays at the bottom of an open stint; waiting for a reply is its resting state, not a request. Questions, plans and the stage-close card stack directly above it. A permission is answered on the step that asked for it. Needs you lists them in one order and opens the selected one. Decisions leave read-only timeline records. Preserve live permission bindings, including during handoff; recovered requests are actionable only when renewed. The close card shows memory proposals as a checklist accepted by default; unchecking rejects and warns that rejection restores the whole file to the stint's base. Proposals currently derive from the checkpoint diff, so the card pauses for decisions on proposals discovered after handoff and checkpoint. Never silently accept newly discovered proposals.
 
 **Gate.** The close card shows outstanding conditions and Unresolved items, with confirmation inside the card. It records the confirmation and uses the existing gate write to record who approved, when and at which commit, then advances to the next stage. A failure shows the failed step and retry resumes without repeating completed steps. Starting the next stage remains separate in M22.
 
@@ -53,9 +53,13 @@ Opening a work item opens its conversation. The developer reads what the agent s
 
 1. Open a Feature work item in Clarify and start one stint with a signed-in agent from its conversation. Note the work item, stint ID and starting commit.
 2. Answer the agent's first question, using the structured question panel if the probe shows the agent can send one. Send a follow-up while it works and observe it queued and received in the same stint. Exercise composer Stop on a working turn, verify the stint remains open, and continue with a reply. No handoff or checkpoint occurs between replies.
-3. Answer a live permission request in the request area. Expand steps to inspect a command and reported project-memory edit. Before checkpoint, Diff still shows the previous committed revision.
+3. Answer a live permission request on the step that asked for it. Expand steps to inspect a command and reported project-memory edit. Before checkpoint, Diff still shows the previous committed revision.
 4. While the agent waits, choose **Approve and move to Spec**. Review the handoff and any newly discovered memory proposals in the same card, change the default decisions if desired, and confirm Unresolved items there. Observe the steps through checkpoint and approval and inspect the committed Diff.
 5. Verify the approval in the workflow record, the current stage of Spec and exactly one Clarify stint for this walkthrough. Record checkpoint and approval commits. End at developer approval. The coordinator compares captures of the same scenes from the reference dev replay agent and Stintwork side by side before merge and records the result.
+
+### Reference parity
+
+Before merge the coordinator plays the reference dev replay transcripts (showcase, todo-list, approval, question, multi-turn, command-output) through the reference app and through Stintwork, whose agent registry points at the reference replay agent. Compare the same moments side by side at 1440 en light and 390 zh-CN dark, and record every difference as fixed, deliberate (with the reason) or out of scope.
 
 ### Repeatable checks
 
