@@ -218,3 +218,40 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   }
 }
+
+test("reply is queued immediately and restored with the reason when rejected", async ({ page }) => {
+  const snapshot = structuredClone(dialogSnapshot);
+  const item = snapshot.workItems[0];
+  const stint = {
+    ...recoveryStint("resumed"),
+    id: "optimistic",
+    workItem: item.slug,
+    waiting: false,
+    events: [],
+  };
+  item.activeStint = stint;
+  item.stints = [summarizeStint(stint)];
+  await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+  await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/stints/optimistic/replies", async (route) => {
+    await blocked;
+    await route.fulfill({ status: 409, json: { code: "finishing" } });
+  });
+  await page.goto(`/?view=pipeline&item=${item.slug}`);
+  const main = page.getByRole("main", { name: item.title });
+  const input = main.getByRole("textbox", { name: en.conversation.reply });
+  const conversation = main.getByRole("region", { name: en.conversation.title });
+  await input.fill("Continue with the next change");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(conversation.getByText("Continue with the next change")).toBeVisible();
+  await expect(main.getByText(en.conversation.queued(1), { exact: true })).toBeVisible();
+  release();
+  await expect(input).toHaveValue("Continue with the next change");
+  await expect(main.getByRole("alert")).toHaveText(en.conversation.replyFinishing);
+  await expect(conversation.getByText("Continue with the next change")).toHaveCount(0);
+});

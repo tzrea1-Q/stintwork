@@ -1,7 +1,7 @@
 # 09 — Verify the one-stint Clarify exit
 
 Status: ready-for-agent
-Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26
 
 ## What to build
 

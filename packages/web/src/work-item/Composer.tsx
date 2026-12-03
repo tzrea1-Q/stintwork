@@ -5,7 +5,7 @@
 import { pendingStintPermissions, pendingStintQuestions, type Stint } from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLanguage } from "../i18n/language";
+import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
@@ -16,6 +16,7 @@ export function Composer({
   mode = "plain",
   question,
   attached = false,
+  onOptimisticReply,
 }: {
   stint: Stint;
   agent: string;
@@ -31,6 +32,10 @@ export function Composer({
     };
   };
   attached?: boolean;
+  onOptimisticReply?: (
+    reply: { stintId: string; id: string; text: string },
+    rejected?: boolean,
+  ) => void;
 }) {
   const { t } = useLanguage();
   const storageKey = `stintwork.reply.${stint.id}`;
@@ -154,6 +159,12 @@ export function Composer({
         /* Storage may be unavailable. */
       }
     }
+    const reply =
+      action === "replies" && key.current ? { ...key.current, stintId: stint.id } : undefined;
+    if (reply) {
+      setText("");
+      onOptimisticReply?.(reply);
+    }
     try {
       const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
         method: "POST",
@@ -161,7 +172,27 @@ export function Composer({
           ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(key.current) }
           : {}),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        const code = body && typeof body === "object" && "code" in body ? body.code : undefined;
+        const reason =
+          body && typeof body === "object" && "reason" in body ? body.reason : undefined;
+        const reasonMessage =
+          body && typeof body === "object" && "reasonMessage" in body
+            ? body.reasonMessage
+            : undefined;
+        throw new Error(
+          typeof reason === "string"
+            ? renderCoreText(reasonMessage, reason, t)
+            : code === "ended"
+              ? t.conversation.replyEnded
+              : code === "finishing"
+                ? t.conversation.replyFinishing
+                : code === "duplicate-id"
+                  ? t.conversation.replyDuplicate
+                  : t.conversation.actionFailed,
+        );
+      }
       if (action === "replies") {
         setText("");
         key.current = undefined;
@@ -172,8 +203,16 @@ export function Composer({
           /* Storage may be unavailable. */
         }
       }
-    } catch {
-      setError(t.conversation.actionFailed);
+    } catch (cause) {
+      if (reply) {
+        onOptimisticReply?.(reply, true);
+        setText(reply.text);
+      }
+      setError(
+        cause instanceof Error && cause.message && cause.name !== "TypeError"
+          ? cause.message
+          : t.conversation.actionFailed,
+      );
       if (action === "finish") setFinishing(false);
     } finally {
       sending.current = false;
@@ -194,47 +233,45 @@ export function Composer({
       className={`min-w-0 w-full shrink-0 space-y-2 border border-input bg-card p-2 ${attached ? "relative z-10 rounded-xl" : "rounded-xl"}`}
     >
       {mode !== "finish" && (
-        <>
-          <Textarea
-            data-composer-reply
-            aria-label={t.conversation.reply}
-            placeholder={
-              question
-                ? (question.input?.placeholder ?? t.conversation.chooseOption)
-                : permission
-                  ? t.conversation.permissionReplyPlaceholder
-                  : t.conversation.replyPlaceholder(agent)
+        <Textarea
+          data-composer-reply
+          aria-label={t.conversation.reply}
+          placeholder={
+            question
+              ? (question.input?.placeholder ?? t.conversation.chooseOption)
+              : permission
+                ? t.conversation.permissionReplyPlaceholder
+                : t.conversation.replyPlaceholder(agent)
+          }
+          rows={1}
+          className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
+          value={question ? (question.input?.value ?? "") : text}
+          disabled={!!closed || pending || !!question?.input?.disabled}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (question) {
+              question.input?.change(next);
+              return;
             }
-            rows={1}
-            className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
-            value={question ? (question.input?.value ?? "") : text}
-            disabled={!!closed || pending || !!question?.input?.disabled}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (question) {
-                question.input?.change(next);
-                return;
-              }
-              setText(next);
-              if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
-              try {
-                sessionStorage.setItem(storageKey, JSON.stringify(key.current));
-              } catch {
-                /* Storage may be unavailable. */
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                if (question)
-                  document
-                    .getElementById(question.form)
-                    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-                else void act("replies");
-              }
-            }}
-          />
-        </>
+            setText(next);
+            if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
+            try {
+              sessionStorage.setItem(storageKey, JSON.stringify(key.current));
+            } catch {
+              /* Storage may be unavailable. */
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (question)
+                document
+                  .getElementById(question.form)
+                  ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+              else void act("replies");
+            }
+          }}
+        />
       )}
       {error && <p role="alert">{error}</p>}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">

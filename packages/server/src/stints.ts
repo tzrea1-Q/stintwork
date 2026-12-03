@@ -74,9 +74,11 @@ import type { ProjectFilesReader } from "./work-item-files.js";
 import {
   activeStintIds,
   appendStintLog,
+  readStint,
   verifyStintWorktree,
   reserveStintWorkItem,
 } from "./stint-history.js";
+import { createNodeRepoFiles } from "./repo-files.js";
 import { languageInstruction } from "@stintwork/core";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
@@ -172,6 +174,7 @@ export function addStintRoutes(
   if (!Number.isFinite(recoverySetupTimeoutMs) || recoverySetupTimeoutMs < 0)
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
   const active = new Map<string, ActiveStint>();
+  const stintFiles = createNodeRepoFiles(root);
   app.get("/api/work-items/:slug/close-stage", (context) => {
     const slug = context.req.param("slug");
     const project = readProjectFiles();
@@ -592,9 +595,7 @@ export function addStintRoutes(
       return context.json({ code: "invalid-question-answer" }, 400);
     const item = questions.get(stintId)?.get(requestId);
     if (!item) {
-      const stint = indexStints(readProjectFiles().files).stints.find(
-        (entry) => entry.id === stintId,
-      );
+      const stint = readStint(stintFiles, stintId);
       const recorded = [...(stint?.events ?? [])]
         .reverse()
         .find((entry) => entry.type === "question_answer" && entry.requestId === requestId);
@@ -702,7 +703,6 @@ export function addStintRoutes(
     }
     state.appendConversation = (event) => {
       append({ type: "event", at: new Date().toISOString(), event });
-      refresh();
     };
     state.recordStop = () => {
       if (state.stopRecorded) return;
@@ -1257,12 +1257,6 @@ export function addStintRoutes(
             if (saved) reconciling.delete(saved.logicalRequestId ?? saved.requestId);
           }
           if (!reconciling.size) reconciled();
-          if (
-            event.type === "permission_request" ||
-            event.type === "permission" ||
-            event.type === "permission_delivery"
-          )
-            refresh();
         },
         onQuestion: async (request, { forwarded }) => {
           if (
@@ -1305,7 +1299,6 @@ export function addStintRoutes(
                 schema,
               },
             });
-            refresh();
           } catch (error) {
             pending.delete(requestId);
             if (!pending.size && questions.get(id) === pending) questions.delete(id);
@@ -1336,7 +1329,6 @@ export function addStintRoutes(
                     outcome: response.action,
                   },
                 });
-                refresh();
               }
               complete();
             } catch (error) {
@@ -1477,7 +1469,7 @@ export function addStintRoutes(
       if (origin && origin !== new URL(context.req.url).origin)
         return context.json({ code: "origin-mismatch" }, 403);
       const id = context.req.param("stintId");
-      const stint = indexStints(readProjectFiles().files).stints.find((entry) => entry.id === id);
+      const stint = readStint(stintFiles, id);
       const state = [...active.values()].find((entry) => entry.id === id);
       let reply: { id: string; text: string } | undefined;
       if (action === "replies") {
@@ -1506,9 +1498,9 @@ export function addStintRoutes(
           return accepted === reply.text
             ? context.json({ stintId: id }, 202)
             : context.json({ code: "duplicate-id" }, 409);
-        const previous = indexStints(readProjectFiles().files)
-          .stints.find((entry) => entry.id === id)
-          ?.events.find((event) => event.type === "developer_message" && event.id === reply?.id);
+        const previous = stint?.events.find(
+          (event) => event.type === "developer_message" && event.id === reply?.id,
+        );
         if (previous?.type === "developer_message")
           return previous.text === reply.text
             ? context.json({ stintId: id }, 202)

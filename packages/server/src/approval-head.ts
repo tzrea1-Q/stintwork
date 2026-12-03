@@ -88,6 +88,7 @@ export function projectLocalApprovals(
 ) {
   for (const item of snapshot.workItems) {
     if (item.github) continue;
+    if (!Object.values(item.stages).some((record) => record.approved)) continue;
     const directory = project.worktreePaths.get(item.slug) ?? root;
     const path = `.scratch/${item.slug}/workflow.yaml`;
     let historyKey: string[];

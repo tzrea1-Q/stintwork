@@ -17,7 +17,16 @@ import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 
-export function RequestArea({ state }: { state: DrawerState }) {
+export function RequestArea({
+  state,
+  onOptimisticReply,
+}: {
+  state: DrawerState;
+  onOptimisticReply?: (
+    reply: { stintId: string; id: string; text: string },
+    rejected?: boolean,
+  ) => void;
+}) {
   const { item, workflows, t } = state;
   const requests = developerRequests(item, workflows);
   const [selected, setSelected] = useState(() =>
@@ -165,6 +174,7 @@ export function RequestArea({ state }: { state: DrawerState }) {
           key={active.id}
           stint={active}
           agent={agentName(active.agent, state.agents)}
+          onOptimisticReply={onOptimisticReply}
           question={
             current?.kind === "question"
               ? { form: `question-${active.id}`, ready: questionReady, input: questionInput }

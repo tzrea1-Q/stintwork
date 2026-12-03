@@ -3,10 +3,13 @@ import {
   coreText,
   coreTextFields,
   coreTextWire,
+  applyStintLogEntry,
+  deriveAttentionItems,
   type Health,
   indexProject,
   indexStints,
   planSetup,
+  summarizeStint,
   type Warning,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
@@ -33,6 +36,7 @@ import {
   recoverInterruptedStints,
   projectStintPermissions,
   projectStintQuestions,
+  readStint,
 } from "./stint-history.js";
 import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availability.js";
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
@@ -777,6 +781,10 @@ export function createProjectServer(
       if (!watchedPaths.has(path)) void watcher?.unwatch(path);
     }
     if (watcherWarning) snapshot.warnings.push(watcherWarning);
+    broadcastSnapshot(force);
+  }
+
+  function broadcastSnapshot(force = false) {
     const message = JSON.stringify(coreTextWire(publicSnapshot()));
     // Refreshes can be triggered by events that change nothing visible (new watches reporting
     // their files, metadata probes); clients only hear about snapshots that actually changed.
@@ -795,6 +803,58 @@ export function createProjectServer(
           if (client.readyState === WebSocket.OPEN && !initializingSockets.has(client))
             client.send(verifiedMessage);
       });
+  }
+
+  function updateStint(
+    workItem: string,
+    stint: NonNullable<(typeof snapshot.workItems)[number]["activeStint"]>,
+  ) {
+    const item = snapshot.workItems.find((candidate) => candidate.slug === workItem);
+    if (!item) return false;
+    if (stint.status === "running") {
+      if (
+        !item.activeStint ||
+        item.activeStint.id === stint.id ||
+        stint.startedAt > item.activeStint.startedAt
+      )
+        item.activeStint = stint;
+    } else if (item.activeStint?.id === stint.id) item.activeStint = null;
+    item.stints = [
+      summarizeStint(stint),
+      ...item.stints.filter((entry) => entry.id !== stint.id),
+    ].sort(
+      (first, second) =>
+        second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
+    );
+    snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
+      (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
+    );
+    return true;
+  }
+
+  function refreshChanged(paths: readonly string[]) {
+    const prefix = `${join(root, ".stintwork/local/stints")}${sep}`;
+    if (paths.length && paths.every((path) => path.startsWith(prefix) && path.endsWith(".jsonl"))) {
+      const stints = paths.map((path) => readStint(files, basename(path, ".jsonl")));
+      if (
+        stints.every(
+          (stint) => stint && snapshot.workItems.some((item) => item.slug === stint.workItem),
+        )
+      ) {
+        for (const stint of stints)
+          if (stint)
+            updateStint(
+              stint.workItem,
+              projectStintQuestions(
+                projectStintPermissions(stint, hasPermissionBinding),
+                hasQuestionBinding,
+              ),
+            );
+        broadcastSnapshot();
+        return;
+      }
+    }
+    refresh(paths);
   }
 
   const app = new Hono();
@@ -1555,6 +1615,10 @@ export function createProjectServer(
     readProjectFiles,
     { ...options, agentRegistry },
     (message) => {
+      const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
+      const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
+      const stint = applyStintLogEntry(previous, message.entry);
+      if (stint && stint.id === message.stintId) updateStint(message.workItem, stint);
       for (const client of websocket.clients) {
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }
@@ -1652,18 +1716,19 @@ export function createProjectServer(
           return;
         if (![...watchedPaths].some((scope) => path === scope || path.startsWith(`${scope}${sep}`)))
           return;
-        clearTimeout(debounce);
         changedPaths.add(path);
+        if (debounce) return;
         debounce = setTimeout(() => {
+          debounce = undefined;
           const paths = [...changedPaths];
           changedPaths.clear();
-          refresh(paths);
+          refreshChanged(paths);
           // A save can arrive as a truncate and a write that the OS reports as one event, so
           // the refresh above may have read a half-written file. Re-read once more shortly
           // after; refresh() only broadcasts if the snapshot actually changed.
           clearTimeout(settle);
           settle = setTimeout(() => {
-            if (!lifetime.signal.aborted) refresh(paths);
+            if (!lifetime.signal.aborted) refreshChanged(paths);
           }, 400);
         }, 150);
       });

@@ -186,11 +186,13 @@ test("the workflow setup note persists its code and agent without translating th
   };
   expect(entries.find((entry) => entry.event?.id === "setup-1")?.event).toEqual(expected);
   const recorded = await (await project.app.request(`/api/stints/${stint.id}`)).json();
-  expect(recorded.stint.events.find((event: { id?: string }) => event.id === "setup-1")).toEqual(
-    expected,
-  );
+  // Indexed events carry their log timestamp (ticket 23); the setup note itself is unchanged.
+  expect(recorded.stint.events.find((event: { id?: string }) => event.id === "setup-1")).toEqual({
+    ...expected,
+    at: expect.any(String),
+  });
   expect(recorded.stint.events.find((event: { id?: string }) => event.id === "agent-note")).toEqual(
-    { type: "message", id: "agent-note", text: "Agent text 原文" },
+    { type: "message", id: "agent-note", text: "Agent text 原文", at: expect.any(String) },
   );
 });
 

@@ -61,6 +61,9 @@ export function WorkItemDrawer({
   onCustomiseWorkflow?: (id: string) => void;
 }) {
   const [details, setDetails] = useState(false);
+  const [optimisticReplies, setOptimisticReplies] = useState<
+    { stintId: string; id: string; text: string }[]
+  >([]);
   useEffect(() => {
     const showConversation = () => setDetails(false);
     window.addEventListener("stintwork:request", showConversation);
@@ -130,13 +133,53 @@ export function WorkItemDrawer({
     state.opener,
     state.autoFocusing,
   ]);
+  const active = state.item.activeStint;
+  useEffect(() => {
+    setOptimisticReplies((current) => {
+      const pending = current.filter(
+        (reply) =>
+          reply.stintId === active?.id &&
+          !active.events.some(
+            (event) => event.type === "developer_message" && event.id === reply.id,
+          ),
+      );
+      return pending.length === current.length ? current : pending;
+    });
+  }, [active]);
   if (!conversation)
     return (
       <BriefPreviewOwner item={item} workflows={workflows}>
         <DrawerContainer state={state} />
       </BriefPreviewOwner>
     );
-  const mainState = { ...state, docked: true, onFullChange: undefined };
+  const optimistic = optimisticReplies.filter(
+    (reply) =>
+      reply.stintId === active?.id &&
+      !active.events.some((event) => event.type === "developer_message" && event.id === reply.id),
+  );
+  const mainState = {
+    ...state,
+    item:
+      active && optimistic.length
+        ? {
+            ...state.item,
+            activeStint: {
+              ...active,
+              events: [
+                ...active.events,
+                ...optimistic.map(({ id, text }) => ({
+                  type: "developer_message" as const,
+                  id,
+                  text,
+                  delivery: "queued" as const,
+                })),
+              ],
+            },
+          }
+        : state.item,
+    docked: true,
+    onFullChange: undefined,
+  };
   return (
     <BriefPreviewOwner item={item} workflows={workflows}>
       <TooltipProvider>
@@ -191,7 +234,19 @@ export function WorkItemDrawer({
                 setInspectionOpen={setInspectionOpen}
                 inspectionButton={state.moreButton}
               />
-              <Footer state={mainState} conversation />
+              <Footer
+                state={mainState}
+                conversation
+                onOptimisticReply={(reply, rejected) =>
+                  setOptimisticReplies((current) =>
+                    rejected
+                      ? current.filter(
+                          (entry) => entry.id !== reply.id || entry.stintId !== reply.stintId,
+                        )
+                      : [...current, reply],
+                  )
+                }
+              />
               {(state.reviewOpen || state.reviewMounted) && (
                 <ReviewOverlay
                   open={state.reviewOpen}

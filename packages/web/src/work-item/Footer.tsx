@@ -10,9 +10,14 @@ import type { DrawerState } from "./useDrawerState";
 export function Footer({
   state,
   conversation = false,
+  onOptimisticReply,
 }: {
   state: DrawerState;
   conversation?: boolean;
+  onOptimisticReply?: (
+    reply: { stintId: string; id: string; text: string },
+    rejected?: boolean,
+  ) => void;
 }) {
   const {
     item,
@@ -127,7 +132,7 @@ export function Footer({
     >
       {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
-        {composer && <RequestArea state={state} />}
+        {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
         {((requestsPending && !item.activeStint) ||
           ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
           <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>

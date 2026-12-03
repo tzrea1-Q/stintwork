@@ -33,6 +33,17 @@ import type { Hono } from "hono";
 
 export const activeStintIds = new Set<string>();
 
+/** Read one log without indexing the project's worktrees or unrelated logs. */
+export function readStint(files: RepoFiles, id: string): Stint | undefined {
+  if (!id || id.includes("/") || id.includes("\\") || id.includes("\0")) return undefined;
+  const path = `.stintwork/local/stints/${id}.jsonl`;
+  const text = files.read(path);
+  if (text === undefined) return undefined;
+  return indexStints({ list: () => [path], read: () => text }).stints.find(
+    (stint) => stint.id === id,
+  );
+}
+
 /** Keep a torn last line as evidence and separate every new append from it. */
 export function appendStintLog(path: string, entry: StintLogEntry) {
   const descriptor = openSync(path, "a+");
@@ -169,9 +180,7 @@ export function addStintHistoryRoute(
 ) {
   app.get("/api/stints/:stintId", (context) => {
     context.header("Cache-Control", "no-store");
-    const stint = indexStints(files).stints.find(
-      (candidate) => candidate.id === context.req.param("stintId"),
-    );
+    const stint = readStint(files, context.req.param("stintId"));
     return stint
       ? context.json(
           coreTextWire({

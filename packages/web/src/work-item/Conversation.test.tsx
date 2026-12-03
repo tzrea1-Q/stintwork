@@ -494,3 +494,53 @@ test("memory decisions remain read-only in their originating stint", async () =>
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
+
+test("optimistic reply appears immediately, restores on rejection, and deduplicates on delivery", async () => {
+  const { act, render, screen, within } = await import("@testing-library/react");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  const { vi } = await import("vitest");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const active = { ...recoveryStint("resumed"), waiting: false, events: [] };
+  const item = recoverySnapshot(active).workItems[0];
+  let resolve!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const user = userEvent.setup();
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  const input = screen.getByRole("textbox", { name: "Reply to the agent" });
+  await user.type(input, "Please continue{Enter}");
+  expect(input).toHaveValue("");
+  expect(screen.getByText("Please continue")).toBeVisible();
+  expect(screen.getByText(en.conversation.queued(1))).toBeVisible();
+  const first = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+  await act(async () =>
+    resolve(new Response(JSON.stringify({ code: "finishing" }), { status: 409 })),
+  );
+  expect(input).toHaveValue("Please continue");
+  expect(screen.getByRole("alert")).toHaveTextContent("This stint is finishing.");
+  expect(
+    within(screen.getByRole("region", { name: "Conversation" })).queryByText("Please continue"),
+  ).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual(first);
+  expect(input).toHaveValue("");
+  expect(screen.getByText("Please continue")).toBeVisible();
+  await act(async () => resolve(new Response("{}", { status: 202 })));
+  const next = {
+    ...active,
+    events: [{ type: "developer_message" as const, ...first, delivery: "queued" as const }],
+  };
+  view.rerender(
+    <WorkItemDrawer item={{ ...item, activeStint: next }} onClose={() => {}} conversation />,
+  );
+  expect(
+    within(screen.getByRole("region", { name: "Conversation" })).getAllByText("Please continue"),
+  ).toHaveLength(1);
+  view.unmount();
+  fetcher.mockRestore();
+});
