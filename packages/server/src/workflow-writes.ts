@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CoreTextError, createMemoryRepoFiles, githubWorkflowPath } from "@stintwork/core";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitStintworkSetup, withRepoLock } from "@stintwork/git";
@@ -11,35 +12,47 @@ import {
   type GithubDiscovery,
 } from "./github-discovery.js";
 
-function checkWorkflowIndex(root: string, relative: string, allowWorkingTreeChanges = false) {
-  const indexEntry = execFileSync("git", ["ls-files", "--stage", "--", relative], {
-    cwd: root,
-    encoding: "utf8",
-  }).trim();
+const execute = promisify(execFile);
+
+async function checkWorkflowIndex(root: string, relative: string, allowWorkingTreeChanges = false) {
+  const indexEntry = (
+    await execute("git", ["ls-files", "--stage", "--", relative], {
+      cwd: root,
+      encoding: "utf8",
+    })
+  ).stdout.trim();
   if (indexEntry && !/^\d+ [a-f\d]+ 0\t[^\n]+$/.test(indexEntry))
     throw new CoreTextError({ code: "workflow.resolveIndexConflict" });
-  const tag = execFileSync("git", ["ls-files", "-v", "--", relative], {
-    cwd: root,
-    encoding: "utf8",
-  })[0];
+  const tag = (
+    await execute("git", ["ls-files", "-v", "--", relative], {
+      cwd: root,
+      encoding: "utf8",
+    })
+  ).stdout[0];
   if (tag && (tag === "S" || (tag >= "a" && tag <= "z")))
     throw new CoreTextError({ code: "workflow.dirtyFile" });
   for (const args of allowWorkingTreeChanges ? [["--cached"]] : [["--cached"], []])
     if (
-      execFileSync("git", ["diff", "--no-ext-diff", "--name-only", "-z", ...args, "--", relative], {
-        cwd: root,
-      }).length
+      (
+        await execute(
+          "git",
+          ["diff", "--no-ext-diff", "--name-only", "-z", ...args, "--", relative],
+          {
+            cwd: root,
+          },
+        )
+      ).stdout.length
     )
       throw new CoreTextError({ code: "workflow.dirtyFile" });
   return indexEntry;
 }
 
-export function assertWorkflowUnchanged(
+export async function assertWorkflowUnchanged(
   root: string,
   relative: string,
   expected?: { indexEntry: string; bytes: Buffer },
 ) {
-  const indexEntry = checkWorkflowIndex(root, relative, !!expected);
+  const indexEntry = await checkWorkflowIndex(root, relative, !!expected);
   const stat = lstatSync(join(root, relative), { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.isSymbolicLink()))
     throw new CoreTextError({ code: "workflow.regularFile" });
@@ -73,7 +86,7 @@ export async function saveGithubWorkflow(
   )
     throw new GithubReadError("identity");
   const write = async () => {
-    const indexEntry = checkWorkflowIndex(root, relative);
+    const indexEntry = await checkWorkflowIndex(root, relative);
     let directory = root;
     for (const part of relative.split("/").slice(0, -1)) {
       directory = join(directory, part);
@@ -169,7 +182,7 @@ export async function saveWorkItemWorkflow(
   const path = join(root, relative);
   let existing: string | undefined;
   let written = "";
-  const indexEntry = assertWorkflowUnchanged(root, relative);
+  const indexEntry = await assertWorkflowUnchanged(root, relative);
   const changed = writeWorkItemWorkflow(root, slug, (text) => {
     existing = text;
     written = update(text);

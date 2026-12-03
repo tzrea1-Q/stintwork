@@ -10,7 +10,7 @@ import { fakeAgentProfiles } from "@stintwork/agents/testing";
 import { expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 
-test("streaming and replies leave the server responsive with ten worktrees", async () => {
+test("starting, streaming and replies leave the server responsive with ten worktrees", async () => {
   vi.stubEnv("CHOKIDAR_USEPOLLING", "true");
   const parent = await mkdtemp(join(tmpdir(), "stintwork-stream-"));
   const root = join(parent, "project");
@@ -165,12 +165,10 @@ test("streaming and replies leave the server responsive with ten worktrees", asy
           event.type === "developer_message" && event.id === "reply",
       ),
     ).toBe(true);
-    // Start-path responsiveness is ticket 26; the measurement above is logged, not asserted.
+    expect(startP99).toBeLessThan(100);
   } finally {
     await project.stop();
     await rm(parent, { recursive: true, force: true });
     vi.unstubAllEnvs();
   }
 }, 90000);
-
-test.todo("starting a stint keeps event-loop p99 under 100 ms with ten worktrees (ticket 26)");

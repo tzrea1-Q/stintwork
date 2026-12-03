@@ -33,6 +33,7 @@ import {
 } from "@stintwork/core";
 
 import { execFileSync } from "node:child_process";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -159,7 +160,7 @@ export function addStintRoutes(
   readProjectFiles: ProjectFilesReader,
   options: StintServerOptions,
   broadcast: (message: StintLiveMessage) => void,
-  refresh: () => void,
+  refresh: (paths?: readonly string[]) => void,
   isChecking: (slug: string) => boolean = () => false,
   readReviewEvidence?: ReviewEvidenceReader,
   warn: (warning: Warning) => void = () => {},
@@ -1790,6 +1791,7 @@ export function addStintRoutes(
         "permissionLevel" in body ? (body.permissionLevel as PermissionLevel) : undefined,
         githubSource,
       );
+      await yieldImmediate();
       refresh();
       if ("reason" in result)
         return context.json(
@@ -1896,7 +1898,7 @@ export function addStintRoutes(
           [started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n") + "\n",
           { flag: "wx" },
         );
-        refresh();
+        refresh([path]);
         preparationRecorded = true;
       }
       const runStart = async () => {
@@ -2030,6 +2032,8 @@ export function addStintRoutes(
             if (verified.reason) throw new CoreTextError(verified.reason);
           }
           state.setupCancellation?.signal.throwIfAborted();
+          await yieldImmediate();
+          state.setupCancellation?.signal.throwIfAborted();
           const project = readProjectFiles();
           const discoveryFailure = project.warnings.find(({ path }) => path === ".git");
           if (discoveryFailure) throw new Error(discoveryFailure.message);
@@ -2038,12 +2042,13 @@ export function addStintRoutes(
           const worktree = await ensureWorktree(root, workItem.slug);
           worktree.path = realpathSync(worktree.path);
           if (closing) throw new CoreTextError({ code: "server.stopping" });
+          // Once a worktree exists, commit inherited agents before observing cancellation.
           const workflowPath = `.scratch/${workItem.slug}/workflow.yaml`;
           const workflowIndex =
             !workItem.github &&
             (firstWorktree ||
               !workItem.stints.some((entry) => entry.status !== "preparation-failed"))
-              ? assertWorkflowUnchanged(worktree.path, workflowPath)
+              ? await assertWorkflowUnchanged(worktree.path, workflowPath)
               : "";
           const workflowFile = join(worktree.path, workflowPath);
           let inheritedAgents = false;
@@ -2074,7 +2079,7 @@ export function addStintRoutes(
           } catch (error) {
             if (inheritedBytes) {
               try {
-                assertWorkflowUnchanged(worktree.path, workflowPath, {
+                await assertWorkflowUnchanged(worktree.path, workflowPath, {
                   indexEntry: workflowIndex,
                   bytes: inheritedBytes,
                 });
@@ -2119,7 +2124,7 @@ export function addStintRoutes(
                   typeof prepared.workItem.stages[stage.id]?.agent !== "string"))
             ) {
               recheckingWorkflow = true;
-              assertWorkflowUnchanged(
+              await assertWorkflowUnchanged(
                 worktree.path,
                 workflowPath,
                 inheritedBytes ? { indexEntry: workflowIndex, bytes: inheritedBytes } : undefined,
@@ -2201,7 +2206,8 @@ export function addStintRoutes(
               entry: started,
             }) as StintLiveMessage,
           );
-          refresh();
+          await yieldImmediate();
+          refresh([path, workflowFile]);
           const reason = await runStint(
             started,
             state,

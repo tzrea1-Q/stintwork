@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import type { ProjectSnapshot } from "@stintwork/core";
 import { parseDocument } from "yaml";
 import { createNodeRepoFiles } from "./repo-files.js";
+import { headIdentity } from "./git-identity.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 const localCache = new Map<string, boolean>();
@@ -77,7 +78,7 @@ export function approvalHeadChanged({
     return undefined;
   };
   const result = checkHistory(directory, !!checkoutText);
-  if (!matchesExtra && historyKey && result !== undefined) localCache.set(key, result);
+  if (!matchesExtra && historyKey) localCache.set(key, result ?? false);
   return result ?? false;
 }
 
@@ -85,23 +86,18 @@ export function projectLocalApprovals(
   snapshot: ProjectSnapshot,
   root: string,
   project: ReturnType<ProjectFilesReader>,
+  cache = true,
 ) {
   for (const item of snapshot.workItems) {
     if (item.github) continue;
     if (!Object.values(item.stages).some((record) => record.approved)) continue;
     const directory = project.worktreePaths.get(item.slug) ?? root;
     const path = `.scratch/${item.slug}/workflow.yaml`;
-    let historyKey: string[];
-    try {
-      historyKey = (directory === root ? [directory] : [directory, root]).map((cwd) =>
-        execFileSync("git", ["log", "-1", "--format=%H", "--", path], {
-          cwd,
-          encoding: "utf8",
-        }).trim(),
-      );
-    } catch {
-      continue;
-    }
+    const identities = (directory === root ? [directory] : [directory, root]).map(headIdentity);
+    const historyKey =
+      cache && identities.every((id): id is string => id !== undefined)
+        ? identities.map((id) => `head:${id}`)
+        : undefined;
     for (const [stage, record] of Object.entries(item.stages)) {
       const approval = record.approved;
       if (

@@ -6,19 +6,31 @@ import type { createChecks } from "./checks.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { readPullRequestChecks } from "./pull-requests.js";
+import { headIdentity, refIdentities } from "./git-identity.js";
+
+const changedPathsCache = new Map<string, string[]>();
 
 export function readEvidenceChangedPaths(
   worktree: string,
   headCommit: string,
   commits: readonly string[],
 ): Record<string, string[] | null> {
+  if (!commits.length) return {};
+  const cacheable = headIdentity(worktree) !== undefined;
   return Object.fromEntries(
     [...new Set(commits)].map((commit) => {
       try {
-        return [
-          commit,
-          commit === headCommit ? [] : checkpointChangedPaths(worktree, commit, headCommit),
-        ];
+        if (commit === headCommit) return [commit, []];
+        const key = JSON.stringify([worktree, commit, headCommit]);
+        const cached = cacheable ? changedPathsCache.get(key) : undefined;
+        if (cached) return [commit, cached];
+        const paths = checkpointChangedPaths(worktree, commit, headCommit);
+        if (cacheable) {
+          if (changedPathsCache.size >= 2048)
+            changedPathsCache.delete(changedPathsCache.keys().next().value as string);
+          changedPathsCache.set(key, paths);
+        }
+        return [commit, paths];
       } catch {
         return [commit, null];
       }
@@ -28,8 +40,16 @@ export function readEvidenceChangedPaths(
 
 export function createReviewEvidenceReader(root: string, checks: ReturnType<typeof createChecks>) {
   const readMemoryProposals = createMemoryProposalReader(root);
+  const riskyCache = new Map<string, { key: string; paths: ReturnType<typeof branchRiskyPaths> }>();
   return (project: ReturnType<ProjectFilesReader>, snapshot: ProjectSnapshot) => {
     readMemoryProposals(project.files, snapshot);
+    const refs = refIdentities(root, [
+      "refs/heads/main",
+      ...snapshot.workItems
+        .filter((item) => project.worktreePaths.has(item.slug) && !item.merged)
+        .map((item) => `refs/heads/stintwork/${item.slug}`),
+    ]);
+    const main = refs.get("refs/heads/main");
     for (const item of snapshot.workItems) {
       if (
         snapshot.setup.tracker === "github-issues" &&
@@ -44,9 +64,19 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
         if (item.pullRequest)
           item.pullRequestChecks = readPullRequestChecks(root, item.pullRequest);
         if (path || item.merged) {
-          item.riskyPaths = item.merged ? [] : branchRiskyPaths(root, item.slug);
+          const branch = refs.get(`refs/heads/stintwork/${item.slug}`);
+          const key = main && branch ? `${main}:${branch}` : undefined;
+          const cached = riskyCache.get(item.slug);
+          item.riskyPaths =
+            item.merged || (main && main === branch)
+              ? []
+              : key && cached?.key === key
+                ? cached.paths
+                : branchRiskyPaths(root, item.slug);
+          if (!item.merged && key) riskyCache.set(item.slug, { key, paths: item.riskyPaths });
           item.headCommit =
             item.merged?.commit ??
+            (path ? headIdentity(path) : undefined) ??
             execFileSync("git", ["rev-parse", "HEAD"], {
               cwd: path,
               encoding: "utf8",

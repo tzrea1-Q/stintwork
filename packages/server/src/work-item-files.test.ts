@@ -13,10 +13,13 @@ import {
   type StintLogEntry,
 } from "@stintwork/core";
 import { createCheckpoint, ensureWorktree, listWorkItemWorktrees } from "@stintwork/git";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { liveUpdateLimitMs, nextSnapshot } from "../test/snapshots.js";
 import { createProjectServer } from "./index.js";
+import { projectLocalApprovals } from "./approval-head.js";
+import { createChecks } from "./checks.js";
+import { createReviewEvidenceReader } from "./review-evidence.js";
 import { projectPaths } from "./repo-files.js";
 import { createProjectFiles } from "./work-item-files.js";
 
@@ -458,6 +461,33 @@ test("metadata probes ignore main Git operations and a worktree's index and HEAD
   expect(starts).toHaveLength(0);
 });
 
+test("a staged main-checkout change invalidates only its work item's divergence cache", async () => {
+  const { root } = await fixture([], true);
+  await ensureWorktree(root, "inactive");
+  const read = createProjectFiles(root);
+  read();
+  await write(root, specPath, "# Staged change");
+  execFileSync("git", ["add", specPath], { cwd: root });
+  const starts = await traceGit(root, () => {
+    expect(read([]).warnings).toEqual([expect.objectContaining({ path: ".scratch/first/" })]);
+  });
+  expect(starts.length).toBeGreaterThan(0);
+  expect(starts.every((entry) => entry.argv.includes(".scratch/first/"))).toBe(true);
+});
+
+test("an unsupported index version falls back to Git rather than using stale divergence", async () => {
+  const { root } = await fixture([], true);
+  const read = createProjectFiles(root);
+  read();
+  execFileSync("git", ["update-index", "--index-version", "4"], { cwd: root });
+  await write(root, specPath, "# Staged change");
+  execFileSync("git", ["add", specPath], { cwd: root });
+  const starts = await traceGit(root, () => {
+    expect(read([]).warnings).toEqual([expect.objectContaining({ path: ".scratch/first/" })]);
+  });
+  expect(starts.some((entry) => entry.argv.includes(".scratch/first/"))).toBe(true);
+});
+
 test("main file changes only recheck that active work item and reuse its creation base", async () => {
   const { root } = await fixture([], true);
   await ensureWorktree(root, "inactive");
@@ -506,7 +536,7 @@ test("ref and base config changes invalidate caches without treating a checkpoin
   });
   expect(starts.some((entry) => entry.argv.includes("worktree"))).toBe(true);
   expect(starts.some((entry) => entry.argv.includes("branch.stintwork/first.stintwork-base"))).toBe(
-    true,
+    false,
   );
   await write(root, specPath, "# Edited in main");
   expect(readProjectFiles([join(root, specPath)]).warnings).toHaveLength(1);
@@ -515,6 +545,168 @@ test("ref and base config changes invalidate caches without treating a checkpoin
   const updated = readProjectFiles([]);
   expect(updated.warnings).toEqual([]);
   expect(updated.files.read(specPath)).toBe("# Checkpoint spec");
+});
+
+test("cached project matches a fresh rebuild after file, ref and approval changes", async () => {
+  const { root, worktree } = await fixture([], true);
+  if (!worktree) throw new Error("Expected a worktree");
+  const read = createProjectFiles(root);
+  const checks = createChecks(
+    root,
+    () => {},
+    () => {},
+  );
+  const cachedEvidence = createReviewEvidenceReader(root, checks);
+  const projectSnapshot = (project: ReturnType<typeof read>, fresh = false) => {
+    const value = indexProject(project.files, { name: "Fixture" });
+    projectLocalApprovals(value, root, project, !fresh);
+    (fresh ? createReviewEvidenceReader(root, checks) : cachedEvidence)(project, value);
+    return { value, warnings: project.warnings };
+  };
+  const compare = (paths?: string[]) => {
+    const incremental = projectSnapshot(read(paths));
+    const fresh = projectSnapshot(createProjectFiles(root)(), true);
+    expect(incremental).toEqual(fresh);
+  };
+  compare();
+  await write(root, ".scratch/inactive/spec.md", "# Changed inactive item");
+  compare([join(root, ".scratch/inactive/spec.md")]);
+  await write(worktree.path, specPath, "# Changed worktree item");
+  await createCheckpoint(worktree.path, {
+    id: "fixture",
+    workItem: "first",
+    ticket: 1,
+    status: "finished",
+  });
+  compare([]);
+  const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: worktree.path,
+    encoding: "utf8",
+  }).trim();
+  const workflow = ".scratch/first/workflow.yaml";
+  await write(
+    worktree.path,
+    workflow,
+    `workflow: feature\nstage: spec\nstages:\n  clarify:\n    approved: { by: Developer, at: '2026-12-03T00:00:00Z', commit: '${commit}' }\n`,
+  );
+  compare([join(worktree.path, workflow)]);
+  await createCheckpoint(worktree.path, {
+    id: "fixture-approval",
+    workItem: "first",
+    ticket: 1,
+    status: "finished",
+  });
+  compare([]);
+  execFileSync("git", ["pack-refs", "--all"], { cwd: root });
+  compare([]);
+  const approvalGit = await traceGit(root, () => {
+    const project = read([]);
+    const value = indexProject(project.files, { name: "Fixture" });
+    projectLocalApprovals(value, root, project);
+  });
+  expect(approvalGit).toEqual([]);
+  const git = await traceGit(root, () => {
+    const value = projectSnapshot(read([]));
+    expect(
+      value.value.workItems.find((item) => item.slug === "first")?.stages.clarify.approved,
+    ).toBeTruthy();
+  });
+  expect(git).toEqual([]);
+  await checks.stop();
+});
+
+test("settled server snapshots match a fresh server after worktree and approval changes", async () => {
+  vi.stubEnv("CHOKIDAR_USEPOLLING", "true");
+  const { root, project, worktree } = await fixture([], true);
+  if (!worktree) throw new Error("Expected a worktree");
+  const compare = async () => {
+    const fresh = createProjectServer(root, join(root, "web"));
+    try {
+      expect(await snapshot(project)).toEqual(await snapshot(fresh));
+    } finally {
+      await fresh.stop();
+    }
+  };
+  try {
+    await project.start();
+    await write(root, ".scratch/inactive/spec.md", "# Changed inactive item");
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(project)).workItems.find((item) => item.slug === "inactive")?.title,
+      )
+      .toBe("Changed inactive item");
+    await compare();
+    execFileSync("git", ["switch", "--quiet", "-c", "same-commit-branch"], { cwd: root });
+    await expect.poll(async () => (await snapshot(project)).branch).toBe("same-commit-branch");
+    await compare();
+    execFileSync("git", ["switch", "--quiet", "main"], { cwd: root });
+    await expect.poll(async () => (await snapshot(project)).branch).toBe("main");
+    await write(root, "outside-project-files.txt", "Advance the main ref");
+    execFileSync("git", ["add", "outside-project-files.txt"], { cwd: root });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "Advance main",
+      ],
+      { cwd: root },
+    );
+    const mainHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    await expect.poll(async () => (await snapshot(project)).mainHead).toBe(mainHead);
+    await compare();
+    await write(worktree.path, specPath, "# Changed worktree item");
+    const commit = await createCheckpoint(worktree.path, {
+      id: "fixture",
+      workItem: "first",
+      ticket: 1,
+      status: "finished",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(project)).workItems.find((item) => item.slug === "first")?.title,
+      )
+      .toBe("Changed worktree item");
+    await compare();
+    const workflow = ".scratch/first/workflow.yaml";
+    await write(
+      worktree.path,
+      workflow,
+      `workflow: feature\nstage: spec\nstages:\n  clarify:\n    approved: { by: Developer, at: '2026-12-03T00:00:00Z', commit: '${commit}' }\n`,
+    );
+    const approvalHead = await createCheckpoint(worktree.path, {
+      id: "fixture-approval",
+      workItem: "first",
+      ticket: 1,
+      status: "finished",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(project)).workItems.find((item) => item.slug === "first")?.stages.clarify
+            .approved,
+      )
+      .toBeTruthy();
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(project)).workItems.find((item) => item.slug === "first")?.headCommit,
+      )
+      .toBe(approvalHead);
+    await compare();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test("failed discovery does not reuse a worktree whose parent became a symlink", async () => {

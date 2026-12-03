@@ -10,6 +10,7 @@ function git(root: string, args: string[]) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 1000,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
   });
 }
 

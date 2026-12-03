@@ -29,6 +29,7 @@ import { readCloseProgress } from "./close-stage-progress.js";
 import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
+import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
@@ -371,12 +372,14 @@ export function createProjectServer(
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
     try {
-      branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 1000,
-      }).trim();
+      branch =
+        branchIdentity(root) ??
+        execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 1000,
+        }).trim();
     } catch (error) {
       branchWarning = { path: ".git", message: `Cannot read project branch: ${String(error)}` };
     }
@@ -417,12 +420,14 @@ export function createProjectServer(
     );
     snapshot.setup.checks = planSetup(project.files, github).checks;
     try {
-      snapshot.mainHead = execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 1000,
-      }).trim();
+      snapshot.mainHead =
+        headIdentity(root) ??
+        execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 1000,
+        }).trim();
     } catch {
       /* An unborn or unavailable HEAD cannot prefill a commit. */
     }
@@ -463,6 +468,15 @@ export function createProjectServer(
 
   const recoveryWarnings: Warning[] = [];
   let snapshot = readSnapshot();
+  function currentRefs() {
+    const refs = refIdentities(root, ["refs/heads/main", "refs/heads/master"]);
+    const head = headIdentity(root);
+    const branch = branchIdentity(root);
+    return head && branch
+      ? JSON.stringify([branch, head, refs.get("refs/heads/main"), refs.get("refs/heads/master")])
+      : undefined;
+  }
+  let observedRefs = currentRefs();
   let lastBroadcast = JSON.stringify(coreTextWire(snapshot));
   let watcher: FSWatcher | undefined;
   let watcherReady = false;
@@ -494,6 +508,8 @@ export function createProjectServer(
       : snapshot;
   }
   const changedPaths = new Set<string>();
+  const queuedRefreshPaths = new Set<string>();
+  let queuedRefresh: ReturnType<typeof setImmediate> | undefined;
   let starting: Promise<ServerType> | undefined;
   let stopping: Promise<void> | undefined;
   const lifetime = new AbortController();
@@ -764,9 +780,16 @@ export function createProjectServer(
   }
 
   function refresh(paths?: readonly string[], force = false) {
+    if (queuedRefresh) {
+      clearImmediate(queuedRefresh);
+      queuedRefresh = undefined;
+      if (paths) paths = [...new Set([...paths, ...queuedRefreshPaths])];
+      queuedRefreshPaths.clear();
+    }
     const previousTracker = snapshot.setup.tracker;
     const previousPaths = watchedPaths;
     snapshot = readSnapshot(paths);
+    observedRefs = currentRefs();
     if (previousTracker !== snapshot.setup.tracker) {
       trackerGeneration++;
       clearGithub();
@@ -855,6 +878,17 @@ export function createProjectServer(
       }
     }
     refresh(paths);
+  }
+
+  function scheduleRefresh(paths: readonly string[]) {
+    for (const path of paths) queuedRefreshPaths.add(path);
+    if (queuedRefresh) return;
+    queuedRefresh = setImmediate(() => {
+      queuedRefresh = undefined;
+      const pending = [...queuedRefreshPaths];
+      queuedRefreshPaths.clear();
+      if (!lifetime.signal.aborted) refreshChanged(pending);
+    });
   }
 
   const app = new Hono();
@@ -1623,7 +1657,7 @@ export function createProjectServer(
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }
     },
-    refresh,
+    (paths) => refresh(watcherReady ? paths : undefined),
     checks.isActive,
     readReviewEvidence,
     (warning) => recoveryWarnings.push(warning),
@@ -1722,13 +1756,13 @@ export function createProjectServer(
           debounce = undefined;
           const paths = [...changedPaths];
           changedPaths.clear();
-          refreshChanged(paths);
+          scheduleRefresh(paths);
           // A save can arrive as a truncate and a write that the OS reports as one event, so
           // the refresh above may have read a half-written file. Re-read once more shortly
           // after; refresh() only broadcasts if the snapshot actually changed.
           clearTimeout(settle);
           settle = setTimeout(() => {
-            if (!lifetime.signal.aborted) refreshChanged(paths);
+            if (!lifetime.signal.aborted) scheduleRefresh(paths);
           }, 400);
         }, 150);
       });
@@ -1759,8 +1793,14 @@ export function createProjectServer(
               directoryVersions = scanned.directories;
               discoveredPaths = scanned.paths;
               scannedScopes = new Set(watchedPaths);
-              refresh(paths);
-            } else if (readProjectFiles.metadataChanged()) refresh([]);
+              scheduleRefresh(paths);
+            } else {
+              const refs = currentRefs();
+              if (!refs || refs !== observedRefs || readProjectFiles.metadataChanged()) {
+                observedRefs = refs;
+                scheduleRefresh([]);
+              }
+            }
           } catch {
             // A directory may disappear during the scan; retry on the next poll.
           }
@@ -1788,6 +1828,7 @@ export function createProjectServer(
       backgroundRetries.clear();
       clearTimeout(debounce);
       clearTimeout(settle);
+      if (queuedRefresh) clearImmediate(queuedRefresh);
       clearInterval(metadataPoll);
       clearInterval(viewerPoll);
       clearTimeout(backgroundTimer);

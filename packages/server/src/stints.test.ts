@@ -35,6 +35,7 @@ import type { StintServerOptions } from "./stints.js";
 import { createProjectServer } from "./index.js";
 import * as stintHistory from "./stint-history.js";
 import * as briefPreview from "./brief-preview.js";
+import * as workflowWrites from "./workflow-writes.js";
 
 const fixtures: {
   parent: string;
@@ -1671,7 +1672,14 @@ test.each(["metadata", "entire log"])(
   },
 );
 
-test.each(["worktree", "worktree-created", "brief", "brief-failure"] as const)(
+test.each([
+  "worktree",
+  "worktree-created",
+  "brief",
+  "brief-failure",
+  "index-check",
+  "index-recheck",
+] as const)(
   "cancellation during %s setup commits inherited agents and permits retry",
   async (boundary) => {
     const launch = vi.fn<AgentLauncher>(() => ({
@@ -1695,6 +1703,8 @@ test.each(["worktree", "worktree-created", "brief", "brief-failure"] as const)(
     });
     const originalWorktree = git.ensureWorktree;
     const originalBrief = briefPreview.prepareStintBrief;
+    const originalIndexCheck = workflowWrites.assertWorkflowUnchanged;
+    let indexChecks = 0;
     let calls = 0;
     const worktreeSpy = vi.spyOn(git, "ensureWorktree").mockImplementation(async (...args) => {
       if (boundary === "worktree") {
@@ -1716,6 +1726,18 @@ test.each(["worktree", "worktree-created", "brief", "brief-failure"] as const)(
           entered();
           await blocked;
           if (boundary === "brief-failure") throw new Error("Brief failed");
+        }
+        return result;
+      });
+    const indexSpy = vi
+      .spyOn(workflowWrites, "assertWorkflowUnchanged")
+      .mockImplementation(async (...args) => {
+        const result = await originalIndexCheck(...args);
+        if (
+          ++indexChecks === (boundary === "index-check" ? 1 : boundary === "index-recheck" ? 2 : 0)
+        ) {
+          entered();
+          await blocked;
         }
         return result;
       });
@@ -1749,6 +1771,7 @@ test.each(["worktree", "worktree-created", "brief", "brief-failure"] as const)(
       release();
       worktreeSpy.mockRestore();
       briefSpy.mockRestore();
+      indexSpy.mockRestore();
     }
   },
 );
