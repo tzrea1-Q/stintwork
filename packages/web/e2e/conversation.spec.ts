@@ -412,10 +412,10 @@ for (const language of ["en", "zh-CN"] as const) {
       running.events = events;
       await expect(live.getByText("Opening message")).toBeVisible();
       await expect(live.getByText("Closing message")).toBeVisible();
-      const summary = live.getByRole("button", { name: t.timeline.thoughts(1), exact: true });
+      const summary = live.getByRole("button", { name: "Thinking here", exact: true });
       await summary.focus();
       await page.keyboard.press("Enter");
-      await expect(live.getByText("Thinking here")).toBeVisible();
+      await expect(live.locator("p").filter({ hasText: "Thinking here" })).toBeVisible();
       await live.getByText("Command", { exact: true }).click();
       const output = live
         .getByRole("region", { name: t.codeBlock })

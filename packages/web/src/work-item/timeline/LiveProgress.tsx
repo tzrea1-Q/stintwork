@@ -9,17 +9,13 @@
 // Adapted from pingdotgg/t3code apps/web/src/lib/tickTextContent.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/AgentElapsed.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import type { StintEvent } from "@stintwork/core";
-import { Brain, Eye, FilePenLine, Search, Terminal, Wrench } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Brain } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../../i18n/language";
-import { liveThoughtLine, liveWorkEntryLabel } from "./summary";
 import { formatElapsed } from "./elapsed";
 
-type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
-
-function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) {
-  const ref = useRef<HTMLDivElement>(null);
+export function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) {
+  const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -53,12 +49,12 @@ function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) 
     </span>
   );
   return (
-    <div
+    <span
       ref={ref}
       data-live-activity
       data-truncate
       title={label}
-      className="relative w-fit max-w-full overflow-hidden rounded-md text-muted-foreground"
+      className="relative inline-block w-fit max-w-full overflow-hidden rounded-md text-muted-foreground"
     >
       {content}
       <span
@@ -66,72 +62,13 @@ function Activity({ label, icon: Icon }: { label: string; icon: typeof Brain }) 
         data-layout-decoration
         className="live-activity-focus pointer-events-none absolute inset-y-0"
       />
-    </div>
+    </span>
   );
 }
 
 export function LiveThinking() {
   const { t } = useLanguage();
   return <Activity label={t.timeline.thinking} icon={Brain} />;
-}
-
-export function LiveWork({
-  events,
-  renderEvent,
-  worktreePath,
-}: {
-  events: WorkEvent[];
-  worktreePath?: string;
-  renderEvent: (event: StintEvent, index: number) => ReactNode;
-}) {
-  const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
-  const latest = events.at(-1);
-  const thought = latest?.type === "thought" ? latest : undefined;
-  const tool = latest?.type !== "thought" ? latest : undefined;
-  const icon = !tool
-    ? Brain
-    : tool.type === "file_edit"
-      ? FilePenLine
-      : tool.kind === "execute"
-        ? Terminal
-        : tool.kind === "search"
-          ? Search
-          : tool.kind === "read"
-            ? Eye
-            : tool.kind === "edit" || tool.kind === "delete" || tool.kind === "move"
-              ? FilePenLine
-              : Wrench;
-  const label = tool ? liveWorkEntryLabel(tool, worktreePath, t) : t.timeline.thinking;
-  const thoughtLabel = thought ? liveThoughtLine(thought.text) : "";
-  return (
-    <details open={open} className="border-b border-border pb-2">
-      {/* biome-ignore lint/a11y/useSemanticElements: summary supplies native keyboard disclosure behavior. */}
-      <summary
-        role="button"
-        aria-label={`${thoughtLabel || label} · ${t.timeline.liveAction}`}
-        aria-expanded={open}
-        onClick={(event) => {
-          event.preventDefault();
-          setOpen(!open);
-        }}
-        className="w-full min-w-0 cursor-pointer list-none rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
-      >
-        {thought && (
-          <span className="flex min-w-0 items-start gap-1.5 px-0.5 text-sm text-muted-foreground">
-            <span className="flex size-6 shrink-0 items-center justify-center">
-              <Brain aria-hidden="true" className="size-4" />
-            </span>
-            <span className="line-clamp-4" data-truncate title={thoughtLabel}>
-              {thoughtLabel}
-            </span>
-          </span>
-        )}
-        <Activity label={label} icon={icon} />
-      </summary>
-      {open && <div>{events.map(renderEvent)}</div>}
-    </details>
-  );
 }
 
 export function WorkingRow({ startedAt }: { startedAt?: string }) {

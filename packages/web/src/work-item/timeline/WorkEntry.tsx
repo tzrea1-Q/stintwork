@@ -3,6 +3,8 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/DiffStatLabel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ShellCommandBlock.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineToolActivityIcon.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/CommandOutputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import { diffLines } from "diff";
@@ -10,7 +12,6 @@ import type { ReactNode } from "react";
 import type { StintEvent, StintToolContent } from "@stintwork/core";
 import {
   Brain,
-  CircleAlert,
   Eye,
   FilePenLine,
   Globe,
@@ -22,6 +23,7 @@ import {
 import { stintEventKind, useLanguage } from "../../i18n/language";
 import { CodeBlock } from "../../ui/CodeBlock";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
+import { Activity } from "./LiveProgress";
 import { readableToolOutput } from "../../tool-output";
 import { liveThoughtLine, liveWorkEntryLabel } from "./summary";
 
@@ -59,29 +61,29 @@ export function WorkEntry({
   event,
   worktreePath,
   approval,
+  live = false,
 }: {
   event: WorkEvent;
   worktreePath?: string;
   approval?: ReactNode;
+  live?: boolean;
 }) {
   const { t } = useLanguage();
   const kind = event.type === "tool_call" ? event.kind : event.type;
   const Icon =
-    event.type === "tool_call" && event.status === "failed"
-      ? CircleAlert
-      : kind === "thought"
-        ? Brain
-        : kind === "execute"
-          ? Terminal
-          : kind === "read"
-            ? Eye
-            : kind === "search"
-              ? Search
-              : kind === "fetch"
-                ? Globe
-                : ["file_edit", "edit", "delete", "move"].includes(kind ?? "")
-                  ? FilePenLine
-                  : Wrench;
+    kind === "thought"
+      ? Brain
+      : kind === "execute"
+        ? Terminal
+        : kind === "read"
+          ? Eye
+          : kind === "search"
+            ? Search
+            : kind === "fetch"
+              ? Globe
+              : ["file_edit", "edit", "delete", "move"].includes(kind ?? "")
+                ? FilePenLine
+                : Wrench;
   const label =
     event.type === "thought"
       ? liveThoughtLine(event.text)
@@ -96,10 +98,16 @@ export function WorkEntry({
   const deletions = diff?.reduce((sum, part) => sum + (part.removed ? part.count : 0), 0);
   const line = (
     <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
-      <span className="truncate" data-truncate title={label}>
-        {label}
-      </span>
+      {live ? (
+        <Activity label={label} icon={Icon} />
+      ) : (
+        <>
+          <Icon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="truncate" data-truncate title={label}>
+            {label}
+          </span>
+        </>
+      )}
       {diff && (
         // biome-ignore lint/a11y/useSemanticElements: a compact inline diff statistic is not a form fieldset.
         <span

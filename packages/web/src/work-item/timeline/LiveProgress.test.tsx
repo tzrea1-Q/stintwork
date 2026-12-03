@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { setMotion } from "../../appearance";
-import { LiveWork, WorkingRow } from "./LiveProgress";
+import { Terminal } from "lucide-react";
+import { Activity, WorkingRow } from "./LiveProgress";
 import { deriveTimelineRows } from "./rows";
 
 afterEach(() => {
@@ -10,37 +11,16 @@ afterEach(() => {
   setMotion("system");
 });
 
-test("live activity follows tool changes and remains visible in reduced motion", () => {
-  const thought = { type: "thought" as const, id: "t", text: "Inspecting files" };
-  const command = {
-    type: "tool_call" as const,
-    toolCallId: "c",
-    kind: "execute",
-    title: "pnpm test",
-    status: "in_progress" as const,
-  };
-  const view = render(<LiveWork events={[thought, command]} renderEvent={() => null} />);
+test("live activity follows changes and remains visible in reduced motion", () => {
+  const view = render(<Activity label="pnpm test" icon={Terminal} />);
   expect(screen.getByText("pnpm test")).toBeVisible();
-  expect(
-    screen.getByRole("button", { name: "pnpm test · Working…" }).querySelectorAll("[title]"),
-  ).toHaveLength(1);
   expect(view.container.querySelector("[data-live-activity]")).toHaveAttribute(
     "title",
     "pnpm test",
   );
-  expect(screen.queryByText("Inspecting files")).toBeNull();
   setMotion("reduced");
   expect(document.documentElement.dataset.motion).toBe("reduced");
-  view.rerender(
-    <LiveWork
-      events={[
-        thought,
-        command,
-        { ...command, toolCallId: "d", kind: "read", title: "Read README" },
-      ]}
-      renderEvent={() => null}
-    />,
-  );
+  view.rerender(<Activity label="Read README" icon={Terminal} />);
   expect(screen.getByText("Read README")).toBeVisible();
   expect(screen.queryByText("pnpm test")).toBeNull();
 });
@@ -66,27 +46,6 @@ test("working elapsed time ticks and finished replay has no live rows", () => {
   ).not.toMatch(/work-live|working/);
 });
 
-test("live work disclosure opens and closes its entries", () => {
-  render(
-    <LiveWork
-      events={[{ type: "tool_call", toolCallId: "c", title: "Command" }]}
-      renderEvent={() => (
-        <button key="details" type="button">
-          Command
-        </button>
-      )}
-    />,
-  );
-  const summary = screen.getByRole("button", { name: "Command · Working…" });
-  expect(summary).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(summary);
-  expect(summary).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("button", { name: "Command" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Command · Working…" })).toBe(summary);
-  fireEvent.click(summary);
-  expect(screen.queryByRole("button", { name: "Command" })).toBeNull();
-});
-
 test("shimmer pauses outside the viewport and when the document is hidden", () => {
   let notify: IntersectionObserverCallback | undefined;
   const disconnect = vi.fn();
@@ -100,9 +59,7 @@ test("shimmer pauses outside the viewport and when the document is hidden", () =
       disconnect = disconnect;
     },
   );
-  const view = render(
-    <LiveWork events={[{ type: "thought", id: "t", text: "Inspect" }]} renderEvent={() => null} />,
-  );
+  const view = render(<Activity label="Inspect" icon={Terminal} />);
   const activity = view.container.querySelector<HTMLElement>("[data-live-activity]");
   if (!activity || !notify) throw new Error("Missing observed activity");
   act(() =>
@@ -141,7 +98,7 @@ test("live labels use the current command and worktree-relative file locations",
       "/work/repo",
       en,
     ),
-  ).toBe("Reading src/app.ts");
+  ).toBe("Read src/app.ts");
   expect(
     liveWorkEntryLabel(
       { type: "file_edit", toolCallId: "e", path: "/work/repo/src/app.ts" },

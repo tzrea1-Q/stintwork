@@ -1,6 +1,6 @@
 # 22 — Show commands, reads and tasks as the reference does
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 21
 
 ## What to build
@@ -19,3 +19,10 @@ Use Variant D and Stintwork's vocabulary. For source copied or closely adapted f
 - [ ] Before merge, the coordinator replays the same reference transcript through the reference dev replay agent and through Stintwork (same content in both), captures the scenes named above at 1440 en light and 390 zh-CN dark, compares them side by side and records the result and any deliberate difference in Comments. Scenes: command-output, todo-list and showcase expanded.
 
 ## Comments
+- 2026-12-02 · Codex: Rendered individual command, thought and edit steps, grouped consecutive reads by file, and replaced the conversation task card with a compact localized checklist. Active steps retain the live shimmer and use the same labels as replay; automatic permission outcomes remain quiet records. The existing command/path-only raw-input boundary is unchanged. Adapted `apps/web/src/components/chat/TimelineWorkEntryRow.tsx`, `TimelineWorkEntryRow.logic.ts`, `TimelineWorkGroupRows.tsx`, `TimelineWorkGroupRows.logic.ts`, `ShellCommandBlock.tsx`, `CommandOutputPanel.tsx`, `TimelineToolActivityIcon.tsx`, and `ThreadDetailsTasks.tsx` at `f98130d9b5518d36d789b0c718ba7e96a55c4397`. Checks: web unit suite (1,215 passed), typecheck, lint, format:check, and Playwright list (849 tests) passed. Browser execution and the coordinator's same-transcript comparison remain before merge.
+
+**Coordinator, 2026-12-03 — same-transcript comparison, merged:** I played the reference `command-output`, `todo-list` and `showcase` transcripts at 1440 en light and expanded the folds. Command rows now show the command with a terminal icon. Reads group as "Read 2 files" with one row per file. The thought is one brain-icon row with its first line. Tasks is one row, "Tasks 3/3 · Run the tests", with a compact localized checklist. Edits show path and +/- stats. These match the reference rows.
+
+Two minor differences are deliberate or out of scope. Chevrons follow the label, a placement decided under ticket 15 rather than the reference's right-aligned chevrons. Read rows show the path as the agent reported it.
+
+Checks outside the sandbox: browser suite 846/849. All three failures were in `motion-board` with a load average near 30, and pass alone (4/4). Web units 1,215, typecheck, lint and format pass.

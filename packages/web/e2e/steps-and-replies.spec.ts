@@ -39,6 +39,18 @@ for (const language of ["en", "zh-CN"] as const) {
           },
           {
             type: "tool_call" as const,
+            toolCallId: "read-a",
+            kind: "read",
+            locations: [{ path: "src/a.ts" }],
+          },
+          {
+            type: "tool_call" as const,
+            toolCallId: "read-b",
+            kind: "read",
+            locations: [{ path: "src/b.ts" }],
+          },
+          {
+            type: "tool_call" as const,
             toolCallId: "scene-command",
             kind: "execute",
             command: "printf scene",
@@ -68,9 +80,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const conversation = page.getByRole("region", { name: t.conversation.title });
         await expect(conversation.getByText("Scene answer")).toBeVisible();
-        const group = conversation
-          .getByRole("button", { name: t.timeline.execute(100), exact: false })
-          .first();
+        const group = conversation.getByRole("button", { name: "Command 1", exact: true }).first();
         const message = conversation.getByText("Message 100 continued", { exact: true });
         const permission = conversation.locator("[data-permission-id]");
         const groupBox = await group.boundingBox();
@@ -97,13 +107,13 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(plan).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(conversation.getByRole("region", { name: t.stints.stintPlan })).toBeVisible();
-        await conversation
-          .getByRole("button", {
-            name: `${t.timeline.execute(1)} · ${t.timeline.edit(1)}`,
-            exact: true,
-          })
-          .last()
-          .click();
+        await expect(conversation.getByText(t.timeline.read(2))).toBeVisible();
+        await expect(
+          conversation.getByRole("button", { name: t.timeline.readFile("src/a.ts") }),
+        ).toBeVisible();
+        await expect(
+          conversation.getByRole("button", { name: t.timeline.readFile("src/b.ts") }),
+        ).toBeVisible();
         await conversation.getByRole("button", { name: "printf scene" }).click();
         await expect(conversation.getByText(/Long output/)).toBeVisible();
         await expect(conversation.getByLabel(t.timeline.diffStats(1, 1))).toBeVisible();

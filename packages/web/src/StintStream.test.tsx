@@ -4,6 +4,7 @@ import {
   foldStintLog,
   indexProject,
   type Stint,
+  type StintEvent,
   type StintLogEvent,
 } from "@stintwork/core";
 import { render, screen, within } from "@testing-library/react";
@@ -480,11 +481,8 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  const disclosure = screen.getByText("Performed 1 action");
-  expect(disclosure.closest("details")).not.toHaveAttribute("open");
-  expect(screen.getByText("Waiting for approval")).toBeVisible();
-  await userEvent.setup().click(disclosure);
   expect(screen.getByText("Thinking")).toBeVisible();
+  expect(screen.getByText("Waiting for approval")).toBeVisible();
   await userEvent.setup().click(screen.getByText("Run"));
   expect(screen.getByText(/completed/)).toBeVisible();
 });
@@ -1036,4 +1034,133 @@ test("the recorded brief is expandable, with existing brief details as a fallbac
     />,
   );
   expect((brief as HTMLElement).querySelector("p")).toHaveTextContent("inspect");
+});
+
+test("finished and live steps show commands, grouped read paths, edits and first-line thoughts", async () => {
+  const events: StintEvent[] = [
+    { type: "thought", id: "thought-row", text: "First line of thought\nMore detail" },
+    {
+      type: "tool_call",
+      toolCallId: "read-one",
+      kind: "read",
+      locations: [{ path: "/worktree/a.ts" }],
+    },
+    {
+      type: "tool_call",
+      toolCallId: "read-two",
+      kind: "read",
+      locations: [{ path: "/worktree/b.ts" }],
+    },
+    {
+      type: "tool_call",
+      toolCallId: "cmd",
+      kind: "execute",
+      command: "printf hello",
+      output: "hello output",
+    },
+    {
+      type: "tool_call",
+      toolCallId: "edit",
+      kind: "edit",
+      locations: [{ path: "/worktree/c.ts" }],
+    },
+    {
+      type: "file_edit",
+      toolCallId: "edit",
+      path: "/worktree/c.ts",
+      oldText: "old\n",
+      newText: "new\n",
+    },
+  ];
+  const user = userEvent.setup();
+  const current = stint(events);
+  current.worktree.path = "/worktree";
+  const view = render(<StintStream stint={current} conversation />);
+  expect(screen.getByRole("button", { name: "First line of thought" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /1 thought/ })).toBeNull();
+  expect(screen.getByText("Read 2 files")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Read a.ts" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Read b.ts" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
+  expect(screen.getByRole("group", { name: "1 additions, 1 deletions" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /c.ts/ })).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "First line of thought" }));
+  expect(screen.getByText(/More detail/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "printf hello" }));
+  expect(screen.getByText("hello output")).toBeVisible();
+  view.rerender(
+    <StintStream stint={{ ...current, status: "finished", waiting: false }} conversation replay />,
+  );
+  await user.click(screen.getByRole("button", { name: "Worked" }));
+  expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
+  expect(screen.getByText("Read 2 files")).toBeVisible();
+});
+
+test("completed tasks use the last task and hide uniform priority", async () => {
+  const current = stint([
+    {
+      type: "plan",
+      id: "tasks",
+      entries: [
+        { content: "One", priority: "high", status: "completed" },
+        { content: "Two", priority: "high", status: "completed" },
+      ],
+    },
+  ]);
+  render(<StintStream stint={current} conversation />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Tasks 2/2 · Two" }));
+  const list = screen.getByRole("region", { name: "Stint plan" });
+  expect(within(list).getAllByText("completed")).toHaveLength(2);
+  expect(within(list).queryByText("High priority")).toBeNull();
+  expect(list).not.toHaveClass("bg-muted");
+});
+
+test("task statuses are localized and mixed priorities are shown", async () => {
+  const { zhCN } = await import("./i18n/zh-CN");
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  render(
+    <LanguageProvider>
+      <StintStream
+        conversation
+        stint={stint([
+          {
+            type: "plan",
+            id: "p",
+            entries: [
+              { content: "Done", priority: "high", status: "completed" },
+              { content: "Next", priority: "low", status: "pending" },
+            ],
+          },
+        ])}
+      />
+    </LanguageProvider>,
+  );
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: `${zhCN.timeline.tasks(1, 2)} · Next` }));
+  const plan = screen.getByRole("region", { name: zhCN.stints.stintPlan });
+  expect(within(plan).getByText(zhCN.stints.progress.completed)).toBeInTheDocument();
+  expect(within(plan).getByText(zhCN.stints.progress.pending)).toBeInTheDocument();
+  expect(within(plan).getByText(zhCN.timeline.priority.high)).toBeVisible();
+  expect(within(plan).getByText(zhCN.timeline.priority.low)).toBeVisible();
+});
+
+test("automatic permission is a quiet single timeline record", async () => {
+  const auto = { ...request, automatic: true };
+  const decision = {
+    type: "permission" as const,
+    requestId: auto.requestId,
+    toolCallId: auto.toolCallId,
+    title: auto.title,
+    kind: auto.kind,
+    automatic: true,
+    decision: { outcome: "selected" as const, optionId: "allow", kind: "allow_once" },
+  };
+  render(
+    <StintStream conversation replay stint={{ ...stint([auto, decision]), status: "finished" }} />,
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
+  const row = screen.getByText(/git add · Automatic · Yes, proceed/);
+  expect(row).toBeVisible();
+  expect(row.closest("section")).toBeNull();
 });

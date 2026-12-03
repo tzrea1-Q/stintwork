@@ -3,6 +3,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelinePendingApprovalRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineUserMessageRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ThreadDetailsTasks.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ProposedPlanCard.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineAssistantRows.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
@@ -15,7 +16,17 @@ import {
   type StintEvent,
   type StintToolContent,
 } from "@stintwork/core";
-import { Check, Copy, FileCode2, ListChecks, MessageCircle, Wrench } from "lucide-react";
+import {
+  Check,
+  Circle,
+  CircleCheck,
+  Copy,
+  FileCode2,
+  ListChecks,
+  LoaderCircle,
+  MessageCircle,
+  Wrench,
+} from "lucide-react";
 import { m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
@@ -371,7 +382,9 @@ export function StintStream({
       const completed = event.entries.filter((entry) => entry.status === "completed").length;
       const current =
         event.entries.find((entry) => entry.status === "in_progress") ??
-        event.entries.find((entry) => entry.status === "pending");
+        event.entries.find((entry) => entry.status === "pending") ??
+        event.entries.at(-1);
+      const variedPriority = new Set(event.entries.map((task) => task.priority)).size > 1;
       const card = (
         <section
           key={event.id}
@@ -440,7 +453,38 @@ export function StintStream({
             </span>
           }
         >
-          {card}
+          <section
+            aria-label={t.stints.stintPlan}
+            className="ml-6 min-w-0 py-1 text-sm text-muted-foreground"
+          >
+            <ol className="space-y-1">
+              {event.entries.map((entry) => {
+                const occurrence = (occurrences.get(entry.content) ?? 0) + 1;
+                occurrences.set(entry.content, occurrence);
+                const Icon =
+                  entry.status === "completed"
+                    ? CircleCheck
+                    : entry.status === "in_progress"
+                      ? LoaderCircle
+                      : Circle;
+                return (
+                  <li
+                    key={`${entry.content}:${occurrence}`}
+                    className="flex min-w-0 items-start gap-2"
+                  >
+                    <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 break-words">{entry.content}</span>
+                    <span className="sr-only">{t.stints.progress[entry.status]}</span>
+                    {variedPriority && (
+                      <small className="ml-auto shrink-0">
+                        {t.timeline.priority[entry.priority]}
+                      </small>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
         </AnimatedDisclosure>
       ) : (
         card
@@ -635,7 +679,7 @@ export function StintStream({
           </p>
         )}
         {event.type === "permission" && (
-          <p>
+          <p className={conversation ? "text-sm text-muted-foreground" : undefined}>
             {t.stints.permission}
             {event.automatic ? t.stints.automatic : ""} · {event.title ?? event.toolCallId} ·{" "}
             {event.decision.outcome === "selected"

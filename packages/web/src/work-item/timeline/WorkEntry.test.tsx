@@ -41,8 +41,8 @@ test("shows file content and thought text on expansion", () => {
   );
   fireEvent.click(screen.getByText("file.ts"));
   expect(screen.getByText(/before/)).toBeVisible();
-  fireEvent.click(screen.getByText("A thought."));
-  expect(screen.getByText("A thought. More detail.")).toBeVisible();
+  fireEvent.click(screen.getByText("A thought. More detail.", { selector: "span" }));
+  expect(screen.getByText("A thought. More detail.", { selector: "p" })).toBeVisible();
 });
 
 test("reports changed line counts without counting unchanged lines", () => {
