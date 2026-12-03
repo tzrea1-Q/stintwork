@@ -48,8 +48,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/T
 import { blur, shift, spring, useReducedMotionSafe } from "./ui/motion";
 
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
-function CopyMessage({ text }: { text: string }) {
-  const { t } = useLanguage();
+function CopyMessage({ text, at }: { text: string; at?: string }) {
+  const { t, language } = useLanguage();
   const [message, setMessage] = useState("");
   async function copy() {
     try {
@@ -60,7 +60,7 @@ function CopyMessage({ text }: { text: string }) {
     }
   }
   return (
-    <div className="absolute right-0 top-0 flex items-center gap-2 opacity-0 transition-opacity duration-(--motion-duration-color) group-hover/message:opacity-100 group-focus-within/message:opacity-100 [@media(hover:none)]:opacity-100">
+    <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -71,6 +71,11 @@ function CopyMessage({ text }: { text: string }) {
           <TooltipContent>{t.timeline.copyMessage}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
+      {at && Number.isFinite(Date.parse(at)) && (
+        <time dateTime={at}>
+          {new Intl.DateTimeFormat(language, { timeStyle: "short" }).format(new Date(at))}
+        </time>
+      )}
       <span role="status" className="sr-only">
         {message}
       </span>
@@ -500,6 +505,21 @@ export function StintStream({
       return null;
     if (event.type === "permission_delivery") return null;
     if (event.type === "conversation_state") return null;
+    const messagePosition = event.type === "message" ? stint.events.indexOf(event) : -1;
+    const streaming =
+      event.type === "message" &&
+      !replay &&
+      stint.status === "running" &&
+      !stint.waiting &&
+      !stint.finishing &&
+      !stint.events
+        .slice(messagePosition + 1)
+        .some(
+          (entry) =>
+            entry.type !== "reply_delivery" &&
+            entry.type !== "permission_delivery" &&
+            !(entry.type === "developer_message" && entry.delivery === "queued"),
+        );
     const key =
       "requestId" in event
         ? `${event.requestId}:${"attemptId" in event ? (event.attemptId ?? "legacy") : "legacy"}`
@@ -529,11 +549,12 @@ export function StintStream({
           <div className={conversation && event.type === "message" ? "relative" : undefined}>
             {event.type === "thought" && <small>{t.stints.agentThought}</small>}
             <Markdown
+              streaming={streaming}
               className={
                 event.type === "thought"
                   ? "text-muted-foreground"
                   : conversation
-                    ? "pr-10 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+                    ? "[&>:first-child]:mt-0 [&>:last-child]:mb-0"
                     : undefined
               }
             >
@@ -556,8 +577,8 @@ export function StintStream({
                   })()
                 : event.text}
             </Markdown>
-            {conversation && event.type === "message" && (
-              <CopyMessage text={renderCoreText(event.message, event.text, t)} />
+            {conversation && event.type === "message" && !streaming && (
+              <CopyMessage text={renderCoreText(event.message, event.text, t)} at={event.at} />
             )}
           </div>
         )}

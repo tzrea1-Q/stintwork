@@ -62,7 +62,9 @@ test("stint log folding retains structured notes, old English and future message
   ];
   const recorded = JSON.parse(JSON.stringify([started, ...entries]));
   expect(recorded.every(isStintLogEntry)).toBe(true);
-  expect(foldStintLog(recorded)?.events).toEqual(entries.map(({ event }) => event));
+  expect(foldStintLog(recorded)?.events).toEqual(
+    entries.map(({ event, at }) => ({ ...event, at })),
+  );
 });
 
 test("ended stint diagnostics retain message metadata in replay and summaries without annotating old logs", () => {
@@ -442,7 +444,12 @@ test.each(["message", "thought"] as const)(
       entries.every((entry) => isStintLogEntry(entry) && JSON.stringify(entry).length < 130),
     ).toBe(true);
     expect(foldStintLog([started, ...entries])?.events).toEqual([
-      { type, id: "1", text: "chunk ".repeat(count) },
+      {
+        type,
+        id: "1",
+        text: "chunk ".repeat(count),
+        ...(type === "message" ? { at: started.at } : {}),
+      },
     ]);
     expect(isStintEvent(entries[0].type === "event" && entries[0].event)).toBe(false);
   },
@@ -460,7 +467,7 @@ test("existing cumulative logs remain readable without doubling text", () => {
         }),
       ),
     ])?.events,
-  ).toEqual([{ type: "message", id: "1", text: "Hello world" }]);
+  ).toEqual([{ type: "message", id: "1", text: "Hello world", at: started.at }]);
 });
 
 test("deltas concatenate by kind and ID, retaining the original event order", () => {
@@ -472,9 +479,9 @@ test("deltas concatenate by kind and ID, retaining the original event order", ()
     { type: "event", at: started.at, event: { type: "thought_delta", id: "1", text: " more" } },
   ];
   expect(foldStintLog([started, ...entries])?.events).toEqual([
-    { type: "message", id: "1", text: "Hello world" },
+    { type: "message", id: "1", text: "Hello world", at: started.at },
     { type: "thought", id: "1", text: "Thinking more" },
-    { type: "message", id: "2", text: "Other" },
+    { type: "message", id: "2", text: "Other", at: started.at },
   ]);
 });
 
@@ -981,6 +988,28 @@ test.each([
     expect(isStintLogEntry(event)).toBe(true);
     const saved = foldStintLog(JSON.parse(JSON.stringify([started, event, ended])));
     expect(saved?.handoff).toEqual(handoff);
-    expect(saved?.events).toContainEqual({ type: "message", id: "handoff", text });
+    expect(saved?.events).toContainEqual({ type: "message", id: "handoff", text, at: event.at });
   },
 );
+
+test("message chunk timestamps track the last update in live and replay", () => {
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "2026-10-09T10:00:01Z",
+      event: { type: "message_delta", id: "1", text: "Hello " },
+    },
+    {
+      type: "event",
+      at: "2026-10-09T10:00:02Z",
+      event: { type: "message_delta", id: "1", text: "world" },
+    },
+  ];
+  const initial = applyStintLogEntry(null, started);
+  const live = entries.reduce(applyStintLogEntry, initial);
+  const replay = foldStintLog([started, ...entries]);
+  expect(live?.events).toEqual([
+    { type: "message", id: "1", text: "Hello world", at: "2026-10-09T10:00:02Z" },
+  ]);
+  expect(replay?.events).toEqual(live?.events);
+});

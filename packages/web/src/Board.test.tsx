@@ -698,7 +698,9 @@ test("renders GFM safely and copies repo-relative paths", async () => {
   expect(
     within(content.getByRole("table")).getByRole("cell", { name: "Ready" }),
   ).toBeInTheDocument();
-  expect(content.getByText("const ready = true;")).toHaveClass("language-ts");
+  expect(
+    content.getByRole("region", { name: "Code block" }).querySelector("code.language-ts"),
+  ).toHaveTextContent("const ready = true;");
   expect(content.getByText("pipeline").tagName).toBe("CODE");
   expect(content.getByRole("link", { name: "Docs" })).toHaveAttribute(
     "href",

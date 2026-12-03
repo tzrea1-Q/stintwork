@@ -23,6 +23,11 @@ export const zhCN: Catalog = {
     agentsByStage: "各阶段 Agent",
   },
   codeBlock: "代码块",
+  copyCode: "复制代码",
+  copyTable: "复制表格",
+  copyFailed: "无法复制。",
+  wrapCode: "自动换行",
+  unwrapCode: "取消自动换行",
   warningCallout: {
     title: (count) => `${count} 条警告`,
     details: "警告详情",

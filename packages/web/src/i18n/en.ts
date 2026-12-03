@@ -8,6 +8,11 @@ export const en = {
     agentsByStage: "Agents by stage",
   },
   codeBlock: "Code block",
+  copyCode: "Copy code",
+  copyTable: "Copy table",
+  copyFailed: "Could not copy.",
+  wrapCode: "Wrap lines",
+  unwrapCode: "Disable line wrap",
   warningCallout: {
     title: (count: number) => `${count} ${count === 1 ? "warning" : "warnings"}`,
     details: "Warning details",

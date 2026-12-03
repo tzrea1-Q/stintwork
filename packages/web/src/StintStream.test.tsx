@@ -749,7 +749,7 @@ test("copies an assistant message", async () => {
   render(
     <StintStream
       conversation
-      stint={stint([{ type: "message", id: "answer", text: "Copy this" }])}
+      stint={{ ...stint([{ type: "message", id: "answer", text: "Copy this" }]), waiting: true }}
     />,
   );
   await userEvent.setup().click(screen.getByRole("button", { name: "Copy message" }));
@@ -830,13 +830,18 @@ test("a finished work group exposes its entries after keyboard expansion", async
   expect(screen.getByRole("button", { name: "Command 1" })).toBeVisible();
 });
 
-test("conversation message copy control does not occupy a separate row", () => {
-  const { container } = render(
-    <StintStream conversation stint={stint([{ type: "message", id: "answer", text: "Answer" }])} />,
+test("finished message footer shows copy and localized recorded time, but streaming does not", () => {
+  const current = stint([
+    { type: "message", id: "answer", text: "Answer", at: "2026-12-03T18:35:00Z" },
+  ]);
+  const view = render(<StintStream conversation stint={current} />);
+  expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  view.rerender(<StintStream conversation stint={{ ...current, waiting: true }} />);
+  expect(screen.getByRole("button", { name: "Copy message" })).toBeVisible();
+  expect(view.container.querySelector("time")).toHaveAttribute("datetime", "2026-12-03T18:35:00Z");
+  expect(view.container.querySelector("time")).toHaveTextContent(
+    new Intl.DateTimeFormat("en", { timeStyle: "short" }).format(new Date("2026-12-03T18:35:00Z")),
   );
-  const copy = screen.getByRole("button", { name: "Copy message" });
-  expect(copy.parentElement).toHaveClass("absolute");
-  expect(container.querySelector(".stint-event-message")).toHaveClass("pb-4", "pt-2");
 });
 
 test("conversation message spacing follows work rows without adding work dividers", () => {

@@ -1,6 +1,6 @@
 # 23 — Render agent messages like the reference
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 21
 
 ## What to build
@@ -19,3 +19,18 @@ Use Variant D and Stintwork's vocabulary. For source copied or closely adapted f
 - [ ] Before merge, the coordinator replays the same reference transcript through the reference dev replay agent and through Stintwork (same content in both), captures the scenes named above at 1440 en light and 390 zh-CN dark, compares them side by side and records the result and any deliberate difference in Comments. Scenes: showcase final message.
 
 ## Comments
+- 2026-12-03 · Codex: Added lazy Shiki highlighting with the JavaScript regex engine, light/dark themes, plain streaming and unsupported-language fallbacks, code copy and wrap controls, horizontal-rule tables with copy, and finished-message copy/time footers. Preserved message event timestamps when folding both live and recorded logs and added Shiki/runtime licence notices. Adapted `apps/web/src/components/chat/MarkdownCodeBlock.tsx`, `MarkdownCodeBlock.logic.ts`, `HighlightedCodeLines.tsx`, `MarkdownTable.tsx`, `MessageCopyButton.tsx`, and `TimelineAssistantRows.tsx` at `f98130d9b5518d36d789b0c718ba7e96a55c4397`. Vite main JavaScript chunk: 1,258,516 bytes before, 1,262,369 bytes after (+3,853 bytes); highlighter, languages and themes load in separate chunks. Checks: web unit suite (1,231 passed), core unit suite (1,036 passed), typecheck, lint, format:check, Vite build, and Playwright list (861 tests) passed. Browser execution and coordinator same-transcript comparison remain before merge. `desktop:check` was not run because no packaged desktop app is present.
+
+**Coordinator, 2026-12-03 — same-transcript comparison, merged:** I played the reference `showcase` transcript at 1440 en light and 390 zh-CN dark.
+
+What now matches the reference:
+- The `ts` fence has a language label, wrap and copy buttons, and Shiki colours in both schemes; I checked this at 2x.
+- Tables use horizontal rules with a quiet header and a copy-table action.
+- The finished message has a copy and time footer.
+
+I installed `shiki@4.6.0` (from registry.npmjs.org, published 2026-11-02). Inline-code padding leaked into `pre > code` and indented the first line, so I scoped the inline chip styles to `:not(pre)>code`. Highlighting loads in separate chunks; the main chunk grew by about 4 KB.
+
+Checks outside the sandbox:
+- Browser suite: 858/861. The `appearance` and `motion-board` failures were load flakes; those specs pass alone (8/8).
+- Web units, typecheck, lint and format pass.
+- `desktop:check` runs after merge in the M22 worktree, which has Electron.

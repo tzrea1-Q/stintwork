@@ -172,7 +172,7 @@ export type StintEvent =
     }
   | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" | "uncertain" }
   | { type: "conversation_state"; state: "working" | "waiting" | "finishing"; at?: string }
-  | { type: "message"; id: string; text: string; message?: CoreTextMessage }
+  | { type: "message"; id: string; text: string; message?: CoreTextMessage; at?: string }
   | { type: "thought"; id: string; text: string }
   | {
       type: "permission";
@@ -196,7 +196,7 @@ export type StintEvent =
   | { type: "other"; kind: string; update: Record<string, unknown> };
 export type StintLogEvent =
   | StintToolUpdate
-  | { type: "message_delta" | "thought_delta"; id: string; text: string }
+  | { type: "message_delta" | "thought_delta"; id: string; text: string; at?: string }
   | StintEvent;
 export type Stint = {
   id: string;
@@ -358,6 +358,9 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
     id: event.id,
     text: event.text,
     ...(event.type === "message" && event.message ? { message: event.message } : {}),
+    ...((event.type === "message" || event.type === "message_delta") && event.at
+      ? { at: event.at }
+      : {}),
   };
   const index = events.findIndex(
     (previous) => previous.type === type && "id" in previous && previous.id === event.id,
@@ -368,6 +371,9 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
         position === index
           ? {
               ...message,
+              ...(previous.type === "message" && previous.at && !("at" in message)
+                ? { at: previous.at }
+                : {}),
               text: delta && "text" in previous ? previous.text + event.text : event.text,
             }
           : previous,
@@ -578,7 +584,9 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
         stint.events,
         entry.event.type === "permission_request"
           ? { ...entry.event, raisedAt: entry.event.raisedAt ?? entry.at }
-          : entry.event.type === "conversation_state"
+          : entry.event.type === "conversation_state" ||
+              entry.event.type === "message" ||
+              entry.event.type === "message_delta"
             ? { ...entry.event, at: entry.event.at ?? entry.at }
             : entry.event,
       ),
@@ -738,7 +746,8 @@ export function isStintEvent(value: unknown): value is StintEvent {
         !Array.isArray(event.update)
     : (event.type === "message" || event.type === "thought") &&
         typeof event.id === "string" &&
-        typeof event.text === "string";
+        typeof event.text === "string" &&
+        (event.type !== "message" || event.at === undefined || typeof event.at === "string");
 }
 
 export function isStintLogEntry(value: unknown): value is StintLogEntry {
@@ -760,7 +769,8 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     return (
       (event.type === "message_delta" || event.type === "thought_delta") &&
       typeof event.id === "string" &&
-      typeof event.text === "string"
+      typeof event.text === "string" &&
+      (event.at === undefined || typeof event.at === "string")
     );
   }
   if (entry.type === "ended")
