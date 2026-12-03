@@ -70,6 +70,24 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const area = page.getByRole("region", { name: t.conversation.requests });
         await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
+        const composer = page.getByRole("group", { name: t.conversation.reply });
+        await expect(composer.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
+        await expect(composer.getByRole("button", { name: t.conversation.submit })).toBeDisabled();
+        await expect(composer.getByRole("button", { name: t.conversation.stopTurn })).toBeVisible();
+        await expect(area.getByRole("textbox")).toHaveCount(0);
+        await expect(composer.getByRole("textbox")).toHaveAttribute(
+          "placeholder",
+          t.conversation.chooseOption,
+        );
+        await area.getByRole("radio", { name: t.conversation.other }).check();
+        await composer.getByRole("textbox").fill("Custom answer");
+        await expect(composer.getByRole("textbox")).toHaveValue("Custom answer");
+        await expect(area.locator("kbd").first()).toHaveText("1");
+        await area.getByRole("radio", { name: "Echo my answers (Recommended)" }).focus();
+        await page.keyboard.press("Space");
+        await expect(
+          area.getByRole("radio", { name: "Echo my answers (Recommended)" }),
+        ).toBeChecked();
         await page.screenshot({
           path: info.outputPath(`codex-${language}-${width}-${scheme}.png`),
         });

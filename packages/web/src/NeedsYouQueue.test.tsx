@@ -12,6 +12,7 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { Board } from "./Board";
+import { recoveryStint } from "./recovery-test-fixtures";
 import { en } from "./i18n/en";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { zhCN } from "./i18n/zh-CN";
@@ -1270,4 +1271,41 @@ test("Needs you lists the question before the plan and opens the question", asyn
   expect(articles[1]).toHaveAttribute("data-attention-kind", "permission");
   await user.click(within(articles[0]).getByRole("button", { name: /First work item/ }));
   expect(await screen.findByText("Choose a format")).toBeVisible();
+});
+
+test("Needs you reads close progress from snapshots without requesting previews", async () => {
+  const source = attentionSnapshot();
+  const template = source.workItems[0];
+  const workItems = Array.from({ length: 50 }, (_, index) => ({
+    ...template,
+    slug: `candidate-${index}`,
+    activeStint: index === 1 ? { ...recoveryStint("resumed"), waiting: false } : null,
+    stints: [],
+    hasCloseStageProgress: index === 0,
+  }));
+  const snapshot = { ...source, workItems, attentionItems: [] };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+  expect(
+    within(screen.getByRole("dialog", { name: /Needs you/ })).getByText(/Approve and move to/),
+  ).toBeVisible();
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
+  view.rerender(
+    <Board
+      snapshot={{
+        ...snapshot,
+        workItems: workItems.map((item) => ({
+          ...item,
+          activeStint: item.activeStint ? { ...item.activeStint, waiting: true } : null,
+        })),
+      }}
+    />,
+  );
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
 });

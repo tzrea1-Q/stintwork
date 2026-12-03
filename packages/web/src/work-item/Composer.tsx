@@ -14,10 +14,23 @@ export function Composer({
   stint,
   agent,
   mode = "plain",
+  question,
+  attached = false,
 }: {
   stint: Stint;
   agent: string;
   mode?: "plain" | "reply" | "finish";
+  question?: {
+    form: string;
+    ready: boolean;
+    input?: {
+      value: string;
+      disabled: boolean;
+      placeholder: string;
+      change: (value: string) => void;
+    };
+  };
+  attached?: boolean;
 }) {
   const { t } = useLanguage();
   const storageKey = `stintwork.reply.${stint.id}`;
@@ -65,7 +78,7 @@ export function Composer({
   async function interrupt() {
     if (
       closed ||
-      !working ||
+      !canInterrupt ||
       stopPhaseRef.current === "pending" ||
       stopPhaseRef.current === "landed"
     )
@@ -90,8 +103,12 @@ export function Composer({
   }
   const sending = useRef(false);
   const key = useRef(saved.current);
-  const permission = pendingStintPermissions(stint).length > 0;
-  const working = !stint.waiting && !permission && pendingStintQuestions(stint).length === 0;
+  const permissions = pendingStintPermissions(stint);
+  const permission = permissions.length > 0;
+  const canInterrupt =
+    !stint.waiting &&
+    (!permission || (!!question && permissions.every((request) => request.kind === "switch_mode")));
+  const working = canInterrupt && pendingStintQuestions(stint).length === 0;
   const queued = stint.events.some(
     (event) => event.type === "developer_message" && event.delivery === "queued",
   );
@@ -167,33 +184,36 @@ export function Composer({
       aria-label={mode === "finish" ? t.conversation.finish : t.conversation.reply}
       data-request-actions={mode === "plain" ? undefined : ""}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && working && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && canInterrupt && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.stopPropagation();
           void interrupt();
         }
       }}
-      className={
-        mode === "plain"
-          ? "min-w-0 w-full space-y-2 rounded-xl border border-input bg-card p-2"
-          : "sticky bottom-0 z-10 min-w-0 w-full space-y-2 border-t border-border bg-card py-2"
-      }
+      className={`min-w-0 w-full shrink-0 space-y-2 border border-input bg-card p-2 ${attached ? "relative z-10 rounded-xl" : "rounded-xl"}`}
     >
-      {mode !== "finish" && !finishing && !stint.finishing && (
-        <div className="flex min-w-0 items-end gap-2">
+      {mode !== "finish" && (
+        <>
           <Textarea
+            data-composer-reply
             aria-label={t.conversation.reply}
             placeholder={
-              permission
-                ? t.conversation.permissionReplyPlaceholder
-                : t.conversation.replyPlaceholder(agent)
+              question
+                ? (question.input?.placeholder ?? t.conversation.chooseOption)
+                : permission
+                  ? t.conversation.permissionReplyPlaceholder
+                  : t.conversation.replyPlaceholder(agent)
             }
             rows={1}
             className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
-            value={text}
-            disabled={!!closed || pending}
+            value={question ? (question.input?.value ?? "") : text}
+            disabled={!!closed || pending || !!question?.input?.disabled}
             onChange={(event) => {
               const next = event.target.value;
+              if (question) {
+                question.input?.change(next);
+                return;
+              }
               setText(next);
               if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
               try {
@@ -205,51 +225,102 @@ export function Composer({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                void act("replies");
+                if (question)
+                  document
+                    .getElementById(question.form)
+                    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+                else void act("replies");
               }
             }}
           />
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant={showStop ? "danger" : "primary"}
-                  aria-label={actionLabel}
-                  disabled={
-                    !!closed || pending || stopPhase === "pending" || (!showStop && !text.trim())
-                  }
-                  onClick={() => {
-                    if (showStop) void interrupt();
-                    else void act("replies");
-                  }}
-                >
-                  {showStop ? (
-                    stopPhase === "pending" ? (
-                      <LoaderCircle className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Square fill="currentColor" aria-hidden="true" />
-                    )
-                  ) : (
-                    <ArrowUp aria-hidden="true" />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{actionLabel}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        </div>
+        </>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <p className="min-w-0 text-xs text-muted-foreground" role={reason ? "status" : undefined}>
-          {queued && (stopPhase === "pending" || stopPhase === "timedOut")
-            ? t.conversation.sendsAfterStop
-            : reason === t.conversation.working
-              ? ""
-              : reason || t.conversation.replyShortcut}
-        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>{agent}</span>
+          <span>{t.stints.permissionLevels[stint.brief.permissionLevel ?? "edit-freely"]}</span>
+          <p role={reason ? "status" : undefined}>
+            {queued && (stopPhase === "pending" || stopPhase === "timedOut")
+              ? t.conversation.sendsAfterStop
+              : reason === t.conversation.working
+                ? ""
+                : reason}
+          </p>
+        </div>
+        {mode !== "finish" &&
+          (question ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="submit"
+                form={question.form}
+                variant="primary"
+                disabled={!question.ready || !!closed}
+              >
+                {t.conversation.submit}
+              </Button>
+              {canInterrupt && (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="danger"
+                        aria-label={
+                          stopPhase === "pending"
+                            ? t.conversation.stoppingTurn
+                            : stopPhase === "timedOut"
+                              ? t.conversation.retryStop
+                              : t.conversation.stopTurn
+                        }
+                        disabled={!!closed || stopPhase === "pending" || stopPhase === "landed"}
+                        onClick={() => void interrupt()}
+                      >
+                        {stopPhase === "pending" ? (
+                          <LoaderCircle className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Square fill="currentColor" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t.conversation.stopTurn}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
+            </div>
+          ) : (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={showStop ? "danger" : "primary"}
+                    aria-label={actionLabel}
+                    disabled={
+                      !!closed || pending || stopPhase === "pending" || (!showStop && !text.trim())
+                    }
+                    onClick={() => {
+                      if (showStop) void interrupt();
+                      else void act("replies");
+                    }}
+                  >
+                    {showStop ? (
+                      stopPhase === "pending" ? (
+                        <LoaderCircle className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Square fill="currentColor" aria-hidden="true" />
+                      )
+                    ) : (
+                      <ArrowUp aria-hidden="true" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{actionLabel}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ))}
         {mode === "finish" && (
           <Button
             type="button"

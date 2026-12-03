@@ -42,6 +42,7 @@ const samples: Record<string, unknown[][]> = {
     [2, 3],
   ],
   "conversation.memoryPending": [[1], [2]],
+  "conversation.closeStage.ready": [["Clarify"]],
   "conversation.closeStage.title": [["Spec"]],
   "conversation.closeStage.approved": [["Clarify", "Spec"]],
   "conversation.agentWaiting": [["Codex"], ["Agent 原文"]],

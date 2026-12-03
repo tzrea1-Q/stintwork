@@ -27,7 +27,6 @@ export function developerRequests(
   item: BoardWorkItem,
   workflows: WorkflowDefinitions,
   attentionItems: readonly AttentionItem[] = [],
-  hasProgress = false,
 ): DeveloperRequest[] {
   const active = item.activeStint;
   const permissions = active ? pendingStintPermissions(active) : [];
@@ -50,15 +49,6 @@ export function developerRequests(
   requests.push(
     ...permissions.filter((request) => request.kind === "switch_mode").map(permissionRequest),
   );
-  if (active?.status === "running" && active.waiting && !active.finishing) {
-    const last = [...active.events].reverse().find((event) => event.type === "message");
-    requests.push({
-      kind: "reply",
-      id: `reply:${active.id}`,
-      excerpt: last?.type === "message" ? last.text.slice(0, 240) : "",
-      rowId: last?.type === "message" ? last.id : null,
-    });
-  }
 
   const proposals =
     item.memoryProposals ??
@@ -72,7 +62,7 @@ export function developerRequests(
     active && active.stage === item.stage && active.ticket === null ? active : gate.stageStint;
   const close =
     !!item.stage &&
-    (hasProgress ||
+    (item.hasCloseStageProgress ||
       (!item.merged &&
         stage &&
         stage.gate !== "merge" &&
@@ -101,33 +91,27 @@ export function developerRequests(
   return requests;
 }
 
-export function additionalRequests(
-  snapshot: ProjectSnapshot,
-  progressSlugs: ReadonlySet<string> = new Set(),
-) {
-  return snapshot.workItems.flatMap((workItem) =>
-    developerRequests(
-      workItem,
-      snapshot.workflows,
-      snapshot.attentionItems,
-      progressSlugs.has(workItem.slug),
-    )
+export function additionalRequests(snapshot: ProjectSnapshot) {
+  return snapshot.workItems.flatMap((workItem) => {
+    const active = workItem.activeStint;
+    const reply: DeveloperRequest[] =
+      active?.status === "running" && active.waiting && !active.finishing
+        ? [{ kind: "reply", id: `reply:${active.id}`, excerpt: "", rowId: null }]
+        : [];
+    return [...reply, ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems)]
       .filter(
         (
           request,
         ): request is Extract<DeveloperRequest, { kind: "reply" | "question" | "close-stage" }> =>
           request.kind === "reply" || request.kind === "question" || request.kind === "close-stage",
       )
-      .map((request) => ({ workItem, request })),
-  );
+      .map((request) => ({ workItem, request }));
+  });
 }
 
-export function conversationAttentionItems(
-  snapshot: ProjectSnapshot,
-  progressSlugs: ReadonlySet<string> = new Set(),
-) {
+export function conversationAttentionItems(snapshot: ProjectSnapshot) {
   const closeItems = new Set(
-    additionalRequests(snapshot, progressSlugs)
+    additionalRequests(snapshot)
       .filter(({ request }) => request.kind === "close-stage")
       .map(({ workItem }) => workItem.slug),
   );

@@ -39,10 +39,15 @@ test("request browser snapshots are accepted in live and completed states", () =
     stage: "clarify",
     column: "clarify",
   });
+  snapshot.workItems[0].hasCloseStageProgress = true;
   valid(snapshot);
+  const invalidProgress = JSON.parse(JSON.stringify(snapshot));
+  invalidProgress.workItems[0].hasCloseStageProgress = "true";
+  expect(() => readSnapshot(invalidProgress)).toThrow();
+  snapshot.workItems[0].hasCloseStageProgress = false;
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),
-  ).toEqual(["permission", "reply", "close-stage"]);
+  ).toEqual(["permission", "close-stage"]);
   finishRequestPanel(snapshot, pending);
   valid(snapshot);
   expect(

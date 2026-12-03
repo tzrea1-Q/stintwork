@@ -813,6 +813,7 @@ export const en = {
   },
   conversation: {
     closeStage: {
+      ready: (stage: string) => `Ready to close ${stage}?`,
       title: (stage: string) => `Approve and move to ${stage}`,
       summary:
         "End the open stint, collect its handoff, checkpoint, record memory decisions, and approve the stage.",
@@ -857,6 +858,8 @@ export const en = {
     inputAnswered: "Input answered",
     inputExpired:
       "This question expired after the session restarted and can no longer be answered.",
+    expandQuestion: "Expand question",
+    collapseQuestion: "Collapse question",
     chooseOption: "Choose an option above",
     submit: "Submit",
     decline: "Decline",

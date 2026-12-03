@@ -815,6 +815,7 @@ export const zhCN: Catalog = {
   },
   conversation: {
     closeStage: {
+      ready: (stage: string) => `准备结束${stage}？`,
       title: (stage: string) => `批准并进入${stage}`,
       summary: "结束未关闭的 Stint、收集交接、创建检查点、记录记忆决定并批准阶段。",
       proposals: "记忆提案",
@@ -856,6 +857,8 @@ export const zhCN: Catalog = {
     inputRequested: "请求输入",
     inputAnswered: "已回答",
     inputExpired: "会话重新启动后，此问题已过期，无法再回答。",
+    expandQuestion: "展开问题",
+    collapseQuestion: "收起问题",
     chooseOption: "请在上方选择一个选项",
     submit: "提交",
     decline: "拒绝",

@@ -143,7 +143,7 @@ test("queued replies block finish while sending remains available", async () => 
   fetcher.mockRestore();
 });
 
-test("pending questions and permissions do not offer Stop", () => {
+test("a pending question offers Stop while permissions remain protected", () => {
   const stint = { ...recoveryStint("resumed"), waiting: false };
   const question = {
     type: "question_request" as const,
@@ -162,9 +162,19 @@ test("pending questions and permissions do not offer Stop", () => {
     options: [],
   };
   const view = render(<Composer stint={{ ...stint, events: [question] }} agent="Codex" />);
-  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
-  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
-  view.rerender(<Composer stint={{ ...stint, events: [permission] }} agent="Codex" />);
+  view.unmount();
+  const next = render(<Composer stint={{ ...stint, events: [permission] }} agent="Codex" />);
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  next.rerender(
+    <Composer
+      stint={{ ...stint, events: [permission, question] }}
+      agent="Codex"
+      question={{ form: "question", ready: false }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  next.unmount();
 });

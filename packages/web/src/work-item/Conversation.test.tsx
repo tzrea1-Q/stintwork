@@ -179,7 +179,9 @@ test("ending without approval asks for confirmation and uses the stop action", a
   await user.click(within(main).getByRole("button", { name: "More actions" }));
   await user.click(screen.getByRole("menuitem", { name: "End stint without approving" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(fetcher).not.toHaveBeenCalled();
+  expect(
+    fetcher.mock.calls.some(([url]) => String(url).endsWith(`/stints/${active.id}/stop`)),
+  ).toBe(false);
   await user.click(within(dialog).getByRole("button", { name: "End stint without approving" }));
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(`/api/stints/${active.id}/stop`, { method: "POST" }),

@@ -21,14 +21,12 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
   expect(within(area).getByText("Agent command 原文")).toBeVisible();
-  expect(within(area).getByText("1 / 3")).toBeVisible();
+  expect(within(area).getByText("1 / 2")).toBeVisible();
   await user.click(within(area).getByRole("button", { name: /Proceed 原文/ }));
   expect(await within(area).findByRole("alert")).toHaveTextContent("Try again");
   expect(within(area).getByRole("button", { name: /Proceed 原文/ })).toBeEnabled();
   await user.click(within(area).getByRole("button", { name: "Next request" }));
-  expect(within(area).getByText("What next?")).toBeVisible();
-  expect(within(area).getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
-  await user.click(within(area).getByRole("button", { name: "Next request" }));
+  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
@@ -56,9 +54,8 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   if (!waitingItem) throw new Error("Missing waiting item");
   await user.click(within(waitingItem).getByRole("button", { name: /Recovery/ }));
   const area = await screen.findByRole("region", { name: "Requests" });
-  expect(within(area).getByText("2 / 3")).toBeVisible();
-  expect(within(area).getByText("What next?")).toBeVisible();
-  expect(within(area).getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
+  expect(within(area).getByText("1 / 2")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -97,7 +94,7 @@ test("opening a request returns an already open work item to its conversation", 
   if (!waiting) throw new Error("Missing waiting request");
   await user.click(within(waiting).getByRole("button", { name: /Recovery/ }));
   expect(await screen.findByRole("region", { name: "Conversation" })).toBeVisible();
-  expect(screen.getByRole("region", { name: "Requests" })).toHaveTextContent("What next?");
+  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -136,6 +133,7 @@ test("saved failed close remains reachable from Needs you", async () => {
   const item = snapshot.workItems[0];
   item.activeStint = null;
   item.stints = [summarizeStint(failed)];
+  item.hasCloseStageProgress = true;
   const progress = {
     stage: item.stage,
     stintId: failed.id,
@@ -181,6 +179,7 @@ test.each([undefined, "previous-stint"])(
   async (recordedStint) => {
     const stint = { ...recoveryStint("resumed"), waiting: false, finishing: false, events: [] };
     const snapshot = recoverySnapshot(stint);
+    snapshot.workItems[0].hasCloseStageProgress = true;
     const progress = {
       ...(recordedStint ? { stage: snapshot.workItems[0].stage, stintId: recordedStint } : {}),
       decisions: {},
@@ -220,6 +219,7 @@ test("current-stage progress is reachable when the originating stint is unavaila
   const snapshot = recoverySnapshot();
   snapshot.workItems[0].activeStint = null;
   snapshot.workItems[0].stints = [];
+  snapshot.workItems[0].hasCloseStageProgress = true;
   const progress = {
     stage: "do",
     stintId: "missing",
@@ -278,8 +278,173 @@ test("progress from a different stage does not create a close request", async ()
   );
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
-  await waitFor(() => expect(fetcher).toHaveBeenCalled());
-  expect(screen.queryByRole("region", { name: "Approve and move to Review" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Approve and move to Review" })).toBeNull(),
+  );
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("question attaches above the persistent composer and submits from its footer", async () => {
+  const { questionsFromSchema } = await import("@stintwork/core");
+  const schema = {
+    type: "object",
+    required: ["choice"],
+    properties: { choice: { type: "string", title: "Choose", enum: ["A", "B"] } },
+  };
+  const question = {
+    type: "question_request" as const,
+    requestId: "q",
+    message: "Choose",
+    schema,
+    questions: questionsFromSchema(schema),
+  };
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [question] };
+  const snapshot = recoverySnapshot(stint);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  const area = screen.getByRole("region", { name: "Requests" });
+  const composer = screen.getByRole("group", { name: "Reply to the agent" });
+  expect(area.getAttribute("class")).toContain("rounded-t-xl");
+  expect(area.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
+  expect(within(composer).getByText("Codex")).toBeVisible();
+  expect(within(composer).getByText("Edit freely")).toBeVisible();
+  expect(within(composer).getByRole("button", { name: "Submit" })).toBeDisabled();
+  expect(within(composer).getByRole("button", { name: "Stop current turn" })).toBeEnabled();
+  expect(within(composer).getByRole("textbox")).toHaveAttribute(
+    "placeholder",
+    "Choose an option above",
+  );
+  expect(within(area).queryByRole("textbox")).toBeNull();
+  expect(within(area).getByRole("button", { name: "Decline" })).toBeVisible();
+  await user.click(within(area).getByRole("radio", { name: "A" }));
+  await user.click(within(composer).getByRole("button", { name: "Submit" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("/questions/q"),
+    expect.objectContaining({ method: "POST" }),
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("question Other uses the composer without overwriting a queued reply draft", async () => {
+  const { questionsFromSchema } = await import("@stintwork/core");
+  const schema = {
+    type: "object",
+    required: ["choice"],
+    properties: {
+      choice: {
+        type: "string",
+        title: "Choose",
+        oneOf: [{ const: "A", title: "A" }],
+        _meta: { codex: { isOther: true } },
+      },
+    },
+  };
+  const question = {
+    type: "question_request" as const,
+    requestId: "other",
+    message: "Choose",
+    schema,
+    questions: questionsFromSchema(schema),
+  };
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [question] };
+  const snapshot = recoverySnapshot(stint);
+  sessionStorage.setItem(
+    `stintwork.reply.${stint.id}`,
+    JSON.stringify({ id: "draft", text: "queued draft" }),
+  );
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  const area = screen.getByRole("region", { name: "Requests" });
+  await user.click(within(area).getByRole("radio", { name: "Other" }));
+  const input = screen.getByRole("textbox", { name: "Reply to the agent" });
+  await user.type(input, "Custom answer");
+  expect(input).toHaveValue("Custom answer");
+  await user.click(screen.getByRole("button", { name: "Submit" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("/questions/other"),
+    expect.objectContaining({ body: JSON.stringify({ answers: { choice: "Custom answer" } }) }),
+  );
+  expect(JSON.parse(sessionStorage.getItem(`stintwork.reply.${stint.id}`) ?? "null").text).toBe(
+    "queued draft",
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  sessionStorage.removeItem(`stintwork.reply.${stint.id}`);
+  window.history.replaceState(null, "", "/");
+});
+
+test("only the open close card requests a preview", async () => {
+  const snapshot = recoverySnapshot({ ...recoveryStint("resumed"), waiting: true });
+  const item = snapshot.workItems[0];
+  snapshot.workItems = [
+    item,
+    ...Array.from({ length: 49 }, (_, index) => ({
+      ...item,
+      slug: `other-${index}`,
+      activeStint: null,
+      stints: [],
+      hasCloseStageProgress: true,
+    })),
+  ];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(
+      async () => new Response(JSON.stringify({ proposals: [], blockers: [], unresolved: null })),
+    );
+  window.history.replaceState(null, "", `/?view=pipeline&item=${item.slug}`);
+  const view = render(<Board snapshot={snapshot} />);
+  await screen.findByRole("button", { name: /Ready to close/ });
+  expect(
+    fetcher.mock.calls
+      .filter(([url]) => String(url).includes("/close-stage"))
+      .map(([url]) => String(url)),
+  ).toEqual([`/api/work-items/${item.slug}/close-stage`]);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("a question and pending plan keep Submit and Stop available together", async () => {
+  const { questionsFromSchema } = await import("@stintwork/core");
+  const schema = {
+    type: "object",
+    required: ["choice"],
+    properties: { choice: { type: "string", title: "Choose", enum: ["A", "B"] } },
+  };
+  const question = {
+    type: "question_request" as const,
+    requestId: "q-plan",
+    message: "Choose",
+    schema,
+    questions: questionsFromSchema(schema),
+  };
+  const plan = { ...recoveryPermission("live"), requestId: "plan", kind: "switch_mode" as const };
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [plan, question] };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={recoverySnapshot(stint)} />);
+  const composer = screen.getByRole("group", { name: "Reply to the agent" });
+  expect(within(composer).getByRole("button", { name: "Submit" })).toBeDisabled();
+  await user.click(within(composer).getByRole("button", { name: "Stop current turn" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    `/api/stints/${stint.id}/interrupt`,
+    expect.objectContaining({ method: "POST" }),
+  );
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

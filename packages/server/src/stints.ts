@@ -376,6 +376,7 @@ export function addStintRoutes(
       >;
       progress.unresolvedConfirmed ||= body.unresolvedConfirmed;
       save();
+      refresh();
       mark("handoff", "pending");
       mark("checkpoint", "pending");
       if (stint.status === "running") {
@@ -484,6 +485,7 @@ export function addStintRoutes(
       );
     } finally {
       closingStages.delete(slug);
+      if (progress) refresh();
     }
   });
 

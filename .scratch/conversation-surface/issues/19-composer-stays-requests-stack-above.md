@@ -1,6 +1,6 @@
 # 19 — Keep the composer and stack requests above it
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -25,3 +25,25 @@ Use Variant D and Stintwork's vocabulary. For source copied or closely adapted f
 - [ ] Before merge, the coordinator replays the same reference transcript through the reference dev replay agent and through Stintwork (same content in both), captures the scenes named above at 1440 en light and 390 zh-CN dark, compares them side by side and records the result and any deliberate difference in Comments. Scenes: question waiting, turn finished (resting composer), stage-close card.
 
 ## Comments
+
+- 2026-12-02 · Codex: Continued the existing adaptations of `apps/web/src/components/chat/ChatComposer.tsx`, `ComposerPrimaryActions.tsx`, `ComposerPendingUserInputPanel.tsx`, and `ComposerBannerStack.tsx`; consulted `ComposerSurface.tsx` and `ComposerFooterControls.tsx` at `f98130d9b5518d36d789b0c718ba7e96a55c4397`. The pre-merge same-transcript visual comparison remains for the coordinator.
+
+- 2026-12-02 · Codex: Coordinator replay found the duplicate question input, missing Stop, a stuck close-stage loading state, an oversized waiting-stage card, and insufficient attachment inset. The question now uses the composer for Other and free text; the card can collapse and decline in its header; Stop remains available alongside Submit. The close-stage preview has a bounded wait and retry, and its waiting state starts as an inset compact bar while saved progress opens expanded. Added tests for the reported 200 response, failure and timeout; the cause of the observed stuck request was not reproduced from the response payload alone. Coordinator reported 831/832 browser tests passing, with the remaining motion-board failure passing alone. A new same-transcript comparison is still needed after these changes.
+
+- 2026-12-02 · Codex: Coordinator traced the stuck preview to per-item close-stage GETs from the global progress hook, compounded by refetches on live status changes. Replaced that fan-out with a filesystem-only current-stage progress flag in project snapshots, used by both Needs you and the conversation; only an open close card requests a preview, with a 30-second timeout and Retry. Added regression coverage for 50-item load, live updates, snapshot progress and stale records.
+
+- 2026-12-02 · Codex: Coordinator's 28 browser failures: the 12 failed close-stage variants omitted the current-stage progress flag in their snapshots; the four long-content tests clicked the already-expanded card's approval action and thereby completed it; and all 12 question/plan tests exposed a missing Stop when a question and plan were pending together. Updated fixtures and the long-content assertions, and restored question Stop alongside a plan while retaining the protection for ordinary pending permissions. The coordinator must rerun the browser suite to verify the fixes.
+
+**Coordinator, 2026-12-02 — same-transcript comparison, merged:** I played the reference replay transcripts `question` and `showcase` through the reference app and through Stintwork (agent registry pointed at the reference replay agent), at 1440 en light and 390 zh-CN dark.
+
+Matches the reference:
+- The composer card stays at the bottom in every state, with the agent and permission labels on the left.
+- While a question is pending, the composer is the question's text input ("Choose an option above"), with Submit and Stop side by side.
+- The question card is attached above the composer, with key-cap option keys and Decline beside the collapse control.
+- No reply-waiting request remains. After a turn, the stage-close offer is a one-line bar above the composer.
+
+Also found and fixed while verifying: the web fetched the close-stage preview for every work item (about 50) on each load and on each live update, so the open card waited more than 10 s and showed "Loading stage requirements…". The snapshot now carries `hasCloseStageProgress`, and only the open card fetches its preview.
+
+Remaining differences belong to tickets 21 (stint header rows, brief bubble), 23 (code and table rendering) and 24 (header height).
+
+Checks outside the sandbox: browser suite 831/832. The one failure, `motion-board` "board snapshot continuity at 1440px", is the known long-task flake under full-suite load, and passes alone. Server and core units 2,155, with the three load flakes passing alone. Web units 1,202. Typecheck, lint and format pass.

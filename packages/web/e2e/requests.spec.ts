@@ -32,12 +32,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const area = page.getByRole("region", { name: t.conversation.requests });
       await expect(area.getByText("Fixture permission")).toBeVisible();
-      await expect(area).toContainText("1 / 2");
-      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await expect(area.getByText("Latest fixture message")).toBeVisible();
-      await area.getByRole("button", { name: t.conversation.showInConversation }).click();
-      await expect(page.locator("#message-large-live-closing")).toBeFocused();
-      await area.getByRole("button", { name: t.conversation.previousRequest }).click();
+      await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
+      await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
       await area.getByRole("button", { name: /Proceed/ }).click();
       expect(answered).toBe(1);
       await assertLayout(page);
@@ -59,12 +55,14 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       const { snapshot, pending } = requestPanelFixture();
       let recorded: Stint = pending;
+      let closePosts = 0;
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
       await page.route("**/api/stints/panel", (route) =>
         route.fulfill({ json: { stint: recorded } }),
       );
-      await page.route("**/api/work-items/recovery/close-stage", (route) =>
-        route.fulfill({
+      await page.route("**/api/work-items/recovery/close-stage", (route) => {
+        if (route.request().method() === "POST") closePosts++;
+        return route.fulfill({
           json: {
             stage: "clarify",
             nextStage: "spec",
@@ -79,8 +77,8 @@ for (const language of ["en", "zh-CN"] as const) {
             unresolved:
               recorded.status === "running" ? null : "Long unresolved question.\n\n".repeat(100),
           },
-        }),
-      );
+        });
+      });
       await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
       await page.goto("/?view=pipeline&item=recovery");
       const area = page.getByRole("region", { name: t.conversation.requests });
@@ -97,24 +95,24 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(bounds).not.toBeNull();
           expect(bounds?.y).toBeGreaterThanOrEqual(0);
           expect((bounds?.y ?? height) + (bounds?.height ?? height)).toBeLessThanOrEqual(height);
-          await expect(
-            area.getByRole("button", { name: t.conversation.nextRequest }),
-          ).toBeVisible();
         }
       };
       await expect(
-        area.getByRole("status", { name: t.conversation.requestCount(1, 3) }),
-      ).toHaveText("1 / 3");
+        area.getByRole("status", { name: t.conversation.requestCount(1, 2) }),
+      ).toHaveText("1 / 2");
       await checkActions(/Proceed/.source);
       await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-      await checkActions(t.conversation.send);
-      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
+      await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
+      await expect(
+        area.getByRole("region", {
+          name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
+        }),
+      ).toBeVisible();
       await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));
+      expect(closePosts).toBe(0);
       recorded = finishRequestPanel(snapshot, pending);
       await page.reload();
-      await expect(
-        area.getByRole("status", { name: t.conversation.requestCount(1, 1) }),
-      ).toHaveText("1 / 1");
+      await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
       await expect(area.getByRole("checkbox", { name: /GLOSSARY/ })).toBeVisible();
       await expect(area.getByRole("checkbox", { name: /AGENTS/ })).toBeVisible();
       await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));

@@ -523,7 +523,7 @@ export function Conversation({
         </section>
         {!atEnd && (
           <Button
-            className="absolute bottom-4 right-6"
+            className="absolute bottom-4 left-1/2 -translate-x-1/2"
             onClick={() => {
               following.current = true;
               disclosureSuspended.current = false;

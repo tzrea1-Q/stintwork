@@ -167,3 +167,59 @@ test("keeps failed progress, disabled retry and its reasons before the checklist
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });
+
+test("waiting stage accepts the real preview and opens its compact bar", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      stage: "clarify",
+      nextStage: "spec",
+      canClose: true,
+      requirements: [{ id: "spec", ready: true }],
+      proposals: [],
+      unresolved: null,
+      blockers: [],
+    }),
+  );
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  const bar = await screen.findByRole("button", {
+    name: /Ready to close Clarify.*Approve and move to Spec/,
+  });
+  expect(bar).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(en.conversation.closeStage.loading)).toBeNull();
+  await user.click(bar);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("preview failure offers a retry that loads the card", async () => {
+  vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(response(preview));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("an unresponsive preview times out and offers retry", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise(() => {}));
+  const { act } = await import("@testing-library/react");
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  vi.useRealTimers();
+});

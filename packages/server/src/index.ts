@@ -22,6 +22,7 @@ import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 import { addBriefPreviewRoute } from "./brief-preview.js";
+import { readCloseProgress } from "./close-stage-progress.js";
 import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
@@ -424,7 +425,16 @@ export function createProjectServer(
     projectGithubGates(snapshot, root, project, handoffApprovals);
     projectLocalApprovals(snapshot, root, project);
     readReviewEvidence(project, snapshot);
-    for (const item of snapshot.workItems) item.gateWriteActive = gateWriteActive(item.slug);
+    for (const item of snapshot.workItems) {
+      item.gateWriteActive = gateWriteActive(item.slug);
+      try {
+        item.hasCloseStageProgress =
+          !!item.stage && readCloseProgress(root, item.slug)?.stage === item.stage;
+      } catch {
+        // Keep damaged progress reachable so the close card can show its error and retry.
+        item.hasCloseStageProgress = !!item.stage;
+      }
+    }
     snapshot.attentionItems = snapshot.attentionItems.filter(
       (item) => item.kind !== "gate-ready" || !gateWriteActive(item.workItem),
     );

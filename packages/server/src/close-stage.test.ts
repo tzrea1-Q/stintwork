@@ -365,6 +365,11 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
               ? "no-checkpoint"
               : "approval-failed",
         );
+        const currentSnapshot = await (await project.app.request("/api/project")).json();
+        expect(
+          currentSnapshot.workItems.find((item: { slug: string }) => item.slug === "first")
+            .hasCloseStageProgress,
+        ).toBe(true);
         const progress = await (
           await project.app.request("/api/work-items/first/close-stage")
         ).json();
@@ -417,3 +422,52 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
     }
   },
 );
+
+test("project snapshots expose only current-stage close progress", async () => {
+  const root = await mkdtemp(join(tmpdir(), "close-snapshot-"));
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    await mkdir(join(root, "web"));
+    await writeFile(join(root, "web/index.html"), "<title>Test</title>");
+    for (const slug of ["current", "stale", "absent"]) {
+      const dir = join(root, ".scratch", slug);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "spec.md"), `# ${slug}`);
+      await writeFile(join(dir, "workflow.yaml"), "workflow: feature\nstage: clarify\n");
+    }
+    const progress: CloseProgress = {
+      workItem: "current",
+      stage: "clarify",
+      stintId: "s1",
+      previewHashes: {},
+      decisions: {},
+      unresolvedConfirmed: false,
+      steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({
+        id: id as CloseProgress["steps"][number]["id"],
+        status: "pending",
+      })),
+      startedAt: "2026-12-02T00:00:00Z",
+      updatedAt: "2026-12-02T00:00:00Z",
+    };
+    writeCloseProgress(root, progress);
+    writeCloseProgress(root, { ...progress, workItem: "stale", stage: "spec" });
+    server = createProjectServer(root, join(root, "web"));
+    const snapshot = await (await server.app.request("/api/project")).json();
+    expect(
+      snapshot.workItems.find((item: { slug: string }) => item.slug === "current")
+        .hasCloseStageProgress,
+    ).toBe(true);
+    expect(
+      snapshot.workItems.find((item: { slug: string }) => item.slug === "stale")
+        .hasCloseStageProgress,
+    ).toBe(false);
+    expect(
+      snapshot.workItems.find((item: { slug: string }) => item.slug === "absent")
+        .hasCloseStageProgress,
+    ).toBe(false);
+  } finally {
+    await server?.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});

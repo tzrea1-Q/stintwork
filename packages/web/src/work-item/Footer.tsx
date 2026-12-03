@@ -6,7 +6,6 @@ import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
 import { RequestArea } from "./requests/RequestArea";
 import { developerRequests } from "./requests/queue";
-import { useCloseStageProgress } from "./requests/useCloseStageProgress";
 import type { DrawerState } from "./useDrawerState";
 export function Footer({
   state,
@@ -33,12 +32,10 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
-  const progress = useCloseStageProgress(conversation ? [item] : [], workflows, starting);
-  const requestsPending =
-    conversation && developerRequests(item, workflows, [], progress.has(item.slug)).length > 0;
+  const requestsPending = conversation && developerRequests(item, workflows).length > 0;
   const composer =
     conversation &&
-    (!starting || progress.has(item.slug)) &&
+    (!starting || item.hasCloseStageProgress) &&
     (!!item.activeStint || requestsPending);
   const stageAction =
     showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint);
@@ -130,7 +127,7 @@ export function Footer({
     >
       {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
-        {composer && <RequestArea state={state} hasProgress={progress.has(item.slug)} />}
+        {composer && <RequestArea state={state} />}
         {((requestsPending && !item.activeStint) ||
           ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
           <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>

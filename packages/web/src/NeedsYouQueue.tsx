@@ -31,7 +31,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/T
 import { WarningCallout } from "./ui/WarningCallout";
 import { attentionTitle, type useAttentionAlerts } from "./useAttentionAlerts";
 import { additionalRequests, conversationAttentionItems } from "./work-item/requests/queue";
-import { useCloseStageProgress } from "./work-item/requests/useCloseStageProgress";
 import { agentName } from "./agent-name";
 
 const kindOrder: AttentionItem["kind"][] = [
@@ -70,9 +69,8 @@ export function NeedsYouQueue({
   focusAttentionId?: string | null;
 }) {
   const { t, language } = useLanguage();
-  const progress = useCloseStageProgress(snapshot.workItems, snapshot.workflows);
-  const conversationRequests = additionalRequests(snapshot, progress);
-  const attentionItems = conversationAttentionItems(snapshot, progress);
+  const conversationRequests = additionalRequests(snapshot);
+  const attentionItems = conversationAttentionItems(snapshot);
   function selectRequest(id: string) {
     const url = new URL(window.location.href);
     url.searchParams.set("request", id);
@@ -189,7 +187,12 @@ export function NeedsYouQueue({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (!navigating.current && opener.current?.isConnected) opener.current.focus();
+            const request = new URL(window.location.href).searchParams.get("request");
+            const reply =
+              request?.startsWith("reply:") &&
+              document.querySelector<HTMLTextAreaElement>("[data-composer-reply]");
+            if (reply) reply.focus();
+            else if (!navigating.current && opener.current?.isConnected) opener.current.focus();
           }}
         >
           <header className="needs-you-heading flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card p-4 sm:p-6">

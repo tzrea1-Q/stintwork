@@ -51,6 +51,7 @@ for (const language of ["en", "zh-CN"] as const) {
               (event) => event.type !== "permission_request" && event.type !== "developer_message",
             ),
           };
+          item.hasCloseStageProgress = status === "failed";
           item.activeStint = status === "stopped" ? null : stint;
           item.stints = [summarizeStint(stint)];
           const proposals = [
@@ -95,8 +96,19 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await page.goto(`/?view=pipeline&item=${item.slug}`);
           const area = page.getByRole("region", { name: t.conversation.requests });
-          if (await area.getByRole("button", { name: t.conversation.nextRequest }).isEnabled())
+          if (await area.getByRole("button", { name: t.conversation.nextRequest }).count())
             await area.getByRole("button", { name: t.conversation.nextRequest }).click();
+          if (status === "waiting") {
+            const ready = area.getByRole("button", {
+              name: new RegExp(
+                t.conversation.closeStage
+                  .ready(language === "en" ? "Clarify" : "澄清")
+                  .replace(/[?？]/g, "."),
+              ),
+            });
+            await expect(ready).toHaveAttribute("aria-expanded", "false");
+            await ready.click();
+          }
           const card = area.getByRole("region", {
             name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
           });

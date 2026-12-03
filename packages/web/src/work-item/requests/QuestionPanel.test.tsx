@@ -111,3 +111,13 @@ test("a reconnecting plan cannot be answered until its permission is renewed", (
   expect(screen.getByRole("button", { name: "Implement" })).toBeDisabled();
   expect(screen.getByText(/reconnect/i)).toBeVisible();
 });
+
+test("question header collapses options while keeping decline reachable", async () => {
+  const user = userEvent.setup();
+  render(<QuestionPanel stintId="s" request={request} />);
+  await user.click(screen.getByRole("button", { name: "Collapse question" }));
+  expect(screen.queryByRole("radio", { name: /Brief/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Decline" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Expand question" }));
+  expect(screen.getByRole("radio", { name: /Brief/ })).toBeVisible();
+});

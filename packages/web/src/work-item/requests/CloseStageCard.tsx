@@ -26,8 +26,10 @@ type Preview = {
 export function CloseStageCard({
   state,
   onJump,
+  openRequest = false,
 }: {
   state: DrawerState;
+  openRequest?: boolean;
   onJump: (kind: "permission" | "question" | "reply" | "working") => void;
 }) {
   const { item, workflow, t } = state;
@@ -37,6 +39,23 @@ export function CloseStageCard({
   const next = stageIndex < 0 ? undefined : workflow.stages[stageIndex + 1];
   const title = labels.title(next ? stageName(workflow, next, t) : "");
   const url = `/api/work-items/${encodeURIComponent(item.slug)}/close-stage`;
+  const [expanded, setExpanded] = useState(
+    openRequest || !!item.hasCloseStageProgress || !item.activeStint?.waiting,
+  );
+  useEffect(() => {
+    if (openRequest || item.hasCloseStageProgress) setExpanded(true);
+  }, [openRequest, item.hasCloseStageProgress]);
+  useEffect(() => {
+    const open = (event: Event) => {
+      if (
+        (event as CustomEvent<string>).detail ===
+        `gate-ready:${JSON.stringify([item.slug, item.stage])}`
+      )
+        setExpanded(true);
+    };
+    window.addEventListener("stintwork:request", open);
+    return () => window.removeEventListener("stintwork:request", open);
+  }, [item.slug, item.stage]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
@@ -46,13 +65,29 @@ export function CloseStageCard({
   const [complete, setComplete] = useState(false);
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      const response = await fetch(url, { signal });
-      if (!response.ok) throw new Error(labels.loadFailed);
-      const data = (await response.json()) as Preview;
-      if (!Array.isArray(data.proposals) || !Array.isArray(data.blockers))
-        throw new Error(labels.loadFailed);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let data: Preview;
+      try {
+        data = await Promise.race([
+          (async () => {
+            const response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(labels.loadFailed);
+            const body = (await response.json()) as Preview;
+            if (!Array.isArray(body.proposals) || !Array.isArray(body.blockers))
+              throw new Error(labels.loadFailed);
+            return body;
+          })(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(labels.loadFailed)), 30000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (signal?.aborted) throw new Error(labels.loadFailed);
       setPreview((previous) => ({ ...data, progress: data.progress ?? previous?.progress }));
       if (data.progress) {
+        setExpanded(true);
         setDecisions((previous) => ({ ...data.progress?.decisions, ...previous }));
         setConfirmed((previous) => previous || !!data.progress?.unresolvedConfirmed);
       }
@@ -150,6 +185,22 @@ export function CloseStageCard({
     }
   }
   if (complete) return null;
+  if (!expanded && !error && !preview?.progress && item.activeStint?.waiting) {
+    const stage = workflow.stages[stageIndex];
+    return (
+      <button
+        type="button"
+        className="flex w-full min-w-0 items-center justify-between gap-2 py-3 text-left text-sm"
+        aria-expanded="false"
+        onClick={() => setExpanded(true)}
+      >
+        <span>
+          {labels.ready(stage ? stageName(workflow, stage, t) : "")} · {title}
+        </span>
+        <span aria-hidden="true">›</span>
+      </button>
+    );
+  }
   if (!preview)
     return (
       <div className="py-3">
