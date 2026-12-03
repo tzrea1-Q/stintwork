@@ -508,8 +508,11 @@ for (const language of ["en", "zh-CN"] as const) {
           name: t.needsYou.pendingPermissions,
         });
         await expect(drawerPermission).toHaveCount(0);
+        await expect(page.getByRole("button", { name: t.needsYou.pendingPermissions })).toHaveCount(
+          0,
+        );
         await expect(
-          page.getByRole("button", { name: t.needsYou.pendingPermissions }),
+          page.getByRole("button", { name: new RegExp(`^${t.topBar.needsYou}`) }),
         ).toBeVisible();
         await expect(drawerClose).toBeFocused();
         await captureSheet(page, testInfo, ".work-item-drawer", "needs-you-navigation-drawer");

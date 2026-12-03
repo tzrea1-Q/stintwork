@@ -14,10 +14,7 @@ import type { DrawerState } from "./useDrawerState";
 export function DrawerContent({ state }: { state: DrawerState }) {
   const {
     item,
-    pendingPermissions,
-    onOpenNeedsYou,
     t,
-    docked,
     reviewOpen,
     setReviewOpen,
     reviewMounted,
@@ -30,15 +27,6 @@ export function DrawerContent({ state }: { state: DrawerState }) {
   } = state;
   return (
     <>
-      {pendingPermissions && !docked && (
-        <button
-          type="button"
-          className="shrink-0 border-b border-attention/30 bg-card px-4 py-2 text-left text-sm text-attention-foreground"
-          onClick={onOpenNeedsYou}
-        >
-          {t.needsYou.pendingPermissions}
-        </button>
-      )}
       <Header state={state} />
       <m.div layout="position" className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Tabs

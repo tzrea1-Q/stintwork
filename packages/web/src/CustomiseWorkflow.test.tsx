@@ -309,8 +309,10 @@ test("new workflow ids appear in the create dialog without a built-in copy actio
   await user.click(create.getByRole("button", { name: "Cancel" }));
   await user.click(screen.getByRole("button", { name: "Open example: Example" }));
   const drawer = screen.getByRole("main", { name: "Example" });
-  expect(within(drawer).getByText(/Team ·/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Customise" })).not.toBeInTheDocument();
+  await user.click(within(drawer).getByRole("button", { name: "More actions" }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getByText(/Team ·/)).toBeVisible();
+  expect(menu.queryByRole("menuitem", { name: /Customise/ })).not.toBeInTheDocument();
 });
 
 test("shows registered agent display names", async () => {

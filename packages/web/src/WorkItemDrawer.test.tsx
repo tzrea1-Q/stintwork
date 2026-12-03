@@ -479,7 +479,7 @@ test.each([
 );
 
 test.each([false, true])(
-  "permission banner appears only in the Sheet (docked=%s)",
+  "permission banner is absent inside the work item (docked=%s)",
   async (docked) => {
     vi.stubGlobal("matchMedia", () => ({
       matches: docked,
@@ -505,12 +505,8 @@ test.each([false, true])(
     const banner = screen.queryByRole("button", {
       name: "Permission requests need your attention",
     });
-    if (docked) expect(banner).not.toBeInTheDocument();
-    else {
-      expect(banner).toBeInTheDocument();
-      if (banner) await userEvent.setup().click(banner);
-      expect(openNeedsYou).toHaveBeenCalledOnce();
-    }
+    expect(banner).not.toBeInTheDocument();
+    expect(openNeedsYou).not.toHaveBeenCalled();
   },
 );
 

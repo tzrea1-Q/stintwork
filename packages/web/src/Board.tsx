@@ -268,7 +268,7 @@ export function Board({
           setPaletteOpen(true);
         }}
       />
-      {snapshot.attentionItems.some((item) => item.kind === "permission") && (
+      {!openItem && snapshot.attentionItems.some((item) => item.kind === "permission") && (
         <div className="page-width pt-4">
           <button
             type="button"

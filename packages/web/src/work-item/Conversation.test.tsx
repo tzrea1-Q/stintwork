@@ -230,13 +230,12 @@ test("inspection discards a late diff when the work item changes and refreshes o
     removeEventListener() {},
   }));
   const view = render(<WorkItemDrawer item={items[0]} onClose={() => {}} conversation />);
-  const trigger = screen.getByRole("button", { name: "Inspect work item" });
-  expect(trigger).toHaveAttribute("aria-pressed", "false");
+  const trigger = screen.getByRole("button", { name: "More actions" });
   expect(trigger.closest("header")).toContainElement(
     screen.getByRole("button", { name: "Work item details" }),
   );
   await user.click(trigger);
-  expect(trigger).toHaveAttribute("aria-pressed", "true");
+  await user.click(screen.getByRole("menuitem", { name: "Inspect work item" }));
   expect(screen.getAllByRole("tab")).toHaveLength(3);
   await user.click(screen.getByRole("tab", { name: "Diff" }));
   await waitFor(() => expect(finishFirst).toBeDefined());
@@ -256,7 +255,6 @@ test("inspection discards a late diff when the work item changes and refreshes o
   );
   await user.click(screen.getByRole("button", { name: "Close panel" }));
   expect(trigger).toHaveFocus();
-  expect(trigger).toHaveAttribute("aria-pressed", "false");
   view.unmount();
   fetcher.mockRestore();
   vi.unstubAllGlobals();
@@ -283,36 +281,27 @@ test("inspection sheet closes with Escape and returns focus to its header toggle
       <WorkItemDrawer item={item} onClose={() => {}} conversation />
     </>,
   );
-  const trigger = screen.getByRole("button", { name: "Inspect work item" });
-  await user.click(trigger);
+  const trigger = screen.getByRole("button", { name: "More actions" });
+  async function openInspection() {
+    await user.click(trigger);
+    await user.click(screen.getByRole("menuitem", { name: "Inspect work item" }));
+  }
+  await openInspection();
   const sheet = screen.getByRole("dialog", { name: "Inspect work item" });
   expect(within(sheet).getAllByRole("tab")).toHaveLength(3);
-  expect(screen.getByRole("button", { name: "Inspect work item" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await user.click(trigger);
-  expect(trigger).toHaveAttribute("aria-pressed", "false");
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Inspect work item" })).not.toBeInTheDocument(),
-  );
-  await user.click(trigger);
-  expect(screen.getByRole("button", { name: "Inspect work item" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await user.click(within(sheet).getByRole("button", { name: "Close panel" }));
+  await waitFor(() => expect(trigger).toHaveFocus());
+  await openInspection();
   const outside = screen.getByRole("button", { name: "Outside" });
   await user.click(outside);
-  await waitFor(() => expect(trigger).toHaveAttribute("aria-pressed", "false"));
-  expect(outside).toHaveFocus();
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: "Inspect work item" })).not.toBeInTheDocument(),
   );
-  await user.click(trigger);
+  expect(outside).toHaveFocus();
+  await openInspection();
   await user.keyboard("{Escape}");
-  if (trigger.getAttribute("aria-pressed") === "true") await user.keyboard("{Escape}");
+  if (screen.queryByRole("dialog", { name: "Inspect work item" })) await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
-  expect(trigger).toHaveAttribute("aria-pressed", "false");
   view.unmount();
   vi.unstubAllGlobals();
 });

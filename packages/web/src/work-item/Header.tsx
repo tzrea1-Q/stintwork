@@ -19,6 +19,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import { SheetTitle } from "../ui/Sheet";
@@ -29,15 +31,11 @@ export function Header({
   state,
   onDetails,
   detailsButton,
-  inspectionButton,
-  inspectionOpen,
   onInspect,
 }: {
   state: DrawerState;
   onDetails?: () => void;
   detailsButton?: RefObject<HTMLButtonElement>;
-  inspectionButton?: RefObject<HTMLButtonElement>;
-  inspectionOpen?: boolean;
   onInspect?: () => void;
 }) {
   const {
@@ -64,6 +62,7 @@ export function Header({
     blocked,
   } = state;
   const reviewPending = useRef(false);
+  const inspectPending = useRef(false);
   const shippedPending = useRef(false);
   const [shippedOpen, setShippedOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
@@ -84,20 +83,14 @@ export function Header({
       layout="position"
       className={
         onDetails
-          ? "drawer-header shrink-0 border-b border-border px-4 py-3 sm:px-7"
+          ? "drawer-header shrink-0 border-b border-border px-4 py-1 sm:px-7"
           : "drawer-header relative max-h-[35%] shrink-0 overflow-y-auto px-4 py-4 sm:px-7"
       }
     >
-      <div
-        className={
-          onDetails
-            ? "flex min-w-0 flex-wrap items-center gap-2"
-            : "flex min-w-0 items-center gap-2"
-        }
-      >
+      <div className={"flex min-w-0 items-center gap-2"}>
         {onDetails ? (
           <h2
-            className="min-w-0 flex-1 basis-full truncate text-lg font-semibold sm:basis-auto"
+            className="min-w-0 flex-1 truncate text-base font-semibold"
             data-truncate
             title={item.title}
           >
@@ -142,23 +135,22 @@ export function Header({
             </StatusChip>
           )}
         {!onDetails && <span className="flex-1" />}
+        {onDetails && stage && (
+          <span
+            className="max-w-24 shrink-0 truncate rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground"
+            data-truncate
+            title={stageName(workflow, stage, t)}
+          >
+            {stageName(workflow, stage, t)}
+          </span>
+        )}
         {onDetails && (
           <Button ref={detailsButton} size="sm" variant="secondary" onClick={onDetails}>
             {t.conversation.details}
           </Button>
         )}
-        {onInspect && (
-          <Button
-            ref={inspectionButton}
-            size="sm"
-            variant="secondary"
-            onClick={onInspect}
-            aria-pressed={inspectionOpen}
-          >
-            {t.conversation.inspect}
-          </Button>
-        )}
-        {(canCustomise ||
+        {(onInspect ||
+          canCustomise ||
           showReview ||
           canMarkShipped ||
           item.activeStint?.status === "running") && (
@@ -181,6 +173,12 @@ export function Header({
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
+                if (inspectPending.current) {
+                  inspectPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  onInspect?.();
+                }
                 if (shippedPending.current) {
                   shippedPending.current = false;
                   event.preventDefault();
@@ -206,6 +204,31 @@ export function Header({
                 }
               }}
             >
+              {onInspect && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    inspectPending.current = true;
+                  }}
+                >
+                  {t.conversation.inspect}
+                </DropdownMenuItem>
+              )}
+              {onDetails && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="max-w-64 break-words whitespace-normal text-xs text-muted-foreground">
+                    {[
+                      item.type === "effort" ? t.card.effort : workflowName(workflow, t),
+                      milestone?.name ?? item.milestone ?? t.stints.noMilestone,
+                      stage ? stageName(workflow, stage, t) : null,
+                      branch,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               {item.activeStint?.status === "running" && (
                 <DropdownMenuItem
                   onSelect={() => {
@@ -273,7 +296,7 @@ export function Header({
             <Button
               variant="ghost"
               size="icon"
-              className="size-10 shrink-0"
+              className={onDetails ? "size-8 shrink-0" : "size-10 shrink-0"}
               ref={closeButton}
               aria-label={t.stints.closeWorkItem}
               onClick={close}
@@ -354,29 +377,7 @@ export function Header({
           </Button>
         </div>
       )}
-      {onDetails ? (
-        <p
-          className="mt-1 min-w-0 truncate text-xs text-muted-foreground"
-          data-truncate
-          title={[
-            workflowName(workflow, t),
-            milestone?.name ?? item.milestone ?? t.stints.noMilestone,
-            stage ? stageName(workflow, stage, t) : null,
-            branch,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        >
-          {[
-            workflowName(workflow, t),
-            milestone?.name ?? item.milestone ?? t.stints.noMilestone,
-            stage ? stageName(workflow, stage, t) : null,
-            branch,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      ) : (
+      {!onDetails && (
         <div className="drawer-identity my-3 min-w-0">
           {docked ? (
             <h2

@@ -71,7 +71,6 @@ export function WorkItemDrawer({
     () =>
       typeof window.matchMedia === "function" && window.matchMedia("(min-width: 1180px)").matches,
   );
-  const inspectionButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(min-width: 1180px)");
@@ -158,7 +157,7 @@ export function WorkItemDrawer({
               event.preventDefault();
               if (inspectionOpen && inspectionDocked) {
                 setInspectionOpen(false);
-                inspectionButton.current?.focus({ preventScroll: true });
+                state.moreButton.current?.focus({ preventScroll: true });
               } else state.close();
             }
           }}
@@ -183,16 +182,14 @@ export function WorkItemDrawer({
                 state={mainState}
                 onDetails={() => changeDetails(true)}
                 detailsButton={detailsButton}
-                inspectionButton={inspectionButton}
-                inspectionOpen={inspectionOpen}
-                onInspect={() => setInspectionOpen((open) => !open)}
+                onInspect={() => setInspectionOpen(true)}
               />
               <Conversation
                 state={mainState}
                 docked={inspectionDocked}
                 inspectionOpen={inspectionOpen}
                 setInspectionOpen={setInspectionOpen}
-                inspectionButton={inspectionButton}
+                inspectionButton={state.moreButton}
               />
               <Footer state={mainState} conversation />
               {(state.reviewOpen || state.reviewMounted) && (

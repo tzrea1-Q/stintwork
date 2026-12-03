@@ -32,10 +32,12 @@ for (const language of ["en", "zh-CN"] as const) {
           route.fulfill({ json: dialogDiff }),
         );
         await page.goto(`/?view=pipeline&item=${item.slug}`);
-        const trigger = page.getByRole("button", { name: t.conversation.inspect });
-        await expect(trigger).toHaveAttribute("aria-pressed", "false");
-        await trigger.click();
-        await expect(trigger).toHaveAttribute("aria-pressed", "true");
+        const trigger = page.getByRole("button", { name: t.stints.moreActions });
+        const openInspection = async () => {
+          await trigger.click();
+          await page.getByRole("menuitem", { name: t.conversation.inspect }).click();
+        };
+        await openInspection();
         const panel =
           width < 1180
             ? page.getByRole("dialog", { name: t.conversation.inspect })
@@ -47,11 +49,10 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(panelBounds?.y).toBeGreaterThanOrEqual(
             (triggerBounds?.y ?? 0) + (triggerBounds?.height ?? 0),
           );
-          await trigger.click();
-          await expect(trigger).toHaveAttribute("aria-pressed", "false");
+          await panel.getByRole("button", { name: t.conversation.closePanel }).click();
           await expect(panel).toBeHidden();
-          await trigger.click();
-          await expect(trigger).toHaveAttribute("aria-pressed", "true");
+          await expect(trigger).toBeFocused();
+          await openInspection();
           await expect(panel).toBeVisible();
         }
         await expect(panel.getByRole("tab")).toHaveCount(3);
@@ -75,7 +76,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({ path: info.outputPath("inspection.png") });
         await panel.getByRole("button", { name: t.conversation.closePanel }).click();
         await expect(trigger).toBeFocused();
-        await expect(trigger).toHaveAttribute("aria-pressed", "false");
       });
     }
   }
@@ -118,12 +118,14 @@ test("inspection follows the selected work item when an earlier diff finishes la
       .catch(() => {});
   });
   await page.goto("/?view=pipeline&item=first");
-  await page.getByRole("button", { name: en.conversation.inspect }).click();
+  await page.getByRole("button", { name: en.stints.moreActions }).click();
+  await page.getByRole("menuitem", { name: en.conversation.inspect }).click();
   await page.getByRole("tab", { name: en.conversation.diff }).click();
   await reading;
   await page.getByRole("button", { name: en.stints.closeWorkItem }).click();
   await page.locator('[data-work-item="second"]').click();
-  await page.getByRole("button", { name: en.conversation.inspect }).click();
+  await page.getByRole("button", { name: en.stints.moreActions }).click();
+  await page.getByRole("menuitem", { name: en.conversation.inspect }).click();
   await expect(page.getByText("Second content")).toBeVisible();
   await page.getByRole("tab", { name: en.detailTabs.tickets }).click();
   await page.getByRole("button", { name: /Second ticket/ }).click();

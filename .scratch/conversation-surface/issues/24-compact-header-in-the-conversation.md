@@ -1,6 +1,6 @@
 # 24 — Compact the work item header around the conversation
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 19
 
 ## What to build
@@ -18,3 +18,20 @@ Use Variant D and Stintwork's vocabulary. For source copied or closely adapted f
 - [ ] Before merge, the coordinator replays the same reference transcript through the reference dev replay agent and through Stintwork (same content in both), captures the scenes named above at 1440 en light and 390 zh-CN dark, compares them side by side and records the result and any deliberate difference in Comments. Scenes: question waiting at 390 zh-CN dark and 1440 en light.
 
 ## Comments
+
+### 2026-12-03 — Codex
+
+Compacted the conversation header to one row, with the stage beside the title and inspection plus type, milestone, stage and branch in the overflow menu. The global bar stays available at phone widths; Needs you carries cross-item attention while a work item is open, and the board/overview banner remains outside it. Inspection returns focus to the overflow trigger. Other work item views keep their existing headers. Reviewed the pinned reference `apps/web/src/components/chat/ChatHeader.tsx` for the layout; no reference source was copied. Added viewport, theme, language, geometry, keyboard and shared-view coverage. The coordinator's same-transcript comparison remains to be performed outside the sandbox.
+
+Checks: web unit suite (116 files, 1,231 tests), repository typecheck, lint and format:check passed; Playwright test discovery listed 873 tests. Browser execution and geometry measurements remain for the coordinator outside the sandbox.
+
+**Coordinator, 2026-12-03 — same-transcript comparison, merged:**
+
+I played the reference `question` transcript at 390 zh-CN dark and `approval` at 1440 en light. The work item header is one line: title, stage chip, Work item details, overflow and close. Inspect and the metadata are in the overflow. The cross-item banner no longer shows inside an open work item.
+
+At 390 the conversation divider starts about 130 px from the top, against roughly 200–265 px before. The global top bar stays by design so Needs you, search and settings remain reachable. That bar accounts for the remaining difference from the reference's single line.
+
+Checks outside the sandbox:
+- Browser suite: 872 of 873 passed. The one failure is the known `motion-board` load flake.
+- Web units 1,231 passed.
+- Typecheck, lint and format pass.
