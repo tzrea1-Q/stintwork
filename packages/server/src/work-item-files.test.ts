@@ -615,6 +615,109 @@ test("cached project matches a fresh rebuild after file, ref and approval change
   await checks.stop();
 });
 
+test("cached file ports match a fresh snapshot after hinted and unhinted changes", async () => {
+  const { root, worktree } = await fixture([], true);
+  if (!worktree) throw new Error("Expected a worktree");
+  const read = createProjectFiles(root);
+  const compare = (paths?: string[]) => {
+    const cached = read(paths);
+    const fresh = createProjectFiles(root)();
+    expect(indexProject(cached.files, { name: "Fixture" })).toEqual(
+      indexProject(fresh.files, { name: "Fixture" }),
+    );
+    expect(cached.warnings).toEqual(fresh.warnings);
+  };
+  compare();
+  for (const [base, slug] of [
+    [root, "inactive"],
+    [worktree.path, "first"],
+  ] as const) {
+    const directory = join(base, ".scratch", slug, "issues");
+    const file = join(directory, "42-cache.md");
+    await mkdir(directory, { recursive: true });
+    await writeFile(file, ticket("ready-for-agent"));
+    compare([file]);
+    await writeFile(file, ticket("resolved"));
+    compare([file]);
+    await rm(file);
+    compare([file]);
+    await writeFile(file, ticket("ready-for-agent"));
+    compare();
+    await rm(file);
+    compare();
+    const nested = join(base, ".scratch", slug, "nested");
+    await mkdir(nested);
+    await writeFile(join(nested, "file.md"), "# Nested");
+    compare([nested]);
+    await rm(nested, { recursive: true });
+    compare([nested]);
+    await symlink(join(root, "web"), nested);
+    compare([nested]);
+    await rm(nested);
+    await mkdir(nested);
+    await writeFile(join(nested, "file.md"), "# Restored");
+    compare();
+    await rm(nested, { recursive: true });
+    compare();
+    const spec = join(base, ".scratch", slug, "spec.md");
+    await rename(spec, `${spec}.saved`);
+    await symlink(join(root, "web", "index.html"), spec);
+    compare([spec]);
+    await rm(spec);
+    await rename(`${spec}.saved`, spec);
+    compare([spec]);
+  }
+});
+
+test("asynchronously seeded discovery and Review evidence match synchronous rebuilds", async () => {
+  const { root } = await fixture();
+  const read = createProjectFiles(root);
+  read();
+  const worktree = await ensureWorktree(root, "first");
+  await write(worktree.path, ".env.secret", "sensitive fixture");
+  execFileSync("git", ["add", ".env.secret"], { cwd: worktree.path });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Tests",
+      "-c",
+      "user.email=tests@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "Risky fixture",
+    ],
+    { cwd: worktree.path },
+  );
+  const checks = createChecks(
+    root,
+    () => {},
+    () => {},
+  );
+  try {
+    const evidence = createReviewEvidenceReader(root, checks);
+    await read.seed("first");
+    await evidence.seed("first");
+    let seeded!: ProjectSnapshot;
+    const calls = await traceGit(root, () => {
+      const project = read([]);
+      seeded = indexProject(project.files, { name: "Fixture" });
+      evidence(project, seeded);
+    });
+    expect(calls).toEqual([]);
+    expect(seeded.workItems.find((item) => item.slug === "first")?.riskyPaths).toEqual([
+      expect.objectContaining({ path: ".env.secret", reasons: ["likely-secret"] }),
+    ]);
+    const fresh = createProjectFiles(root)();
+    const rebuilt = indexProject(fresh.files, { name: "Fixture" });
+    createReviewEvidenceReader(root, checks)(fresh, rebuilt);
+    expect(seeded).toEqual(rebuilt);
+  } finally {
+    await checks.stop();
+  }
+});
+
 test("settled server snapshots match a fresh server after worktree and approval changes", async () => {
   vi.stubEnv("CHOKIDAR_USEPOLLING", "true");
   const { root, project, worktree } = await fixture([], true);
@@ -703,6 +806,18 @@ test("settled server snapshots match a fresh server after worktree and approval 
           (await snapshot(project)).workItems.find((item) => item.slug === "first")?.headCommit,
       )
       .toBe(approvalHead);
+    await compare();
+    await write(root, ".stintwork/config", "permissionLevel: ask\n");
+    await expect.poll(async () => (await snapshot(project)).permissionLevel).toBe("ask");
+    await compare();
+    const stint = await start(project);
+    await expect
+      .poll(async () =>
+        (await snapshot(project)).workItems
+          .find((item) => item.slug === "first")
+          ?.stints.some((entry) => entry.id === stint.id),
+      )
+      .toBe(true);
     await compare();
   } finally {
     vi.unstubAllEnvs();

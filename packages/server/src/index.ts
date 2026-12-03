@@ -105,7 +105,7 @@ export function createProjectServer(
 
   const root = resolve(repoRoot);
   const files = createNodeRepoFiles(root);
-  const readProjectFiles = createProjectFiles(root, files);
+  const readProjectFiles = createProjectFiles(root);
   const name = basename(root);
   const agentRegistry = options.agentRegistry ?? createAgentRegistry();
   const checks = createChecks(
@@ -864,6 +864,7 @@ export function createProjectServer(
           (stint) => stint && snapshot.workItems.some((item) => item.slug === stint.workItem),
         )
       ) {
+        readProjectFiles.invalidate(paths);
         for (const stint of stints)
           if (stint)
             updateStint(
@@ -1769,7 +1770,7 @@ export function createProjectServer(
       watcher.on("error", (error) => {
         if (lifetime.signal.aborted) return;
         watcherWarning = { path: "", message: `File watcher error: ${String(error)}` };
-        refresh([]);
+        refresh();
       });
       try {
         await once(watcher, "ready", { signal: lifetime.signal });
@@ -1786,7 +1787,10 @@ export function createProjectServer(
               watchedPaths.size !== scannedScopes.size ||
               [...watchedPaths].some((path) => !scannedScopes.has(path))
             )
-              paths.push(...watchedPaths);
+              paths.push(
+                ...[...watchedPaths].filter((path) => !scannedScopes.has(path)),
+                ...[...scannedScopes].filter((path) => !watchedPaths.has(path)),
+              );
             if (paths.length) {
               const scanned = scanWatchPaths();
               for (const path of scanned.paths) if (!discoveredPaths.has(path)) watcher?.add(path);
@@ -1798,7 +1802,7 @@ export function createProjectServer(
               const refs = currentRefs();
               if (!refs || refs !== observedRefs || readProjectFiles.metadataChanged()) {
                 observedRefs = refs;
-                scheduleRefresh([]);
+                refresh();
               }
             }
           } catch {

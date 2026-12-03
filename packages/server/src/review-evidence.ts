@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { deriveAttentionItems, type ProjectSnapshot } from "@stintwork/core";
-import { checkpointChangedPaths, branchRiskyPaths } from "@stintwork/git";
+import { checkpointChangedPaths, branchRiskyPaths, branchRiskyPathsAsync } from "@stintwork/git";
 import type { createChecks } from "./checks.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
@@ -41,7 +41,22 @@ export function readEvidenceChangedPaths(
 export function createReviewEvidenceReader(root: string, checks: ReturnType<typeof createChecks>) {
   const readMemoryProposals = createMemoryProposalReader(root);
   const riskyCache = new Map<string, { key: string; paths: ReturnType<typeof branchRiskyPaths> }>();
-  return (project: ReturnType<ProjectFilesReader>, snapshot: ProjectSnapshot) => {
+  async function seed(slug: string) {
+    const refs = refIdentities(root, ["refs/heads/main", `refs/heads/stintwork/${slug}`]);
+    const main = refs.get("refs/heads/main");
+    const branch = refs.get(`refs/heads/stintwork/${slug}`);
+    if (!main || !branch) return;
+    const key = `${main}:${branch}`;
+    if (riskyCache.get(slug)?.key === key) return;
+    const paths = main === branch ? [] : await branchRiskyPathsAsync(root, slug);
+    const latest = refIdentities(root, ["refs/heads/main", `refs/heads/stintwork/${slug}`]);
+    if (
+      latest.get("refs/heads/main") === main &&
+      latest.get(`refs/heads/stintwork/${slug}`) === branch
+    )
+      riskyCache.set(slug, { key, paths });
+  }
+  function read(project: ReturnType<ProjectFilesReader>, snapshot: ProjectSnapshot) {
     readMemoryProposals(project.files, snapshot);
     const refs = refIdentities(root, [
       "refs/heads/main",
@@ -104,7 +119,11 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
       }
     }
     snapshot.attentionItems = deriveAttentionItems(snapshot);
-  };
+  }
+  return Object.assign(read, { seed });
 }
 
-export type ReviewEvidenceReader = ReturnType<typeof createReviewEvidenceReader>;
+export type ReviewEvidenceReader = ((
+  project: ReturnType<ProjectFilesReader>,
+  snapshot: ProjectSnapshot,
+) => void) & { seed?(slug: string): Promise<void> };

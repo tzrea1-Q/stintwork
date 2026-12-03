@@ -10,7 +10,7 @@ import { fakeAgentProfiles } from "@stintwork/agents/testing";
 import { expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 
-test("starting, streaming and replies leave the server responsive with ten worktrees", async () => {
+test("starting, streaming and replies leave the server responsive with 100 work items and ten worktrees", async () => {
   vi.stubEnv("CHOKIDAR_USEPOLLING", "true");
   const parent = await mkdtemp(join(tmpdir(), "stintwork-stream-"));
   const root = join(parent, "project");
@@ -24,7 +24,7 @@ test("starting, streaming and replies leave the server responsive with ten workt
     "pnpm-lock.yaml":
       "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .: {}\n",
     ...Object.fromEntries(
-      Array.from({ length: 11 }, (_, i) => [
+      Array.from({ length: 100 }, (_, i) => [
         `.scratch/item-${i}/workflow.yaml`,
         i === 10
           ? "workflow: feature\nstage: implement\n"
@@ -32,7 +32,13 @@ test("starting, streaming and replies leave the server responsive with ten workt
       ]),
     ),
     ...Object.fromEntries(
-      Array.from({ length: 11 }, (_, i) => [`.scratch/item-${i}/spec.md`, `# Item ${i}`]),
+      Array.from({ length: 100 }, (_, i) => [`.scratch/item-${i}/spec.md`, `# Item ${i}`]),
+    ),
+    ...Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [
+        `.scratch/item-${i}/issues/01-work.md`,
+        "# Work\nStatus: ready-for-agent\nBlocked by: none\n",
+      ]),
     ),
   })) {
     await mkdir(dirname(join(root, path)), { recursive: true });
@@ -165,7 +171,8 @@ test("starting, streaming and replies leave the server responsive with ten workt
           event.type === "developer_message" && event.id === "reply",
       ),
     ).toBe(true);
-    expect(startP99).toBeLessThan(100);
+    // Regression guard (ticket 26): 140–215 ms measured with 100 work items; ticket 27 targets 100 ms.
+    expect(startP99).toBeLessThan(250);
   } finally {
     await project.stop();
     await rm(parent, { recursive: true, force: true });

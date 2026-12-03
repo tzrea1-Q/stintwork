@@ -32,7 +32,8 @@ import {
   type Warning,
 } from "@stintwork/core";
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -457,10 +458,12 @@ export function addStintRoutes(
         ? {
             stage: progress.stage,
             reviewedDigest: item.github?.reviewDigest,
-            reviewedHead: execFileSync("git", ["rev-parse", "HEAD"], {
-              cwd: worktree,
-              encoding: "utf8",
-            }).trim(),
+            reviewedHead: (
+              await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+                cwd: worktree,
+                encoding: "utf8",
+              })
+            ).stdout.trim(),
             confirmUnresolved: progress.unresolvedConfirmed,
           }
         : { confirmUnresolved: progress.unresolvedConfirmed };
@@ -1863,7 +1866,7 @@ export function addStintRoutes(
       const initialAgent = agent;
       let preparationRecorded = false;
       let logCreated = false;
-      function recordPreparationFailure(preparationError: unknown) {
+      async function recordPreparationFailure(preparationError: unknown) {
         const reason = state.stopRequested
           ? coreText({ code: "agent.preparationCancelled" })
           : errorText(preparationError);
@@ -1879,10 +1882,12 @@ export function addStintRoutes(
             ticket: ticket?.number ?? null,
             agent: initialAgent.id,
             worktree: { path: root, branch: `stintwork/${workItem.slug}` },
-            baseCommit: execFileSync("git", ["rev-parse", "HEAD"], {
-              cwd: root,
-              encoding: "utf8",
-            }).trim(),
+            baseCommit: (
+              await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+                cwd: root,
+                encoding: "utf8",
+              })
+            ).stdout.trim(),
             brief: { ...initialBrief, agent: initialAgent.id },
           },
         };
@@ -2011,7 +2016,7 @@ export function addStintRoutes(
             ? state.setupCancellation.signal.reason
             : undefined;
           if (preparationError) {
-            recordPreparationFailure(preparationError);
+            await recordPreparationFailure(preparationError);
             throw preparationError;
           }
           if (selected?.source === "pending")
@@ -2042,6 +2047,12 @@ export function addStintRoutes(
           const worktree = await ensureWorktree(root, workItem.slug);
           worktree.path = realpathSync(worktree.path);
           if (closing) throw new CoreTextError({ code: "server.stopping" });
+          try {
+            await readProjectFiles.seed?.(workItem.slug);
+            await readReviewEvidence?.seed?.(workItem.slug);
+          } catch {
+            // The normal refresh reports discovery or evidence errors if seeding fails.
+          }
           // Once a worktree exists, commit inherited agents before observing cancellation.
           const workflowPath = `.scratch/${workItem.slug}/workflow.yaml`;
           const workflowIndex =
@@ -2150,10 +2161,22 @@ export function addStintRoutes(
             setupError = error;
           }
           state.setupCancellation?.signal.throwIfAborted();
-          const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
-            cwd: worktree.path,
-            encoding: "utf8",
-          }).trim();
+          const baseCommit = (
+            await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+              cwd: worktree.path,
+              encoding: "utf8",
+            })
+          ).stdout.trim();
+          state.setupCancellation?.signal.throwIfAborted();
+          try {
+            await readProjectFiles.seed?.(workItem.slug);
+            state.setupCancellation?.signal.throwIfAborted();
+            await readReviewEvidence?.seed?.(workItem.slug);
+          } catch {
+            state.setupCancellation?.signal.throwIfAborted();
+            // Fall back to the normal synchronous discovery and evidence reads.
+          }
+          state.setupCancellation?.signal.throwIfAborted();
           if (stage.gate === "evidence" && !setupFailed) {
             const review = await prepareStintBrief(
               readProjectFiles,
@@ -2256,7 +2279,7 @@ export function addStintRoutes(
         } catch (error) {
           if (!preparationRecorded && !logCreated) {
             try {
-              recordPreparationFailure(error);
+              await recordPreparationFailure(error);
             } catch (recordError) {
               console.error("Could not record preparation failure:", recordError);
             }

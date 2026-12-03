@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { composeWorkItemFiles, type RepoFiles, type Warning } from "@stintwork/core";
-import { listWorkItemWorktrees, workItemBaseCommit, workItemFilesDiverged } from "@stintwork/git";
+import {
+  listWorkItemWorktrees,
+  listWorkItemWorktreesAsync,
+  workItemBaseCommit,
+  workItemBaseCommitAsync,
+  workItemFilesDiverged,
+  workItemFilesDivergedAsync,
+} from "@stintwork/git";
 import { createNodeRepoFiles, projectPaths } from "./repo-files.js";
 import { headIdentity } from "./git-identity.js";
 
@@ -196,7 +204,16 @@ function gitMetadataVersion(discovery: ReturnType<typeof listWorkItemWorktrees>)
  * Git metadata is statted, never file-watched. Known project-file changes reuse
  * divergence results; unhinted brief/lifecycle reads recheck main divergence.
  */
-export function createProjectFiles(root: string, main: RepoFiles = createNodeRepoFiles(root)) {
+export function createProjectFiles(
+  root: string,
+  main: RepoFiles = createNodeRepoFiles(root, true),
+) {
+  const overlayCaches = new Map<string, ReturnType<typeof createNodeRepoFiles>>();
+  const overlayHeads = new Map<string, string>();
+  function invalidate(paths?: readonly string[]) {
+    if ("invalidate" in main && typeof main.invalidate === "function") main.invalidate(paths);
+    for (const files of overlayCaches.values()) files.invalidate(paths);
+  }
   let discovery: ReturnType<typeof listWorkItemWorktrees> | undefined;
   let discoveryWarnings: Warning[] = [];
   let metadataVersion: string | undefined;
@@ -238,73 +255,132 @@ export function createProjectFiles(root: string, main: RepoFiles = createNodeRep
       return true;
     }
   }
+  async function seed(slug: string) {
+    const initial = discovery ? gitMetadataVersion(discovery) : undefined;
+    const next = await listWorkItemWorktreesAsync(root);
+    const before = gitMetadataVersion(next);
+    if (initial !== undefined && initial !== before) return;
+    let output: string | undefined;
+    try {
+      output = (
+        await promisify(execFile)("git", ["config", "--null", "--list"], {
+          cwd: root,
+          encoding: "utf8",
+        })
+      ).stdout;
+    } catch {
+      return;
+    }
+    if (gitMetadataVersion(next) !== before) return;
+    applyDiscovery(next, output, before);
+    const worktree = next.worktrees.get(slug);
+    const environment = divergenceEnvironment(root, effectiveConfig);
+    if (!worktree || !environment) return;
+    const base = await workItemBaseCommitAsync(root, slug);
+    const key = divergenceIdentity(root, slug, base, environment);
+    if (!key) return;
+    const differs = await workItemFilesDivergedAsync(root, slug, base);
+    const after = divergenceEnvironment(root, effectiveConfig);
+    if (gitMetadataVersion(next) !== before || divergenceIdentity(root, slug, base, after) !== key)
+      return;
+    bases.set(slug, base);
+    divergence.set(
+      slug,
+      differs
+        ? {
+            path: `.scratch/${slug}/`,
+            message: `The main checkout's work item files differ from the worktree's base commit. Edit ${join(worktree.path, ".scratch", slug)} instead.`,
+          }
+        : null,
+    );
+    divergenceKeys.set(slug, key);
+    divergenceEnvironments.set(
+      slug,
+      JSON.stringify([environment.key, environment.index.get(slug) ?? ""]),
+    );
+  }
+  function applyDiscovery(
+    next: ReturnType<typeof listWorkItemWorktrees>,
+    output: string | undefined,
+    version: string,
+  ) {
+    const previous = discovery;
+    discovery = next;
+    let config: Map<string, string> | undefined;
+    try {
+      if (output === undefined) throw new Error("Git config unavailable");
+      const entries = output
+        .split("\0")
+        .filter(Boolean)
+        .map((entry): [string, string] => {
+          const at = entry.indexOf("\n");
+          return [at < 0 ? entry : entry.slice(0, at), at < 0 ? "" : entry.slice(at + 1)];
+        });
+      config = new Map(entries);
+      effectiveConfig = createHash("sha256")
+        .update(
+          JSON.stringify(
+            entries.filter(([key]) => !/^branch\.stintwork\/.+\.stintwork-base$/i.test(key)),
+          ),
+        )
+        .digest("hex");
+    } catch {
+      effectiveConfig = undefined;
+      /* Fall back to full invalidation when effective config is unavailable. */
+    }
+    for (const [slug, worktree] of discovery.worktrees) {
+      const configured = config?.get(`branch.stintwork/${slug}.stintwork-base`);
+      const reflog = join(dirname(discovery.registryPath), "logs/refs/heads/stintwork", slug);
+      const entry = lstatSync(reflog, { bigint: true, throwIfNoEntry: false });
+      const version = config
+        ? JSON.stringify([
+            worktree.path,
+            configured ?? null,
+            configured === undefined && entry
+              ? `${entry.ino}:${entry.mtimeNs}:${entry.ctimeNs}:${entry.size}`
+              : null,
+          ])
+        : undefined;
+      if (
+        !version ||
+        previous?.worktrees.get(slug)?.path !== worktree.path ||
+        baseVersions.get(slug) !== version
+      ) {
+        bases.delete(slug);
+        divergence.delete(slug);
+        divergenceKeys.delete(slug);
+        divergenceEnvironments.delete(slug);
+      }
+      if (version) baseVersions.set(slug, version);
+      else baseVersions.delete(slug);
+    }
+    for (const slug of bases.keys())
+      if (!discovery.worktrees.has(slug)) {
+        bases.delete(slug);
+        divergence.delete(slug);
+        divergenceKeys.delete(slug);
+        divergenceEnvironments.delete(slug);
+        baseVersions.delete(slug);
+      }
+    metadataVersion = version;
+    discoveryWarnings = [];
+  }
   const read = (changedPaths?: readonly string[]) => {
+    invalidate(changedPaths);
     if (!discovery || discoveryWarnings.length > 0 || metadataChanged()) {
       try {
-        const previous = discovery;
         const before = discovery ? gitMetadataVersion(discovery) : undefined;
-        discovery = listWorkItemWorktrees(root);
-        let config: Map<string, string> | undefined;
+        const next = listWorkItemWorktrees(root);
+        let output: string | undefined;
         try {
-          const output = execFileSync("git", ["config", "--null", "--list"], {
+          output = execFileSync("git", ["config", "--null", "--list"], {
             cwd: root,
             encoding: "utf8",
           });
-          const entries = output
-            .split("\0")
-            .filter(Boolean)
-            .map((entry): [string, string] => {
-              const at = entry.indexOf("\n");
-              return [at < 0 ? entry : entry.slice(0, at), at < 0 ? "" : entry.slice(at + 1)];
-            });
-          config = new Map(entries);
-          effectiveConfig = createHash("sha256")
-            .update(
-              JSON.stringify(
-                entries.filter(([key]) => !/^branch\.stintwork\/.+\.stintwork-base$/i.test(key)),
-              ),
-            )
-            .digest("hex");
         } catch {
-          effectiveConfig = undefined;
-          /* Fall back to full invalidation when effective config is unavailable. */
+          /* Unavailable config invalidates divergence caches. */
         }
-        for (const [slug, worktree] of discovery.worktrees) {
-          const configured = config?.get(`branch.stintwork/${slug}.stintwork-base`);
-          const reflog = join(dirname(discovery.registryPath), "logs/refs/heads/stintwork", slug);
-          const entry = lstatSync(reflog, { bigint: true, throwIfNoEntry: false });
-          const version = config
-            ? JSON.stringify([
-                worktree.path,
-                configured ?? null,
-                configured === undefined && entry
-                  ? `${entry.ino}:${entry.mtimeNs}:${entry.ctimeNs}:${entry.size}`
-                  : null,
-              ])
-            : undefined;
-          if (
-            !version ||
-            previous?.worktrees.get(slug)?.path !== worktree.path ||
-            baseVersions.get(slug) !== version
-          ) {
-            bases.delete(slug);
-            divergence.delete(slug);
-            divergenceKeys.delete(slug);
-            divergenceEnvironments.delete(slug);
-          }
-          if (version) baseVersions.set(slug, version);
-          else baseVersions.delete(slug);
-        }
-        for (const slug of bases.keys())
-          if (!discovery.worktrees.has(slug)) {
-            bases.delete(slug);
-            divergence.delete(slug);
-            divergenceKeys.delete(slug);
-            divergenceEnvironments.delete(slug);
-            baseVersions.delete(slug);
-          }
-        metadataVersion = before ?? gitMetadataVersion(discovery);
-        discoveryWarnings = [];
+        applyDiscovery(next, output, before ?? gitMetadataVersion(next));
       } catch (error) {
         bases.clear();
         divergence.clear();
@@ -324,7 +400,16 @@ export function createProjectFiles(root: string, main: RepoFiles = createNodeRep
     const environment = divergenceEnvironment(root, effectiveConfig);
     if (discovery) {
       for (const [slug, worktree] of discovery.worktrees) {
-        overlays.set(slug, createNodeRepoFiles(worktree.path));
+        let port = overlayCaches.get(worktree.path);
+        if (!port) {
+          port = createNodeRepoFiles(worktree.path, true);
+          overlayCaches.set(worktree.path, port);
+        }
+        const head = headIdentity(worktree.path);
+        if (!head || overlayHeads.get(worktree.path) !== head) port.invalidate();
+        if (head) overlayHeads.set(worktree.path, head);
+        else overlayHeads.delete(worktree.path);
+        overlays.set(slug, port);
         worktreePaths.set(slug, worktree.path);
         watchPaths.push(join(worktree.path, ".scratch", slug));
         if (slug.startsWith("github-"))
@@ -342,57 +427,55 @@ export function createProjectFiles(root: string, main: RepoFiles = createNodeRep
           if (warning) warnings.push(warning);
           continue;
         }
-        {
-          try {
-            const base = bases.get(slug) ?? workItemBaseCommit(root, slug);
-            bases.set(slug, base);
-            const key = divergenceIdentity(root, slug, base, environment);
-            if (key && divergenceKeys.get(slug) === key && divergence.has(slug)) {
-              const warning = divergence.get(slug);
-              if (warning) warnings.push(warning);
-              continue;
-            }
-            divergence.set(
-              slug,
-              workItemFilesDiverged(root, slug, base)
-                ? {
-                    path: `.scratch/${slug}/`,
-                    message: `The main checkout's work item files differ from the worktree's base commit. Edit ${join(worktree.path, ".scratch", slug)} instead.`,
-                  }
-                : null,
-            );
-            const settledEnvironment = key
-              ? divergenceEnvironment(root, effectiveConfig)
-              : undefined;
-            const settledKey = divergenceIdentity(root, slug, base, settledEnvironment);
-            if (settledKey) {
-              divergenceKeys.set(slug, settledKey);
-              if (settledEnvironment)
-                divergenceEnvironments.set(
-                  slug,
-                  JSON.stringify([
-                    settledEnvironment.key,
-                    settledEnvironment.index.get(slug) ?? "",
-                  ]),
-                );
-              else divergenceEnvironments.delete(slug);
-            } else {
-              divergenceKeys.delete(slug);
-              divergenceEnvironments.delete(slug);
-            }
-          } catch (error) {
+        try {
+          const base = bases.get(slug) ?? workItemBaseCommit(root, slug);
+          bases.set(slug, base);
+          const key = divergenceIdentity(root, slug, base, environment);
+          if (key && divergenceKeys.get(slug) === key && divergence.has(slug)) {
+            const warning = divergence.get(slug);
+            if (warning) warnings.push(warning);
+            continue;
+          }
+          divergence.set(
+            slug,
+            workItemFilesDiverged(root, slug, base)
+              ? {
+                  path: `.scratch/${slug}/`,
+                  message: `The main checkout's work item files differ from the worktree's base commit. Edit ${join(worktree.path, ".scratch", slug)} instead.`,
+                }
+              : null,
+          );
+          const settledEnvironment = key ? divergenceEnvironment(root, effectiveConfig) : undefined;
+          const settledKey = divergenceIdentity(root, slug, base, settledEnvironment);
+          if (settledKey) {
+            divergenceKeys.set(slug, settledKey);
+            if (settledEnvironment)
+              divergenceEnvironments.set(
+                slug,
+                JSON.stringify([settledEnvironment.key, settledEnvironment.index.get(slug) ?? ""]),
+              );
+            else divergenceEnvironments.delete(slug);
+          } else {
             divergenceKeys.delete(slug);
             divergenceEnvironments.delete(slug);
-            divergence.set(slug, {
-              path: `.scratch/${slug}/`,
-              message: `Cannot check divergence: ${String(error)}`,
-            });
           }
+        } catch (error) {
+          divergenceKeys.delete(slug);
+          divergenceEnvironments.delete(slug);
+          divergence.set(slug, {
+            path: `.scratch/${slug}/`,
+            message: `Cannot check divergence: ${String(error)}`,
+          });
         }
         const warning = divergence.get(slug);
         if (warning) warnings.push(warning);
       }
     }
+    for (const path of overlayCaches.keys())
+      if (![...worktreePaths.values()].includes(path)) {
+        overlayCaches.delete(path);
+        overlayHeads.delete(path);
+      }
     return {
       ...(root ? { root } : {}),
       files: composeWorkItemFiles(main, overlays),
@@ -401,7 +484,12 @@ export function createProjectFiles(root: string, main: RepoFiles = createNodeRep
       warnings,
     };
   };
-  return Object.assign(read, { metadataChanged });
+  return Object.assign(read, { metadataChanged, invalidate, seed });
 }
 
-export type ProjectFilesReader = ReturnType<typeof createProjectFiles>;
+export type ProjectFilesReader = ((
+  changedPaths?: readonly string[],
+) => ReturnType<ReturnType<typeof createProjectFiles>>) & {
+  metadataChanged(): boolean;
+  seed?(slug: string): Promise<void>;
+};
