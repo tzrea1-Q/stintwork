@@ -83,9 +83,8 @@ for (const language of ["en", "zh-CN"] as const) {
       item.stints = [summarizeStint(running)];
       if (!socket) throw new Error("Live socket did not connect");
       socket.send(JSON.stringify(snapshot));
-      await expect(
-        main.locator("h3").locator("..").getByText(t.conversation.waiting, { exact: true }),
-      ).toBeVisible();
+      const segment = main.locator("section[aria-label]").locator(":scope > div > ol > li").first();
+      await expect(segment.locator("h3")).toContainText("Codex");
       await expect(
         preview.getByText(t.stints.preparation.preparing, { exact: true }),
       ).toBeVisible();
@@ -94,6 +93,8 @@ for (const language of ["en", "zh-CN"] as const) {
       release.release();
       await expect(preview).toBeHidden();
       await expect(main.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
+      await segment.locator(":scope > details > summary").click();
+      await expect(segment.getByText(t.conversation.waiting, { exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath("running.png") });
     });
   }

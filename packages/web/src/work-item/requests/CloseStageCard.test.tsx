@@ -9,7 +9,7 @@ import type { DrawerState } from "../useDrawerState";
 import { CloseStageCard } from "./CloseStageCard";
 
 const state = {
-  item: { slug: "first", stage: "clarify" },
+  item: { slug: "first", stage: "clarify", activeStint: { finishing: true, waiting: false } },
   workflow: builtInWorkflows.feature,
   t: en,
   githubReadOnly: false,
@@ -222,4 +222,45 @@ test("an unresponsive preview times out and offers retry", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   vi.useRealTimers();
+});
+
+test("collapsed waiting card does not fetch or show failure until opened", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(response(preview));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  const bar = screen.getByRole("button", { name: /Ready to close Clarify/ });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(bar);
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("a finished stint starts with the compact bar and no preview request", () => {
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  const finished = { ...state, item: { ...state.item, activeStint: null } } as DrawerState;
+  render(<CloseStageCard state={finished} onJump={() => {}} />);
+  expect(screen.getByRole("button", { name: /Ready to close Clarify/ })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+test("a close already starting opens the collapsed card", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(response(preview));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  expect(fetcher).not.toHaveBeenCalled();
+  view.rerender(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
 });

@@ -31,8 +31,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const request = item.activeStint?.events.find(
           (event) => event.type === "permission_request",
         );
-        if (request?.type !== "permission_request")
-          throw new Error("Missing permission");
+        if (request?.type !== "permission_request") throw new Error("Missing permission");
         request.details = JSON.stringify({
           rawInput: { command: `echo ${"long output ".repeat(100)}` },
         });
@@ -46,6 +45,7 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const permission = page.locator("[data-permission-id]");
+        await expect(page.locator("[data-working-row]")).toBeVisible();
         await expect(
           permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeFocused();
@@ -151,6 +151,11 @@ for (const language of ["en", "zh-CN"] as const) {
       recorded = finishRequestPanel(snapshot, pending);
       await page.reload();
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
+      await area
+        .getByRole("button", {
+          name: new RegExp(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格")),
+        })
+        .click();
       await expect(area.getByRole("checkbox", { name: /GLOSSARY/ })).toBeVisible();
       await expect(area.getByRole("checkbox", { name: /AGENTS/ })).toBeVisible();
       await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));

@@ -49,7 +49,7 @@ test("updates retain their original position in live output and replay", () => {
     output: "done",
   });
   expect(deriveTimelineRows({ ...base, events: updated })).toMatchObject([
-    { kind: "turn-fold", rows: [{ kind: "work-toggle", events: [{ output: "done" }] }] },
+    { kind: "turn-fold", rows: [{ kind: "work-single", events: [{ output: "done" }] }] },
     { kind: "message", event: { text: "Answer" } },
   ]);
   expect(updated[0]).toMatchObject({ output: "done" });
@@ -151,8 +151,15 @@ test("a completed turn retains its duration around a permission record", () => {
     ],
   });
   expect(rows[0]).toMatchObject({ kind: "turn-fold", duration: 14000 });
-  expect(rows[1]).toMatchObject({ kind: "message", event: { type: "permission_request" } });
-  expect(rows[2]).toMatchObject({ kind: "message", event: { text: "Done" } });
+  expect(rows[0]).toMatchObject({
+    rows: expect.arrayContaining([
+      expect.objectContaining({
+        kind: "message",
+        event: expect.objectContaining({ type: "permission_request" }),
+      }),
+    ]),
+  });
+  expect(rows[1]).toMatchObject({ kind: "message", event: { text: "Done" } });
 });
 
 test("preparation duration ends at the first agent turn, falling back to working state", () => {
@@ -424,7 +431,7 @@ test("first active turn starts after preparation and before its first work", () 
   expect(rows.map((row) => row.kind)).toEqual(["worktree-setup", "working", "work-live"]);
 });
 
-test("a pending question pauses the working indicator", () => {
+test("a pending question keeps the working indicator", () => {
   const events = [
     {
       type: "question_request" as const,
@@ -434,11 +441,17 @@ test("a pending question pauses the working indicator", () => {
       schema: { type: "object", properties: {} },
     },
   ];
-  expect(
-    deriveTimelineRows({ events, status: "running", waiting: false, finishing: false }).some(
-      (row) => row.kind === "working",
-    ),
-  ).toBe(false);
+  for (const waiting of [false, true]) {
+    const rows = deriveTimelineRows({
+      events,
+      status: "running",
+      waiting,
+      finishing: false,
+      currentTurnStartedAt: "2026-01-01T00:00:00Z",
+    });
+    expect(rows[0]).toEqual({ kind: "working", startedAt: "2026-01-01T00:00:00Z" });
+    expect(rows[1]).toMatchObject({ kind: "message", event: { type: "question_request" } });
+  }
 });
 
 test("answering a question resumes the active turn indicator", () => {
@@ -490,4 +503,134 @@ test("display translation leaves fenced machine headings unchanged", () => {
   expect(translated).toContain("## 停在哪里\n完成");
   expect(translated).toContain("```md\n## Unresolved\n```");
   expect(translated).toContain("## 未解决\n无\n## 建议的下一步");
+});
+
+test("finished turns fold intermediate messages, plans, questions and permissions once", () => {
+  const events: StintEvent[] = [
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:03Z" },
+    { type: "message", id: "mid", text: "Intermediate" },
+    { type: "plan", id: "p", entries: [] },
+    { type: "question_request", requestId: "q", message: "Choose", questions: [], schema: {} },
+    { type: "question_answer", requestId: "q", answers: {}, outcome: "accept" },
+    { type: "tool_call", toolCallId: "tool", kind: "execute" },
+    {
+      type: "permission_request",
+      requestId: "approval",
+      toolCallId: "tool",
+      title: null,
+      kind: null,
+      automatic: false,
+      options: [],
+    },
+    {
+      type: "permission",
+      requestId: "approval",
+      toolCallId: "tool",
+      title: null,
+      kind: null,
+      automatic: false,
+      decision: { outcome: "cancelled" },
+    },
+    { type: "message", id: "final", text: "Final" },
+    { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:13Z" },
+    { type: "developer_message", id: "reply", text: "Next" },
+    { type: "conversation_state", state: "working", at: "2026-01-01T00:00:20Z" },
+    { type: "thought", id: "t", text: "Thinking" },
+    { type: "message", id: "final2", text: "Second final" },
+    { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:25Z" },
+  ];
+  const rows = deriveTimelineRows({ ...base, events });
+  expect(rows.map((row) => row.kind)).toEqual([
+    "turn-fold",
+    "message",
+    "message",
+    "turn-fold",
+    "message",
+  ]);
+  expect(rows[0]).toMatchObject({ duration: 10000 });
+  expect(rows[3]).toMatchObject({ duration: 5000 });
+  expect(JSON.stringify(rows[0])).toContain("Intermediate");
+  expect(JSON.stringify(rows[0])).toContain("question_answer");
+  expect(JSON.stringify(rows[0])).toContain("permission_request");
+  expect(JSON.stringify(rows[0])).not.toContain("Final");
+  expect(rows[1]).toMatchObject({ event: { text: "Final" } });
+});
+
+test("pending question stays visible in an active turn and interrupted work folds", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "tool", kind: "execute" },
+    { type: "question_request", requestId: "q", message: "Choose", questions: [], schema: {} },
+    { type: "conversation_state", state: "waiting" },
+  ];
+  expect(
+    deriveTimelineRows({ status: "running", waiting: true, finishing: false, events }).some(
+      (row) => row.kind === "message" && row.event.type === "question_request",
+    ),
+  ).toBe(true);
+  expect(
+    deriveTimelineRows({ status: "interrupted", waiting: false, finishing: false, events })[0].kind,
+  ).toBe("turn-fold");
+});
+
+test.each([false, true])(
+  "pending permission keeps the elapsed row when waiting is %s",
+  (waiting) => {
+    const events: StintEvent[] = [
+      {
+        type: "permission_request",
+        requestId: "p",
+        toolCallId: "t",
+        title: null,
+        kind: null,
+        automatic: false,
+        options: [],
+      },
+    ];
+    const rows = deriveTimelineRows({
+      status: "running",
+      waiting,
+      finishing: false,
+      events,
+      currentTurnStartedAt: "2026-01-01T00:00:00Z",
+    });
+    expect(rows[0]).toEqual({ kind: "working", startedAt: "2026-01-01T00:00:00Z" });
+    expect(rows[1]).toMatchObject({ kind: "message", event: { type: "permission_request" } });
+  },
+);
+
+test("permission stays active until the selected answer is delivered", () => {
+  const events: StintEvent[] = [
+    {
+      type: "permission_request",
+      requestId: "p",
+      attemptId: "a",
+      toolCallId: "t",
+      title: null,
+      kind: null,
+      automatic: false,
+      options: [],
+    },
+    {
+      type: "permission",
+      requestId: "p",
+      attemptId: "a",
+      toolCallId: "t",
+      title: null,
+      kind: null,
+      automatic: false,
+      decision: { outcome: "selected", optionId: "yes", kind: "allow_once" },
+    },
+    { type: "conversation_state", state: "waiting" },
+  ];
+  const stint = { status: "running" as const, waiting: true, finishing: false, events };
+  expect(deriveTimelineRows(stint)[0].kind).toBe("working");
+  expect(
+    deriveTimelineRows({
+      ...stint,
+      events: [
+        ...events,
+        { type: "permission_delivery", requestId: "p", attemptId: "a", outcome: "written" },
+      ],
+    }).some((row) => row.kind === "working"),
+  ).toBe(false);
 });

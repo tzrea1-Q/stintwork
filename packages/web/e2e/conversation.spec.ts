@@ -52,6 +52,21 @@ for (const language of ["en", "zh-CN"] as const) {
         }));
         item.stints = stints.map(summarizeStint).reverse();
         item.activeStint = null;
+        let closePreviews = 0;
+        await page.route(`**/api/work-items/${item.slug}/close-stage`, (route) => {
+          closePreviews++;
+          return route.fulfill({
+            json: {
+              stage: item.stage,
+              nextStage: "implement",
+              canClose: true,
+              requirements: [],
+              proposals: [],
+              unresolved: null,
+              blockers: [],
+            },
+          });
+        });
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         await page.route("**/api/stints/history-*", (route) => {
@@ -90,7 +105,10 @@ for (const language of ["en", "zh-CN"] as const) {
           if (!stage) throw new Error("Missing fixture stage");
           await expect(segments.nth(index)).toContainText(stageName(workflow, stage, t));
           await expect(segments.nth(index)).toContainText("Codex");
-          await expect(segments.nth(index)).toContainText(t.stints.statuses.finished);
+          await segments.nth(index).locator(":scope > details > summary").click();
+          await expect(
+            segments.nth(index).getByText(t.stints.statuses.finished, { exact: true }),
+          ).toBeVisible();
           await expect(
             segments.nth(index).locator(`time[datetime="${stint.startedAt}"]`),
           ).toBeVisible();
@@ -103,6 +121,15 @@ for (const language of ["en", "zh-CN"] as const) {
             index === 3 ? t.stints.noCheckpoint : "aaaaaaa",
           );
         }
+        const currentStage = workflow.stages.find((stage) => stage.id === item.stage);
+        if (!currentStage) throw new Error("Missing current stage");
+        const ready = t.conversation.closeStage.ready(stageName(workflow, currentStage, t));
+        await expect(
+          main.getByRole("button", {
+            name: new RegExp(ready.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+          }),
+        ).toBeVisible();
+        expect(closePreviews).toBe(0);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation-history.png") });
         await expect(main.getByRole("button", { name: t.stints.openReview })).toBeVisible();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Stint, StintEvent } from "./stints.js";
 
-export function pendingStintPermissions(stint: Stint) {
+export function pendingStintPermissions(stint: Pick<Stint, "events" | "status" | "recovery">) {
   const requests = new Map<
     string,
     Extract<StintEvent, { type: "permission_request" }> & { answering?: boolean }

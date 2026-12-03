@@ -118,16 +118,22 @@ for (const language of ["en", "zh-CN"] as const) {
         if (!stage) throw new Error("Missing fixture stage");
         await expect(heading).toHaveText(`${stageName(workflow, stage, t)} · Codex`);
         await expect(
-          heading.locator("..").getByText(t.conversation.permissionPending, { exact: true }),
-        ).toHaveClass(/bg-attention-soft/);
-        await expect(
-          drawer.locator("[data-permission-id]").getByText(t.needsYou.reconnectingPermission),
-        ).toBeVisible();
-        await expect(
           drawer
             .locator("[data-permission-id]")
             .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeFocused();
+        const divider = live.locator(":scope > details > summary");
+        await divider.click();
+        await expect(
+          live.getByText(t.conversation.permissionPending, { exact: true }),
+        ).toBeVisible();
+        await divider.click();
+        const latest = drawer.getByRole("button", { name: t.timeline.latest });
+        if (await latest.isVisible()) await latest.click();
+        await expect(
+          drawer.locator("[data-permission-id]").getByText(t.needsYou.reconnectingPermission),
+        ).toBeVisible();
+
         await expect(
           drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
         ).toHaveCount(0);
@@ -149,19 +155,19 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByText(t.stints.recovery.states.resuming, { exact: true });
         await recoveryState.scrollIntoViewIfNeeded();
         await expect(recoveryState).toBeInViewport({ ratio: 1 });
-        await heading.evaluate((element) =>
+        await divider.evaluate((element) =>
           element.scrollIntoView({ block: "center", behavior: "instant" }),
         );
-        await expect(heading).toBeInViewport({ ratio: 1 });
+        await expect(divider).toBeInViewport({ ratio: 1 });
         await drawer.getByRole("button", { name: t.conversation.details }).click();
         await drawer.getByText(t.drawerIdentity.agentsByStage).click();
         for (const picker of await drawer.locator(".stage-rail").getByRole("combobox").all())
           await expect(picker).toBeDisabled();
         await drawer.getByRole("button", { name: t.conversation.back }).click();
-        await heading.evaluate((element) =>
+        await divider.evaluate((element) =>
           element.scrollIntoView({ block: "center", behavior: "instant" }),
         );
-        await expect(heading).toBeInViewport({ ratio: 1 });
+        await expect(divider).toBeInViewport({ ratio: 1 });
         await expect(
           live
             .locator(".stint-recovery")
@@ -306,9 +312,8 @@ for (const language of ["en", "zh-CN"] as const) {
         f.stint.events = f.stint.events.filter((event) => event.type !== "permission_request");
         f.publish();
         await drawer.getByRole("button", { name: t.conversation.back }).click();
-        await expect(
-          heading.locator("..").getByText(t.stints.statuses.running, { exact: true }),
-        ).toHaveClass(/bg-running-soft/);
+        await divider.click();
+        await expect(live.getByText(t.stints.statuses.running, { exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
         await queueTrigger.click();
         await expect(queue.getByRole("article")).toHaveCount(0);

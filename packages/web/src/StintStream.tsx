@@ -314,14 +314,39 @@ export function StintStream({
   replay = false,
   profile,
   conversation = false,
+  briefStage,
+  briefIntent,
 }: {
   stint: Stint;
   replay?: boolean;
   profile?: AgentProfile;
   conversation?: boolean;
+  briefStage?: string;
+  briefIntent?: string;
 }) {
   const { t } = useLanguage();
   const reduced = useReducedMotionSafe();
+  const briefText =
+    stint.brief?.prompt ||
+    [
+      stint.brief?.skill,
+      ...(stint.brief?.pointers?.map((pointer) => pointer.path) ?? []),
+      ...(stint.brief?.changedPaths ?? []),
+      stint.brief?.lastHandoff?.stoppedAt,
+      stint.brief?.lastHandoff?.unresolved,
+      stint.brief?.lastHandoff?.nextStep,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  const briefRequest =
+    /^What the developer asked for:\s*\n([\s\S]*?)(?=\n\n(?:Work item folder:|Read first:)|(?![\s\S]))/m
+      .exec(briefText)?.[1]
+      ?.trim() ||
+    briefIntent?.trim() ||
+    briefText
+      .split("\n")
+      .find((line) => line.trim() && !line.trim().startsWith("/"))
+      ?.trim();
   const ids = stint.events.filter((event) => event.type === "message").map((event) => event.id);
   const known = useRef(new Set(ids));
   const arriving = new Set(newlyArrived(known.current, ids));
@@ -630,7 +655,7 @@ export function StintStream({
   };
   return (
     <div className="stint-stream min-w-0 [overflow-wrap:anywhere]">
-      {stint.brief.language && (
+      {!conversation && stint.brief.language && (
         <p className="text-xs text-muted-foreground">
           {t.conversation.agentLanguage}: {stint.brief.language === "en" ? "English" : "简体中文"}
         </p>
@@ -650,7 +675,31 @@ export function StintStream({
         aria-live="polite"
       >
         {conversation ? (
-          <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
+          <>
+            {briefText && (
+              <details className="group/brief ml-auto mb-4 w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-sm">
+                <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                  <span className="sr-only">{t.conversation.developer}: </span>
+                  <span className="block font-medium">
+                    {t.conversation.stageBrief(briefStage ?? stint.stage)}
+                  </span>
+                  {briefRequest && (
+                    <span className="line-clamp-3 whitespace-pre-wrap group-open/brief:hidden">
+                      {briefRequest}
+                    </span>
+                  )}
+                  <span className="text-muted-foreground group-open/brief:hidden">
+                    {t.conversation.showBrief}
+                  </span>
+                  <span className="hidden text-muted-foreground group-open/brief:inline">
+                    {t.conversation.hideBrief}
+                  </span>
+                </summary>
+                <Markdown>{briefText}</Markdown>
+              </details>
+            )}
+            <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
+          </>
         ) : (
           stint.events.map((event, index) => renderEvent(event, index))
         )}

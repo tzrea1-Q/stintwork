@@ -27,6 +27,7 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   expect(await within(row).findByRole("alert")).toHaveTextContent("Try again");
   expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
+  await user.click(within(area).getByRole("button", { name: /Ready to close/ }));
   expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
@@ -65,15 +66,35 @@ test("recovered permission stays visible and disabled until its live binding ret
   const active = { ...recoveryStint("resuming"), events: [old] };
   const snapshot = recoverySnapshot(active);
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
-  expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
+  const approve = screen.getByRole("button", { name: "Approve" });
+  const decline = screen.getByRole("button", { name: "Decline" });
+  expect(approve).toHaveAttribute("aria-disabled", "true");
+  expect(decline).toHaveAttribute("aria-disabled", "true");
+  await user.click(decline);
+  approve.focus();
+  await user.keyboard("{Enter}");
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/"))).toHaveLength(
+    0,
+  );
   snapshot.workItems[0].activeStint = { ...active, events: [old, recoveryPermission("live")] };
   view.rerender(<Board snapshot={{ ...snapshot }} />);
   expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute(
     "aria-disabled",
     "true",
   );
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/")),
+    ).toHaveLength(1),
+  );
   view.unmount();
+  fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
@@ -387,7 +408,7 @@ test("question Other uses the composer without overwriting a queued reply draft"
   window.history.replaceState(null, "", "/");
 });
 
-test("only the open close card requests a preview", async () => {
+test("only the expanded close card requests a preview", async () => {
   const snapshot = recoverySnapshot({ ...recoveryStint("resumed"), waiting: true });
   const item = snapshot.workItems[0];
   snapshot.workItems = [
@@ -407,12 +428,18 @@ test("only the open close card requests a preview", async () => {
     );
   window.history.replaceState(null, "", `/?view=pipeline&item=${item.slug}`);
   const view = render(<Board snapshot={snapshot} />);
-  await screen.findByRole("button", { name: /Ready to close/ });
-  expect(
-    fetcher.mock.calls
-      .filter(([url]) => String(url).includes("/close-stage"))
-      .map(([url]) => String(url)),
-  ).toEqual([`/api/work-items/${item.slug}/close-stage`]);
+  const bar = await screen.findByRole("button", { name: /Ready to close/ });
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
+  await userEvent.setup().click(bar);
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls
+        .filter(([url]) => String(url).includes("/close-stage"))
+        .map(([url]) => String(url)),
+    ).toEqual([`/api/work-items/${item.slug}/close-stage`]),
+  );
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

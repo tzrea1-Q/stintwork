@@ -41,9 +41,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
       await expect(main.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
-      await expect(main.getByText(t.conversation.waiting, { exact: true }).first()).toHaveClass(
-        /bg-attention-soft/,
-      );
+      const segment = main
+        .getByRole("region", { name: t.conversation.title })
+        .locator(":scope > div > ol > li")
+        .first();
+      await segment.locator(":scope > details > summary").click();
+      await expect(segment.getByText(t.conversation.waiting, { exact: true })).toBeVisible();
       await expect(main.getByPlaceholder(t.conversation.replyPlaceholder("Codex"))).toBeVisible();
       await expect(
         main.locator(".drawer-footer").getByRole("button", { name: t.stints.startStint }),

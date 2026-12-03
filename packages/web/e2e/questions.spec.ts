@@ -68,6 +68,16 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         await page.goto(`/?view=pipeline&item=${item.slug}`);
+        const conversation = page.getByRole("region", { name: t.conversation.title });
+        const working = conversation.locator("[data-working-row]");
+        await expect(working).toBeVisible();
+        const questionRow = conversation
+          .getByText(`${t.conversation.inputRequested} · Please choose`)
+          .first();
+        await expect(questionRow).toBeVisible();
+        expect((await working.boundingBox())?.y).toBeLessThan(
+          (await questionRow.boundingBox())?.y ?? 0,
+        );
         const area = page.getByRole("region", { name: t.conversation.requests });
         await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
         const composer = page.getByRole("group", { name: t.conversation.reply });

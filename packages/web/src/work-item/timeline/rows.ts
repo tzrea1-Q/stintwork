@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineRows.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkGroupRows.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import type { Stint, StintEvent } from "@stintwork/core";
+import { pendingStintPermissions, type Stint, type StintEvent } from "@stintwork/core";
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =
@@ -61,7 +63,15 @@ export function localizeHandoffHeadings(
 export function deriveTimelineRows(
   stint: Pick<Stint, "events" | "status" | "waiting" | "finishing"> &
     Partial<
-      Pick<Stint, "startedAt" | "endedAt" | "firstAgentTurnAt" | "currentTurnStartedAt" | "handoff">
+      Pick<
+        Stint,
+        | "startedAt"
+        | "endedAt"
+        | "firstAgentTurnAt"
+        | "currentTurnStartedAt"
+        | "handoff"
+        | "recovery"
+      >
     >,
 ): TimelineRow[] {
   if (stint.status === "preparation-failed") return [{ kind: "attempt-fold" }];
@@ -105,15 +115,7 @@ export function deriveTimelineRows(
       .filter((event) => event.type === "permission_request")
       .map((event) => event.requestId),
   );
-  const answered = new Set(
-    stint.events.flatMap((event) =>
-      event.type === "permission" && event.requestId ? [event.requestId] : [],
-    ),
-  );
-  const pendingPermission = stint.events.some(
-    (event) =>
-      event.type === "permission_request" && !event.automatic && !answered.has(event.requestId),
-  );
+  const pendingPermission = pendingStintPermissions(stint).length > 0;
   // Agent message ids are numeric; setup messages may also precede the first work marker.
   const firstWorkMarker = stint.events.findIndex(
     (event) => event.type === "conversation_state" && event.state === "working",
@@ -156,18 +158,9 @@ export function deriveTimelineRows(
 
   let turn: TimelineRow[] = [];
   let work: WorkEvent[] = [];
-  let startedAt = stint.startedAt;
-  let turnFolds: number[] = [];
-  const setTurnDuration = (endedAt?: string | null) => {
-    const duration = startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : NaN;
-    if (Number.isFinite(duration) && duration >= 0) {
-      for (const index of turnFolds) {
-        const row = rows[index];
-        if (row.kind === "turn-fold") rows[index] = { ...row, duration };
-      }
-    }
-    turnFolds = [];
-  };
+  const openPermissions = new Set<string>();
+  const openQuestions = new Set<string>();
+  let startedAt = stint.firstAgentTurnAt ?? stint.startedAt;
   const flushWork = (live = false) => {
     if (work.length)
       turn.push({
@@ -183,17 +176,20 @@ export function deriveTimelineRows(
   const flushTurn = (finished: boolean, endedAt?: string | null) => {
     flushWork(!finished);
     if (finished) {
-      turn = turn.map((row) =>
-        row.kind === "work-single" ? { ...row, kind: "work-toggle" } : row,
+      const queued = turn.filter(
+        (row) =>
+          row.kind === "message" &&
+          row.event.type === "developer_message" &&
+          row.event.delivery === "queued",
       );
+      turn = turn.filter((row) => !queued.includes(row));
       const last = turn
         .map((row) => row.kind === "message" && row.event.type === "message")
         .lastIndexOf(true);
       const finalMessage = last < 0 ? undefined : turn[last];
       const folded = finalMessage ? turn.filter((_, index) => index !== last) : turn;
       const duration = startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : NaN;
-      if (folded.length) {
-        turnFolds.push(rows.length);
+      if (turn.length) {
         rows.push({
           kind: "turn-fold",
           rows: folded,
@@ -201,6 +197,7 @@ export function deriveTimelineRows(
         });
       }
       if (finalMessage) rows.push(finalMessage);
+      rows.push(...queued);
     } else rows.push(...turn);
     turn = [];
   };
@@ -210,19 +207,27 @@ export function deriveTimelineRows(
       setup.push(event);
       continue;
     }
+    if (event.type === "other" || event.type === "reply_delivery") continue;
+    if (event.type === "permission_request" && !event.automatic)
+      openPermissions.add(event.requestId);
     if (
-      event.type === "other" ||
-      event.type === "permission_delivery" ||
-      event.type === "reply_delivery"
+      event.type === "permission" &&
+      event.requestId &&
+      (event.decision.outcome !== "selected" || !event.attemptId)
     )
-      continue;
+      openPermissions.delete(event.requestId);
+    if (event.type === "permission_delivery") openPermissions.delete(event.requestId);
+    if (event.type === "question_request") openQuestions.add(event.requestId);
+    if (event.type === "question_answer") openQuestions.delete(event.requestId);
+    if (event.type === "permission_delivery") continue;
     if (event.type === "conversation_state") {
-      if (event.state === "waiting") {
+      if (
+        event.state === "waiting" &&
+        !(stint.status === "running" && (openPermissions.size || openQuestions.size))
+      ) {
         flushTurn(true, event.at);
-        setTurnDuration(event.at);
       }
       if (event.state === "working") {
-        turnFolds = [];
         startedAt = event.at;
       }
       continue;
@@ -248,8 +253,11 @@ export function deriveTimelineRows(
     flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
     if (event.type === "developer_message") {
       // A queued reply has not started another turn yet.
-      flushTurn(event.delivery !== "queued");
-      rows.push({ kind: "message", event });
+      if (event.delivery === "queued") turn.push({ kind: "message", event });
+      else {
+        flushTurn(true);
+        rows.push({ kind: "message", event });
+      }
     } else if (
       event.type === "permission_request" ||
       event.type === "question_request" ||
@@ -257,11 +265,13 @@ export function deriveTimelineRows(
       event.type === "permission" ||
       event.type === "plan"
     ) {
-      flushTurn(stint.status !== "running" || (!!stint.waiting && !pendingPermission));
-      rows.push({ kind: "message", event });
+      turn.push({ kind: "message", event });
     } else turn.push({ kind: "message", event });
   }
-  flushTurn(!working, stint.endedAt);
+  flushTurn(
+    !working && !(stint.status === "running" && (pendingPermission || pendingQuestions.size > 0)),
+    stint.endedAt,
+  );
   const lastLive = rows.map((row) => row.kind).lastIndexOf("work-live");
   for (let index = 0; index <= lastLive; index++) {
     const row = rows[index];
@@ -284,8 +294,10 @@ export function deriveTimelineRows(
             : "work-toggle",
       };
   }
-  if (!working) setTurnDuration(stint.endedAt);
-  const visibleLive = working && !pendingPermission && pendingQuestions.size === 0;
+  const visibleLive =
+    stint.status === "running" &&
+    !stint.finishing &&
+    (!stint.waiting || pendingPermission || pendingQuestions.size > 0);
   if (visibleLive) {
     const latestWorking = [...stint.events]
       .reverse()

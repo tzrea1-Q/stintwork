@@ -69,6 +69,14 @@ for (const language of ["en", "zh-CN"] as const) {
           return route.fulfill({ json: { stage: "review" } });
         });
         await page.goto("/?view=pipeline&item=recovery");
+        await page
+          .getByRole("region", { name: t.conversation.requests })
+          .getByRole("button", {
+            name: new RegExp(
+              t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
+            ),
+          })
+          .click();
         const gate = page.getByRole("region", {
           name: t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
         });

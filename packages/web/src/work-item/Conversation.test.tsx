@@ -113,8 +113,11 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   );
   const conversation = screen.getByRole("region", { name: "Conversation" });
   const segment = conversation.querySelector(":scope > div > ol > li") as HTMLElement;
-  expect(within(segment).getAllByRole("heading", { level: 3 })[0]).toHaveTextContent("Codex");
+  expect(within(segment).getByRole("heading", { level: 3, name: /Codex/ })).toBeInTheDocument();
+  expect(within(segment).getByRole("button", { name: /Codex/ })).toBeVisible();
   expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
+  const user = (await import("@testing-library/user-event")).default.setup();
+  await user.click(within(segment).getByRole("button", { name: /Codex/ }));
   expect(segment).toHaveTextContent("finished");
   expect(within(segment).queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
   expect(await within(segment).findByText("Stint resumed after server restart")).toBeVisible();

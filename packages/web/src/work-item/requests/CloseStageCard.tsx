@@ -40,11 +40,11 @@ export function CloseStageCard({
   const title = labels.title(next ? stageName(workflow, next, t) : "");
   const url = `/api/work-items/${encodeURIComponent(item.slug)}/close-stage`;
   const [expanded, setExpanded] = useState(
-    openRequest || !!item.hasCloseStageProgress || !item.activeStint?.waiting,
+    openRequest || !!item.hasCloseStageProgress || !!item.activeStint?.finishing,
   );
   useEffect(() => {
-    if (openRequest || item.hasCloseStageProgress) setExpanded(true);
-  }, [openRequest, item.hasCloseStageProgress]);
+    if (openRequest || item.hasCloseStageProgress || item.activeStint?.finishing) setExpanded(true);
+  }, [openRequest, item.hasCloseStageProgress, item.activeStint?.finishing]);
   useEffect(() => {
     const open = (event: Event) => {
       if (
@@ -96,12 +96,13 @@ export function CloseStageCard({
     [url, labels.loadFailed],
   );
   useEffect(() => {
+    if (!expanded) return;
     const controller = new AbortController();
     void load(controller.signal).catch(() => {
       if (!controller.signal.aborted) setError(labels.loadFailed);
     });
     return () => controller.abort();
-  }, [load, labels.loadFailed]);
+  }, [expanded, load, labels.loadFailed]);
   useEffect(() => {
     if (!busy) return;
     const controller = new AbortController();
@@ -185,7 +186,7 @@ export function CloseStageCard({
     }
   }
   if (complete) return null;
-  if (!expanded && !error && !preview?.progress && item.activeStint?.waiting) {
+  if (!expanded) {
     const stage = workflow.stages[stageIndex];
     return (
       <button

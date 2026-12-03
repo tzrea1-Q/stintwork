@@ -285,6 +285,12 @@ for (const language of ["en", "zh-CN"] as const) {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer
+            .getByRole("region", { name: t.conversation.requests })
+            .getByRole("button", {
+              name: new RegExp(t.conversation.closeStage.title(t.workflows.feature.stages.tickets)),
+            })
+            .click();
           const close = drawer.getByRole("region", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
           });

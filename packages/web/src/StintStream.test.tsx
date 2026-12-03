@@ -468,16 +468,17 @@ test("conversation groups steps in order, retaining late tool updates in their o
   ]);
   const groups = deriveTimelineRows(current);
   expect(groups.map((group) => group.kind)).toEqual([
+    "working",
     "message",
     "work-toggle",
     "message",
     "work-single",
     "message",
   ]);
-  expect(groups[1]).toMatchObject({
+  expect(groups[2]).toMatchObject({
     events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
   });
-  expect(groups[3]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
+  expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
   const disclosure = screen.getByText("Performed 1 action");
   expect(disclosure.closest("details")).not.toHaveAttribute("open");
@@ -536,6 +537,7 @@ test("permission receipts do not split consecutive steps and plans stay visible"
     "message",
   ]);
   render(<StintStream stint={current} conversation replay />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
   await userEvent.setup().click(screen.getByText("Tasks 0/1 · Plan"));
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
   expect(screen.getByText(/git add · Yes, proceed/)).toBeVisible();
@@ -593,6 +595,7 @@ test.each(["en", "zh-CN"] as const)(
         <StintStream stint={stint([request, decision])} conversation replay />
       </LanguageProvider>,
     );
+    await userEvent.setup().click(screen.getByRole("button", { name: t.timeline.worked }));
     expect(screen.getByText("git add · Yes, proceed")).toBeVisible();
     const cancelled = { ...decision, decision: { outcome: "cancelled" as const } };
     view.rerender(
@@ -654,10 +657,7 @@ test.each(["en", "zh-CN"] as const)(
       </LanguageProvider>,
     );
     expect(
-      screen.getByText(language === "en" ? "Codex ready · 14 s" : "Codex 已就绪 · 14 秒"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(language === "en" ? "Worked for 13 min 44 s" : "工作了 13 分 44 秒"),
+      screen.getByText(language === "en" ? "Worked for 13 min 30 s" : "工作了 13 分 30 秒"),
     ).toBeVisible();
   },
 );
@@ -706,7 +706,7 @@ test("recovered permission receipts stay with their matching attempt", () => {
   view.unmount();
 });
 
-test("permission history identifies the requested command", () => {
+test("permission history identifies the requested command", async () => {
   const command = {
     ...request,
     details: JSON.stringify({ rawInput: { command: ["git", "status"] } }),
@@ -721,6 +721,7 @@ test("permission history identifies the requested command", () => {
     decision: { outcome: "selected" as const, optionId: "allow", kind: "allow_once" },
   };
   render(<StintStream stint={stint([command, decision])} conversation replay />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
   expect(screen.getByText("git status · Yes, proceed")).toBeVisible();
 });
 
@@ -827,9 +828,6 @@ test("a finished work group exposes its entries after keyboard expansion", async
   render(<StintStream stint={current} conversation />);
   const turn = screen.getByRole("button", { name: "Worked" });
   turn.focus();
-  await user.keyboard("{Enter}");
-  const group = screen.getByRole("button", { name: "Ran 1 command" });
-  group.focus();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Command 1" })).toBeVisible();
 });
@@ -1007,3 +1005,35 @@ test.each(["en", "zh-CN"] as const)(
     ).toHaveAccessibleDescription("Agent always reject");
   },
 );
+
+test("the recorded brief is expandable, with existing brief details as a fallback", async () => {
+  const user = userEvent.setup();
+  const current = stint();
+  current.brief = {
+    ...current.brief,
+    prompt:
+      "/grill-with-docs .scratch/example/\n\nWhat the developer asked for:\nBuild a useful feature.\n\nPreserve the important details.\n\nWork item folder: .scratch/example/\n\n## Full brief ending",
+  };
+  const view = render(<StintStream stint={current} conversation briefStage="Clarify" />);
+  const brief = screen.getByText("Show full brief").closest("details");
+  const summary = brief?.querySelector("summary");
+  expect(summary).toHaveTextContent("Clarify brief");
+  expect(summary).toHaveTextContent("Build a useful feature.");
+  expect(summary).toHaveTextContent("Preserve the important details.");
+  expect(summary).not.toHaveTextContent("/grill-with-docs");
+  expect(summary).not.toHaveTextContent("Work item folder");
+  expect(summary).toHaveClass("list-none");
+  expect(brief).not.toHaveAttribute("open");
+  await user.click(screen.getByText("Show full brief"));
+  expect(brief).toHaveAttribute("open");
+  expect(
+    within(brief as HTMLElement).getByRole("heading", { name: "Full brief ending" }),
+  ).toBeVisible();
+  view.rerender(
+    <StintStream
+      stint={{ ...current, brief: { ...current.brief, prompt: "", skill: "inspect" } }}
+      conversation
+    />,
+  );
+  expect((brief as HTMLElement).querySelector("p")).toHaveTextContent("inspect");
+});

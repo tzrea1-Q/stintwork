@@ -109,7 +109,20 @@ for (const language of ["en", "zh-CN"] as const) {
       const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });
       if (await latestAfterAnswer.isVisible()) await latestAfterAnswer.click();
       await expect(conversation.getByText("Fixture reply")).toBeVisible();
+      const completedTurn = conversation.getByRole("button", { name: t.timeline.worked });
+      await expect(completedTurn).toBeVisible();
+      await completedTurn.click();
       await expect(conversation.getByText("Latest fixture message")).toBeVisible();
+      const resumeFollowing = main.getByRole("button", { name: t.timeline.latest });
+      await expect(resumeFollowing).toBeVisible();
+      await resumeFollowing.click();
+      await expect
+        .poll(() =>
+          conversation.evaluate(
+            (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+          ),
+        )
+        .toBeLessThanOrEqual(40);
       const followed = { type: "message" as const, id: "followed-append", text: "Followed output" };
       active.events = mergeStintEvent(active.events, followed);
       socket?.send(
@@ -136,5 +149,74 @@ for (const language of ["en", "zh-CN"] as const) {
         page.getByRole("main", { name: item.title }).getByText("Fixture reply"),
       ).toBeVisible();
     });
+  }
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390]) {
+    for (const scheme of width === 1440 || width === 390
+      ? (["light", "dark"] as const)
+      : (["light"] as const)) {
+      test(`finished turn and brief at ${width}px ${language} ${scheme}`, async ({
+        page,
+      }, info) => {
+        const t = language === "en" ? en : zhCN;
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.addInitScript(
+          (value) => localStorage.setItem("stintwork.language", value),
+          language,
+        );
+        const snapshot = structuredClone(dialogSnapshot);
+        const item = snapshot.workItems[0];
+        const active = {
+          ...recoveryStint("resumed"),
+          id: "finished-turn",
+          workItem: item.slug,
+          waiting: true,
+          brief: {
+            ...recoveryStint("resumed").brief,
+            prompt: `/grill-with-docs .scratch/example/\n\nWhat the developer asked for:\nBuild a useful feature.\n\nWork item folder: .scratch/example/\n\n## Brief final line`,
+          },
+          events: [
+            {
+              type: "conversation_state" as const,
+              state: "working" as const,
+              at: "2026-10-26T10:00:00Z",
+            },
+            { type: "message" as const, id: "middle", text: "Intermediate message" },
+            { type: "tool_call" as const, toolCallId: "one", kind: "execute", title: "Read files" },
+            { type: "message" as const, id: "final", text: "Final message" },
+            {
+              type: "conversation_state" as const,
+              state: "waiting" as const,
+              at: "2026-10-26T10:00:08Z",
+            },
+          ],
+        };
+        item.activeStint = active;
+        item.stints = [summarizeStint(active)];
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.goto(`/?view=pipeline&item=${item.slug}`);
+        const conversation = page.getByRole("region", { name: t.conversation.title });
+        const turn = conversation.getByRole("button", {
+          name: t.timeline.workedFor(language === "en" ? "8 s" : "8 秒"),
+        });
+        await expect(turn).toHaveCount(1);
+        await expect(conversation.getByText("Final message")).toBeVisible();
+        await expect(conversation.getByText("Intermediate message")).toHaveCount(0);
+        await turn.focus();
+        await page.keyboard.press("Enter");
+        await expect(conversation.getByText("Intermediate message")).toBeVisible();
+        const brief = conversation.locator("details").filter({ hasText: t.conversation.showBrief });
+        await expect(brief.locator("summary")).toContainText("Build a useful feature.");
+        await expect(brief.locator("summary")).not.toContainText("/grill-with-docs");
+        await brief.getByText(t.conversation.showBrief).click();
+        await expect(brief.getByRole("heading", { name: "Brief final line" })).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("finished-turn-expanded.png") });
+      });
+    }
   }
 }

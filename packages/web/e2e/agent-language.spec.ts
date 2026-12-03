@@ -37,8 +37,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(() => writes).toContainEqual({ language });
       await page.reload();
       await expect(page.locator("html")).toHaveAttribute("lang", language);
+      const segment = page
+        .getByRole("region", { name: t.conversation.title })
+        .locator(":scope > div > ol > li")
+        .first();
+      await segment.locator(":scope > details > summary").click();
       await expect(
-        page.getByText(`${t.conversation.agentLanguage}: ${t.topBar.languages[language]}`),
+        segment.getByText(`${t.conversation.agentLanguage}: ${t.topBar.languages[language]}`),
       ).toBeVisible();
     });
   }

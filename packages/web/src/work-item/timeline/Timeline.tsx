@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkGroupRows.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import type { AgentProfile, Stint, StintEvent } from "@stintwork/core";
+import {
+  pendingStintPermissions,
+  pendingStintQuestions,
+  type AgentProfile,
+  type Stint,
+  type StintEvent,
+} from "@stintwork/core";
 import type { ReactNode } from "react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -151,9 +158,11 @@ export function Timeline({
   };
   return (
     <>
-      {rows.map(renderRow)}
+      {rows.filter((row) => row.kind !== "worktree-setup").map(renderRow)}
       {rows.some((row) => row.kind === "working") &&
-        !rows.some((row) => row.kind === "work-live") && <LiveThinking />}
+        !rows.some((row) => row.kind === "work-live") &&
+        pendingStintPermissions(stint).length === 0 &&
+        pendingStintQuestions(stint).length === 0 && <LiveThinking />}
     </>
   );
 }

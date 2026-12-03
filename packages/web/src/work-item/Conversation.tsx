@@ -3,6 +3,8 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/ChatView.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/timelineViewport.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineSystemDivider.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineUserMessageRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
@@ -31,11 +33,13 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
 import {
+  deriveTimelineRows,
   followAfterDisclosureScroll,
   followAfterScroll,
   resolveDisclosureScrollTop,
   resolveTimelineIsAtEnd,
 } from "./timeline/rows";
+import { formatDuration } from "./timeline/duration";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
 
@@ -99,9 +103,12 @@ function Segment({
     state.t.stints.staleHistory,
   ]);
   const recorded = active ?? replay;
+  const preparation =
+    recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
   if (stint.status === "preparation-failed")
     return (
       <li className="min-w-0 border-t border-border py-2 text-muted-foreground">
+        <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
         <AnimatedDisclosure
           label={`${segmentLabel(stint, state)} · ${state.t.stints.statuses[stint.status]}`}
         >
@@ -112,24 +119,17 @@ function Segment({
     );
   return (
     <li className="min-w-0 border-t border-border py-5">
-      <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 border-b border-border pb-2 text-sm">
-        <h3 className="font-semibold">{segmentLabel(stint, state)}</h3>
-        <Badge
-          variant={
-            stint.status === "finished"
-              ? "success"
-              : stint.status === "failed"
-                ? "danger"
-                : active &&
-                    (active.waiting ||
-                      pendingStintPermissions(active).length > 0 ||
-                      pendingStintQuestions(active).length > 0)
-                  ? "warning"
-                  : stint.status === "running"
-                    ? "accent"
-                    : "secondary"
-          }
-        >
+      <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
+      <AnimatedDisclosure
+        className="mb-3 border-b border-border pb-2 text-muted-foreground"
+        label={
+          <>
+            {segmentLabel(stint, state)} ·{" "}
+            <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+          </>
+        }
+      >
+        <Badge variant="secondary">
           {active && pendingStintPermissions(active).length
             ? state.t.conversation.permissionPending
             : active && pendingStintQuestions(active).length
@@ -140,15 +140,38 @@ function Segment({
                   ? state.t.conversation.waiting
                   : state.t.stints.statuses[stint.status]}
         </Badge>
-        <time className="text-xs text-muted-foreground" dateTime={stint.startedAt}>
-          {fullTime(stint.startedAt, language)}
-        </time>
-      </div>
+        {recorded?.brief?.language && (
+          <p>
+            {state.t.conversation.agentLanguage}:{" "}
+            {recorded.brief.language === "en" ? "English" : "简体中文"}
+          </p>
+        )}
+        {preparation?.kind === "worktree-setup" && (
+          <div>
+            <p>
+              {state.t.timeline.ready(agentName(stint.agent, state.agents))}
+              {preparation.duration === undefined
+                ? ""
+                : ` · ${formatDuration(preparation.duration, state.t)}`}
+            </p>
+            {preparation.events.map((event) =>
+              event.type === "message" ? (
+                <p key={event.id}>{renderCoreText(event.message, event.text, state.t)}</p>
+              ) : null,
+            )}
+          </div>
+        )}
+      </AnimatedDisclosure>
       {recorded && (
         <StintStream
           stint={recorded}
           replay={!active}
           conversation
+          briefStage={(() => {
+            const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+            return stage ? stageName(state.workflow, stage, state.t) : stint.stage;
+          })()}
+          briefIntent={state.item.intent}
           profile={state.agents.find((agent) => agent.id === stint.agent)}
         />
       )}

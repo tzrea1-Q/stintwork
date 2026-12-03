@@ -62,12 +62,35 @@ export function collectLayoutIssues({ region = "body", checkDocument = true } = 
     if (element.hasAttribute("data-truncate") && !deliberate)
       issues.push(`Truncation marker missing full title: ${text}`);
     const clips = (overflow: string) => overflow === "hidden" || overflow === "clip";
-    if (
-      !deliberate &&
-      ((clips(style.overflowX || style.overflow) && element.scrollWidth > element.clientWidth) ||
-        (clips(style.overflowY || style.overflow) && element.scrollHeight > element.clientHeight))
-    ) {
-      issues.push(`Clipped text without full-text truncation marker: ${text}`);
+    const clipped = () =>
+      (clips(style.overflowX || style.overflow) && element.scrollWidth > element.clientWidth) ||
+      (clips(style.overflowY || style.overflow) && element.scrollHeight > element.clientHeight);
+    if (!deliberate && clipped()) {
+      // Visually hidden descendants can extend a positioned ancestor's scroll bounds.
+      const hidden = [...element.querySelectorAll<HTMLElement>(".sr-only")]
+        .filter((node) => {
+          const hiddenStyle = getComputedStyle(node);
+          return (
+            hiddenStyle.position === "absolute" &&
+            hiddenStyle.width === "1px" &&
+            hiddenStyle.height === "1px" &&
+            clips(hiddenStyle.overflow)
+          );
+        })
+        .map((node) => ({
+          node,
+          display: node.style.getPropertyValue("display"),
+          priority: node.style.getPropertyPriority("display"),
+        }));
+      try {
+        for (const { node } of hidden) node.style.setProperty("display", "none", "important");
+        if (clipped()) issues.push(`Clipped text without full-text truncation marker: ${text}`);
+      } finally {
+        for (const { node, display, priority } of hidden) {
+          if (display) node.style.setProperty("display", display, priority);
+          else node.style.removeProperty("display");
+        }
+      }
     }
   }
   return issues;

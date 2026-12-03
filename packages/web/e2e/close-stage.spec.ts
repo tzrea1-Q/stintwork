@@ -98,7 +98,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const area = page.getByRole("region", { name: t.conversation.requests });
           if (await area.getByRole("button", { name: t.conversation.nextRequest }).count())
             await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-          if (status === "waiting") {
+          if (status === "waiting" || status === "stopped") {
             const ready = area.getByRole("button", {
               name: new RegExp(
                 t.conversation.closeStage
