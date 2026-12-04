@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import type { StintEvent } from "@stintwork/core";
+import { questionContent, type StintEvent } from "@stintwork/core";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../../i18n/language";
@@ -53,8 +53,20 @@ export function QuestionPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const sending = useRef(false);
+  const advanceTimer = useRef<ReturnType<typeof setTimeout>>();
+  const arrowKey = useRef(false);
   const progress = derivePendingUserInputProgress(questions, answers, index);
   const question = progress.question;
+  const answerable = progress.complete && questionContent(request.schema, answers) !== null;
+  function cancelAdvance() {
+    clearTimeout(advanceTimer.current);
+    advanceTimer.current = undefined;
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: changing the question or disabling the panel cancels its timer.
+  useEffect(
+    () => () => clearTimeout(advanceTimer.current),
+    [question?.id, pending, request.requestId, stintId],
+  );
 
   const options =
     question?.options.filter(
@@ -74,7 +86,7 @@ export function QuestionPanel({
       /* Optional draft storage. */
     }
   }
-  function choose(value: string | boolean) {
+  function choose(value: string | boolean, advance = false) {
     setOther((previous) => ({ ...previous, [question.id]: false }));
     if (question.multiSelect && typeof value === "string") {
       const selected = Array.isArray(answers[question.id])
@@ -83,15 +95,31 @@ export function QuestionPanel({
       answer(
         selected.includes(value) ? selected.filter((item) => item !== value) : [...selected, value],
       );
-    } else answer(value);
+    } else {
+      answer(value);
+      if (advance) {
+        cancelAdvance();
+        const next = { ...answers, [question.id]: value };
+        advanceTimer.current = setTimeout(() => {
+          advanceTimer.current = undefined;
+          if (index < questions.length - 1) setIndex(index + 1);
+          else if (
+            derivePendingUserInputProgress(questions, next, index).complete &&
+            questionContent(request.schema, next) !== null
+          )
+            void submit(false, next);
+        }, 200);
+      }
+    }
   }
   function chooseOther() {
+    cancelAdvance();
     setOther((previous) => ({ ...previous, [question.id]: true }));
     answer("");
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       if (
         !question ||
         pending ||
@@ -114,7 +142,7 @@ export function QuestionPanel({
       const option = options[Number(event.key) - 1];
       if (option && /^[1-9]$/.test(event.key)) {
         event.preventDefault();
-        choose(option.value);
+        choose(option.value, true);
       } else if (
         question.allowOther &&
         options.length > 0 &&
@@ -128,8 +156,15 @@ export function QuestionPanel({
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   });
-  async function submit(decline = false) {
-    if (sending.current || (!decline && !progress.complete)) return;
+  async function submit(decline = false, values = answers) {
+    if (
+      sending.current ||
+      (!decline &&
+        (!derivePendingUserInputProgress(questions, values, index).complete ||
+          questionContent(request.schema, values) === null))
+    )
+      return;
+    cancelAdvance();
     sending.current = true;
     setPending(true);
     setError(false);
@@ -139,7 +174,7 @@ export function QuestionPanel({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(decline ? { decline: true } : { answers }),
+          body: JSON.stringify(decline ? { decline: true } : { answers: values }),
         },
       );
       if (!response.ok) throw new Error();
@@ -174,14 +209,14 @@ export function QuestionPanel({
   const answerRef = useRef(answer);
   answerRef.current = answer;
   useEffect(() => {
-    onReady?.(progress.complete && !pending);
+    onReady?.(answerable && !pending);
     onInput?.({
       value: inputValue,
       disabled: inputDisabled,
       placeholder: inputPlaceholder,
       change: (value) => answerRef.current(value),
     });
-  }, [onReady, onInput, progress.complete, pending, inputValue, inputDisabled, inputPlaceholder]);
+  }, [onReady, onInput, answerable, pending, inputValue, inputDisabled, inputPlaceholder]);
   if (!question)
     return (
       <form
@@ -212,6 +247,18 @@ export function QuestionPanel({
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
+      }}
+      onKeyDownCapture={(event) => {
+        if (
+          event.key.startsWith("Arrow") &&
+          (event.target as HTMLElement).matches('input[type="radio"]')
+        ) {
+          arrowKey.current = true;
+          cancelAdvance();
+        }
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key.startsWith("Arrow")) arrowKey.current = false;
       }}
       className="space-y-3 py-3"
     >
@@ -318,6 +365,15 @@ export function QuestionPanel({
                     checked={checked}
                     disabled={pending}
                     onChange={() => choose(option.value)}
+                    onClick={() => {
+                      if (!question.multiSelect && !arrowKey.current) choose(option.value, true);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !question.multiSelect) {
+                        event.preventDefault();
+                        choose(option.value, true);
+                      }
+                    }}
                   />
                   <span className="min-w-0 flex-1">
                     <span>{option.label}</span>
@@ -385,7 +441,7 @@ export function QuestionPanel({
             rows={1}
           />
           {!onReady && (
-            <Button type="submit" variant="primary" disabled={!progress.complete || pending}>
+            <Button type="submit" variant="primary" disabled={!answerable || pending}>
               {t.conversation.submit}
             </Button>
           )}

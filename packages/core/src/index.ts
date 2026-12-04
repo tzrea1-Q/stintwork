@@ -223,4 +223,5 @@ export { approvalReopenState } from "./gates.js";
 
 export { languageInstruction, stageCloseInstruction, type Language } from "./brief.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
+export { questionContent } from "./question-answers.js";
 export { pendingStintQuestions } from "./stint-questions.js";

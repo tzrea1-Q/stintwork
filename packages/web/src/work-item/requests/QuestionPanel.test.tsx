@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { questionsFromSchema, type StintEvent } from "@stintwork/core";
@@ -33,8 +33,143 @@ const request: Extract<StintEvent, { type: "question_request" }> = {
   questions: questionsFromSchema(schema),
 };
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
+});
+
+const threeSchema = {
+  type: "object",
+  required: ["first", "second", "third"],
+  properties: {
+    first: { type: "string", title: "First", enum: ["A", "B"] },
+    second: { type: "string", title: "Second", enum: ["C", "D"] },
+    third: { type: "string", title: "Third", enum: ["E", "F"] },
+  },
+};
+const three = { ...request, schema: threeSchema, questions: questionsFromSchema(threeSchema) };
+const tick = (ms = 200) => act(() => vi.advanceTimersByTime(ms));
+
+test("single choices advance after 200 ms and the last sends all answers once", () => {
+  vi.useFakeTimers();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  render(<QuestionPanel stintId="s" request={three} />);
+  fireEvent.click(screen.getByRole("radio", { name: "A" }));
+  expect(screen.getByRole("radio", { name: "A" })).toBeChecked();
+  tick(199);
+  expect(screen.getByText("Question 1 of 3")).toBeVisible();
+  tick(1);
+  fireEvent.click(screen.getByRole("radio", { name: "C" }));
+  tick();
+  fireEvent.click(screen.getByRole("radio", { name: "E" }));
+  tick();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    answers: { first: "A", second: "C", third: "E" },
+  });
+  tick(1000);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+test("rechoosing restarts the timer, and choosing after going back advances again", () => {
+  vi.useFakeTimers();
+  render(<QuestionPanel stintId="s" request={three} />);
+  fireEvent.click(screen.getByRole("radio", { name: "A" }));
+  tick(150);
+  fireEvent.click(screen.getByRole("radio", { name: "B" }));
+  tick(199);
+  expect(screen.getByText("Question 1 of 3")).toBeVisible();
+  tick(1);
+  fireEvent.click(screen.getByRole("button", { name: "Previous question" }));
+  expect(screen.getByRole("radio", { name: "B" })).toBeChecked();
+  fireEvent.click(screen.getByRole("radio", { name: "B" }));
+  tick();
+  expect(screen.getByText("Question 2 of 3")).toBeVisible();
+});
+
+test("Other, free text, multi-select and radio arrow movement do not advance", () => {
+  vi.useFakeTimers();
+  render(<QuestionPanel stintId="s" request={request} />);
+  const first = screen.getByRole("radio", { name: /Brief/ });
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+  fireEvent.click(screen.getByRole("radio", { name: "Long" }), { detail: 0 });
+  fireEvent.keyUp(screen.getByRole("radio", { name: "Long" }), { key: "ArrowRight" });
+  tick(300);
+  expect(screen.getByText("Question 1 of 2")).toBeVisible();
+  fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), {
+    target: { value: "Text" },
+  });
+  tick(300);
+  expect(screen.getByText("Question 1 of 2")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Next question" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "A" }));
+  tick(300);
+  expect(screen.getByText("Question 2 of 2")).toBeVisible();
+});
+
+test("pending or unmounted panels cancel scheduled advances", () => {
+  vi.useFakeTimers();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise(() => {}));
+  const view = render(<QuestionPanel stintId="s" request={three} />);
+  fireEvent.click(screen.getByRole("radio", { name: "A" }));
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  tick(300);
+  expect(screen.getByText("Question 1 of 3")).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  view.unmount();
+  const second = render(<QuestionPanel stintId="other" request={three} />);
+  fireEvent.click(screen.getByRole("radio", { name: "A" }));
+  second.unmount();
+  tick(300);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+test("last choice does not submit when an earlier answer violates the form schema", () => {
+  vi.useFakeTimers();
+  const invalid = {
+    ...threeSchema,
+    properties: {
+      ...threeSchema.properties,
+      first: { type: "string", title: "First", minLength: 4 },
+    },
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  render(
+    <QuestionPanel
+      stintId="s"
+      request={{ ...request, schema: invalid, questions: questionsFromSchema(invalid) }}
+    />,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), {
+    target: { value: "no" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Next question" }));
+  fireEvent.click(screen.getByRole("radio", { name: "C" }));
+  tick();
+  fireEvent.click(screen.getByRole("radio", { name: "E" }));
+  tick();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+});
+
+test("digit shortcuts and Enter advance single choices", () => {
+  vi.useFakeTimers();
+  render(<QuestionPanel stintId="s" request={three} />);
+  fireEvent.keyDown(window, { key: "1" });
+  tick();
+  fireEvent.keyDown(screen.getByRole("radio", { name: "D" }), { key: "Enter" });
+  tick();
+  expect(screen.getByText("Question 3 of 3")).toBeVisible();
+});
+
+test("Space on a radio advances", async () => {
+  const user = userEvent.setup();
+  render(<QuestionPanel stintId="s" request={three} />);
+  screen.getByRole("radio", { name: "A" }).focus();
+  await user.keyboard(" ");
+  expect(screen.getByRole("radio", { name: "A" })).toBeChecked();
+  await waitFor(() => expect(screen.getByText("Question 2 of 3")).toBeVisible());
 });
 
 test("selects by number, navigates multi-select questions and submits once", async () => {

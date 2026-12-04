@@ -367,9 +367,10 @@ test("question Other uses the composer without overwriting a queued reply draft"
       choice: {
         type: "string",
         title: "Choose",
-        oneOf: [{ const: "A", title: "A" }],
+        oneOf: [{ const: "A", title: "A" }, { const: "None of the above" }],
         _meta: { codex: { isOther: true } },
       },
+      choice_note: { type: "string" },
     },
   };
   const question = {
