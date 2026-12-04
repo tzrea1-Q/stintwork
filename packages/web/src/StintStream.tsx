@@ -60,7 +60,7 @@ function CopyMessage({ text, at }: { text: string; at?: string }) {
     }
   }
   return (
-    <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+    <div className="mt-1 flex items-center gap-2 text-sm leading-4 text-muted-foreground">
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -241,10 +241,29 @@ function PermissionPrompt({
         <AnimatedDisclosure
           label={
             <span>
-              {subject} · {pending ? t.conversation.waitingBelow : outcome}
+              {pending
+                ? t.conversation.waitingBelow
+                : outcome === t.needsYou.permissionFailed
+                  ? outcome
+                  : decision?.type === "permission" &&
+                      decision.decision.outcome === "selected" &&
+                      ["allow_once", "allow_always"].includes(decision.decision.kind)
+                    ? stint.stage === "implement"
+                      ? t.conversation.planImplementApproved
+                      : t.conversation.planDocumentsApproved
+                    : decision?.type === "permission" && decision.decision.outcome === "selected"
+                      ? t.conversation.approvalDecline
+                      : outcome}
             </span>
           }
         >
+          <details>
+            <summary>{t.conversation.agentWording}</summary>
+            <p>{subject}</p>
+            {event.options.map((option) => (
+              <p key={option.optionId}>{option.name}</p>
+            ))}
+          </details>
           <PermissionDetails details={event.details} />
         </AnimatedDisclosure>
       );
@@ -252,7 +271,7 @@ function PermissionPrompt({
       <div
         ref={row}
         data-permission-id={pending ? identity : undefined}
-        className={`min-w-0 py-1 text-sm ${attachedTool ? "ml-6" : ""}`}
+        className={`min-w-0 py-1 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) ${attachedTool ? "ml-6" : ""}`}
       >
         {pending ? (
           (!attachedTool ||
@@ -379,8 +398,9 @@ export function StintStream({
   const renderEvent = (
     event: StintEvent,
     index: number,
-    afterWork = false,
+    _afterWork = false,
     attachedTool?: Extract<StintEvent, { type: "tool_call" }>,
+    showMessageMeta = false,
   ) => {
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
@@ -460,7 +480,7 @@ export function StintStream({
         >
           <section
             aria-label={t.stints.stintPlan}
-            className="ml-6 min-w-0 py-1 text-sm text-muted-foreground"
+            className="ml-6 min-w-0 py-1 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground"
           >
             <ol className="space-y-1">
               {event.entries.map((entry) => {
@@ -510,13 +530,20 @@ export function StintStream({
       const previous = [...stint.events.slice(0, position)]
         .reverse()
         .find((entry) => entry.type !== "other" && entry.type !== "permission_delivery");
-      const accepted = stint.events.some(
-        (entry) =>
-          entry.type === "permission" &&
-          entry.requestId === event.requestId &&
-          entry.decision.outcome === "selected" &&
-          ["allow_once", "allow_always"].includes(entry.decision.kind),
-      );
+      const accepted =
+        stint.events.some(
+          (entry) =>
+            entry.type === "permission" &&
+            entry.requestId === event.requestId &&
+            entry.decision.outcome === "selected" &&
+            ["allow_once", "allow_always"].includes(entry.decision.kind),
+        ) &&
+        !stint.events.some(
+          (entry) =>
+            entry.type === "permission_delivery" &&
+            entry.requestId === event.requestId &&
+            entry.outcome === "failed",
+        );
       if (previous?.type === "message" && accepted) return null;
     }
     const messagePosition = event.type === "message" ? stint.events.indexOf(event) : -1;
@@ -533,18 +560,35 @@ export function StintStream({
             entry.requestId === next.requestId &&
             entry.decision.outcome === "selected" &&
             ["allow_once", "allow_always"].includes(entry.decision.kind),
+        ) &&
+        !stint.events.some(
+          (entry) =>
+            entry.type === "permission_delivery" &&
+            entry.requestId === next.requestId &&
+            entry.outcome === "failed",
         );
       if (accepted) {
-        const title =
-          /^#\s+(.+)$/m.exec(event.text)?.[1] ??
-          (next?.type === "permission_request" ? next.title : undefined) ??
-          t.conversation.plan;
         return (
           <AnimatedDisclosure
             key={`accepted-plan:${event.id}`}
-            label={`${t.conversation.planAccepted} · ${title}`}
+            label={
+              stint.stage === "implement"
+                ? t.conversation.planImplementApproved
+                : t.conversation.planDocumentsApproved
+            }
           >
-            <Markdown>{event.text}</Markdown>
+            <Markdown className="text-base leading-relaxed [&_:not(pre)>code]:text-sm">
+              {event.text}
+            </Markdown>
+            {next?.type === "permission_request" && (
+              <details>
+                <summary>{t.conversation.agentWording}</summary>
+                <p>{next.title}</p>
+                {next.options.map((option) => (
+                  <p key={option.optionId}>{option.name}</p>
+                ))}
+              </details>
+            )}
           </AnimatedDisclosure>
         );
       }
@@ -585,7 +629,7 @@ export function StintStream({
         }
         animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
         transition={spring.arrive}
-        className={`stint-event group/message min-w-0 focus:outline focus:outline-2 focus:outline-ring [overflow-wrap:anywhere] stint-event-${event.type} ${conversation && event.type === "message" ? `pt-2 ${afterWork ? "pb-2" : "pb-4"}` : conversation && event.type === "developer_message" ? "pb-4" : conversation ? "" : "border-b border-border py-3"}`}
+        className={`stint-event group/message min-w-0 focus:outline focus:outline-2 focus:outline-ring [overflow-wrap:anywhere] stint-event-${event.type} ${conversation && event.type === "message" ? "py-(--conversation-message-padding)" : conversation ? "" : "border-b border-border py-3"}`}
         key={`${event.type}:${key}`}
       >
         {(event.type === "message" || event.type === "thought") && (
@@ -597,7 +641,7 @@ export function StintStream({
                 event.type === "thought"
                   ? "text-muted-foreground"
                   : conversation
-                    ? "[&>:first-child]:mt-0 [&>:last-child]:mb-0"
+                    ? "text-base leading-relaxed [&_:not(pre)>code]:text-sm [&>:first-child]:mt-0 [&>:last-child]:mb-0 [&_li+li]:mt-(--conversation-list-gap)"
                     : undefined
               }
             >
@@ -620,13 +664,15 @@ export function StintStream({
                   })()
                 : event.text}
             </Markdown>
-            {conversation && event.type === "message" && !streaming && (
+            {conversation && event.type === "message" && showMessageMeta && (
               <CopyMessage text={renderCoreText(event.message, event.text, t)} at={event.at} />
             )}
           </div>
         )}
         {event.type === "developer_message" && (
-          <div className="ml-auto w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-sm">
+          <div
+            className={`ml-auto w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 ${conversation ? "text-base" : "text-sm"}`}
+          >
             <span className="sr-only">{t.conversation.developer}</span>
             <p className="m-0 whitespace-pre-wrap">{event.text}</p>
             {event.delivery && (
@@ -743,7 +789,13 @@ export function StintStream({
           </p>
         )}
         {event.type === "permission" && (
-          <p className={conversation ? "text-sm text-muted-foreground" : undefined}>
+          <p
+            className={
+              conversation
+                ? "text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground"
+                : undefined
+            }
+          >
             {t.stints.permission}
             {event.automatic ? t.stints.automatic : ""} · {event.title ?? event.toolCallId} ·{" "}
             {event.decision.outcome === "selected"
@@ -785,7 +837,7 @@ export function StintStream({
         {conversation ? (
           <>
             {briefText && (
-              <details className="group/brief ml-auto mb-4 w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-sm">
+              <details className="group/brief ml-auto mb-4 w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-base">
                 <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                   <span className="sr-only">{t.conversation.developer}: </span>
                   <span className="block font-medium">
@@ -803,7 +855,9 @@ export function StintStream({
                     {t.conversation.hideBrief}
                   </span>
                 </summary>
-                <Markdown>{briefText}</Markdown>
+                <Markdown className="text-base leading-relaxed [&_:not(pre)>code]:text-sm">
+                  {briefText}
+                </Markdown>
               </details>
             )}
             <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />

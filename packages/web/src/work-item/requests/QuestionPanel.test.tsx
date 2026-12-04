@@ -6,6 +6,7 @@ import { questionsFromSchema, type StintEvent } from "@stintwork/core";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { recoveryPermission } from "../../recovery-test-fixtures";
+import { LanguageProvider, languageStorageKey } from "../../i18n/language";
 
 const schema = {
   type: "object",
@@ -36,6 +37,35 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
+  localStorage.removeItem(languageStorageKey);
+});
+
+test.each([
+  ["en", "clarify", "Write the documents as planned?"],
+  ["en", "implement", "Start implementing as planned?"],
+  ["zh-CN", "clarify", "按计划写入文档？"],
+  ["zh-CN", "implement", "按计划开始实施？"],
+] as const)("plan wording disclosure in %s %s", async (language, stage, title) => {
+  localStorage.setItem(languageStorageKey, language);
+  const user = userEvent.setup();
+  const permission = {
+    ...recoveryPermission("live"),
+    title: "Implement this plan?",
+    kind: "switch_mode",
+    options: [
+      { optionId: "implement_plan", name: "Yes, implement this plan", kind: "allow_once" as const },
+    ],
+  };
+  render(
+    <LanguageProvider>
+      <PlanCard stintId="s" request={permission} stage={{ name: stage, column: stage }} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(title)).toBeVisible();
+  expect(screen.getByText("Implement this plan?")).not.toBeVisible();
+  await user.click(screen.getByText(language === "en" ? "Agent's wording" : "智能体原文"));
+  expect(screen.getByText("Implement this plan?")).toBeVisible();
+  expect(screen.getByText("Yes, implement this plan")).toBeVisible();
 });
 
 const threeSchema = {
@@ -262,7 +292,7 @@ test.each([
   };
   render(<PlanCard stintId="s" request={permission} stage={{ name, column }} />);
   expect(screen.getByRole("button", { name: label })).toBeVisible();
-  expect(screen.getByText("Yes, implement this plan")).toBeVisible();
+  expect(screen.getByText("Yes, implement this plan")).not.toBeVisible();
   if (column !== "implement")
     expect(
       screen.getByText(new RegExp(`${name}:.*nothing is implemented or merged`)),

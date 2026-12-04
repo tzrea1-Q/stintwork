@@ -37,6 +37,7 @@ export function Timeline({
     index: number,
     afterWork?: boolean,
     attachedTool?: Extract<StintEvent, { type: "tool_call" }>,
+    showMessageMeta?: boolean,
   ) => ReactNode;
 }) {
   const { t } = useLanguage();
@@ -96,7 +97,7 @@ export function Timeline({
             previous.event.type === "permission" ||
             previous.event.type === "question_request" ||
             previous.event.type === "question_answer"));
-      return renderEvent(row.event, index, afterWork);
+      return renderEvent(row.event, index, afterWork, undefined, previous?.kind === "turn-fold");
     }
     if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;
     if (row.kind === "attempt-fold") return null;
@@ -109,9 +110,11 @@ export function Timeline({
               ? t.timeline.worked
               : t.timeline.workedFor(formatDuration(row.duration, t))
           }
-          className="[&>summary]:border-b [&>summary]:border-border [&>summary]:pb-1.5"
+          className="[&>summary]:border-b [&>summary]:border-border"
         >
-          {row.rows.map((child, childIndex) => renderRow(child, childIndex, row.rows, true))}
+          <div data-turn-rows className="flex flex-col gap-(--conversation-row-gap)">
+            {row.rows.map((child, childIndex) => renderRow(child, childIndex, row.rows, true))}
+          </div>
         </AnimatedDisclosure>
       );
     const first = row.events[0];
@@ -129,20 +132,25 @@ export function Timeline({
     const editedTools = new Set(
       row.events.flatMap((event) => (event.type === "file_edit" ? [event.toolCallId] : [])),
     );
-    const entries = row.events
-      .filter(
-        (event) =>
-          !(
-            event.type === "tool_call" &&
-            event.kind === "edit" &&
-            editedTools.has(event.toolCallId)
-          ),
-      )
-      .flatMap((event) =>
-        event.type === "tool_call" && event.kind === "read" && (event.locations?.length ?? 0) > 1
-          ? (event.locations?.map((location) => ({ ...event, locations: [location] })) ?? [event])
-          : [event],
+    const visibleEntries = row.events.filter(
+      (event) =>
+        !(event.type === "tool_call" && event.kind === "edit" && editedTools.has(event.toolCallId)),
+    );
+    if (visibleEntries.length === 1 && visibleEntries[0].type !== "thought")
+      return (
+        <WorkEntry
+          key={`work:${key}`}
+          event={visibleEntries[0]}
+          finished={finished}
+          live={row.kind === "work-live"}
+          worktreePath={stint.worktree.path}
+        />
       );
+    const entries = visibleEntries.flatMap((event) =>
+      event.type === "tool_call" && event.kind === "read" && (event.locations?.length ?? 0) > 1
+        ? (event.locations?.map((location) => ({ ...event, locations: [location] })) ?? [event])
+        : [event],
+    );
     const rendered: ReactNode[] = [];
     for (let i = 0; i < entries.length; ) {
       const entry = entries[i];
@@ -157,7 +165,7 @@ export function Timeline({
         if (reads.length > 1) {
           rendered.push(
             <div key={`reads:${i}`} className="min-w-0">
-              <p className="flex items-center gap-2 py-0.5 text-sm text-muted-foreground">
+              <p className="flex min-h-(--conversation-row-height) items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
                 <Eye aria-hidden="true" className="size-4 shrink-0" />
                 {t.timeline.read(reads.length)}
               </p>
@@ -211,18 +219,20 @@ export function Timeline({
     if (entries.length > 1)
       return (
         <AnimatedDisclosure key={`work:${key}`} label={summarizeToolGroup(entries, t)}>
-          <div className="max-h-[min(18rem,50dvh)] overflow-y-auto">{rendered}</div>
+          <div className="flex max-h-[min(18rem,50dvh)] flex-col gap-(--conversation-row-gap) overflow-y-auto">
+            {rendered}
+          </div>
         </AnimatedDisclosure>
       );
     return <Fragment key={`work:${key}`}>{rendered}</Fragment>;
   };
   return (
-    <>
+    <div data-timeline-rows className="flex flex-col gap-(--conversation-block-gap)">
       {rows.filter((row) => row.kind !== "worktree-setup").map(renderRow)}
       {rows.some((row) => row.kind === "working") &&
         !rows.some((row) => row.kind === "work-live") &&
         pendingStintPermissions(stint).length === 0 &&
         pendingStintQuestions(stint).length === 0 && <LiveThinking />}
-    </>
+    </div>
   );
 }

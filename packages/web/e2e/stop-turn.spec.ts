@@ -7,6 +7,7 @@ import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { fixtureEvents } from "./timeline.fixture";
+import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
@@ -14,6 +15,7 @@ for (const language of ["en", "zh-CN"] as const) {
       ? (["light", "dark"] as const)
       : (["light"] as const)) {
       test(`stop turn ${width} ${language} ${colorScheme}`, async ({ page }, info) => {
+        await stubLanguagePreference(page, language);
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: 700 });
         await page.emulateMedia({ colorScheme });

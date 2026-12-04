@@ -66,6 +66,31 @@ test("Chinese labels and keyboard choices are available", async () => {
   expect(within(card).getByText(zhCN.conversation.closeStage.warning)).toBeVisible();
 });
 
+test.each([
+  ["added", null, "# New ADR"],
+  ["modified", "# Old", "# Updated"],
+  ["deleted", "# Removed", null],
+] as const)("opens a %s proposal and preserves its decision", async (kind, before, after) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      proposals: [{ path: "GLOSSARY.md", kind, before, after, hash: "a".repeat(64) }],
+    }),
+  );
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  const checkbox = within(card).getByRole("checkbox", { name: "GLOSSARY.md" });
+  await user.click(checkbox);
+  const file = within(card).getByText(`GLOSSARY.md · ${en.conversation.closeStage[kind]}`);
+  await user.click(file);
+  expect(card.querySelector("[data-diff-path='GLOSSARY.md']")).not.toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Preview" }));
+  expect(within(card).getByRole("heading", { name: (after ?? before)?.slice(2) })).toBeVisible();
+  await user.click(file);
+  expect(checkbox).not.toBeChecked();
+});
+
 test("preview collects choices and confirms unresolved before closing", async () => {
   const fetcher = vi
     .spyOn(globalThis, "fetch")
@@ -78,11 +103,7 @@ test("preview collects choices and confirms unresolved before closing", async ()
   expect(proposal).toBeChecked();
   await user.click(proposal);
   expect(within(card).getByText(en.conversation.closeStage.warning)).toBeVisible();
-  const button = within(card).getByRole("button", { name: "Approve and move to Spec" });
-  expect(button).toBeDisabled();
-  await user.click(
-    within(card).getByRole("checkbox", { name: en.conversation.closeStage.confirm }),
-  );
+  const button = within(card).getByRole("button", { name: "Confirm and approve" });
   await user.click(button);
   expect(fetcher).toHaveBeenLastCalledWith(
     "/api/work-items/first/close-stage",
@@ -92,10 +113,36 @@ test("preview collects choices and confirms unresolved before closing", async ()
         decisions: { "GLOSSARY.md": "reject" },
         previewHashes: { "GLOSSARY.md": "a".repeat(64) },
         unresolvedConfirmed: true,
+        confirmedUnresolved: preview.unresolved,
       }),
     }),
   );
   expect(screen.queryByRole("region", { name: "Approve and move to Spec" })).toBeNull();
+});
+
+test("a new handoff requires confirmation of the new text before resuming", async () => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({ id, status: "pending" })),
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(
+      response({ code: "unresolved-unconfirmed", unresolved: "New question?", progress }, 409),
+    )
+    .mockResolvedValueOnce(response({ ...preview, unresolved: "New question?", progress }))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Confirm and approve" }));
+  expect(await screen.findByText("New question?")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(String(posts[0][1]?.body)).confirmedUnresolved).toBe("Question?");
+  expect(JSON.parse(String(posts[1][1]?.body)).confirmedUnresolved).toBe("New question?");
 });
 
 test("blockers jump to their request and disable approval", async () => {
@@ -193,7 +240,7 @@ test("keeps failed progress, disabled retry and its reasons before the checklist
   expect(within(progress).getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
   expect(within(progress).getByText(en.conversation.closeStage.working)).toBeVisible();
   expect(within(progress).getByText(en.conversation.closeStage.confirmFirst)).toBeVisible();
-  expect(within(progress).getByRole("button", { name: "Retry" })).toBeDisabled();
+  expect(within(progress).getByRole("button", { name: "Confirm and approve" })).toBeDisabled();
   expect(
     progress.compareDocumentPosition(within(card).getByRole("checkbox", { name: /GLOSSARY/ })) &
       Node.DOCUMENT_POSITION_FOLLOWING,

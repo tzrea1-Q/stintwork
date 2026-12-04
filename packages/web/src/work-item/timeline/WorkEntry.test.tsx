@@ -47,6 +47,10 @@ test("shows command output and status in a keyboard disclosure", () => {
   );
   const summary = screen.getByText("npm test", { selector: "span" }).closest("summary");
   expect(summary).not.toBeNull();
+  expect(summary).toHaveClass("min-h-(--conversation-row-height)", "focus-visible:outline-2");
+  expect(summary).not.toHaveClass("py-0.5");
+  summary?.focus();
+  expect(summary).toHaveFocus();
   fireEvent.click(summary as HTMLElement);
   expect(screen.getByText("failure output")).toBeVisible();
   expect(screen.getByText(/failed/)).toBeVisible();

@@ -3,9 +3,91 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
+import { Markdown } from "../../ui/Markdown";
+import { unifiedLineDiff } from "@stintwork/core";
+import { ReviewDiff } from "../../ReviewOverlay";
+import type { WorkItemDiff } from "@stintwork/git";
 import type { DrawerState } from "../useDrawerState";
 
-type Proposal = { path: string; kind: "added" | "modified" | "deleted"; hash: string };
+type Proposal = {
+  path: string;
+  kind: "added" | "modified" | "deleted";
+  hash: string;
+  before: string | null;
+  after: string | null;
+};
+
+function ProposalFile({
+  proposal,
+  labels,
+}: {
+  proposal: Proposal;
+  labels: DrawerState["t"]["conversation"]["closeStage"];
+}) {
+  const [view, setView] = useState<"diff" | "preview">("diff");
+  const parts = unifiedLineDiff(proposal.before, proposal.after ?? "");
+  const hunks = parts.map((part) => {
+    const match = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@/.exec(part.header);
+    let old = Number(match?.[1] ?? 0);
+    let next = Number(match?.[3] ?? 0);
+    return {
+      header: part.header,
+      oldStart: old,
+      oldCount: Number(match?.[2] ?? 0),
+      newStart: next,
+      newCount: Number(match?.[4] ?? 0),
+      lines: part.lines.map((line) => ({
+        kind: line.kind,
+        text: line.text,
+        noNewline: line.noNewline,
+        oldLine: line.kind === "added" ? null : old++,
+        newLine: line.kind === "removed" ? null : next++,
+      })),
+    };
+  });
+  const lines = hunks.flatMap((hunk) => hunk.lines);
+  const diff: WorkItemDiff = {
+    branch: "",
+    mainBranch: "",
+    mainCommit: "",
+    mergeBase: "",
+    headCommit: "",
+    files: [
+      {
+        path: proposal.path,
+        status: proposal.kind === "deleted" ? "removed" : proposal.kind,
+        additions: lines.filter((line) => line.kind === "added").length,
+        deletions: lines.filter((line) => line.kind === "removed").length,
+        binary: false,
+        hunks,
+      },
+    ],
+  };
+  return (
+    <details className="min-w-0">
+      <summary className="cursor-pointer break-all underline">
+        {proposal.path} · {labels[proposal.kind]}
+      </summary>
+      <div className="min-w-0 space-y-2 py-2">
+        {proposal.path.toLowerCase().endsWith(".md") && (
+          <div className="flex gap-2">
+            <Button aria-pressed={view === "diff"} onClick={() => setView("diff")}>
+              {labels.diff}
+            </Button>
+            <Button aria-pressed={view === "preview"} onClick={() => setView("preview")}>
+              {labels.preview}
+            </Button>
+          </div>
+        )}
+        {view === "preview" ? (
+          <Markdown>{proposal.after ?? proposal.before ?? ""}</Markdown>
+        ) : (
+          <ReviewDiff diff={diff} />
+        )}
+      </div>
+    </details>
+  );
+}
 type Step = {
   id: "handoff" | "checkpoint" | "memory" | "approval";
   status: "pending" | "done" | "failed";
@@ -116,7 +198,7 @@ export function CloseStageCard({
       controller.abort();
     };
   }, [busy, load]);
-  async function close(current = preview) {
+  async function close(current = preview, confirmation = confirmed) {
     if (!current || busy) return;
     setBusy(true);
     setError("");
@@ -126,7 +208,7 @@ export function CloseStageCard({
           ...previous,
           progress: previous.progress ?? {
             decisions,
-            unresolvedConfirmed: confirmed,
+            unresolvedConfirmed: confirmation,
             steps: (["handoff", "checkpoint", "memory", "approval"] as const).map((id) => ({
               id,
               status: "pending" as const,
@@ -143,7 +225,10 @@ export function CloseStageCard({
           previewHashes: Object.fromEntries(
             current.proposals.map(({ path, hash }) => [path, hash]),
           ),
-          unresolvedConfirmed: confirmed,
+          unresolvedConfirmed: confirmation,
+          ...(confirmation && current.unresolved
+            ? { confirmedUnresolved: current.unresolved }
+            : {}),
         }),
       });
       const result = await response.json();
@@ -267,12 +352,17 @@ export function CloseStageCard({
   const action = (
     <Button
       variant="primary"
-      disabled={busy || blockers.length > 0 || showConfirmationReason || state.githubReadOnly}
-      onClick={() => void close()}
+      disabled={busy || blockers.length > 0 || state.githubReadOnly}
+      onClick={() => {
+        if (showConfirmationReason) setConfirmed(true);
+        void close(preview, confirmed || showConfirmationReason);
+      }}
     >
-      {preview.progress?.steps.some((step) => step.status === "failed") && !changed.length
-        ? labels.retry
-        : title}
+      {showConfirmationReason
+        ? labels.confirmApprove
+        : preview.progress?.steps.some((step) => step.status === "failed") && !changed.length
+          ? labels.retry
+          : title}
     </Button>
   );
   const blockerLines = blockers.map((code) => {
@@ -366,7 +456,7 @@ export function CloseStageCard({
           <ul className="space-y-2 py-2">
             {preview.proposals.map((proposal, index) => (
               <li key={proposal.path} className="min-w-0">
-                <label htmlFor={`${id}-${index}`} className="flex items-start gap-2">
+                <div className="flex items-start gap-2">
                   <Checkbox
                     id={`${id}-${index}`}
                     checked={decisions[proposal.path] !== "reject"}
@@ -378,11 +468,14 @@ export function CloseStageCard({
                       }))
                     }
                   />
-                  <span className="min-w-0 break-all">
-                    {proposal.path} · {labels[proposal.kind]}{" "}
+                  <div className="min-w-0">
+                    <label htmlFor={`${id}-${index}`} className="sr-only">
+                      {proposal.path}
+                    </label>
+                    <ProposalFile proposal={proposal} labels={labels} />
                     {changed.includes(proposal.path) && <strong>{labels.newProposal}</strong>}
-                  </span>
-                </label>
+                  </div>
+                </div>
                 {decisions[proposal.path] === "reject" && <p className="pl-6">{labels.warning}</p>}
               </li>
             ))}
@@ -391,17 +484,8 @@ export function CloseStageCard({
       )}
       {preview.unresolved && (
         <div className="space-y-2">
-          <h4 className="font-semibold text-foreground">{labels.unresolved}</h4>
+          <h4 className="font-semibold text-foreground">{labels.confirmStep}</h4>
           <p className="whitespace-pre-wrap break-words">{preview.unresolved}</p>
-          <label htmlFor={`${id}-confirm`} className="flex gap-2">
-            <Checkbox
-              id={`${id}-confirm`}
-              checked={confirmed}
-              disabled={busy}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            <span>{labels.confirm}</span>
-          </label>
         </div>
       )}
       {!preview.progress && (

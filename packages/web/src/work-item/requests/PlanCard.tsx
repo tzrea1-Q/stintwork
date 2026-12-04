@@ -36,7 +36,6 @@ export function PlanCard({
   const sending = useRef(false);
   const unavailable = pending || request.binding === "reconnecting" || request.answering;
   const documents = !!stage && stage.column !== "implement";
-  const option = request.options.find((entry) => entry.optionId === "implement_plan");
   let plan = "";
   try {
     const value: unknown = JSON.parse(request.details ?? "{}").rawInput?.plan;
@@ -86,13 +85,21 @@ export function PlanCard({
         </p>
       )}
       <section className="px-1" aria-label={t.conversation.plan}>
-        <p className="text-xs text-muted-foreground">{request.title}</p>
-        {option && <p className="text-xs text-muted-foreground">{option.name}</p>}
-        {documents && (
-          <p className="text-xs text-muted-foreground">
-            {t.conversation.writeDocumentsHint(stage.name)}
-          </p>
-        )}
+        <p className="font-semibold">
+          {documents ? t.conversation.planDocumentsQuestion : t.conversation.planImplementQuestion}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {documents
+            ? t.conversation.writeDocumentsHint(stage.name)
+            : t.conversation.planImplementHint}
+        </p>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{t.conversation.agentWording}</summary>
+          <p>{request.title}</p>
+          {request.options.map((option) => (
+            <p key={option.optionId}>{option.name}</p>
+          ))}
+        </details>
         <div className="mt-3 flex items-center gap-2 text-sm font-semibold">
           <ListChecks className="size-icon-sm" aria-hidden="true" />
           {t.stints.plan}

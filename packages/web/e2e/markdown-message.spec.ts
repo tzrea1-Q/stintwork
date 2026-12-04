@@ -7,6 +7,7 @@ import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { fixtureEvents } from "./timeline.fixture";
+import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
@@ -14,6 +15,7 @@ for (const language of ["en", "zh-CN"] as const) {
       ? (["light", "dark"] as const)
       : (["light"] as const)) {
       test(`finished Markdown ${language} ${width} ${scheme}`, async ({ page }, info) => {
+        await stubLanguagePreference(page, language);
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme: scheme });
@@ -26,7 +28,7 @@ for (const language of ["en", "zh-CN"] as const) {
         }, language);
         const snapshot = structuredClone(dialogSnapshot);
         const item = snapshot.workItems[0];
-        const markdown = `## Result\n\n\`\`\`ts\nconst value = "${"long-content-".repeat(30)}";\n\`\`\`\n\n| Name | Value |\n| --- | --- |\n| first | result |`;
+        const markdown = `## Result\n\nParagraph for rhythm.\n\n- First item\n- Second item\n\n\`\`\`ts\nconst value = "${"long-content-".repeat(30)}";\n\`\`\`\n\n| Name | Value |\n| --- | --- |\n| first | result |`;
         const events: StintEvent[] = [
           ...fixtureEvents().filter(
             (event) =>
@@ -69,6 +71,27 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(table.locator("tr").first()).toHaveCSS("border-bottom-width", "1px");
         await expect(message.getByRole("button", { name: t.timeline.copyMessage })).toBeVisible();
         await expect(message.locator('time[datetime="2026-12-03T18:35:00Z"]')).toBeVisible();
+        const rhythm = await message.evaluate((element) => {
+          const paragraph = element.querySelector("p");
+          const items = element.querySelectorAll("li");
+          const time = element.querySelector("time");
+          if (!paragraph || items.length < 2 || !time) throw new Error("Missing rhythm fixture");
+          const text = getComputedStyle(paragraph);
+          const stamp = getComputedStyle(time);
+          return {
+            font: parseFloat(text.fontSize),
+            line: parseFloat(text.lineHeight),
+            pitch: items[1].getBoundingClientRect().top - items[0].getBoundingClientRect().top,
+            timeFont: parseFloat(stamp.fontSize),
+            timeLine: parseFloat(stamp.lineHeight),
+          };
+        });
+        expect(rhythm.font).toBeCloseTo(14, 0);
+        expect(rhythm.line).toBeCloseTo(22.75, 0);
+        expect(rhythm.pitch).toBeGreaterThanOrEqual(25);
+        expect(rhythm.pitch).toBeLessThanOrEqual(29);
+        expect(rhythm.timeFont).toBeCloseTo(12, 0);
+        expect(rhythm.timeLine).toBeCloseTo(16, 0);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("finished-markdown.png") });
       });

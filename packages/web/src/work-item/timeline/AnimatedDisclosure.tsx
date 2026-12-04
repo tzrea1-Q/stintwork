@@ -40,7 +40,7 @@ export function AnimatedDisclosure({
           event.preventDefault();
           toggle();
         }}
-        className="flex cursor-pointer list-none items-center gap-1 rounded-sm py-0.5 text-sm focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+        className="flex min-h-(--conversation-row-height) cursor-pointer list-none items-center gap-1 rounded-sm text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
       >
         <span className="min-w-0">{label}</span>
         <ChevronRight

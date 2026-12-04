@@ -3,6 +3,13 @@
  * Adapted from pingdotgg/t3code apps/web/src/index.css @ f98130d9b5518d36d789b0c718ba7e96a55c4397
  */
 :root {
+  --conversation-row-height: 24px;
+  --conversation-row-font-size: 14px;
+  --conversation-row-line-height: 1.625;
+  --conversation-row-gap: 4px;
+  --conversation-block-gap: 6px;
+  --conversation-message-padding: 2px;
+  --conversation-list-gap: 4px;
   --detail-small-text: 11px;
   --detail-tiny-text: 10px;
   --detail-heading-tracking: -0.03em;

@@ -166,7 +166,7 @@ for (const language of ["en", "zh-CN"] as const) {
         .click();
       await expect(area.getByRole("checkbox", { name: /GLOSSARY/ })).toBeVisible();
       await expect(area.getByRole("checkbox", { name: /AGENTS/ })).toBeVisible();
-      await checkActions(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"));
+      await checkActions(t.conversation.closeStage.confirmApprove);
       await expect(area.locator("[data-request-secondary]")).toHaveCount(0);
       const start = page
         .locator(".drawer-footer [data-request-secondary]")

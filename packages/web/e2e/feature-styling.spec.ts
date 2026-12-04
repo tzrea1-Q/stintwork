@@ -251,6 +251,7 @@ for (const language of ["en", "zh-CN"] as const) {
               decisions: {},
               previewHashes: {},
               unresolvedConfirmed: true,
+              confirmedUnresolved: recorded.handoff?.unresolved,
             });
             snapshot.workItems[0] = {
               ...snapshot.workItems[0],
@@ -294,10 +295,9 @@ for (const language of ["en", "zh-CN"] as const) {
           const close = drawer.getByRole("region", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
           });
-          await close.getByRole("checkbox", { name: t.conversation.closeStage.confirm }).check();
           await close
             .getByRole("button", {
-              name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
+              name: t.conversation.closeStage.confirmApprove,
             })
             .click();
           await drawer.getByRole("button", { name: t.conversation.details }).click();

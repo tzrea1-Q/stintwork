@@ -19,8 +19,45 @@ import {
 } from "./summary";
 import { en } from "../../i18n/en";
 import { zhCN } from "../../i18n/zh-CN";
+import { fixtureEvents } from "../../../e2e/timeline.fixture";
 
 const base = { status: "finished" as const, waiting: false, finishing: false };
+test("the live progress replay keeps the former last message inside the completed turn", () => {
+  const events: StintEvent[] = fixtureEvents().filter(
+    (event) =>
+      event.type !== "permission_request" &&
+      event.type !== "conversation_state" &&
+      event.type !== "developer_message",
+  );
+  events.push(
+    { type: "message", id: "intermediate-meta", text: "Intermediate footer check" },
+    { type: "message", id: "terminal-meta", text: "Terminal footer check" },
+    { type: "tool_call", toolCallId: "live-command", kind: "execute" },
+    {
+      type: "developer_message",
+      id: "reply",
+      text: "Continue fixture turn",
+      delivery: "delivered",
+    },
+    { type: "tool_call", toolCallId: "next", kind: "read" },
+  );
+  const rows = deriveTimelineRows({ ...base, events });
+  const fold = rows.find(
+    (row) =>
+      row.kind === "turn-fold" &&
+      row.rows.some(
+        (child) =>
+          child.kind === "message" &&
+          child.event.type === "message" &&
+          child.event.text === "Latest fixture message",
+      ),
+  );
+  expect(fold).toBeDefined();
+  expect(rows).toContainEqual({
+    kind: "message",
+    event: { type: "message", id: "terminal-meta", text: "Terminal footer check" },
+  });
+});
 test("folds work and setup while leaving messages and permissions visible and telemetry absent", () => {
   const events: StintEvent[] = [
     { type: "message", id: "agent-preparation-1", text: "setup" },

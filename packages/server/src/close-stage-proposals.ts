@@ -10,6 +10,8 @@ export type CloseStageProposal = {
   path: string;
   kind: "added" | "modified" | "deleted";
   hash: string;
+  before: string | null;
+  after: string | null;
 };
 
 function git(root: string, args: string[], buffer = false): Buffer {
@@ -95,6 +97,8 @@ export function closeStageProposals(
               : ("deleted" as const)
             : ("added" as const),
           hash: hash(after),
+          before: before?.bytes.toString("utf8") ?? null,
+          after: after?.bytes.toString("utf8") ?? null,
         },
       ];
     });

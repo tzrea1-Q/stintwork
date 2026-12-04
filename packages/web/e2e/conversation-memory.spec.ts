@@ -24,8 +24,20 @@ for (const language of ["en", "zh-CN"] as const) {
       const stint = finishRequestPanel(snapshot, pending);
       const item = snapshot.workItems[0];
       const proposals = [
-        { path: "GLOSSARY.md", kind: "modified", hash: "a".repeat(64) },
-        { path: "AGENTS.md", kind: "added", hash: "b".repeat(64) },
+        {
+          path: "GLOSSARY.md",
+          kind: "modified",
+          hash: "a".repeat(64),
+          before: "# Old glossary",
+          after: "# New glossary",
+        },
+        {
+          path: "docs/adr/new.md",
+          kind: "added",
+          hash: "b".repeat(64),
+          before: null,
+          after: "# New decision",
+        },
       ];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
       await page.route("**/api/stints/panel", (route) => route.fulfill({ json: { stint } }));
@@ -54,22 +66,34 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await expect(card).toBeVisible();
       await expect(card.getByRole("checkbox", { name: /GLOSSARY/ })).toBeChecked();
-      await card.getByRole("checkbox", { name: /AGENTS/ }).uncheck();
+      await card.getByRole("checkbox", { name: /docs\/adr/ }).uncheck();
       await expect(card.getByText(t.conversation.closeStage.warning)).toBeVisible();
-      await card.getByRole("checkbox", { name: t.conversation.closeStage.confirm }).check();
+      for (const [path, heading] of [
+        ["GLOSSARY.md", "New glossary"],
+        ["docs/adr/new.md", "New decision"],
+      ]) {
+        const file = card.locator("summary").filter({ hasText: path });
+        await file.click();
+        await card.getByRole("button", { name: t.conversation.closeStage.preview }).click();
+        await expect(card.getByRole("heading", { name: heading })).toBeVisible();
+        await file.focus();
+        await page.keyboard.press("Enter");
+        await expect(file).toBeFocused();
+      }
       await assertLayout(page);
       await page.screenshot({ path: info.outputPath("memory-proposals.png") });
       await card
         .getByRole("button", {
-          name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
+          name: t.conversation.closeStage.confirmApprove,
         })
         .click();
       await expect
         .poll(() => decision)
         .toEqual({
-          decisions: { "AGENTS.md": "reject" },
-          previewHashes: { "GLOSSARY.md": "a".repeat(64), "AGENTS.md": "b".repeat(64) },
+          decisions: { "docs/adr/new.md": "reject" },
+          previewHashes: { "GLOSSARY.md": "a".repeat(64), "docs/adr/new.md": "b".repeat(64) },
           unresolvedConfirmed: true,
+          confirmedUnresolved: "Long unresolved question.",
         });
     });
   }

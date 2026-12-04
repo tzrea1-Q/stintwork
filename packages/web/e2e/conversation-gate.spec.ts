@@ -83,11 +83,12 @@ for (const language of ["en", "zh-CN"] as const) {
           name: t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
         });
         const approve = gate.getByRole("button", {
-          name: t.conversation.closeStage.title(language === "en" ? "Review" : "审查"),
+          name:
+            unresolved === "None"
+              ? t.conversation.closeStage.title(language === "en" ? "Review" : "审查")
+              : t.conversation.closeStage.confirmApprove,
         });
         await expect(gate).toBeVisible();
-        if (unresolved !== "None")
-          await gate.getByRole("checkbox", { name: t.conversation.closeStage.confirm }).check();
         await expect(approve).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("gate.png") });
@@ -97,6 +98,7 @@ for (const language of ["en", "zh-CN"] as const) {
           decisions: {},
           previewHashes: {},
           unresolvedConfirmed: unresolved !== "None",
+          ...(unresolved === "None" ? {} : { confirmedUnresolved: unresolved }),
         });
         await page.reload();
         const conversation = page.getByRole("region", { name: t.conversation.title });

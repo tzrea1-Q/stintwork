@@ -76,6 +76,25 @@ test("developer messages preserve line breaks and name the speaker for screen re
   expect(message.parentElement).toHaveClass("ml-auto", "max-w-[80%]", "bg-muted");
 });
 
+test("conversation uses its own type sizes for messages and the brief", async () => {
+  const current = stint([
+    { type: "message", id: "answer", text: "Answer with `inline code`" },
+    { type: "developer_message", id: "reply", text: "Developer reply" },
+  ]);
+  const user = userEvent.setup();
+  const view = render(<StintStream stint={{ ...current, waiting: true }} conversation />);
+  const markdown = screen.getByText("inline code").closest(".markdown");
+  expect(markdown).toHaveClass("text-base", "leading-relaxed", "[&_:not(pre)>code]:text-sm");
+  expect(screen.getByText("Developer reply").parentElement).toHaveClass("text-base");
+  const brief = screen.getByText("Show full brief").closest("details");
+  expect(brief).toHaveClass("text-base");
+  await user.click(screen.getByText("Show full brief"));
+  expect(brief?.querySelector(".markdown")).toHaveClass("text-base", "leading-relaxed");
+  view.rerender(<StintStream stint={{ ...current, waiting: true }} />);
+  expect(screen.getByText("inline code").closest(".markdown")).toHaveClass("text-sm");
+  expect(screen.getByText("Developer reply").parentElement).toHaveClass("text-sm");
+});
+
 test("Chinese stint replay translates authored diagnostics while old diagnostics remain verbatim", () => {
   localStorage.setItem(languageStorageKey, "zh-CN");
   const recorded = stint();
@@ -488,6 +507,67 @@ test("conversation groups steps in order, retaining late tool updates in their o
   expect(screen.getByText(/completed/)).toBeVisible();
 });
 
+test("folded walkthrough work shows one visible tool directly and keeps nonempty thoughts grouped", async () => {
+  const events: StintEvent[] = [
+    { type: "thought", id: "empty-read", text: " \n " },
+    {
+      type: "tool_call",
+      toolCallId: "read",
+      kind: "read",
+      locations: [{ path: "/worktree/a.md" }, { path: "/worktree/b.md" }],
+    },
+    {
+      type: "question_request",
+      requestId: "question",
+      message: "Choose",
+      questions: [],
+      schema: {},
+    },
+    { type: "question_answer", requestId: "question", outcome: "accept", answers: {} },
+    { type: "thought", id: "empty-command", text: "\n" },
+    { type: "tool_call", toolCallId: "command", kind: "execute", command: "git diff --check" },
+    { type: "message", id: "intermediate", text: "Next" },
+    { type: "thought", id: "thought", text: "Planning document placement" },
+    { type: "tool_call", toolCallId: "other-command", kind: "execute", command: "git status" },
+    { type: "message", id: "answer", text: "Done" },
+  ];
+  const user = userEvent.setup();
+  render(
+    <StintStream
+      stint={{
+        ...stint(events),
+        status: "finished",
+        worktree: { path: "/worktree", branch: "branch" },
+      }}
+      conversation
+      replay
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Worked" }));
+  expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "git diff --check" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read 1 file" })).toBeNull();
+  const group = screen.getByRole("button", { name: "Ran 1 command" });
+  await user.click(group);
+  expect(screen.getByRole("button", { name: "Planning document placement" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "git status" })).toBeVisible();
+});
+
+test("a live single read with multiple locations stays one tool row", () => {
+  const current = stint([
+    { type: "thought", id: "empty", text: " \n" },
+    {
+      type: "tool_call",
+      toolCallId: "read",
+      kind: "read",
+      locations: [{ path: "/worktree/a.md" }, { path: "/worktree/b.md" }],
+    },
+  ]);
+  render(<StintStream stint={current} conversation />);
+  expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Read 2 files" })).toBeNull();
+});
+
 test("an accepted plan is a collapsed record", async () => {
   const current = stint([
     { type: "message", id: "plan", text: "# Document plan\n\nWrite the specification." },
@@ -516,11 +596,59 @@ test("an accepted plan is a collapsed record", async () => {
   render(<StintStream stint={{ ...current, status: "finished" }} conversation replay />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Worked" }));
-  const plan = screen.getByRole("button", { name: "Plan · Accepted · Document plan" });
+  const plan = screen.getByRole("button", { name: "Approved: start implementing as planned" });
   expect(plan).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Write the specification.")).toBeNull();
   await user.click(plan);
   expect(screen.getByText("Write the specification.")).toBeVisible();
+  expect(screen.getByText("Implement this plan?")).not.toBeVisible();
+  await user.click(screen.getByText("Agent's wording"));
+  expect(screen.getByText("Implement this plan?")).toBeVisible();
+});
+
+test.each([
+  ["en", "clarify", "Approved: write the documents as planned", "Agent's wording"],
+  ["en", "implement", "Approved: start implementing as planned", "Agent's wording"],
+  ["zh-CN", "clarify", "已批准：按计划写入文档", "智能体原文"],
+  ["zh-CN", "implement", "已批准：按计划开始实施", "智能体原文"],
+] as const)("answered plan wording in %s %s", async (language, stage, title, wording) => {
+  localStorage.setItem(languageStorageKey, language);
+  const events: StintLogEvent[] = [
+    { type: "message", id: "plan", text: "Proposed plan" },
+    {
+      type: "permission_request",
+      requestId: "plan",
+      toolCallId: "plan",
+      title: "Implement this plan?",
+      kind: "switch_mode",
+      automatic: false,
+      options: [{ optionId: "yes", name: "Yes, implement this plan", kind: "allow_once" }],
+    },
+    {
+      type: "permission",
+      requestId: "plan",
+      toolCallId: "plan",
+      title: "Implement this plan?",
+      kind: "switch_mode",
+      automatic: false,
+      decision: { outcome: "selected", optionId: "yes", kind: "allow_once" },
+    },
+    { type: "message", id: "done", text: "Done" },
+  ];
+  const user = userEvent.setup();
+  render(
+    <LanguageProvider>
+      <StintStream stint={{ ...stint(events), stage, status: "finished" }} conversation replay />
+    </LanguageProvider>,
+  );
+  await user.click(
+    screen.getByRole("button", { name: language === "en" ? "Worked" : "已完成工作" }),
+  );
+  await user.click(screen.getByRole("button", { name: title }));
+  expect(screen.getByText("Implement this plan?")).not.toBeVisible();
+  await user.click(screen.getByText(wording));
+  expect(screen.getByText("Yes, implement this plan")).toBeVisible();
+  localStorage.removeItem(languageStorageKey);
 });
 
 test("a developer message separates step groups and conversation state stays invisible", async () => {
@@ -880,6 +1008,45 @@ test("finished message footer shows copy and localized recorded time, but stream
   );
 });
 
+test("only the terminal message of a completed or interrupted turn has a footer", async () => {
+  const current = stint([
+    { type: "message", id: "first", text: "Intermediate" },
+    { type: "tool_call", toolCallId: "work", title: "Work" },
+    { type: "message", id: "last", text: "Terminal" },
+  ]);
+  const view = render(<StintStream conversation stint={current} />);
+  expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  view.rerender(<StintStream conversation stint={{ ...current, waiting: true }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
+  expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(1);
+  expect(screen.getByText("Intermediate").closest(".stint-event-message")).not.toContainElement(
+    screen.getByRole("button", { name: "Copy message" }),
+  );
+  view.rerender(<StintStream conversation stint={{ ...current, status: "interrupted" }} />);
+  expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(1);
+});
+
+test("replay retains an intermediate message inside its completed turn", async () => {
+  const current = stint([
+    { type: "message", id: "first", text: "Latest fixture message" },
+    { type: "message", id: "intermediate", text: "Intermediate footer check" },
+    { type: "message", id: "terminal", text: "Terminal footer check" },
+    {
+      type: "developer_message",
+      id: "reply",
+      text: "Continue fixture turn",
+      delivery: "delivered",
+    },
+  ]);
+  const user = userEvent.setup();
+  render(<StintStream conversation replay stint={{ ...current, status: "finished" }} />);
+  expect(screen.getByText("Terminal footer check")).toBeVisible();
+  expect(screen.queryByText("Latest fixture message")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Worked" }));
+  expect(screen.getByText("Latest fixture message")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(1);
+});
+
 test("conversation message spacing follows work rows without adding work dividers", () => {
   const current = stint([
     { type: "tool_call", toolCallId: "command", kind: "execute", title: "Inspect" },
@@ -889,12 +1056,10 @@ test("conversation message spacing follows work rows without adding work divider
   ]);
   render(<StintStream stint={current} conversation />);
   expect(screen.getByText("After work").closest(".stint-event-message")).toHaveClass(
-    "pt-2",
-    "pb-2",
+    "py-(--conversation-message-padding)",
   );
   expect(screen.getByText("After reply").closest(".stint-event-message")).toHaveClass(
-    "pt-2",
-    "pb-4",
+    "py-(--conversation-message-padding)",
   );
   expect(screen.getByRole("button", { name: "Inspect" }).closest("details")).not.toHaveClass(
     "border-b",

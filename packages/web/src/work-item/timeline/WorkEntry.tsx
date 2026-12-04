@@ -50,7 +50,7 @@ export function QuestionEntry({
                 : t.stints.cancelled
           }`;
   return (
-    <div className="flex min-w-0 items-center gap-2 py-0.5 text-sm text-muted-foreground">
+    <div className="flex min-h-(--conversation-row-height) min-w-0 items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
       <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
       <span>{label}</span>
     </div>
@@ -101,7 +101,7 @@ export function WorkEntry({
   const additions = diff?.reduce((sum, part) => sum + (part.added ? part.count : 0), 0);
   const deletions = diff?.reduce((sum, part) => sum + (part.removed ? part.count : 0), 0);
   const line = (
-    <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+    <span className="flex min-w-0 items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
       {live ? (
         <Activity label={label} icon={Icon} />
       ) : (
@@ -137,7 +137,11 @@ export function WorkEntry({
     <div className="min-w-0">
       <AnimatedDisclosure label={line}>
         <div className="ml-7 min-w-0">
-          {event.type === "thought" && <p className="whitespace-pre-wrap text-sm">{event.text}</p>}
+          {event.type === "thought" && (
+            <p className="whitespace-pre-wrap text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)">
+              {event.text}
+            </p>
+          )}
           {event.type === "file_edit" && (
             <CodeBlock className="max-h-80">{`${t.stints.previousContent}\n${event.oldText ?? ""}\n${t.stints.newContent}\n${event.newText ?? ""}`}</CodeBlock>
           )}

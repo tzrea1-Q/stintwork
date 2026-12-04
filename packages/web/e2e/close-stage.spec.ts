@@ -128,7 +128,7 @@ for (const language of ["en", "zh-CN"] as const) {
             await expect(progress.getByRole("listitem")).toHaveCount(4);
             await expect(progress.getByText(t.conversation.closeStage.noCheckpoint)).toBeVisible();
             await expect(
-              progress.getByRole("button", { name: t.conversation.closeStage.retry }),
+              progress.getByRole("button", { name: t.conversation.closeStage.confirmApprove }),
             ).toBeDisabled();
             const progressBox = await progress.boundingBox();
             const choiceBox = await choice.boundingBox();
@@ -136,7 +136,7 @@ for (const language of ["en", "zh-CN"] as const) {
             expect(progressBox.y).toBeLessThan(choiceBox.y);
             await expect(card.getByText(t.conversation.closeStage.working)).toBeVisible();
             await expect(
-              card.getByRole("button", { name: t.conversation.closeStage.retry }),
+              card.getByRole("button", { name: t.conversation.closeStage.confirmApprove }),
             ).toBeDisabled();
           }
           await assertLayout(page);

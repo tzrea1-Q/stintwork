@@ -264,6 +264,7 @@ export function addStintRoutes(
       !record(body.decisions) ||
       !record(body.previewHashes) ||
       typeof body.unresolvedConfirmed !== "boolean" ||
+      (body.confirmedUnresolved !== undefined && typeof body.confirmedUnresolved !== "string") ||
       Object.values(body.decisions).some((value) => value !== "accept" && value !== "reject") ||
       Object.values(body.previewHashes).some(
         (value) => typeof value !== "string" || !/^[a-f\d]{64}$/.test(value),
@@ -379,7 +380,6 @@ export function addStintRoutes(
         string,
         "accept" | "reject"
       >;
-      progress.unresolvedConfirmed ||= body.unresolvedConfirmed;
       save();
       refresh();
       mark("handoff", "pending");
@@ -403,6 +403,14 @@ export function addStintRoutes(
             "The stint ended without a checkpoint. Use the available end-without-approving or recovery actions.",
         });
       mark("checkpoint", "done");
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return fail("approval", "work-item-not-found");
+      const unresolved = stageUnresolvedHandoff(item, progress.stage);
+      progress.unresolvedConfirmed = !!unresolved && body.confirmedUnresolved === unresolved;
+      save();
+      if (unresolved && !progress.unresolvedConfirmed)
+        return context.json({ code: "unresolved-unconfirmed", unresolved, progress }, 409);
       const worktree = project.worktreePaths.get(slug);
       if (!worktree) return fail("memory", "worktree-unavailable");
       mark("memory", "pending");
@@ -447,9 +455,6 @@ export function addStintRoutes(
         mark("approval", "done");
         return context.json({ steps: progress.steps, stage: item.stage });
       }
-      const unresolved = stageUnresolvedHandoff(item, progress.stage);
-      if (unresolved && !progress.unresolvedConfirmed)
-        return fail("approval", "unresolved-unconfirmed", { unresolved });
       const githubNumber = /^github-(\d+)$/.exec(slug)?.[1];
       const gatePath = githubNumber
         ? `/api/github/items/${githubNumber}/gates/approve`

@@ -183,6 +183,7 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as 
           decisions,
           previewHashes: hashes,
           unresolvedConfirmed: confirmed,
+          ...(confirmed ? { confirmedUnresolved: "Needs review" } : {}),
         });
       let response = await close();
       if (scenario === "new") {
@@ -198,6 +199,17 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as 
       if (scenario === "unresolved") {
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({
+          code: "unresolved-unconfirmed",
+          unresolved: "Needs review",
+        });
+        const changed = await post("/api/work-items/first/close-stage", {
+          decisions,
+          previewHashes: hashes,
+          unresolvedConfirmed: true,
+          confirmedUnresolved: "An earlier question",
+        });
+        expect(changed.status).toBe(409);
+        expect(await changed.json()).toMatchObject({
           code: "unresolved-unconfirmed",
           unresolved: "Needs review",
         });

@@ -62,11 +62,14 @@ test("a handoff turn with a preamble message and a tool call still yields the ha
   expect((await stint.done).handoff).toEqual(handoff);
 });
 
+test("accepts an empty unresolved section", () => {
+  expect(parseHandoff(text.replace("Tests.", ""))?.unresolved).toBe("");
+});
+
 test.each([
   "",
   "Plain handoff",
   text.replace("## Unresolved", "## Unknown"),
-  text.replace("Tests.", ""),
   `${text}\n## Extra\nMore`,
   `${text}\n## Unresolved\nAgain`,
 ])("missing or malformed handoffs become no handoff (%s)", (invalid) => {

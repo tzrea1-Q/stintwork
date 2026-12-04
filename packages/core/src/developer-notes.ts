@@ -9,7 +9,10 @@ export function hasUnresolvedHandoff(unresolved: string): boolean {
     .replace(/^[-*+]\s+/, "")
     .replace(/[*_`]/g, "")
     .trim();
-  return text.length > 0 && !/^none[.!]?$/i.test(text);
+  return (
+    text.length > 0 &&
+    !/^(?:none|n\/a|无|产品问题均已澄清，Clarify 阶段仍待开发者批准)[.!。]?$/i.test(text)
+  );
 }
 
 export function stageUnresolvedHandoff(

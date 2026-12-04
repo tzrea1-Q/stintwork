@@ -215,6 +215,8 @@ for (const language of ["en", "zh-CN"] as const) {
           name: stage === "clarify" ? t.conversation.writeDocuments : t.conversation.implement,
         }),
       ).toBeVisible();
+      await expect(area.getByText("Yes, implement this plan")).toBeHidden();
+      await area.getByText(t.conversation.agentWording).click();
       await expect(area.getByText("Yes, implement this plan")).toBeVisible();
     });
   }

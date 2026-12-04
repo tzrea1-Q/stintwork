@@ -239,6 +239,7 @@ export function deriveTimelineRows(
     }
     if (event.type === "permission" && event.requestId && requests.has(event.requestId)) continue;
     if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
+      if (event.type === "thought" && !event.text.trim()) continue;
       if (event.type === "tool_call" && event.status === "failed") {
         flushWork();
         work.push(event);

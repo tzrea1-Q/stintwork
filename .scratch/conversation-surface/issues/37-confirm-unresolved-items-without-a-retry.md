@@ -1,6 +1,6 @@
 # 37 — Confirm unresolved items without a retry
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -14,7 +14,30 @@ Changes:
 
 ## Acceptance criteria
 
-- [ ] Server tests cover empty and "nothing" phrasing, which do not pause, and real items, which pause, then resume after confirmation and complete exactly once.
-- [ ] Unit tests and a browser spec cover the paused step with its primary button, and the one-click path when nothing is unresolved, in en and zh-CN.
+- [x] Server tests cover empty and "nothing" phrasing, which do not pause, and real items, which pause, then resume after confirmation and complete exactly once.
+- [x] Unit tests and a browser spec cover the paused step with its primary button, and the one-click path when nothing is unresolved, in en and zh-CN.
 
 ## Comments
+
+### 2026-12-03 — Codex
+
+Defined unresolved questions in the stage-close and handoff instructions, accepted empty handoff sections, recognized explicit no-item phrases and the observed walkthrough status note, and changed confirmation to a primary action. Core, agent and web focused checks passed; server close-stage checks were rerun. Further coverage is needed for both locales and newly changed unresolved text after an earlier confirmation. Finish itself creates the checkpoint before confirmation.
+
+### 2026-12-03 — Codex (continued)
+
+Confirmation now sends the exact unresolved text; a different finishing handoff pauses again instead of using the earlier confirmation. Added server mismatch/resume coverage and a card test for confirming changed text; existing close-stage idempotence checks also ran. Updated `conversation-gate.spec.ts`, `conversation-memory.spec.ts`, `close-stage.spec.ts`, and `feature-styling.spec.ts`. Browser checks remain for the coordinator.
+
+### 2026-12-03 — Codex (Playwright follow-up)
+
+The external Playwright log showed stale expectations for the exact confirmed unresolved text and the primary action label. Updated the affected specs: the finishing handoff text remains part of the confirmation payload, and the sticky primary action is `Confirm and approve` when confirmation is needed.
+
+### 2026-12-04 — Coordinator
+
+Verified outside the sandbox. After the final fixes, the full browser suite passed 897 of 899. The two failures were the known motion specs, which pass when run alone. The affected specs then passed 92/92.
+
+I rendered the second walkthrough stint (`4ea1493f…`) read-only in an isolated copy; the screenshots are `cmp/walk37` in the coordinator scratchpad. On it:
+- Only the turn's final message shows copy and time.
+- Rows are 24 px with a 28 px pitch, and conversation text is 14 px with a 22.75 px line height. These match the live reference measured on the showcase replay: rows 14 px / about 23 px with a 28 px pitch, paragraphs 14 px / 22.75 px, timestamps 12 px / 16 px.
+- The plan step reads "已批准：按计划写入文档".
+
+The close-card diff and preview and the unresolved confirmation are covered by the browser specs. The developer will recheck them on the rebuilt app.

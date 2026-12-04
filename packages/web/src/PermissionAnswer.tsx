@@ -124,7 +124,7 @@ function PermissionAnswerBinding({
     const secondary = request.options.filter((option) => !primary.includes(option));
     const focusOption = primary.find((option) => option.kind === "allow_once") ?? primary[0];
     return (
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)">
         {submitted ? (
           <p role="status">
             {t.stints.permissionAnswered}{" "}

@@ -53,3 +53,7 @@ Verified outside the sandbox. I rendered the real walkthrough stint read-only in
 - The unnamed stale call no longer shows "处理中…".
 
 This follows the reference's `work-toggle` grouping and `summarizeToolGroup` read for this ticket. The reference cannot replay this Codex transcript, so the comparison was against its source rules and the earlier same-content replays. The walkthrough-grouping, timeline and steps-and-replies specs pass.
+
+### 2026-12-04 — Codex (single-entry follow-up)
+
+Compared the real read-only walkthrough with the pinned reference’s visible-entry rule. Empty reasoning no longer counts as a work entry, and a single read call is selected as one work row before its locations can be expanded into separate entries. Nonempty reasoning still counts: for example, the walkthrough’s “Planning document placement” thought and following command form a two-entry group. Added folded and live unit coverage for single calls, empty reasoning and the nonempty-thought boundary. Adapted from `apps/web/src/components/chat/MessagesTimeline.logic.ts` at f98130d9. Browser replay remains for the coordinator.

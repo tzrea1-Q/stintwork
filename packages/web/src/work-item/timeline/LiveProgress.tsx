@@ -41,7 +41,7 @@ export function Activity({ label, icon: Icon }: { label: string; icon: typeof Br
     };
   }, []);
   const content = (
-    <span className="flex min-h-6 min-w-0 items-center gap-1.5 px-0.5 text-sm leading-relaxed">
+    <span className="flex min-h-6 min-w-0 items-center gap-1.5 px-0.5 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)">
       <span className="flex size-6 shrink-0 items-center justify-center">
         <Icon aria-hidden="true" className="size-4" />
       </span>
@@ -87,8 +87,8 @@ export function WorkingRow({ startedAt }: { startedAt?: string }) {
   }, []);
   const start = startedAt ? Date.parse(startedAt) : NaN;
   return (
-    <div data-working-row className="border-b border-border pb-1.5 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums">
+    <div data-working-row>
+      <div className="flex h-6 min-w-0 items-baseline gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground tabular-nums">
         {Number.isFinite(start)
           ? t.timeline.workingFor(formatElapsed(now - start, t))
           : t.timeline.liveAction}

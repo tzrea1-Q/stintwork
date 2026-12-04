@@ -113,6 +113,38 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(group).toBeVisible();
       await group.click();
       const list = group.locator("..").locator("div.overflow-y-auto");
+      const rhythm = await list.evaluate((element) => {
+        const rows = Array.from(element.querySelectorAll(":scope > div > details > summary"));
+        const first = rows[0] as HTMLElement;
+        const second = rows[1] as HTMLElement;
+        const style = getComputedStyle(first);
+        return {
+          height: first.getBoundingClientRect().height,
+          font: parseFloat(style.fontSize),
+          line: parseFloat(style.lineHeight),
+          pitch: second.getBoundingClientRect().top - first.getBoundingClientRect().top,
+          gap: parseFloat(getComputedStyle(element).rowGap),
+        };
+      });
+      expect(rhythm.height).toBeCloseTo(24, 0);
+      expect(rhythm.font).toBeCloseTo(14, 0);
+      expect(rhythm.line).toBeCloseTo(22.75, 0);
+      expect(rhythm.pitch).toBeCloseTo(28, 0);
+      expect(rhythm.gap).toBeCloseTo(4, 0);
+      expect(
+        await conversation
+          .locator("[data-timeline-rows]")
+          .evaluate((el) => parseFloat(getComputedStyle(el).rowGap)),
+      ).toBeCloseTo(6, 0);
+      expect(
+        await conversation
+          .getByText("Work completed")
+          .evaluate((el) =>
+            parseFloat(
+              getComputedStyle(el.closest(".stint-event-message") as HTMLElement).paddingTop,
+            ),
+          ),
+      ).toBeCloseTo(2, 0);
       await expect.poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
       expect(await list.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(288);
       await expect(conversation.getByText("Question 1", { exact: false }).first()).toBeVisible();
