@@ -547,7 +547,10 @@ for (const language of ["en", "zh-CN"] as const) {
             name: dialogItem.title,
             exact: true,
           });
-          const trigger = parent.getByRole("button", { name: t.stints.startStint, exact: true });
+          const trigger = parent.getByRole("button", {
+            name: /^(Start(?: .+)? stint|开始.* Stint)$/,
+            exact: true,
+          });
           await trigger.click();
           const dialog = page.getByRole("dialog", { name: t.stints.briefPreview });
           await expect(dialog.getByRole("status")).toContainText(t.stints.readingBrief);

@@ -62,11 +62,13 @@ export function WorkEntry({
   worktreePath,
   approval,
   live = false,
+  finished = false,
 }: {
   event: WorkEvent;
   worktreePath?: string;
   approval?: ReactNode;
   live?: boolean;
+  finished?: boolean;
 }) {
   const { t } = useLanguage();
   const kind = event.type === "tool_call" ? event.kind : event.type;
@@ -84,10 +86,12 @@ export function WorkEntry({
               : ["file_edit", "edit", "delete", "move"].includes(kind ?? "")
                 ? FilePenLine
                 : Wrench;
-  const label =
+  const rawLabel =
     event.type === "thought"
       ? liveThoughtLine(event.text)
       : liveWorkEntryLabel(event, worktreePath, t);
+  const label =
+    finished && rawLabel === t.timeline.liveAction ? t.stints.toolKinds.other : rawLabel;
   const content = event.type === "tool_call" ? (event.content ?? []) : [];
   const output = event.type === "tool_call" ? event.output : undefined;
   const diff =
@@ -140,8 +144,11 @@ export function WorkEntry({
           {event.type === "tool_call" && (
             <p className="text-sm text-muted-foreground">
               {event.title ?? event.toolCallId} ·{" "}
-              {stintEventKind(event.kind ?? "other", t.stints.toolKinds)} ·{" "}
-              {t.stints.progress[event.status ?? "pending"]}
+              {stintEventKind(event.kind ?? "other", t.stints.toolKinds)}
+              {!(
+                finished &&
+                (!event.status || event.status === "in_progress" || event.status === "pending")
+              ) && ` · ${t.stints.progress[event.status ?? "pending"]}`}
             </p>
           )}
           {event.type === "tool_call" && event.command && <CodeBlock>{event.command}</CodeBlock>}

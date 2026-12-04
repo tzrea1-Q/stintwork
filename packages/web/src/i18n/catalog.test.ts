@@ -34,6 +34,10 @@ const samples: Record<string, unknown[][]> = {
   "timeline.read": [[1], [3]],
   "timeline.other": [[1], [3]],
   "timeline.thoughts": [[1], [3]],
+  "timeline.groupThoughts": [[1], [3]],
+  "timeline.otherActions": [[1], [3]],
+  "conversation.writeDocumentsHint": [["Clarify"]],
+  "conversation.startStage": [["Spec"]],
   "conversation.requestCount": [
     [1, 3],
     [2, 3],

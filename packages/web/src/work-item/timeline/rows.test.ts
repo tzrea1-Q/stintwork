@@ -12,11 +12,13 @@ import {
 } from "./rows";
 import {
   liveThoughtLine,
+  commandDisplayText,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
 } from "./summary";
 import { en } from "../../i18n/en";
+import { zhCN } from "../../i18n/zh-CN";
 
 const base = { status: "finished" as const, waiting: false, finishing: false };
 test("folds work and setup while leaving messages and permissions visible and telemetry absent", () => {
@@ -36,7 +38,94 @@ test("folds work and setup while leaving messages and permissions visible and te
     "message",
     "message",
   ]);
-  expect(summarizeToolGroup(events, en)).toBe("Ran 1 command · Edited 1 file");
+  expect(summarizeToolGroup(events, en)).toBe("Ran 1 command, edited 1 file");
+});
+
+test("summarizes mixed actions and thoughts, and safely unwraps shell commands", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute" },
+    { type: "tool_call", toolCallId: "b", kind: "read" },
+    { type: "tool_call", toolCallId: "c", kind: "other" },
+    { type: "thought", id: "t", text: "Consider" },
+  ];
+  expect(summarizeToolGroup(events, en)).toBe(
+    "Ran 1 command, read 1 file, performed 1 other action",
+  );
+  expect(summarizeToolGroup(events, zhCN)).toBe("执行了 1 条命令、读取了 1 个文件，另有 1 项操作");
+  expect(summarizeToolGroup([events[3], events[3]], en)).toBe("Thought (×2)");
+  expect(commandDisplayText('/bin/zsh -lc "printf \\"ready\\""')).toBe('printf "ready"');
+  expect(commandDisplayText(`/bin/zsh -lc 'rg --glob '"'"'!*.test.*'"'"' src | head -20'`)).toBe(
+    "rg --glob '!*.test.*' src | head -20",
+  );
+  expect(
+    commandDisplayText(
+      `/bin/zsh -lc "rg -n --glob '"'!**/*.test.*'"' 'archive|stage' src | head -20 && git status"`,
+    ),
+  ).toBe("rg -n --glob '!**/*.test.*' 'archive|stage' src | head -20 && git status");
+  expect(commandDisplayText("bash -lc 'printf ready' extra")).toBe("bash -lc 'printf ready' extra");
+});
+
+test("errors and questions split consecutive work groups", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute" },
+    { type: "tool_call", toolCallId: "b", kind: "read" },
+    { type: "tool_call", toolCallId: "bad", kind: "execute", status: "failed" },
+    { type: "question_request", requestId: "q", message: "Choose", questions: [], schema: {} },
+    { type: "question_answer", requestId: "q", outcome: "accept", answers: {} },
+    { type: "tool_call", toolCallId: "c", kind: "execute" },
+    { type: "other", kind: "attempt_boundary", update: {} },
+    { type: "tool_call", toolCallId: "d", kind: "execute" },
+    { type: "message", id: "end", text: "Done" },
+  ];
+  const [fold] = deriveTimelineRows({ ...base, events });
+  expect(fold.kind).toBe("turn-fold");
+  if (fold.kind === "turn-fold")
+    expect(fold.rows.map((row) => row.kind)).toEqual([
+      "work-toggle",
+      "work-single",
+      "message",
+      "message",
+      "work-single",
+      "work-single",
+    ]);
+});
+
+test("a later turn without a working marker never inherits the first turn start", () => {
+  const rows = deriveTimelineRows({
+    ...base,
+    startedAt: "2026-01-01T00:00:00Z",
+    endedAt: "2026-01-01T00:40:25Z",
+    events: [
+      { type: "conversation_state", state: "working", at: "2026-01-01T00:00:00Z" },
+      { type: "message", id: "first", text: "First" },
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:10Z" },
+      { type: "message", id: "later", text: "Later", at: "2026-01-01T00:40:20Z" },
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:40:25Z" },
+    ],
+  });
+  expect(rows.filter((row) => row.kind === "turn-fold")).toMatchObject([
+    { duration: 10000 },
+    { duration: 5000 },
+  ]);
+});
+
+test("handoff work starts at finishing rather than the first turn", () => {
+  const rows = deriveTimelineRows({
+    ...base,
+    startedAt: "2026-01-01T00:00:00Z",
+    endedAt: "2026-01-01T00:40:13Z",
+    events: [
+      { type: "conversation_state", state: "working", at: "2026-01-01T00:00:00Z" },
+      { type: "message", id: "first", text: "First" },
+      { type: "conversation_state", state: "waiting", at: "2026-01-01T00:00:10Z" },
+      { type: "conversation_state", state: "finishing", at: "2026-01-01T00:40:00Z" },
+      { type: "thought", id: "handoff", text: "Preparing handoff" },
+    ],
+  });
+  expect(rows.filter((row) => row.kind === "turn-fold")).toMatchObject([
+    { duration: 10000 },
+    { duration: 13000 },
+  ]);
 });
 test("updates retain their original position in live output and replay", () => {
   const first: StintEvent[] = [

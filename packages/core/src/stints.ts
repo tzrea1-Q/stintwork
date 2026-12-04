@@ -491,6 +491,16 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     return {
       ...stint,
       recovery,
+      ...(entry.kind === "attempt" &&
+      stint.recovery?.attempt &&
+      stint.recovery.attempt.id !== entry.attempt.id
+        ? {
+            events: [
+              ...stint.events,
+              { type: "other" as const, kind: "attempt_boundary", update: {} },
+            ],
+          }
+        : {}),
       ...(entry.kind === "phase" && entry.progress.phase === "work" && !stint.firstAgentTurnAt
         ? { firstAgentTurnAt: entry.at }
         : {}),

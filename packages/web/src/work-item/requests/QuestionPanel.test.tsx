@@ -247,6 +247,28 @@ test("a reconnecting plan cannot be answered until its permission is renewed", (
   expect(screen.getByText(/reconnect/i)).toBeVisible();
 });
 
+test.each([
+  ["Clarify", "clarify", "Write the documents"],
+  ["Spec", "spec", "Write the documents"],
+  ["Tickets", "tickets", "Write the documents"],
+  ["Implement", "implement", "Implement"],
+])("plan approval describes the %s stage", (name, column, label) => {
+  const permission = {
+    ...recoveryPermission("live"),
+    kind: "switch_mode",
+    options: [
+      { optionId: "implement_plan", name: "Yes, implement this plan", kind: "allow_once" as const },
+    ],
+  };
+  render(<PlanCard stintId="s" request={permission} stage={{ name, column }} />);
+  expect(screen.getByRole("button", { name: label })).toBeVisible();
+  expect(screen.getByText("Yes, implement this plan")).toBeVisible();
+  if (column !== "implement")
+    expect(
+      screen.getByText(new RegExp(`${name}:.*nothing is implemented or merged`)),
+    ).toBeVisible();
+});
+
 test("question header collapses options while keeping decline reachable", async () => {
   const user = userEvent.setup();
   render(<QuestionPanel stintId="s" request={request} />);

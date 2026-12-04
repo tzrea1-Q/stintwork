@@ -195,6 +195,7 @@ export function deriveTimelineRows(
           rows: folded,
           ...(Number.isFinite(duration) && duration >= 0 ? { duration } : {}),
         });
+        startedAt = undefined;
       }
       if (finalMessage) rows.push(finalMessage);
       rows.push(...queued);
@@ -207,7 +208,10 @@ export function deriveTimelineRows(
       setup.push(event);
       continue;
     }
-    if (event.type === "other" || event.type === "reply_delivery") continue;
+    if (event.type === "other" || event.type === "reply_delivery") {
+      if (event.type === "other" && event.kind === "attempt_boundary") flushWork();
+      continue;
+    }
     if (event.type === "permission_request" && !event.automatic)
       openPermissions.add(event.requestId);
     if (
@@ -230,10 +234,17 @@ export function deriveTimelineRows(
       if (event.state === "working") {
         startedAt = event.at;
       }
+      if (event.state === "finishing" && !startedAt) startedAt = event.at;
       continue;
     }
     if (event.type === "permission" && event.requestId && requests.has(event.requestId)) continue;
     if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
+      if (event.type === "tool_call" && event.status === "failed") {
+        flushWork();
+        work.push(event);
+        flushWork();
+        continue;
+      }
       work.push(event);
       continue;
     }
@@ -266,7 +277,10 @@ export function deriveTimelineRows(
       event.type === "plan"
     ) {
       turn.push({ kind: "message", event });
-    } else turn.push({ kind: "message", event });
+    } else {
+      if (!startedAt && event.type === "message" && event.at) startedAt = event.at;
+      turn.push({ kind: "message", event });
+    }
   }
   flushTurn(
     !working && !(stint.status === "running" && (pendingPermission || pendingQuestions.size > 0)),

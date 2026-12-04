@@ -21,6 +21,7 @@ import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
 import { QuestionEntry, WorkEntry } from "./WorkEntry";
+import { summarizeToolGroup } from "./summary";
 
 export function Timeline({
   stint,
@@ -42,7 +43,12 @@ export function Timeline({
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
-  const renderRow = (row: TimelineRow, index: number, siblings: TimelineRow[]): ReactNode => {
+  const renderRow = (
+    row: TimelineRow,
+    index: number,
+    siblings: TimelineRow[],
+    finished = false,
+  ): ReactNode => {
     const next = siblings[index + 1];
     if (
       row.kind === "work-single" &&
@@ -66,6 +72,7 @@ export function Timeline({
           <WorkEntry
             key={`permission-step:${index}`}
             event={previous.events[0]}
+            finished={finished}
             worktreePath={stint.worktree.path}
             approval={renderEvent(row.event, index, false, previous.events[0])}
           />
@@ -104,7 +111,7 @@ export function Timeline({
           }
           className="[&>summary]:border-b [&>summary]:border-border [&>summary]:pb-1.5"
         >
-          {row.rows.map(renderRow)}
+          {row.rows.map((child, childIndex) => renderRow(child, childIndex, row.rows, true))}
         </AnimatedDisclosure>
       );
     const first = row.events[0];
@@ -164,6 +171,7 @@ export function Timeline({
                         : `${event.toolCallId}:${event.path}`
                   }
                   event={event}
+                  finished={finished}
                   live={row.kind === "work-live" && i + offset === entries.length - 1}
                   worktreePath={stint.worktree.path}
                 />
@@ -175,6 +183,7 @@ export function Timeline({
             <WorkEntry
               key={`read:${i}`}
               event={entry}
+              finished={finished}
               live={row.kind === "work-live" && i === entries.length - 1}
               worktreePath={stint.worktree.path}
             />,
@@ -191,6 +200,7 @@ export function Timeline({
                   : `tool:${entry.toolCallId}`
             }
             event={entry}
+            finished={finished}
             live={row.kind === "work-live" && i === entries.length - 1}
             worktreePath={stint.worktree.path}
           />,
@@ -198,6 +208,12 @@ export function Timeline({
         i++;
       }
     }
+    if (entries.length > 1)
+      return (
+        <AnimatedDisclosure key={`work:${key}`} label={summarizeToolGroup(entries, t)}>
+          <div className="max-h-[min(18rem,50dvh)] overflow-y-auto">{rendered}</div>
+        </AnimatedDisclosure>
+      );
     return <Fragment key={`work:${key}`}>{rendered}</Fragment>;
   };
   return (

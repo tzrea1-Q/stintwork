@@ -12,7 +12,7 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { Board } from "./Board";
-import { recoveryStint } from "./recovery-test-fixtures";
+import { recoverySnapshot, recoveryStint } from "./recovery-test-fixtures";
 import { en } from "./i18n/en";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { zhCN } from "./i18n/zh-CN";
@@ -29,6 +29,51 @@ afterEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
+
+test.each(["en", "zh-CN"] as const)(
+  "Needs you names the next stage and agent (%s)",
+  async (language) => {
+    localStorage.setItem(languageStorageKey, language);
+    const t = language === "en" ? en : zhCN;
+    const previous = {
+      ...recoveryStint("resumed"),
+      stage: "clarify",
+      status: "finished" as const,
+      endedAt: "2026-10-26T11:00:00Z",
+    };
+    const snapshot = recoverySnapshot(previous);
+    const item = snapshot.workItems[0];
+    item.workflow = "feature";
+    item.stage = "spec";
+    item.column = "spec";
+    item.activeStint = null;
+    item.stints = [previous];
+    item.stages.clarify = {
+      approved: { by: "Developer", at: "2026-10-26T12:00:00Z", commit: "abcdef0123456789" },
+    };
+    snapshot.attentionItems = [];
+    render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: new RegExp(t.topBar.needsYou) }));
+    expect(
+      screen.getByRole("heading", {
+        name: t.conversation.startStage(language === "en" ? "Spec" : "规格"),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(`Codex · ${t.conversation.stageOutput.spec}`, { exact: true }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(t.conversation.startHint(language === "en" ? "Spec" : "规格", "Codex"), {
+        exact: false,
+      }),
+    ).toBeNull();
+  },
+);
 
 test.each(["en", "zh-CN"] as const)(
   "Needs you separates warnings from attention and handles every empty state (%s)",

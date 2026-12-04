@@ -55,7 +55,7 @@ test.each(["feature", "team", "constructor"])(
     expect(screen.getByRole("combobox", { name: "Build agent" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Deliver agent" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Design gate" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
   },
 );
 

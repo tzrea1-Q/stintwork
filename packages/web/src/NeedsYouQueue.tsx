@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AttentionItem, ProjectSnapshot } from "@stintwork/core";
+import { stageAgent, type AttentionItem, type ProjectSnapshot } from "@stintwork/core";
 import { PermissionAnswer } from "./PermissionAnswer";
 import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react";
 import { m } from "motion/react";
@@ -333,14 +333,34 @@ export function NeedsYouQueue({
                       <h3>
                         {request.kind === "question"
                           ? t.conversation.inputRequested
-                          : request.kind === "close-stage"
-                            ? t.conversation.closeStage.title(
-                                next ? stageName(workflow, next, t) : "",
+                          : request.kind === "start-stage"
+                            ? t.conversation.startStage(
+                                ((stage) =>
+                                  stage ? stageName(workflow, stage, t) : request.stage)(
+                                  workflow.stages.find((stage) => stage.id === request.stage),
+                                ),
                               )
-                            : t.conversation.agentWaiting(
-                                agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
-                              )}
+                            : request.kind === "close-stage"
+                              ? t.conversation.closeStage.title(
+                                  next ? stageName(workflow, next, t) : "",
+                                )
+                              : t.conversation.agentWaiting(
+                                  agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                                )}
                       </h3>
+                      {request.kind === "start-stage" &&
+                        (() => {
+                          const stage = workflow.stages.find((entry) => entry.id === request.stage);
+                          return stage ? (
+                            <p>
+                              {agentName(
+                                stageAgent(workItem, stage.id, snapshot.agents, snapshot.workflows),
+                                snapshot.agents,
+                              )}{" "}
+                              · {t.conversation.stageOutput[stage.column]}
+                            </p>
+                          ) : null;
+                        })()}
                       <Button
                         variant="ghost"
                         className="h-auto min-h-8 whitespace-normal text-left"

@@ -1,6 +1,6 @@
 # 32 — Show the stage change in the conversation
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -16,7 +16,23 @@ This is the M22 presentation of a manual stage change. M23 replaces the manual s
 
 ## Acceptance criteria
 
-- [ ] Unit tests cover the divider content, the stage-specific start label for each stage of the Feature workflow, and the wording on the board and in Needs you.
-- [ ] A browser spec approves a Clarify gate in a fixture and observes the divider and the "开始规格 Stint" action in en and zh-CN at 1440 and 390 px.
+- [x] Unit tests cover the divider content, the stage-specific start label for each stage of the Feature workflow, and the wording on the board and in Needs you.
+- [x] A browser spec approves a Clarify gate in a fixture and observes the divider and the "开始规格 Stint" action in en and zh-CN at 1440 and 390 px.
 
 ## Comments
+
+### 2026-12-03 — Codex
+
+The approval divider names the next stage, describes its output and includes the approval author, time and commit. Stage-start controls name the stage, agent and purpose, and Needs you offers the same next-stage wording after approval. The open header briefly highlights a changed stage, respecting reduced motion. Added stage-label and Needs you unit coverage and a Clarify-to-Spec browser case at 1440 and 390 px in English and Chinese. The web suite passed 1,255 tests; typecheck, lint, format:check and Playwright discovery passed. Browser execution remains for the coordinator.
+
+### 2026-12-03 — Codex follow-up
+
+Removed repeated empty-state start copy; the shared stage action and Needs you now show the agent and stage output once. The stage divider uses a centered chip and full-width rules, with its description and approval reference below. Affected web tests passed (132), as did the layout-check unit test, typecheck, lint and format:check. Playwright discovery passed for `conversation.spec.ts` and `conversation-gate.spec.ts`; their browser layout checks and light/dark screenshots at 1440 and 390 px remain for the coordinator outside the sandbox.
+
+### 2026-12-03 — Coordinator
+
+Verified on the real walkthrough stint at 1440 light and 390 dark (`cmp/walk32b` in the coordinator scratchpad):
+- The divider has a centred "规格" chip between rules, with "编写规格和工单。" and the approval reference beneath.
+- The footer reads "开始规格 Stint", followed by "Codex · 编写规格和工单。".
+
+The empty-state duplicate found in the full browser run is fixed, and `conversation.spec.ts`, `conversation-gate.spec.ts` and `conversation-start.spec.ts` pass 76/76. In the earlier full run, the six other failures passed on rerun. I also fixed two non-null-assertion lint warnings, in `NeedsYouQueue.tsx` (a missing stage now falls back to its id) and in `CloseStageCard.test.tsx`.

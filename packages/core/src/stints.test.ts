@@ -15,6 +15,18 @@ import {
   type StintLogEvent,
 } from "./stints.js";
 
+test("replayed attempts preserve a hidden work-group boundary", () => {
+  const attempt = (id: string): StintLogEntry => ({
+    type: "recovery",
+    version: 1,
+    at: "2026-12-03T00:00:00Z",
+    kind: "attempt",
+    attempt: { id, owner: { pid: 41, startedAt: "2026-12-03T00:00:00Z" }, pid: 42, marker: null },
+  });
+  const result = foldStintLog([started, attempt("first"), attempt("second")]);
+  expect(result?.events).toEqual([{ type: "other", kind: "attempt_boundary", update: {} }]);
+});
+
 test("an interrupted log entry atomically restores waiting recovery state", () => {
   const entries: StintLogEntry[] = [
     started,

@@ -22,6 +22,38 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test("the resting card exposes approval and closes after a clear preview", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({
+        stage: "clarify",
+        nextStage: "spec",
+        canClose: true,
+        blockers: [],
+        unresolved: null,
+        proposals: [],
+      }),
+    )
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const resting = {
+    ...state,
+    item: {
+      ...state.item,
+      stints: [],
+      activeStint: {
+        ...(state.item.activeStint as NonNullable<typeof state.item.activeStint>),
+        finishing: false,
+      },
+    },
+  } as DrawerState;
+  render(<CloseStageCard state={resting} onJump={() => {}} />);
+  expect(fetcher).not.toHaveBeenCalled();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][1]).toMatchObject({ method: "POST" });
+});
+
 test("Chinese labels and keyboard choices are available", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(response(preview));
   const user = userEvent.setup();
@@ -187,7 +219,7 @@ test("waiting stage accepts the real preview and opens its compact bar", async (
   const user = userEvent.setup();
   render(<CloseStageCard state={waiting} onJump={() => {}} />);
   const bar = await screen.findByRole("button", {
-    name: /Ready to close Clarify.*Approve and move to Spec/,
+    name: /Ready to close Clarify/,
   });
   expect(bar).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText(en.conversation.closeStage.loading)).toBeNull();

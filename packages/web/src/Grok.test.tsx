@@ -51,7 +51,7 @@ test("choosing Grok in the brief preview shows the permission warning before Sta
     ),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const preview = within(screen.getByRole("dialog", { name: "Brief preview" }));
   expect(await preview.findByRole("alert")).toHaveTextContent(warning);
   expect(preview.getByRole("button", { name: "Start" })).toBeEnabled();

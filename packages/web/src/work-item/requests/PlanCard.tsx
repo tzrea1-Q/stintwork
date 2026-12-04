@@ -12,7 +12,15 @@ import type { DeveloperRequest } from "./queue";
 
 type Permission = Extract<DeveloperRequest, { kind: "permission" }>["request"];
 
-export function PlanCard({ stintId, request }: { stintId: string; request: Permission }) {
+export function PlanCard({
+  stintId,
+  request,
+  stage,
+}: {
+  stintId: string;
+  request: Permission;
+  stage?: { name: string; column: string };
+}) {
   const { t } = useLanguage();
   const storageKey = `stintwork.reply.${stintId}`;
   const [text, setText] = useState(() => {
@@ -27,6 +35,8 @@ export function PlanCard({ stintId, request }: { stintId: string; request: Permi
   const [error, setError] = useState(false);
   const sending = useRef(false);
   const unavailable = pending || request.binding === "reconnecting" || request.answering;
+  const documents = !!stage && stage.column !== "implement";
+  const option = request.options.find((entry) => entry.optionId === "implement_plan");
   let plan = "";
   try {
     const value: unknown = JSON.parse(request.details ?? "{}").rawInput?.plan;
@@ -77,6 +87,12 @@ export function PlanCard({ stintId, request }: { stintId: string; request: Permi
       )}
       <section className="px-1" aria-label={t.conversation.plan}>
         <p className="text-xs text-muted-foreground">{request.title}</p>
+        {option && <p className="text-xs text-muted-foreground">{option.name}</p>}
+        {documents && (
+          <p className="text-xs text-muted-foreground">
+            {t.conversation.writeDocumentsHint(stage.name)}
+          </p>
+        )}
         <div className="mt-3 flex items-center gap-2 text-sm font-semibold">
           <ListChecks className="size-icon-sm" aria-hidden="true" />
           {t.stints.plan}
@@ -113,7 +129,7 @@ export function PlanCard({ stintId, request }: { stintId: string; request: Permi
           }
           onClick={() => void act("implement")}
         >
-          {t.conversation.implement}
+          {documents ? t.conversation.writeDocuments : t.conversation.implement}
         </Button>
         <Button
           disabled={

@@ -183,7 +183,7 @@ for (const override of [false, true]) {
     });
     await page.goto(`/?view=pipeline&item=${item.slug}`);
     let main = page.getByRole("main", { name: item.title });
-    await main.getByRole("button", { name: en.stints.startStint }).click();
+    await main.getByRole("button", { name: /^Start(?: .+)? stint$/ }).click();
     const preview = page.getByRole("dialog", { name: en.stints.briefPreview });
     await expect(preview.getByRole("heading", { name: en.stints.fullPrompt })).toBeVisible();
     if (override) {
@@ -293,12 +293,22 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
+      await expect(main.getByText(t.stints.noStints, { exact: true })).toHaveCount(1);
+      await expect(
+        main.getByText(`Codex · ${t.conversation.stageOutput.clarify}`, { exact: true }),
+      ).toHaveCount(1);
       await expect(
         main.getByText(
           t.conversation.startHint(stageName(snapshot.workflows[item.workflow], stage, t), "Codex"),
+          { exact: true },
         ),
-      ).toBeVisible();
-      await expect(main.getByRole("button", { name: t.stints.startStint })).toHaveCount(1);
+      ).toHaveCount(0);
+      await expect(
+        main.getByRole("button", {
+          name: t.conversation.startStage(stageName(snapshot.workflows[item.workflow], stage, t)),
+          exact: true,
+        }),
+      ).toHaveCount(1);
       await assertLayout(page);
       await page.screenshot({ path: info.outputPath("conversation-empty.png") });
     });

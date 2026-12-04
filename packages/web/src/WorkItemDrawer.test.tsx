@@ -436,7 +436,7 @@ test("wide screens dock the detail, focus its close button and restore the opene
 });
 
 test.each([
-  ["stage", "spec", false, false, false, "Start stint", 1],
+  ["stage", "spec", false, false, false, "Start Spec stint", 1],
   ["ticket", "implement", true, false, false, "Start stint", 1],
   ["review", "review", false, false, true, "Open review", 1],
   ["read-only", "spec", false, true, true, "Start stint", 0],
@@ -540,7 +540,7 @@ test("the disabled stage action retains its full accessible reason beside review
   item.activeStint = active;
   item.worktreePath = "/tree";
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  const start = screen.getByRole("button", { name: "Start stint" });
+  const start = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
   const reason = "A stint is already active for this work item.";
   expect(start).toBeDisabled();
   expect(start).toHaveAccessibleDescription(reason);
@@ -785,10 +785,10 @@ test("tabs navigate by keyboard, show contents and select startable tickets", as
   expect(screen.queryByText("Ready body")).not.toBeInTheDocument();
   await user.click(screen.getByText("02 · Ready"));
   expect(screen.getByText("Ready body")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Start stint" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveLength(2);
   for (const name of ["01 · Next", "03 · Blocked", "04 · Done"]) {
     await user.click(tickets.getByText(name));
-    expect(screen.getAllByRole("button", { name: "Start stint" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveLength(1);
   }
 });
 

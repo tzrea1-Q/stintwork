@@ -13,6 +13,7 @@ import {
   permissionLevels,
   permissionPolicy,
   readCoreTextWire,
+  stageAgent,
   type Ticket,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -45,6 +46,7 @@ import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { SelectField } from "./ui/SelectField";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
+import { agentName } from "./agent-name";
 
 const PreviewContext = createContext<{
   open: (ticket: number | null, conversational: boolean) => void;
@@ -158,11 +160,13 @@ export function StageBriefPreview({
   workflows,
   githubReadOnly,
   conversational = false,
+  agents = [],
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
+  agents?: AgentProfile[];
 }) {
   return (
     <StintBriefAction
@@ -171,6 +175,7 @@ export function StageBriefPreview({
       workflows={workflows}
       githubReadOnly={githubReadOnly}
       conversational={conversational}
+      agents={agents}
     />
   );
 }
@@ -181,12 +186,14 @@ function StintBriefAction({
   workflows = builtInWorkflows,
   githubReadOnly = false,
   conversational = false,
+  agents = [],
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   ticket?: Ticket;
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
+  agents?: AgentProfile[];
 }) {
   const { t } = useLanguage();
   const owner = useContext(PreviewContext);
@@ -195,6 +202,7 @@ function StintBriefAction({
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const stageAction = useRef<HTMLButtonElement>(null);
   const reasonId = useId();
   const availability = briefAvailability(item, ticket, workflows);
   const reason = githubReadOnly
@@ -206,12 +214,25 @@ function StintBriefAction({
         : translateCoreText(availability, t);
 
   useEffect(() => {
+    if (ticket) return;
+    const id = `start-stage:${item.slug}`;
+    const focus = () => queueMicrotask(() => stageAction.current?.focus());
+    if (new URL(window.location.href).searchParams.get("request") === id) focus();
+    const open = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === id) focus();
+    };
+    window.addEventListener("stintwork:request", open);
+    return () => window.removeEventListener("stintwork:request", open);
+  }, [item.slug, ticket]);
+
+  useEffect(() => {
     if (reason && !starting) setOpen(false);
   }, [reason, starting]);
 
   return (
     <div className="brief-action mb-4 flex flex-wrap items-center gap-3 text-sm">
       <Button
+        ref={stageAction}
         disabled={reason !== null}
         aria-describedby={reason ? reasonId : undefined}
         onClick={() => {
@@ -224,8 +245,20 @@ function StintBriefAction({
       >
         {item.stints.some((stint) => stint.recovery?.state === "fallback")
           ? t.stints.startNewStint
-          : t.stints.startStint}
+          : !ticket && stage
+            ? t.conversation.startStage(translatedStageName(workflow, stage, t))
+            : t.stints.startStint}
       </Button>
+      {!ticket && stage && !reason && (
+        <p
+          className="basis-full text-xs text-muted-foreground"
+          data-truncate
+          title={`${agentName(stageAgent(item, stage.id, agents, workflows), agents)} · ${t.conversation.stageOutput[stage.column]}`}
+        >
+          {agentName(stageAgent(item, stage.id, agents, workflows), agents)} ·{" "}
+          {t.conversation.stageOutput[stage.column]}
+        </p>
+      )}
       {reason && (
         <p id={reasonId} className="muted text-muted-foreground" data-truncate title={reason}>
           {reason}

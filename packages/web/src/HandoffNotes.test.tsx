@@ -211,7 +211,7 @@ test.each([true, false])(
         <StageBriefPreview item={item} />
       ),
     );
-    await user.click(screen.getByRole("button", { name: "Start stint" }));
+    await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
     const heading = await sheet.findByRole("heading", { name: "Developer notes" });
     const section = within(heading.parentElement as HTMLElement);

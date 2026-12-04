@@ -80,7 +80,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const conversation = page.getByRole("region", { name: t.conversation.title });
         await expect(conversation.getByText("Scene answer")).toBeVisible();
-        const group = conversation.getByRole("button", { name: "Command 1", exact: true }).first();
+        const group = conversation
+          .getByRole("button", {
+            name: `${t.timeline.execute(100)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(100).toLowerCase() : t.timeline.edit(100)}`,
+            exact: true,
+          })
+          .first();
         const message = conversation.getByText("Message 100 continued", { exact: true });
         const permission = conversation.locator("[data-permission-id]");
         const groupBox = await group.boundingBox();
@@ -107,6 +112,11 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(plan).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(conversation.getByRole("region", { name: t.stints.stintPlan })).toBeVisible();
+        await conversation
+          .getByRole("button", {
+            name: `${t.timeline.execute(1)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(1).toLowerCase() : t.timeline.edit(1)}${t.timeline.groupOtherSeparator}${t.timeline.otherActions(2)}`,
+          })
+          .click();
         await expect(conversation.getByText(t.timeline.read(2))).toBeVisible();
         await expect(
           conversation.getByRole("button", { name: t.timeline.readFile("src/a.ts") }),

@@ -1121,7 +1121,7 @@ test.each([false, true])(
     ).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: /^Open next:/ }));
-    const start = screen.getAllByRole("button", { name: "Start stint" })[0];
+    const start = screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })[0];
     if (discoveryFailed) expect(start).toBeDisabled();
     else expect(start).toBeEnabled();
   },

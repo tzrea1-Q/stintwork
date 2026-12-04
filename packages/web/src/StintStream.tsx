@@ -505,7 +505,50 @@ export function StintStream({
       return null;
     if (event.type === "permission_delivery") return null;
     if (event.type === "conversation_state") return null;
+    if (conversation && event.type === "permission_request" && event.kind === "switch_mode") {
+      const position = stint.events.indexOf(event);
+      const previous = [...stint.events.slice(0, position)]
+        .reverse()
+        .find((entry) => entry.type !== "other" && entry.type !== "permission_delivery");
+      const accepted = stint.events.some(
+        (entry) =>
+          entry.type === "permission" &&
+          entry.requestId === event.requestId &&
+          entry.decision.outcome === "selected" &&
+          ["allow_once", "allow_always"].includes(entry.decision.kind),
+      );
+      if (previous?.type === "message" && accepted) return null;
+    }
     const messagePosition = event.type === "message" ? stint.events.indexOf(event) : -1;
+    if (conversation && event.type === "message") {
+      const next = stint.events
+        .slice(messagePosition + 1)
+        .find((entry) => entry.type !== "other" && entry.type !== "permission_delivery");
+      const accepted =
+        next?.type === "permission_request" &&
+        next.kind === "switch_mode" &&
+        stint.events.some(
+          (entry) =>
+            entry.type === "permission" &&
+            entry.requestId === next.requestId &&
+            entry.decision.outcome === "selected" &&
+            ["allow_once", "allow_always"].includes(entry.decision.kind),
+        );
+      if (accepted) {
+        const title =
+          /^#\s+(.+)$/m.exec(event.text)?.[1] ??
+          (next?.type === "permission_request" ? next.title : undefined) ??
+          t.conversation.plan;
+        return (
+          <AnimatedDisclosure
+            key={`accepted-plan:${event.id}`}
+            label={`${t.conversation.planAccepted} · ${title}`}
+          >
+            <Markdown>{event.text}</Markdown>
+          </AnimatedDisclosure>
+        );
+      }
+    }
     const streaming =
       event.type === "message" &&
       !replay &&

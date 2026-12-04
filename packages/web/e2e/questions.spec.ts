@@ -216,3 +216,57 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   }
 }
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const stage of ["clarify", "implement"] as const) {
+    test(`plan approval describes ${stage} in ${language}`, async ({ page }) => {
+      const t = language === "en" ? en : zhCN;
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const snapshot = structuredClone(dialogSnapshot);
+      const item = snapshot.workItems[0];
+      item.workflow = "feature";
+      item.stage = stage;
+      item.column = stage;
+      const active = {
+        ...recoveryStint("resumed"),
+        id: "stage-plan",
+        stage,
+        workItem: item.slug,
+        waiting: false,
+        events: [
+          {
+            type: "permission_request" as const,
+            requestId: "plan",
+            toolCallId: "plan-tool",
+            title: "Implement this plan?",
+            kind: "switch_mode",
+            automatic: false,
+            details: JSON.stringify({ rawInput: { plan: "# Plan\nWrite the document." } }),
+            options: [
+              {
+                optionId: "implement_plan",
+                name: "Yes, implement this plan",
+                kind: "allow_once" as const,
+              },
+            ],
+          },
+        ],
+      };
+      item.activeStint = active;
+      item.stints = [summarizeStint(active)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const area = page.getByRole("region", { name: t.conversation.requests });
+      await expect(
+        area.getByRole("button", {
+          name: stage === "clarify" ? t.conversation.writeDocuments : t.conversation.implement,
+        }),
+      ).toBeVisible();
+      await expect(area.getByText("Yes, implement this plan")).toBeVisible();
+    });
+  }
+}

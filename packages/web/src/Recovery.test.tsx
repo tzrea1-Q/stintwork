@@ -48,7 +48,9 @@ test.each([
     const recovery = document.querySelector(".stint-recovery");
     expect(recovery?.querySelector('[data-slot="card-header"]')).toHaveTextContent(label);
     expect(
-      screen.getByRole("button", { name: language === "en" ? "Start stint" : "开始 Stint" }),
+      screen.getByRole("button", {
+        name: language === "en" ? /^Start(?: .+)? stint$/ : /^开始.* Stint$/,
+      }),
     ).toBeDisabled();
     const user = userEvent.setup();
     await user.click(

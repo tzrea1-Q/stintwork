@@ -446,6 +446,43 @@ test("only the expanded close card requests a preview", async () => {
   window.history.replaceState(null, "", "/");
 });
 
+test("a pending question remains above the visible close action", async () => {
+  const { questionsFromSchema, summarizeStint } = await import("@stintwork/core");
+  const schema = {
+    type: "object",
+    required: ["choice"],
+    properties: { choice: { type: "string", title: "Choose", enum: ["A", "B"] } },
+  };
+  const stint = {
+    ...recoveryStint("resumed"),
+    stage: "clarify",
+    ticket: null,
+    waiting: true,
+    events: [
+      {
+        type: "question_request" as const,
+        requestId: "q",
+        message: "Choose",
+        schema,
+        questions: questionsFromSchema(schema),
+      },
+    ],
+  };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "clarify";
+  item.column = "clarify";
+  item.activeStint = stint;
+  item.stints = [summarizeStint(stint)];
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  expect(screen.getByRole("radio", { name: "A" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeVisible();
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
 test("a question and pending plan keep Submit and Stop available together", async () => {
   const { questionsFromSchema } = await import("@stintwork/core");
   const schema = {

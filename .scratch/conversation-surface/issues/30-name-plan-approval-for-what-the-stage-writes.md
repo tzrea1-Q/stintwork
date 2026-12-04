@@ -1,6 +1,6 @@
 # 30 — Name plan approval for what the stage writes
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -14,7 +14,15 @@ Changes:
 
 ## Acceptance criteria
 
-- [ ] Unit tests cover the label for each stage kind, the agent option shown as detail, and the accepted plan rendering as a collapsed card.
-- [ ] A browser spec shows the Clarify label and the Implement label in en and zh-CN.
+- [x] Unit tests cover the label for each stage kind, the agent option shown as detail, and the accepted plan rendering as a collapsed card.
+- [x] A browser spec shows the Clarify label and the Implement label in en and zh-CN.
 
 ## Comments
+
+### 2026-12-03 — Codex
+
+Plan approval uses a document-writing label and stage explanation for non-implementation stages, retains Implement for implementation, and shows the agent's option text as secondary detail. An accepted plan message becomes a collapsed plan record with its title. Unit coverage includes Clarify, Spec, Tickets and Implement, the agent option and accepted-plan disclosure. `questions.spec.ts` adds English and Chinese stage-label cases. The web suite passed 1,255 tests; typecheck, lint, format:check and Playwright discovery passed. Browser execution remains for the coordinator.
+
+### 2026-12-03 — Coordinator
+
+Verified on the real walkthrough stint: the accepted plan renders as the collapsed row "计划 · 已接受 · 已交付工作项归档" instead of an H1 Markdown block. The browser specs for the stage-aware label pass in en and zh-CN.

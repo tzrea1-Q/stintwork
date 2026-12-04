@@ -151,7 +151,9 @@ test("active conversation keeps review in More and removes the start action from
   const footer = main.querySelector("footer");
   expect(footer).not.toBeNull();
   if (!footer) throw new Error("Missing footer");
-  expect(within(footer).queryByRole("button", { name: "Start stint" })).not.toBeInTheDocument();
+  expect(
+    within(footer).queryByRole("button", { name: /^Start(?: .+)? stint$/ }),
+  ).not.toBeInTheDocument();
   expect(
     within(footer).queryByText("A stint is already active for this work item."),
   ).not.toBeInTheDocument();
@@ -307,7 +309,7 @@ test("inspection sheet closes with Escape and returns focus to its header toggle
 });
 
 test("approved stages remain visible in the timeline", async () => {
-  const { render, screen } = await import("@testing-library/react");
+  const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
   const { recoverySnapshot } = await import("../recovery-test-fixtures");
@@ -336,7 +338,18 @@ test("approved stages remain visible in the timeline", async () => {
     .mockResolvedValue(new Response(JSON.stringify({ stint })));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
-  expect(await screen.findByText("Approved Do → Review")).toBeVisible();
+  expect(await screen.findByText(/Approved Do → Review/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: /^Review$/ })).toHaveClass(
+    "text-base",
+    "before:bg-border",
+    "after:bg-border",
+  );
+  expect(within(screen.getByRole("heading", { name: /^Review$/ })).getByText("Review")).toHaveClass(
+    "rounded-full",
+    "bg-muted",
+  );
+  expect(screen.getByText(en.conversation.stageOutput.review)).toBeVisible();
+  expect(screen.getByText("Developer", { exact: false })).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

@@ -135,7 +135,7 @@ for (const language of ["en", "zh-CN"] as const) {
         ).toBeVisible();
 
         await expect(
-          drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
+          drawer.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/, exact: true }),
         ).toHaveCount(0);
         await expect(
           drawer.getByRole("button", { name: t.conversation.finish, exact: true }),
@@ -477,7 +477,7 @@ for (const language of ["en", "zh-CN"] as const) {
       0,
     );
     await expect(
-      drawer.getByRole("button", { name: t.stints.startStint, exact: true }),
+      drawer.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/, exact: true }),
     ).toBeEnabled();
   });
 

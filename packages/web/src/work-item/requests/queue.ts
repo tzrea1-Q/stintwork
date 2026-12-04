@@ -16,6 +16,7 @@ export type DeveloperRequest =
   | { kind: "permission"; id: string; request: Permission }
   | { kind: "question"; id: string; request: ReturnType<typeof pendingStintQuestions>[number] }
   | { kind: "reply"; id: string; excerpt: string; rowId: string | null }
+  | { kind: "start-stage"; id: string; stage: string }
   | { kind: "close-stage"; id: string; gate: Gate }
   | {
       kind: "memory-proposal";
@@ -96,12 +97,37 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
       active?.status === "running" && active.waiting && !active.finishing
         ? [{ kind: "reply", id: `reply:${active.id}`, excerpt: "", rowId: null }]
         : [];
-    return [...reply, ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems)]
+    const workflow = snapshot.workflows[workItem.workflow];
+    const position = workflow?.stages.findIndex((stage) => stage.id === workItem.stage) ?? -1;
+    const stage = workflow?.stages[position];
+    const previous = workflow?.stages[position - 1];
+    const start: DeveloperRequest[] =
+      !active &&
+      !workItem.merged &&
+      stage?.skill &&
+      previous &&
+      workItem.stages[previous.id]?.approved &&
+      !workItem.stints.some(
+        (stint) => stint.stage === stage.id && stint.status !== "preparation-failed",
+      )
+        ? [{ kind: "start-stage", id: `start-stage:${workItem.slug}`, stage: stage.id }]
+        : [];
+    return [
+      ...reply,
+      ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems),
+      ...start,
+    ]
       .filter(
         (
           request,
-        ): request is Extract<DeveloperRequest, { kind: "reply" | "question" | "close-stage" }> =>
-          request.kind === "reply" || request.kind === "question" || request.kind === "close-stage",
+        ): request is Extract<
+          DeveloperRequest,
+          { kind: "reply" | "question" | "close-stage" | "start-stage" }
+        > =>
+          request.kind === "reply" ||
+          request.kind === "question" ||
+          request.kind === "close-stage" ||
+          request.kind === "start-stage",
       )
       .map((request) => ({ workItem, request }));
   });

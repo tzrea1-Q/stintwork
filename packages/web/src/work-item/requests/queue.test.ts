@@ -4,6 +4,26 @@ import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 
+test("an approved stage offers the next stint in Needs you", () => {
+  const previous = {
+    ...recoveryStint("resumed"),
+    stage: "clarify",
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+  };
+  const snapshot = recoverySnapshot(previous);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "spec";
+  item.column = "spec";
+  item.activeStint = null;
+  item.stints = [{ ...previous }];
+  item.stages.clarify = {
+    approved: { by: "Developer", at: "2026-10-26T12:00:00Z", commit: "abcdef0123456789" },
+  };
+  expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toContain("start-stage");
+});
+
 test("orders simultaneous requests and retains reconnecting permissions until resolved", () => {
   const request = recoveryPermission();
   const stint = {

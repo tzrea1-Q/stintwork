@@ -49,7 +49,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(segment.getByText(t.conversation.waiting, { exact: true })).toBeVisible();
       await expect(main.getByPlaceholder(t.conversation.replyPlaceholder("Codex"))).toBeVisible();
       await expect(
-        main.locator(".drawer-footer").getByRole("button", { name: t.stints.startStint }),
+        main
+          .locator(".drawer-footer")
+          .getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }),
       ).toHaveCount(0);
       await expect(
         main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),

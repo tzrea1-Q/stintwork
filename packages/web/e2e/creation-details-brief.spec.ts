@@ -67,7 +67,10 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({ path: info.outputPath("creation.png") });
         await page.keyboard.press("Escape");
         await page.goto("/?view=pipeline&item=dialog-item");
-        await page.getByRole("button", { name: t.stints.startStint }).first().click();
+        await page
+          .getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ })
+          .first()
+          .click();
         const preview = page.getByRole("dialog", { name: t.stints.briefPreview });
         await expect(
           preview.getByText(snapshot.workItems[0].title, { exact: false }),

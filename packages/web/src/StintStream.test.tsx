@@ -481,10 +481,46 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Performed 1 action" }));
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
   await userEvent.setup().click(screen.getByText("Run"));
   expect(screen.getByText(/completed/)).toBeVisible();
+});
+
+test("an accepted plan is a collapsed record", async () => {
+  const current = stint([
+    { type: "message", id: "plan", text: "# Document plan\n\nWrite the specification." },
+    {
+      type: "permission_request",
+      requestId: "plan",
+      toolCallId: "plan-tool",
+      title: "Implement this plan?",
+      kind: "switch_mode",
+      automatic: false,
+      options: [
+        { optionId: "implement_plan", name: "Yes, implement this plan", kind: "allow_once" },
+      ],
+    },
+    {
+      type: "permission",
+      requestId: "plan",
+      toolCallId: "plan-tool",
+      title: "Implement this plan?",
+      kind: "switch_mode",
+      automatic: false,
+      decision: { outcome: "selected", optionId: "implement_plan", kind: "allow_once" },
+    },
+    { type: "message", id: "done", text: "Done" },
+  ]);
+  render(<StintStream stint={{ ...current, status: "finished" }} conversation replay />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Worked" }));
+  const plan = screen.getByRole("button", { name: "Plan · Accepted · Document plan" });
+  expect(plan).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Write the specification.")).toBeNull();
+  await user.click(plan);
+  expect(screen.getByText("Write the specification.")).toBeVisible();
 });
 
 test("a developer message separates step groups and conversation state stays invisible", async () => {
@@ -1081,6 +1117,9 @@ test("finished and live steps show commands, grouped read paths, edits and first
   const current = stint(events);
   current.worktree.path = "/worktree";
   const view = render(<StintStream stint={current} conversation />);
+  await user.click(
+    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
+  );
   expect(screen.getByRole("button", { name: "First line of thought" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /1 thought/ })).toBeNull();
   expect(screen.getByText("Read 2 files")).toBeVisible();
@@ -1097,6 +1136,9 @@ test("finished and live steps show commands, grouped read paths, edits and first
     <StintStream stint={{ ...current, status: "finished", waiting: false }} conversation replay />,
   );
   await user.click(screen.getByRole("button", { name: "Worked" }));
+  await user.click(
+    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
+  );
   expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
   expect(screen.getByText("Read 2 files")).toBeVisible();
 });

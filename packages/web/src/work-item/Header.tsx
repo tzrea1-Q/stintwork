@@ -3,12 +3,13 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { Maximize2, Minimize2, MoreHorizontal, X } from "lucide-react";
 import { m } from "motion/react";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { stageName, workflowName } from "../i18n/workflow-names";
 import { MarkShipped } from "../MarkShipped";
 import { recoveryStatus } from "../StintRecovery";
 import { Button } from "../ui/Button";
+import { useReducedMotionSafe } from "../ui/motion";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -61,6 +62,23 @@ export function Header({
     branch,
     blocked,
   } = state;
+  const reducedMotion = useReducedMotionSafe();
+  const previousStage = useRef(stage?.id);
+  const previousItem = useRef(item.slug);
+  const [stageChanged, setStageChanged] = useState(false);
+  useEffect(() => {
+    if (previousItem.current !== item.slug) {
+      previousItem.current = item.slug;
+      previousStage.current = stage?.id;
+      setStageChanged(false);
+      return;
+    }
+    if (previousStage.current === stage?.id) return;
+    previousStage.current = stage?.id;
+    setStageChanged(true);
+    const timer = setTimeout(() => setStageChanged(false), 2000);
+    return () => clearTimeout(timer);
+  }, [item.slug, stage?.id]);
   const reviewPending = useRef(false);
   const inspectPending = useRef(false);
   const shippedPending = useRef(false);
@@ -137,7 +155,7 @@ export function Header({
         {!onDetails && <span className="flex-1" />}
         {onDetails && stage && (
           <span
-            className="max-w-24 shrink-0 truncate rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground"
+            className={`max-w-24 shrink-0 truncate rounded-full px-2 py-1 text-xs text-muted-foreground ${reducedMotion ? "" : "transition-colors"} ${stageChanged ? "bg-primary/20" : "bg-muted"}`}
             data-truncate
             title={stageName(workflow, stage, t)}
           >

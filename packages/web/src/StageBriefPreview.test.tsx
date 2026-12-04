@@ -29,9 +29,19 @@ test.each(["clarify", "spec", "tickets", "implement", "review"] as const)(
   "the %s drawer offers a stage stint even without tickets",
   (stage) => {
     render(<WorkItemDrawer item={{ ...item, stage }} onClose={() => {}} />);
-    expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+    const name = builtInWorkflows.feature.stages.find((entry) => entry.id === stage)?.name;
+    expect(screen.getByRole("button", { name: `Start ${name} stint` })).toBeEnabled();
   },
 );
+
+test("the stage action gives the agent and output without repeating its label", () => {
+  render(<StageBriefPreview item={item} />);
+  expect(screen.getByRole("button", { name: "Start Spec stint" })).toBeVisible();
+  expect(
+    screen.getByText("Codex · Write the specification and tickets.", { exact: true }),
+  ).toBeVisible();
+  expect(screen.queryByText("Start the Spec stint with Codex", { exact: false })).toBeNull();
+});
 
 test("the stage action previews the stage skill, starts with ticket null, and restores focus on Escape", async () => {
   const user = userEvent.setup();
@@ -41,7 +51,7 @@ test("the stage action previews the stage skill, starts with ticket null, and re
   );
   vi.stubGlobal("fetch", fetch);
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  const action = screen.getByRole("button", { name: "Start stint" });
+  const action = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
   await user.click(action);
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
@@ -91,8 +101,10 @@ test.each([
     );
     vi.stubGlobal("fetch", fetch);
     render(<WorkItemDrawer item={{ ...item, stage, workflow }} onClose={() => {}} />);
-    expect(screen.getByRole("button", { name: "Start stint" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Start stint" })).toHaveAccessibleDescription(reason);
+    expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }),
+    ).toHaveAccessibleDescription(reason);
     expect(fetch.mock.calls.every(([url]) => url === "/api/agents")).toBe(true);
   },
 );
@@ -118,7 +130,7 @@ test.each(["quick", "bug"] as const)(
     vi.stubGlobal("fetch", fetch);
     const user = userEvent.setup();
     render(<WorkItemDrawer item={workItem} onClose={() => {}} />);
-    const action = screen.getByRole("button", { name: "Start stint" });
+    const action = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
     expect(action).toBeEnabled();
     await user.click(action);
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
@@ -164,7 +176,7 @@ test("a stage preview defaults to its stage agent rather than the first register
   );
   vi.stubGlobal("fetch", fetch);
   render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code");
@@ -209,7 +221,7 @@ test("a stage preview keeps an unavailable stage agent selected and explains the
   );
   vi.stubGlobal("fetch", fetch);
   render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent(/Grok/);
@@ -223,7 +235,7 @@ test("a stage preview keeps an unavailable stage agent selected and explains the
 
 test("Fix offers a stage stint when there is no ticket yet", () => {
   render(<WorkItemDrawer item={{ ...item, workflow: "bug", stage: "fix" }} onClose={() => {}} />);
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
 });
 
 test("an active stint disables the stage action and closes an already-open preview", async () => {
@@ -233,11 +245,11 @@ test("an active stint disables the stage action and closes an already-open previ
     vi.fn(() => new Promise(() => {})),
   );
   const { rerender } = render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(screen.getByRole("dialog", { name: "Brief preview" })).toBeInTheDocument();
   rerender(<StageBriefPreview item={{ ...item, activeStint: { id: "active" } as Stint }} />);
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Start stint" })).toHaveAccessibleDescription(
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveAccessibleDescription(
     "A stint is already active for this work item.",
   );
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
@@ -262,7 +274,7 @@ test("a stale stage start refusal stays visible in the preview", async () => {
     ),
   );
   render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   await user.click(sheet.getByRole("button", { name: "Start" }));
@@ -276,11 +288,11 @@ test("changing stages closes the old preview rather than starting from a stale s
     vi.fn(() => new Promise(() => {})),
   );
   const { rerender } = render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(screen.getByRole("dialog", { name: "Brief preview" })).toBeInTheDocument();
   rerender(<StageBriefPreview item={{ ...item, stage: "tickets" }} />);
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
 });
 
 test.each([false, true])(
@@ -320,7 +332,7 @@ test.each([false, true])(
     );
     const user = userEvent.setup();
     const view = render(<WorkItemDrawer item={initial} onClose={() => {}} conversation />);
-    await user.click(screen.getByRole("button", { name: "Start stint" }));
+    await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
     await screen.findByRole("heading", { name: "Full prompt" });
     await user.click(screen.getByRole("button", { name: "Start" }));
     await act(async () =>

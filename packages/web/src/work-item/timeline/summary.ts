@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code packages/client-runtime/src/work-log/presentation.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code packages/client-runtime/src/work-log/commandLabel.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { StintEvent } from "@stintwork/core";
 import type { Catalog } from "../../i18n/en";
@@ -41,17 +42,68 @@ export function toolGroupAction(event: Extract<StintEvent, { type: "tool_call" }
 export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): string {
   const counts = { execute: 0, edit: 0, read: 0, other: 0, thought: 0 };
   const edits = new Set<string>();
+  const order: ToolAction[] = [];
   for (const event of events) {
     if (event.type === "thought") counts.thought++;
-    else if (event.type === "file_edit") edits.add(event.path);
-    else if (event.type === "tool_call") counts[toolGroupAction(event)]++;
-    else if (event.type === "plan") counts.other++;
+    else {
+      const kind =
+        event.type === "file_edit"
+          ? "edit"
+          : event.type === "tool_call"
+            ? toolGroupAction(event)
+            : event.type === "plan"
+              ? "other"
+              : undefined;
+      if (!kind) continue;
+      if (!order.includes(kind)) order.push(kind);
+      if (event.type === "file_edit") edits.add(event.path);
+      else counts[kind]++;
+    }
   }
   counts.edit = Math.max(counts.edit, edits.size);
-  const labels = (["execute", "edit", "read", "other"] as const)
-    .filter((kind) => counts[kind] > 0)
-    .map((kind) => t.timeline[kind](counts[kind]));
-  return labels.length ? labels.join(" · ") : t.timeline.thoughts(counts.thought);
+  const priority: Record<ToolAction, number> = { execute: 0, edit: 0, read: 1, other: 2 };
+  const selected = [...order]
+    .sort((a, b) => priority[a] - priority[b])
+    .slice(0, 2)
+    .sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const labels = selected.map((kind) => t.timeline[kind](counts[kind]));
+  const remaining = order
+    .filter((kind) => !selected.includes(kind))
+    .reduce((sum, kind) => sum + counts[kind], 0);
+  if (labels.length) {
+    const summary = labels
+      .map((label, index) =>
+        index && t.timeline.groupSeparator === ", "
+          ? label.charAt(0).toLowerCase() + label.slice(1)
+          : label,
+      )
+      .join(t.timeline.groupSeparator);
+    return remaining
+      ? `${summary}${t.timeline.groupOtherSeparator}${t.timeline.otherActions(remaining)}`
+      : summary;
+  }
+  return t.timeline.groupThoughts(counts.thought);
+}
+
+export function commandDisplayText(command: string): string {
+  const text = command.trim();
+  const match = /^(?:\S*\/)?(?:bash|zsh|sh)\s+-[a-z]*c\s+([\s\S]+)$/i.exec(text);
+  if (!match) return text;
+  const source = match[1];
+  let quote = "";
+  let value = "";
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\\" && quote !== "'") {
+      const next = source[++i];
+      if (next === undefined) return text;
+      value += quote === '"' && !'"\\$`\n'.includes(next) ? `\\${next}` : next;
+    } else if (quote && c === quote) quote = "";
+    else if (!quote && (c === "'" || c === '"')) quote = c;
+    else if (!quote && (/\s/.test(c) || /[|&;<>]/.test(c))) return text;
+    else value += c;
+  }
+  return !quote && value.trim() ? value.trim() : text;
 }
 
 // Prefer the command or file location retained from the tool input.
@@ -60,7 +112,7 @@ export function liveWorkEntryLabel(
   worktreePath: string | undefined,
   t: Catalog,
 ): string {
-  if (entry.type === "tool_call" && entry.command?.trim()) return entry.command.trim();
+  if (entry.type === "tool_call" && entry.command?.trim()) return commandDisplayText(entry.command);
   const path = entry.type === "file_edit" ? entry.path : entry.locations?.[0]?.path;
   if (
     path &&
@@ -80,6 +132,6 @@ export function liveWorkEntryLabel(
       : relative;
   }
   return entry.type === "tool_call"
-    ? entry.title?.trim() || t.timeline.liveAction
+    ? (entry.title && commandDisplayText(entry.title)) || t.timeline.liveAction
     : path || t.timeline.liveAction;
 }

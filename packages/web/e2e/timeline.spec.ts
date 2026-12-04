@@ -93,12 +93,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(
         conversation.getByText(t.coreText["agent.preparationConnectionClosed"]),
       ).toBeVisible();
-      const group = conversation.getByRole("button", { name: "Command 1", exact: true }).first();
+      const group = conversation
+        .getByRole("button", {
+          name: `${t.timeline.execute(100)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(100).toLowerCase() : t.timeline.edit(100)}`,
+          exact: true,
+        })
+        .first();
       await group.focus();
       await expect(group).toBeFocused();
       await page.keyboard.press("Enter");
+      await conversation.getByRole("button", { name: "Command 1", exact: true }).click();
       await expect(conversation.getByText("Output 1", { exact: true })).toBeVisible();
-      await page.keyboard.press("Enter");
+      await group.click();
       await main.getByRole("button", { name: t.timeline.latest }).click();
       await conversation
         .locator("[data-permission-id]")

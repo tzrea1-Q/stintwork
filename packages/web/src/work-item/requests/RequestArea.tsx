@@ -16,6 +16,7 @@ import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
+import { stageName } from "../../i18n/workflow-names";
 
 export function RequestArea({
   state,
@@ -56,6 +57,29 @@ export function RequestArea({
   );
   const current = requests[index];
   const active = item.activeStint;
+  const closeRequest = requests.find((request) => request.kind === "close-stage");
+  function jump(kind: "permission" | "question" | "reply" | "working") {
+    const permission =
+      kind === "permission" && document.querySelector<HTMLElement>("[data-permission-id]");
+    const target = requests.find((request) => request.kind === kind);
+    if (permission) {
+      permission.scrollIntoView?.({ block: "nearest" });
+      permission
+        .querySelector<HTMLButtonElement>("[data-permission-primary]")
+        ?.focus({ preventScroll: true });
+    } else if (target) setSelected(target.id);
+    else if (kind === "reply" || kind === "working") {
+      const rows = document.querySelectorAll<HTMLElement>(
+        kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",
+      );
+      const row = rows.item(rows.length - 1);
+      if (row) {
+        row.tabIndex = -1;
+        row.scrollIntoView({ block: "center" });
+        row.focus();
+      }
+    }
+  }
   return (
     <div className="flex min-h-0 flex-col">
       {current && (
@@ -117,7 +141,19 @@ export function RequestArea({
               />
             )}
             {current.kind === "permission" && active && current.request.kind === "switch_mode" && (
-              <PlanCard key={current.id} stintId={active.id} request={current.request} />
+              <PlanCard
+                key={current.id}
+                stintId={active.id}
+                request={current.request}
+                stage={
+                  state.stage
+                    ? {
+                        name: stageName(state.workflow, state.stage, t),
+                        column: state.stage.column,
+                      }
+                    : undefined
+                }
+              />
             )}
             {current.kind === "memory-proposal" && (
               <>
@@ -141,33 +177,16 @@ export function RequestArea({
                 key={current.id}
                 state={state}
                 openRequest={selected === current.id}
-                onJump={(kind) => {
-                  const permission =
-                    kind === "permission" &&
-                    document.querySelector<HTMLElement>("[data-permission-id]");
-                  const target = requests.find((request) => request.kind === kind);
-                  if (permission) {
-                    permission.scrollIntoView?.({ block: "nearest" });
-                    permission
-                      .querySelector<HTMLButtonElement>("[data-permission-primary]")
-                      ?.focus({ preventScroll: true });
-                  } else if (target) setSelected(target.id);
-                  else if (kind === "reply" || kind === "working") {
-                    const rows = document.querySelectorAll<HTMLElement>(
-                      kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",
-                    );
-                    const row = rows.item(rows.length - 1);
-                    if (row) {
-                      row.tabIndex = -1;
-                      row.scrollIntoView({ block: "center" });
-                      row.focus();
-                    }
-                  }
-                }}
+                onJump={jump}
               />
             )}
           </div>
         </section>
+      )}
+      {closeRequest && current?.kind !== "close-stage" && (
+        <div className="mx-4 -mb-2 rounded-t-xl border border-border bg-card px-3 pb-2 text-foreground">
+          <CloseStageCard state={state} onJump={jump} />
+        </div>
       )}
       {active && (
         <Composer

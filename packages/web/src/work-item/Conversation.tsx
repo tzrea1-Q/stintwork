@@ -10,7 +10,6 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
-  stageAgent,
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
@@ -241,11 +240,28 @@ function Segment({
           )
             return null;
           return (
-            <div className="my-4 border-t border-border pt-3 text-sm text-muted-foreground">
-              {state.t.conversation.closeStage.approved(
-                stageName(state.workflow, stage, state.t),
-                next ? stageName(state.workflow, next, state.t) : "",
+            <div className="my-6 space-y-2 text-center text-sm text-muted-foreground">
+              {next && (
+                <>
+                  <h3 className="flex items-center gap-3 text-base font-semibold text-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                    <span className="rounded-full bg-muted px-3 py-1">
+                      {stageName(state.workflow, next, state.t)}
+                    </span>
+                  </h3>
+                  <p>{state.t.conversation.stageOutput[next.column]}</p>
+                </>
               )}
+              <p>
+                <span>
+                  {state.t.conversation.closeStage.approved(
+                    stageName(state.workflow, stage, state.t),
+                    next ? stageName(state.workflow, next, state.t) : "",
+                  )}
+                </span>{" "}
+                · {approval.by} ·{" "}
+                <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
+                <code>{approval.commit.slice(0, 7)}</code>
+              </p>
             </div>
           );
         })()}
@@ -523,18 +539,10 @@ export function Conversation({
                 <p>{t.stints.noStints}</p>
                 {state.showStageAction && state.stage && !item.activeStint && (
                   <>
-                    <p>
-                      {t.conversation.startHint(
-                        stageName(state.workflow, state.stage, t),
-                        agentName(
-                          stageAgent(item, state.stage.id, state.agents, state.workflows),
-                          state.agents,
-                        ),
-                      )}
-                    </p>
                     <StageBriefPreview
                       conversational
                       item={item}
+                      agents={state.agents}
                       workflows={state.workflows}
                       githubReadOnly={state.githubReadOnly}
                     />

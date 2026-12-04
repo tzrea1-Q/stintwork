@@ -815,6 +815,11 @@ export const en = {
     read: (count: number) => `Read ${count} ${count === 1 ? "file" : "files"}`,
     other: (count: number) => `Performed ${count} ${count === 1 ? "action" : "actions"}`,
     thoughts: (count: number) => `${count} ${count === 1 ? "thought" : "thoughts"}`,
+    groupThoughts: (count: number) => (count === 1 ? "Thought" : `Thought (×${count})`),
+    otherActions: (count: number) =>
+      `performed ${count} other ${count === 1 ? "action" : "actions"}`,
+    groupSeparator: ", ",
+    groupOtherSeparator: ", ",
     latest: "Jump to latest",
   },
   conversation: {
@@ -876,6 +881,19 @@ export const en = {
     nextQuestion: "Next question",
     questionProgress: (position: number, total: number) => `Question ${position} of ${total}`,
     implement: "Implement",
+    writeDocuments: "Write the documents",
+    writeDocumentsHint: (stage: string) =>
+      `${stage}: the agent will write documents; nothing is implemented or merged.`,
+    planAccepted: "Plan · Accepted",
+    startStage: (stage: string) => `Start ${stage} stint`,
+    stageOutput: {
+      clarify: "Clarify the problem and record decisions.",
+      spec: "Write the specification and tickets.",
+      tickets: "Prepare the implementation tickets.",
+      implement: "Implement the selected work.",
+      review: "Review the work and evidence.",
+      ship: "Prepare the work for delivery.",
+    },
     revise: "Revise",
     revisePlaceholder: "Describe what should change…",
     plan: "Proposed plan",

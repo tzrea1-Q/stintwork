@@ -3,6 +3,35 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { WorkEntry } from "./WorkEntry";
 
+test("finished turns omit stale in-progress status", async () => {
+  const user = (await import("@testing-library/user-event")).default.setup();
+  render(
+    <WorkEntry
+      finished
+      event={{
+        type: "tool_call",
+        toolCallId: "stale",
+        title: "Inspect",
+        kind: "execute",
+        status: "in_progress",
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Inspect" }));
+  expect(screen.queryByText(/in progress/i)).toBeNull();
+});
+
+test("an unnamed stale tool uses a completed label", () => {
+  render(
+    <WorkEntry
+      finished
+      event={{ type: "tool_call", toolCallId: "unknown", kind: "other", status: "in_progress" }}
+    />,
+  );
+  expect(screen.queryByText("Working…")).toBeNull();
+  expect(screen.getByRole("button", { name: "other" })).toBeVisible();
+});
+
 test("shows command output and status in a keyboard disclosure", () => {
   render(
     <WorkEntry

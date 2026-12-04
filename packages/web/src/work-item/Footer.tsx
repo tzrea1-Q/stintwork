@@ -65,6 +65,7 @@ export function Footer({
           <StageBriefPreview
             conversational={conversation}
             item={item}
+            agents={state.agents}
             workflows={workflows}
             githubReadOnly={githubReadOnly}
           />

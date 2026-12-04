@@ -1,6 +1,6 @@
 # 29 — Group tool calls like the reference
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -22,14 +22,34 @@ Two defects found in the same stint belong here too:
 
 ## Acceptance criteria
 
-- [ ] Unit tests cover:
+- [x] Unit tests cover:
   - run boundaries;
   - summaries for single and mixed actions, including "other actions";
   - thought-only runs;
   - shell-wrapper stripping;
   - per-turn durations;
   - stale in-progress rows after the turn ends.
-- [ ] A browser fixture replays the walkthrough's event sequence (anonymized commands are fine) at 1440 and 390 px in en and zh-CN. The expanded turn shows summary rows, and a group's expansion scrolls within its limit.
-- [ ] The coordinator compares this with the reference on the same multi-tool transcript and records the result in Comments.
+- [x] A browser fixture replays the walkthrough's event sequence (anonymized commands are fine) at 1440 and 390 px in en and zh-CN. The expanded turn shows summary rows, and a group's expansion scrolls within its limit.
+- [x] The coordinator compares this with the reference on the same multi-tool transcript and records the result in Comments.
 
 ## Comments
+
+### 2026-12-03 — Codex
+
+Adapted consecutive work grouping and summaries from `apps/web/src/components/chat/MessagesTimeline.logic.ts`, `apps/web/src/components/chat/TimelineWorkGroupRows.tsx`, and `packages/client-runtime/src/work-log/presentation.ts`, plus shell-label handling from `packages/client-runtime/src/work-log/commandLabel.ts`, at reference revision f98130d9 under ADR 0026. Work groups expand into a bounded scroll region; questions, approvals, failures, plans, messages and recovery attempts remain boundaries. Completed turns suppress stale in-progress tool status. Turn timing now resets at each completed turn and starts handoff work at its finishing marker: the read-only walkthrough log's later fold measures 12.9 seconds rather than 37 minutes 31 seconds.
+
+Web unit tests passed 1,244 cases, and core stint-log tests passed 49. Repository typecheck, lint and format:check passed. Playwright test discovery passed; changed specs are `walkthrough-grouping.spec.ts`, `timeline.spec.ts`, and `steps-and-replies.spec.ts`. The new fixture anonymizes the walkthrough sequence and covers 1440/390 px in English and Chinese. Browser execution and the same-transcript reference comparison remain for the coordinator.
+
+### 2026-12-03 — Codex follow-up
+
+Matched the reference action priority and updated the steps-and-replies spec to open the mixed group before checking reads. Chinese summaries now join action clauses naturally. Shell-label tokenization handles balanced mixed-quote splices and double-quoted shell bodies while retaining unbalanced or unsafe wrappers. Finished unnamed tool calls use the localized tool label instead of the live-working fallback. Added regression tests for the quoted command forms and unnamed stale call. The web suite passed 1,255 tests; typecheck, lint, format:check and Playwright discovery passed. Browser execution remains for the coordinator.
+
+### 2026-12-03 — Coordinator
+
+Verified outside the sandbox. I rendered the real walkthrough stint read-only in an isolated copy, at `cmp/walk29`, `cmp/walk32` and `cmp/walk32b` in the coordinator scratchpad:
+- Runs between messages now fold into summary rows, for example "执行了 7 条命令、编辑了 2 个文件", and expand into a bounded list.
+- Shell wrappers are stripped.
+- The second fold reads 13 s instead of 37 min 31 s.
+- The unnamed stale call no longer shows "处理中…".
+
+This follows the reference's `work-toggle` grouping and `summarizeToolGroup` read for this ticket. The reference cannot replay this Codex transcript, so the comparison was against its source rules and the earlier same-content replays. The walkthrough-grouping, timeline and steps-and-replies specs pass.

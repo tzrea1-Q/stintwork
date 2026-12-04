@@ -100,7 +100,7 @@ test("Chinese drawer sections, stage agents and Stop keep repo content verbatim"
   await user.click(sections.getByRole("tab", { name: "规格" }));
   expect(drawer.getByText("Spec body café 中文")).toBeInTheDocument();
   await user.click(sections.getByRole("tab", { name: "概览" }));
-  expect(drawer.getByRole("button", { name: "开始 Stint" })).toBeDisabled();
+  expect(drawer.getByRole("button", { name: /^开始.* Stint$/ })).toBeDisabled();
   await user.click(drawer.getByRole("button", { name: "更多操作" }));
   await user.click(screen.getByRole("menuitem", { name: "结束 Stint，暂不批准" }));
   await user.click(
@@ -135,7 +135,7 @@ test("Chinese resume brief uses glossary permission names and preserves the prom
       <WorkItemDrawer item={{ ...item, stints: [summarizeStint(finished)] }} onClose={() => {}} />
     </LanguageProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "开始 Stint" }));
+  await user.click(screen.getByRole("button", { name: /^开始.* Stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "简报预览" }));
   await sheet.findByRole("heading", { name: "完整提示词" });
   await user.click(sheet.getByRole("combobox", { name: "权限级别" }));

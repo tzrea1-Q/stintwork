@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -17,6 +17,7 @@ type Progress = {
   unresolvedConfirmed: boolean;
 };
 type Preview = {
+  canClose?: boolean;
   proposals: Proposal[];
   blockers: string[];
   unresolved: string | null;
@@ -62,6 +63,7 @@ export function CloseStageCard({
   const [changed, setChanged] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const starting = useRef(false);
   const [complete, setComplete] = useState(false);
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -114,8 +116,8 @@ export function CloseStageCard({
       controller.abort();
     };
   }, [busy, load]);
-  async function close() {
-    if (!preview || busy) return;
+  async function close(current = preview) {
+    if (!current || busy) return;
     setBusy(true);
     setError("");
     setPreview(
@@ -139,7 +141,7 @@ export function CloseStageCard({
         body: JSON.stringify({
           decisions,
           previewHashes: Object.fromEntries(
-            preview.proposals.map(({ path, hash }) => [path, hash]),
+            current.proposals.map(({ path, hash }) => [path, hash]),
           ),
           unresolvedConfirmed: confirmed,
         }),
@@ -156,7 +158,7 @@ export function CloseStageCard({
           proposals
             .filter(
               (proposal) =>
-                !preview.proposals.some(
+                !current.proposals.some(
                   (old) => old.path === proposal.path && old.hash === proposal.hash,
                 ),
             )
@@ -188,18 +190,60 @@ export function CloseStageCard({
   if (complete) return null;
   if (!expanded) {
     const stage = workflow.stages[stageIndex];
+    const nextStep =
+      item.activeStint?.handoff?.nextStep ??
+      item.stints?.find((stint) => stint.stage === item.stage && stint.handoff)?.handoff?.nextStep;
     return (
-      <button
-        type="button"
-        className="flex w-full min-w-0 items-center justify-between gap-2 py-3 text-left text-sm"
-        aria-expanded="false"
-        onClick={() => setExpanded(true)}
-      >
-        <span>
-          {labels.ready(stage ? stageName(workflow, stage, t) : "")} · {title}
-        </span>
-        <span aria-hidden="true">›</span>
-      </button>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 py-3 text-sm">
+        <button
+          type="button"
+          className="min-w-0 flex-1 text-left"
+          aria-expanded="false"
+          onClick={() => setExpanded(true)}
+        >
+          <span
+            className="block truncate font-semibold"
+            data-truncate
+            title={[labels.ready(stage ? stageName(workflow, stage, t) : ""), nextStep]
+              .filter(Boolean)
+              .join(" · ")}
+          >
+            {labels.ready(stage ? stageName(workflow, stage, t) : "")}
+            {nextStep && <span className="font-normal text-muted-foreground"> · {nextStep}</span>}
+          </span>
+        </button>
+        <Button
+          variant="primary"
+          disabled={busy || state.githubReadOnly}
+          onClick={() => {
+            if (starting.current) return;
+            starting.current = true;
+            setBusy(true);
+            setError("");
+            void load()
+              .then(async (data) => {
+                if (
+                  data.canClose === false ||
+                  data.blockers.length ||
+                  data.unresolved ||
+                  data.proposals.length
+                )
+                  setExpanded(true);
+                else await close(data);
+              })
+              .catch(() => {
+                setError(labels.loadFailed);
+                setExpanded(true);
+              })
+              .finally(() => {
+                starting.current = false;
+                setBusy(false);
+              });
+          }}
+        >
+          {title}
+        </Button>
+      </div>
     );
   }
   if (!preview)

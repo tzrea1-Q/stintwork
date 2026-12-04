@@ -72,7 +72,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await main.getByRole("button", { name: t.stints.moreActions }).click();
       await expect(page.getByRole("menuitem", { name: t.markShipped.mark })).toBeVisible();
       await page.keyboard.press("Escape");
-      await main.getByRole("button", { name: t.stints.startStint }).click();
+      await main.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }).click();
       const preview = page.getByRole("dialog", { name: t.stints.briefPreview });
       await expect(preview.getByRole("heading", { name: t.stints.fullPrompt })).toBeVisible();
       await preview.getByRole("button", { name: t.stints.start, exact: true }).click();

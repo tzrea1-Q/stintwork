@@ -72,7 +72,7 @@ test("the picker renders registry names and posts the selected registered agent 
       ),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const picker = await screen.findByRole("combobox", { name: "Agent" });
   await waitFor(() => expect(picker).toHaveTextContent("First agent"));
   expect(picker).toHaveTextContent("First agent");
@@ -102,7 +102,7 @@ test("an empty registry explains why starting a stint is unavailable", async () 
       .mockResolvedValueOnce(new Response(JSON.stringify({ agents: [] }))),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Start stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByText("No agents are registered.");
   expect(screen.getByRole("combobox", { name: "Agent" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
@@ -120,7 +120,7 @@ test("a failed registry lookup refuses to fall back to a hardcoded agent", async
       ),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Start stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Agent registry unavailable.");
   expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   expect(screen.queryByRole("option", { name: "Codex" })).not.toBeInTheDocument();
@@ -140,7 +140,7 @@ test("Start posts ticket selection, closes the preview, and the drawer streams c
       ),
   );
   const { rerender } = render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByRole("button", { name: "Copy prompt" });
   expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Start" }));
@@ -172,7 +172,7 @@ test("Start posts ticket selection, closes the preview, and the drawer streams c
       />,
     );
     expect(screen.getByRole("log", { name: "Stint messages" }).textContent).toBe(message.trim());
-    expect(screen.getByRole("button", { name: "Start stint" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeDisabled();
   }
   stint = applyStintLogEntry(stint, {
     type: "ended",
@@ -206,7 +206,7 @@ test("Start posts ticket selection, closes the preview, and the drawer streams c
   expect(handoff).toHaveTextContent("Checkpoint 0123456");
   expect(within(handoff).getByText("0123456")).toHaveAttribute("title", "0123456789abcdef");
   expect(handoff.querySelector("strong")).toHaveTextContent("code");
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
 });
 
 test("history renders an explicit no-handoff card when the stint has none", async () => {
@@ -239,7 +239,7 @@ test("a rejected start retains the copyable brief and displays the reason", asyn
       ),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByRole("button", { name: "Copy prompt" });
   fireEvent.click(screen.getByRole("button", { name: "Start" }));
   expect(await screen.findByText("A stint is already active for this work item.")).toHaveAttribute(

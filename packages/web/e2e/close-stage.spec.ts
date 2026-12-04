@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { summarizeStint } from "@stintwork/core";
+import { questionsFromSchema, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
@@ -99,6 +99,12 @@ for (const language of ["en", "zh-CN"] as const) {
           if (await area.getByRole("button", { name: t.conversation.nextRequest }).count())
             await area.getByRole("button", { name: t.conversation.nextRequest }).click();
           if (status === "waiting" || status === "stopped") {
+            await expect(
+              area.getByRole("button", {
+                name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
+                exact: true,
+              }),
+            ).toBeVisible();
             const ready = area.getByRole("button", {
               name: new RegExp(
                 t.conversation.closeStage
@@ -138,5 +144,59 @@ for (const language of ["en", "zh-CN"] as const) {
         });
       }
     }
+  }
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390]) {
+    test(`question and close action remain visible together ${language} ${width}`, async ({
+      page,
+    }) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("stintwork.language", value),
+        language,
+      );
+      const { snapshot, active } = largeRequestFixture();
+      const item = snapshot.workItems[0];
+      item.workflow = "feature";
+      item.stage = "clarify";
+      item.column = "clarify";
+      const schema = {
+        type: "object",
+        required: ["choice"],
+        properties: { choice: { type: "string", title: "Choose", enum: ["A", "B"] } },
+      };
+      const stint = {
+        ...active,
+        stage: "clarify",
+        ticket: null,
+        waiting: true,
+        events: [
+          {
+            type: "question_request" as const,
+            requestId: "q",
+            message: "Choose",
+            schema,
+            questions: questionsFromSchema(schema),
+          },
+        ],
+      };
+      item.activeStint = stint;
+      item.stints = [summarizeStint(stint)];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const request = page.getByRole("region", { name: t.conversation.requests });
+      await expect(request.getByRole("radio", { name: "A" })).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
+          exact: true,
+        }),
+      ).toBeVisible();
+      await assertLayout(page);
+    });
   }
 }

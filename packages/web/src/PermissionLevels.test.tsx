@@ -37,7 +37,7 @@ test.each(permissionLevels)(
     );
     vi.stubGlobal("fetch", fetch);
     render(<StageBriefPreview item={item} />);
-    await user.click(screen.getByRole("button", { name: "Start stint" }));
+    await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
     await sheet.findByRole("heading", { name: "Full prompt" });
     const selector = sheet.getByRole("combobox", { name: "Permission level" });
@@ -79,7 +79,7 @@ test("Edit freely is the fallback and changing the project default is explicit a
   );
   vi.stubGlobal("fetch", fetch);
   render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("combobox", { name: "Permission level" })).toHaveTextContent(
@@ -122,7 +122,7 @@ test("warnings follow the chosen agent and level before starting", async () => {
     ),
   );
   render(<StageBriefPreview item={item} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("alert")).toHaveTextContent("without asking");

@@ -137,7 +137,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
       await area
         .getByRole("button", {
-          name: new RegExp(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格")),
+          name: new RegExp(
+            t.conversation.closeStage
+              .ready(language === "en" ? "Clarify" : "澄清")
+              .replace(/[?？]/g, "."),
+          ),
         })
         .click();
       await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
@@ -153,7 +157,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
       await area
         .getByRole("button", {
-          name: new RegExp(t.conversation.closeStage.title(language === "en" ? "Spec" : "规格")),
+          name: new RegExp(
+            t.conversation.closeStage
+              .ready(language === "en" ? "Clarify" : "澄清")
+              .replace(/[?？]/g, "."),
+          ),
         })
         .click();
       await expect(area.getByRole("checkbox", { name: /GLOSSARY/ })).toBeVisible();
@@ -162,7 +170,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(area.locator("[data-request-secondary]")).toHaveCount(0);
       const start = page
         .locator(".drawer-footer [data-request-secondary]")
-        .getByRole("button", { name: t.stints.startStint });
+        .getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ });
       await expect(start).toBeVisible();
     });
   }
