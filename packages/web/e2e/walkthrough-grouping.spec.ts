@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { summarizeStint, type StintEvent } from "@stintwork/core";
+import { type StintEvent, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
+import { stubLanguagePreference } from "./support/language-preference";
 
 // Anonymized sequence from the Clarify walkthrough: commands, three question rounds,
 // plan permission, edits and the final handoff. No original command or path is retained.
@@ -82,6 +83,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test(`walkthrough work groups ${width}px ${language}`, async ({ page }, info) => {
       const t = language === "en" ? en : zhCN;
       await page.setViewportSize({ width, height: 800 });
+      await stubLanguagePreference(page);
       await page.addInitScript(
         (value) => localStorage.setItem("stintwork.language", value),
         language,

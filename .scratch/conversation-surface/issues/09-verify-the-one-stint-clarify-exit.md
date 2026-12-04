@@ -41,3 +41,28 @@ Tickets 10–13 rework the timeline, unify requests in the composer area and pas
 **Coordinator, 2026-12-01 — repeatable checks at `5d8bf3f` (tickets 10–12 merged):** Full unit suite 3,775/3,775. Full browser suite 721/724; the three `motion-*`/`appearance` failures pass alone (10/10). Each ticket was audited on the maintainer's real stint log and work item (see tickets 10 and 11). `pnpm desktop:build` and `pnpm desktop:check` pass. The walkthrough rerun uses the app built from this revision.
 
 **Coordinator, 2026-12-02 — repeatable checks at `cb98617` (tickets 13–18 merged):** Full unit suite 3,912/3,912 (two recovery-prompt expectations updated for the stage-close guidance in `bf669a8`). Full browser suite 820/820, including the questions, live-progress, steps-and-replies, stop-turn, close-stage and creation/brief specs at all widths, both languages, and dark at 1440 and 390 px. Typecheck, lint (14 warnings, 8 infos), format:check, `pnpm desktop:build` and `pnpm desktop:check` pass. The previous attempt on work item `label-request-kinds` (stint `9c11890b`) stopped before approval because the surface was rejected (see tickets 13–18) and does not count. The walkthrough reruns on the app built from this revision with a new Feature work item.
+
+### 2026-12-03 — Coordinator: first signed-in walkthrough (partial)
+
+The developer ran Feature Clarify with signed-in Codex 0.173.0 on revision fc38d90 (desktop app built from `stintwork/conversation-surface`):
+
+- Work item `achive-work` ("归档已发布的工作项"), branch `stintwork/achive-work`, creation commit `6220ab1`, setup commit `0f4589f` (starting commit).
+- Stint `40072512-97f4-413c-9e0f-1d8b452aad32`, the only Clarify stint. It finished.
+- Three structured question requests, each answered in the panel. One plan permission, "Implement this plan?", was answered on its step.
+- Memory edits to `GLOSSARY.md` and the new `docs/adr/0028-archive-shipped-work-items.md` were accepted in the close card.
+- Commits: checkpoint `c008f05`, memory decisions `b65d62e` and `a6678b7`, approval `edbe821` ("Approve clarify gate for achive-work"). The current stage is Spec.
+
+Not exercised in this run: sending a follow-up while the agent works, and composer Stop followed by a reply. The stint log has no `developer_message` or interruption events. The developer reported five problems, now fixed:
+- 28: answers did not advance to the next question.
+- 29: tool calls were not grouped and were too dense.
+- 30: "实施" (Implement) on plan approval in a document stage.
+- 31: the close action was easy to miss.
+- 32: the stage change was invisible.
+
+The developer also filed `folder-names-from-any-title` on main (deriving folder names from Chinese titles), outside M22.
+
+After those tickets, the outside-sandbox full browser run passed 897 and failed 2, both motion specs that pass when run alone on this revision and on the baseline. Fixing the run also required:
+- language-preference stubs in five specs that had leaked zh-CN into the shared e2e server;
+- a mocked rewrite of the three-question click spec, which timed out with a real server in the worker.
+
+A second walkthrough on the rebuilt app must cover follow-up, Stop, auto-advance, the resting close card and the stage divider.

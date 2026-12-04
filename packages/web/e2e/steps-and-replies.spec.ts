@@ -6,6 +6,7 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
+import { stubLanguagePreference } from "./support/language-preference";
 import { fixtureEvents } from "./timeline.fixture";
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -17,6 +18,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: 800 });
         await page.emulateMedia({ colorScheme: scheme });
+        await stubLanguagePreference(page);
         await page.addInitScript(
           (value) => localStorage.setItem("stintwork.language", value),
           language,

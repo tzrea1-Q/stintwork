@@ -154,6 +154,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }) => {
       const t = language === "en" ? en : zhCN;
       await page.setViewportSize({ width, height: 900 });
+      await stubLanguagePreference(page);
       await page.addInitScript(
         (value) => localStorage.setItem("stintwork.language", value),
         language,

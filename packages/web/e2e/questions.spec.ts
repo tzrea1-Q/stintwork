@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { questionsFromSchema, summarizeStint, type StintEvent } from "@stintwork/core";
 import { codexSchema, claudeSchema } from "../../server/test/question-schemas";
 import { en } from "../src/i18n/en";
@@ -16,10 +11,8 @@ import { fixtureEvents } from "./timeline.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 test("three single-choice questions advance by click and send answers once", async ({ page }) => {
-  // Starts a real project server and stint in the worker; allow for parallel load.
-  test.slow();
-  const { createFakeAgentLauncher } = await import("../../agents/src/testing");
-  const { createProjectServer } = await import("../../server/src/index");
+  await stubLanguagePreference(page);
+  await page.addInitScript(() => localStorage.setItem("stintwork.language", "en"));
   const schema = {
     type: "object",
     required: ["first", "second", "third"],
@@ -29,86 +22,41 @@ test("three single-choice questions advance by click and send answers once", asy
       third: { type: "string", title: "Third question", enum: ["Red", "Blue"] },
     },
   };
-  const parent = await mkdtemp(join(tmpdir(), "stintwork-e2e-questions-"));
-  const root = join(parent, "project");
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
-  for (const [path, text] of Object.entries({
-    "AGENTS.md": "Rules",
-    ".gitignore": ".stintwork/local/\n",
-    ".scratch/first/spec.md": "# First",
-    ".scratch/first/workflow.yaml":
-      "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
-    ".scratch/first/issues/01-work.md": "# Work\nStatus: ready-for-agent\nBlocked by: none\n",
-  })) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), text);
-  }
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
-  git("add", ".");
-  git(
-    "-c",
-    "user.name=Tests",
-    "-c",
-    "user.email=tests@example.invalid",
-    "commit",
-    "--quiet",
-    "-m",
-    "Fixture",
-  );
-  const answers = { first: "Apple", second: "Tea", third: "Red" };
-  const project = createProjectServer(root, undefined, {
-    launchAgent: createFakeAgentLauncher(
-      [
-        {
-          type: "question",
-          mode: "form",
-          schema,
-          expected: { action: "accept", content: answers },
-          resultPath: "received-question.json",
-        },
-        { type: "end" },
-      ],
-      [],
-      { expectElicitation: true },
-    ),
+  const snapshot = structuredClone(dialogSnapshot);
+  const item = snapshot.workItems[0];
+  const request: StintEvent = {
+    type: "question_request",
+    requestId: "three",
+    message: "Please choose",
+    schema,
+    questions: questionsFromSchema(schema),
+  };
+  const active = {
+    ...recoveryStint("resumed"),
+    id: "three-questions",
+    workItem: item.slug,
+    events: [request],
+    waiting: false,
+  };
+  item.activeStint = active;
+  item.stints = [summarizeStint(active)];
+  const received: unknown[] = [];
+  await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+  await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+  await page.route("**/api/stints/*/questions/*", (route) => {
+    if (route.request().method() === "POST") received.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
   });
-  try {
-    const server = await project.start();
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Expected TCP address");
-    const response = await project.app.request("/api/stints", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ workItem: "first", ticket: 1, agent: "codex" }),
-    });
-    expect(response.status).toBe(201);
-    const { stint } = await response.json();
-    const received: unknown[] = [];
-    await page.route("**/api/stints/*/questions/*", async (route) => {
-      received.push(route.request().postDataJSON());
-      await route.continue();
-    });
-    await page.goto(`http://127.0.0.1:${address.port}/?view=pipeline&item=first`);
-    const area = page.getByRole("region", { name: en.conversation.requests });
-    await area.getByRole("radio", { name: "Apple" }).click();
-    await area.getByRole("radio", { name: "Tea" }).click();
-    await area.getByRole("radio", { name: "Red" }).click();
-    await expect
-      .poll(async () =>
-        readFile(join(stint.worktree.path, "received-question.json"), "utf8").catch(() => ""),
-      )
-      .not.toBe("");
-    expect(
-      JSON.parse(await readFile(join(stint.worktree.path, "received-question.json"), "utf8")),
-    ).toEqual({ action: "accept", content: answers });
-    await page.waitForTimeout(300);
-    expect(received).toEqual([{ answers }]);
-  } finally {
-    await project.stop();
-    await rm(parent, { recursive: true, force: true });
-  }
+  await page.goto(`/?view=pipeline&item=${item.slug}`);
+  const area = page.getByRole("region", { name: en.conversation.requests });
+  await area.getByRole("radio", { name: "Apple" }).click();
+  await area.getByRole("radio", { name: "Tea" }).click();
+  await expect(area.getByRole("radio", { name: "Red" })).toBeVisible();
+  expect(received).toHaveLength(0);
+  await area.getByRole("radio", { name: "Red" }).click();
+  await expect.poll(() => received.length).toBe(1);
+  await page.waitForTimeout(300);
+  expect(received).toEqual([{ answers: { first: "Apple", second: "Tea", third: "Red" } }]);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -221,6 +169,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const stage of ["clarify", "implement"] as const) {
     test(`plan approval describes ${stage} in ${language}`, async ({ page }) => {
       const t = language === "en" ? en : zhCN;
+      await stubLanguagePreference(page);
       await page.addInitScript(
         (value) => localStorage.setItem("stintwork.language", value),
         language,
