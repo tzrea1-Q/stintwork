@@ -1,0 +1,6 @@
+title: ADR 编号在不同工作项分支间冲突
+workflow: feature
+stage: clarify
+intent: 上次验收时，`archive-shipped-work-items` 和
+  `derive-work-item-folder-names-from-any-title` 两个工作项各自在自己的分支上新建了 ADR
+  0028。两个分支都合入 main 时会冲突，或者出现两个同号的 ADR。希望智能体新建 ADR 时不再撞号，或者冲突能在合入前被发现并自动处理。
