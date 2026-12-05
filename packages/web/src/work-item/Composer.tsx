@@ -12,13 +12,21 @@ import {
   type Stint,
   type StintSetting,
 } from "@stintwork/core";
-import { ArrowUp, LoaderCircle, Square } from "lucide-react";
+import {
+  ArrowUp,
+  Clock3,
+  FilePenLine,
+  LoaderCircle,
+  ShieldCheck,
+  ShieldQuestion,
+  Square,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
-import { SelectField } from "../ui/SelectField";
+import { ComposerSelectControl } from "./ComposerControl";
 
 export function Composer({
   stint,
@@ -66,6 +74,10 @@ export function Composer({
   const [settingsPending, setSettingsPending] = useState(false);
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
+  const level =
+    settings.pending.permissionLevel ?? settings.applied.permissionLevel ?? "edit-freely";
+  const PermissionIcon =
+    level === "ask" ? ShieldQuestion : level === "autonomous" ? ShieldCheck : FilePenLine;
   async function changeSetting(setting: StintSetting, value: string) {
     setSettingsPending(true);
     setError("");
@@ -303,24 +315,34 @@ export function Composer({
         />
       )}
       {error && <p role="alert">{error}</p>}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {reason && reason !== t.conversation.working && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {queued && (stopPhase === "pending" || stopPhase === "timedOut")
+            ? t.conversation.sendsAfterStop
+            : reason}
+        </p>
+      )}
+      <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
+        <div
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs text-muted-foreground"
+          data-composer-controls
+        >
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The plain agent label needs keyboard access to its tooltip. */}
-                <span tabIndex={0}>{agent}</span>
+                <span className="shrink-0" tabIndex={0}>
+                  {agent}
+                </span>
               </TooltipTrigger>
               <TooltipContent>{t.conversation.settingsAgentHint}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-          <SelectField
+          <ComposerSelectControl
             aria-label={t.conversation.settingsPermission}
-            className="w-auto"
+            leadingIcon={<PermissionIcon aria-hidden="true" />}
             disabled={settingsPending || !!closed}
-            value={
-              settings.pending.permissionLevel ?? settings.applied.permissionLevel ?? "edit-freely"
-            }
+            value={level}
             onValueChange={(value) => void changeSetting("permissionLevel", value)}
             options={(["ask", "edit-freely", "autonomous"] as const).map((value) => ({
               value,
@@ -330,12 +352,12 @@ export function Composer({
           {(["model", "reasoning_effort"] as const).map((setting) => {
             const option = configOptions.find((entry) => entry.id === setting);
             return option ? (
-              <SelectField
+              <ComposerSelectControl
                 key={setting}
                 aria-label={
                   setting === "model" ? t.conversation.settingsModel : t.conversation.settingsEffort
                 }
-                className="w-auto"
+                className={setting === "model" ? "min-w-12 max-w-40 shrink" : undefined}
                 disabled={settingsPending || !!closed}
                 value={
                   settings.pending[setting] ?? settings.applied[setting] ?? option.currentValue
@@ -346,15 +368,24 @@ export function Composer({
             ) : null;
           })}
           {!stint.waiting && Object.keys(settings.pending).length > 0 && (
-            <span role="status">{t.conversation.settingsNextTurn}</span>
+            <span role="status" className="shrink-0">
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      title={t.conversation.settingsNextTurn}
+                      className="rounded p-1 focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Clock3 className="size-3.5" aria-hidden="true" />
+                      <span className="sr-only">{t.conversation.settingsNextTurn}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t.conversation.settingsNextTurn}</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </span>
           )}
-          <p role={reason ? "status" : undefined}>
-            {queued && (stopPhase === "pending" || stopPhase === "timedOut")
-              ? t.conversation.sendsAfterStop
-              : reason === t.conversation.working
-                ? ""
-                : reason}
-          </p>
         </div>
         {mode !== "finish" &&
           (question ? (

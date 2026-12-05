@@ -26,3 +26,7 @@ Changes:
 Added a per-stint settings endpoint, durable requested/applied events and recovery, next-turn ACP and permission-policy updates, and localized composer pickers with an agent tooltip. The installed Codex ACP advertises `read-only`, `workspace-write`, `agent`, and `agent-full-access`; Ask maps to `read-only`, while Edit freely and Autonomous both map to `workspace-write`, with Stintwork applying its own permission policy. It supports both session mode and config-option setters; model and reasoning effort use the advertised options. Added agent, server, recovery and bilingual composer tests, plus a bilingual light/dark browser spec. The browser spec requires an outside-sandbox run.
 
 Checked the affected core, agent, server and composer unit tests, including replay of applied and pending settings, plus `pnpm typecheck`, `pnpm lint` (14 existing warnings) and `pnpm format:check`. Playwright was not run in the sandbox; run `packages/web/e2e/composer-settings.spec.ts` outside it.
+
+### 2026-12-04 — Codex
+
+Adapted `apps/web/src/components/chat/ComposerControl.tsx` for borderless composer selectors and kept the primary action on the footer row at narrow widths. Added compact next-turn status and coverage for control icons, truncation and footer alignment; browser verification remains outside the sandbox.

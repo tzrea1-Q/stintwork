@@ -261,10 +261,17 @@ for (const language of ["en", "zh-CN"] as const) {
       </LanguageProvider>,
     );
     expect(screen.getByText("Codex").tagName).toBe("SPAN");
-    expect(screen.getByRole("combobox", { name: t.conversation.settingsPermission })).toBeVisible();
+    const permissionControl = screen.getByRole("combobox", {
+      name: t.conversation.settingsPermission,
+    });
+    expect(permissionControl).toBeVisible();
+    expect(permissionControl).toHaveClass("border-transparent", "hover:bg-accent");
+    expect(permissionControl.querySelector("svg")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: t.conversation.settingsModel })).toBeVisible();
     expect(screen.getByRole("combobox", { name: t.conversation.settingsEffort })).toBeVisible();
-    expect(screen.getByText(t.conversation.settingsNextTurn)).toBeVisible();
+    expect(screen.getByTitle(t.conversation.settingsNextTurn)).toHaveTextContent(
+      t.conversation.settingsNextTurn,
+    );
     await userEvent.click(
       screen.getByRole("combobox", { name: t.conversation.settingsPermission }),
     );
@@ -284,3 +291,22 @@ for (const language of ["en", "zh-CN"] as const) {
     localStorage.removeItem("stintwork.language");
   });
 }
+
+test("permission levels have distinct icons and keep pending text accessible", () => {
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
+  const view = render(<Composer stint={stint} agent="Codex" />);
+  const permission = () => screen.getByRole("combobox", { name: "Permission level" });
+  expect(permission().querySelector(".lucide-file-pen-line")).toBeInTheDocument();
+  const requested = (value: string) => ({
+    type: "other" as const,
+    kind: "settings_requested",
+    update: { setting: "permissionLevel", value },
+  });
+  view.rerender(<Composer stint={{ ...stint, events: [requested("ask")] }} agent="Codex" />);
+  expect(permission().querySelector(".lucide-shield-question")).toBeInTheDocument();
+  expect(screen.getByTitle("Applies from the next turn.")).toHaveTextContent(
+    "Applies from the next turn.",
+  );
+  view.rerender(<Composer stint={{ ...stint, events: [requested("autonomous")] }} agent="Codex" />);
+  expect(permission().querySelector(".lucide-shield-check")).toBeInTheDocument();
+});
