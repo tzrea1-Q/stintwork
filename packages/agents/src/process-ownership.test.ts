@@ -1528,3 +1528,42 @@ test("an unverified process found after SIGKILL blocks immediately", async () =>
   ).rejects.toThrow("Live possible writer: PID 99");
   expect(waited).toBe(false);
 });
+
+test("a delayed local exit permits an unstarted adapter's zombie to clear", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const fake = processes([]);
+    fake.control.exists = () => true;
+    const exit = new Promise<void>((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    const outcome = stopStintProcesses(attempt, true, fake.control, exit);
+    const result = outcome.catch((error) => error);
+    await vi.advanceTimersByTimeAsync(31);
+    expect(await result).toBeUndefined();
+    expect(fake.signal).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a delayed local exit cannot excuse an unverified surviving writer", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const fake = processes([
+      { pid: 21, parent: 20, group: 20, identity: "writer", command: "writer", state: "S" },
+    ]);
+    fake.control.exists = () => true;
+    const exit = new Promise<void>((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    const outcome = stopStintProcesses(attempt, true, fake.control, exit).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(31);
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(fake.signal).not.toHaveBeenCalled();
+    expect(fake.table.has(21)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

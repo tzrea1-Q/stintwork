@@ -743,15 +743,37 @@ export async function stopStintProcesses(
         !processes.exists(group)
       )
         return;
-      // Never wait the cleanup budget on an unrelated, reused or uninspectable PID.
+      // An exiting local child can remain visible to kill(0) after ps has omitted
+      // its zombie. Give Node's trusted exit event a short grace, then fail closed.
       if (
         !possible.some(
           (row) =>
             (row.pid === attempt.pid && row.identity === attempt.identity) ||
             owned.get(row.pid)?.identity === row.identity,
         )
-      )
-        throw error;
+      ) {
+        if (
+          !attempt.processGroup ||
+          !attempt.identity ||
+          attempt.marker !== `stintwork-${attempt.id}`
+        )
+          throw error;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            unstartedExit,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, Math.min(1000, Math.max(0, deadline - now())));
+            }),
+          ]);
+        } catch {
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (!exitObserved) throw error;
+        break;
+      }
       // Reinspect rather than waiting for an exit event that Node may deliver late.
       await wait(Math.min(10, deadline - now()));
     }
