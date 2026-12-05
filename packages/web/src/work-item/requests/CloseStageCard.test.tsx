@@ -22,6 +22,37 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test.each([
+  [en, "Approve and move to Spec"],
+  [zhCN, "批准并进入规格"],
+] as const)("shows the cleanup reason and retries in the selected language", async (t, title) => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "failed", error: "cleanup-blocked" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const cleanupReason = "Live possible writer: PID 123 (tool). Stop it before retrying.";
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress, cleanupReason }))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={{ ...state, t }} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: title });
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    t.conversation.closeStage.cleanupBlocked,
+  );
+  expect(within(card).getByRole("alert")).toHaveTextContent("PID 123 (tool)");
+  await user.click(within(card).getByRole("button", { name: t.conversation.closeStage.retry }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+});
+
 test("the resting card exposes approval and closes after a clear preview", async () => {
   const fetcher = vi
     .spyOn(globalThis, "fetch")

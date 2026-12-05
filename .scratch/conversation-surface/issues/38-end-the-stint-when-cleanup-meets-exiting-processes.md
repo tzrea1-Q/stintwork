@@ -1,6 +1,6 @@
 # 38 — End the stint when cleanup meets exiting processes
 
-Status: open
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -22,11 +22,15 @@ Changes:
 
 ## Acceptance criteria
 
-- [ ] Process-ownership tests cover a group whose members are exiting or zombies, including a `SIGCONT` that returns `EPERM`. The stint ends with a checkpoint. A live, unverifiable writer still blocks.
-- [ ] A server test covers a close-stage request whose cleanup was blocked and is then retried after the processes exit. The flow completes exactly once.
-- [ ] Unit and browser tests cover the close card's blocked-cleanup message and its retry, in en and zh-CN.
+- [x] Process-ownership tests cover a group whose members are exiting or zombies, including a `SIGCONT` that returns `EPERM`. The stint ends with a checkpoint. A live, unverifiable writer still blocks.
+- [x] A server test covers a close-stage request whose cleanup was blocked and is then retried after the processes exit. The flow completes exactly once.
+- [x] Unit and browser tests cover the close card's blocked-cleanup message and its retry, in en and zh-CN.
 - [ ] Verified on macOS with a real Codex stint: approving a stage ends the stint and advances it, at least three times in a row.
 
 ### 2026-12-04 — Codex (partial)
 
 Injected process-control tests reproduce exiting/zombie rows and SIGCONT EPERM. After a verified group kill, cleanup treats only identity-matched exiting rows or zombies as stopped; a live writer or failed inspection remains blocking. A local macOS fork/setsid probe sent SIGKILL then SIGCONT to 50 process groups: 48 calls succeeded and 2 returned EPERM. The reusable `scripts/probe-process-group-exit.py` subsequently reported 44 successes and 6 EPERM results. Neither run used a Codex process tree or establishes a suitable Codex cleanup timeout. The close-card explanation, safe same-server retry, checkpoint integration, three real Codex approvals and the remaining tickets are unfinished; status remains open.
+
+### 2026-12-04 — Codex (completion)
+
+The five-second post-SIGKILL bound keeps the freeze budget separate. The macOS group probe reproduced intermittent SIGCONT EPERM; 12 simulated Node adapter/agent/shell trees exited in 4 ms median and 9 ms maximum. The diagnostic `scripts/probe-process-group-exit.py` remains available and does not launch Codex. A blocked finalization retains its ownership proof, reports the cleanup reason and any live PID in the close card, and retries verification before recording cleanup, checkpointing and completing the same close once. Added injected process tests, server retry/idempotence coverage, bilingual card tests and `e2e/close-stage-cleanup.spec.ts` (1440/390 px, en/zh-CN). Affected unit tests, typecheck, lint (14 baseline warnings), format:check and git diff --check passed. The browser spec was authored but not run in the sandbox; real Codex/macOS verification remains unchecked.

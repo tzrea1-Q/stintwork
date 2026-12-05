@@ -130,6 +130,8 @@ type ActiveStint = {
   recordInterrupt?: (kind: "requested" | "failed" | "landed") => void;
   suspend?: () => Promise<void> | undefined;
   recoveryBlocked?: boolean;
+  cleanupReason?: string;
+  retryCleanup?: () => Promise<void>;
   ownsRecoveryReservation?: boolean;
   confirmSource?: () => void;
   recordStop?: () => void;
@@ -217,7 +219,8 @@ export function addStintRoutes(
         )
       )
         blockers.push("reply-queued");
-      if (!state?.waiter || state.finishing || state.ending) blockers.push("agent-working");
+      if ((!state?.waiter || state.finishing || state.ending) && !state?.cleanupReason)
+        blockers.push("agent-working");
     } else if (stint.status !== "finished" && stint.status !== "stopped")
       blockers.push("stint-not-ended");
     else {
@@ -239,6 +242,9 @@ export function addStintRoutes(
         proposals,
         unresolved: item.stage ? (stageUnresolvedHandoff(item, item.stage) ?? null) : null,
         canClose: blockers.length === 0,
+        ...(active.get(slug)?.cleanupReason
+          ? { cleanupReason: active.get(slug)?.cleanupReason }
+          : {}),
         requirements,
         ...(progress ? { progress } : {}),
       });
@@ -385,13 +391,26 @@ export function addStintRoutes(
       mark("handoff", "pending");
       mark("checkpoint", "pending");
       if (stint.status === "running") {
-        const completion = active.get(slug)?.completion;
+        const running = active.get(slug);
+        const completion = running?.completion;
         if (!completion) return fail("handoff", inFinish ? "finish-in-progress" : "agent-working");
+        if (running?.cleanupReason) {
+          try {
+            if (!running.retryCleanup)
+              return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
+            await running.retryCleanup();
+          } catch (error) {
+            running.cleanupReason = errorText(error).text;
+            return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
+          }
+        }
         if (!inFinish) {
           const finished = await request(`/api/stints/${encodeURIComponent(stint.id)}/finish`, {});
           if (!finished.ok) return fail("handoff", "finish-failed");
         }
         await completion;
+        if (running?.cleanupReason)
+          return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
         project = readProjectFiles();
         stint = indexStints(project.files).stints.find((entry) => entry.id === progress?.stintId);
       }
@@ -1069,6 +1088,26 @@ export function addStintRoutes(
     function blockOwnership(error: unknown) {
       clearSetupTimer();
       state.recoveryBlocked = true;
+      if (savedProgress.phase === "finalization") state.cleanupReason = errorText(error).text;
+      if (
+        error instanceof ProcessOwnershipError &&
+        error.retryCleanup &&
+        attempt &&
+        savedProgress.phase === "finalization"
+      ) {
+        const verify = error.retryCleanup;
+        const pendingAttempt = attempt;
+        state.retryCleanup = async () => {
+          await verify();
+          recordRecovery({ kind: "cleanup", attemptId: pendingAttempt.id });
+          cleanedAttemptId = pendingAttempt.id;
+          state.recoveryBlocked = false;
+          state.cleanupReason = undefined;
+          state.retryCleanup = undefined;
+          const { status, ...details } = completionOutcome(savedProgress.stopReason);
+          await end(status, { stopReason: savedProgress.stopReason, ...details });
+        };
+      }
       clearQuestions(id);
       permissions.clear(id);
       rejectSetup(error instanceof Error ? error : new Error(String(error)));

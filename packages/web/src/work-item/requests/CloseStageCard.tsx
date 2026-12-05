@@ -104,6 +104,7 @@ type Preview = {
   blockers: string[];
   unresolved: string | null;
   progress?: Progress;
+  cleanupReason?: string;
 };
 
 export function CloseStageCard({
@@ -264,6 +265,18 @@ export function CloseStageCard({
         setConfirmed(false);
         return;
       }
+      if (result.code === "cleanup-blocked") {
+        setPreview((old) =>
+          old
+            ? {
+                ...old,
+                cleanupReason: result.cleanupReason,
+                progress: result.progress ?? old.progress,
+              }
+            : old,
+        );
+        return;
+      }
       if (result.progress) setPreview((old) => (old ? { ...old, progress: result.progress } : old));
       setError(result.code === "no-checkpoint" ? labels.noCheckpoint : labels.failedClose);
     } catch {
@@ -416,17 +429,28 @@ export function CloseStageCard({
           </ol>
           {errors.map((step) => (
             <p key={step.id} role="alert">
-              {step.error === "no-checkpoint"
-                ? labels.noCheckpoint
-                : step.error === "proposals-changed"
-                  ? labels.changed
-                  : step.id === "handoff"
-                    ? labels.handoffFailed
-                    : step.id === "checkpoint"
-                      ? labels.checkpointFailed
-                      : step.id === "memory"
-                        ? labels.memoryFailed
-                        : labels.approvalFailed}
+              {step.error === "cleanup-blocked" ? (
+                <>
+                  {labels.cleanupBlocked}
+                  {preview.cleanupReason && (
+                    <span className="block whitespace-pre-wrap break-words">
+                      {preview.cleanupReason}
+                    </span>
+                  )}
+                </>
+              ) : step.error === "no-checkpoint" ? (
+                labels.noCheckpoint
+              ) : step.error === "proposals-changed" ? (
+                labels.changed
+              ) : step.id === "handoff" ? (
+                labels.handoffFailed
+              ) : step.id === "checkpoint" ? (
+                labels.checkpointFailed
+              ) : step.id === "memory" ? (
+                labels.memoryFailed
+              ) : (
+                labels.approvalFailed
+              )}
             </p>
           ))}
           {error && !errors.length && <p role="alert">{error}</p>}

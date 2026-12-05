@@ -95,7 +95,7 @@ test("SIGCONT EPERM is harmless only when an inspected killed group has no live 
   };
   const read = fake.control.read;
   fake.control.read = () =>
-    killed && now >= 1000 && ++expiredReads > 1 ? [{ ...adapter, state: "Z" }] : read();
+    killed && now >= 5000 && ++expiredReads > 1 ? [{ ...adapter, state: "Z" }] : read();
   await expect(
     stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
       now: () => now,
@@ -112,18 +112,51 @@ test("SIGCONT EPERM with an identified live writer still blocks cleanup", async 
   const signal = fake.control.signal;
   let now = 0;
   fake.control.signal = (pid, value) => {
-    if (pid === -20 && value === "SIGKILL") return;
+    if (value === "SIGKILL") return;
     if (value === "SIGCONT") throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
     signal(pid, value);
+  };
+  const failure = await stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+    now: () => now,
+    wait: async (ms) => {
+      now += ms;
+    },
+  }).catch((error) => error);
+  expect(String(failure)).toContain("Frozen-writer release failed");
+  await expect(failure.retryCleanup()).rejects.toThrow("PID 20");
+  const read = fake.control.read;
+  fake.control.read = () => {
+    throw new Error("ps unavailable");
+  };
+  await expect(failure.retryCleanup()).rejects.toThrow("Cannot inspect remaining writers");
+  fake.control.read = read;
+  fake.table.delete(20);
+  await expect(failure.retryCleanup()).resolves.toBeUndefined();
+});
+
+test("the killed process tree can take more than a second to disappear", async () => {
+  const fake = processes([
+    adapter,
+    { pid: 21, parent: 20, group: 20, identity: "codex", command: "codex" },
+    { pid: 22, parent: 21, group: 20, identity: "shell", command: "shell" },
+  ]);
+  const signal = fake.control.signal;
+  let now = 0;
+  let killed = false;
+  fake.control.signal = (pid, value) => {
+    if (pid === -20 && value === "SIGKILL") killed = true;
+    else signal(pid, value);
   };
   await expect(
     stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
       now: () => now,
       wait: async (ms) => {
         now += ms;
+        if (killed && now >= 2000) fake.table.clear();
       },
     }),
-  ).rejects.toThrow("Frozen-writer release failed");
+  ).resolves.toBeUndefined();
+  expect(now).toBeGreaterThanOrEqual(2000);
 });
 
 test.each(
@@ -355,7 +388,7 @@ test("cleanup is bounded and continues an uncertain group after one normal kill 
     const fake = processes([adapter]);
     fake.control.signal = fake.signal.mockImplementation(() => {});
     const outcome = stopStintProcesses(attempt, false, fake.control).catch((error) => error);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(await outcome).toBeInstanceOf(Error);
     expect(fake.signal.mock.calls).toEqual([
       [-20, "SIGSTOP"],

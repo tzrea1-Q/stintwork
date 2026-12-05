@@ -863,6 +863,8 @@ export const zhCN: Catalog = {
       changed: "请查看新增或更改的提案。",
       failedClose: "无法结束阶段。",
       handoffFailed: "无法收集交接。",
+      cleanupBlocked:
+        "交接已收集，但尚未确认 Agent 的进程已停止。请停止下方列出的进程，然后重试。目前尚未创建检查点。",
       checkpointFailed: "无法创建检查点。",
       memoryFailed: "无法记录记忆决定。",
       approvalFailed: "无法批准阶段。",

@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Probe SIGCONT immediately after killing a process group created by this script."""
+"""Run `python3 scripts/probe-process-group-exit.py` to sample macOS group exit.
+
+The probe kills only groups it creates; it does not launch or measure Codex.
+"""
 
 import collections
 import os

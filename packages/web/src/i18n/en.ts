@@ -864,6 +864,8 @@ export const en = {
       changed: "New or changed proposals need your review.",
       failedClose: "Could not close the stage.",
       handoffFailed: "Could not collect the handoff.",
+      cleanupBlocked:
+        "The handoff was collected, but the agent's processes have not been verified stopped. Stop any named process, then retry. No checkpoint has been made yet.",
       checkpointFailed: "Could not create the checkpoint.",
       memoryFailed: "Could not record the memory decisions.",
       approvalFailed: "Could not approve the stage.",

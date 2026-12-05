@@ -140,7 +140,9 @@ export const systemProcesses: ProcessControl = {
   },
 };
 
-export class ProcessOwnershipError extends Error {}
+export class ProcessOwnershipError extends Error {
+  retryCleanup?: () => Promise<void>;
+}
 
 export function processIdentity(pid: number): string | undefined {
   try {
@@ -194,7 +196,7 @@ export async function stopStintProcesses(
 ): Promise<void> {
   const blocked = (detail: string) =>
     new ProcessOwnershipError(
-      `${ownerReleased ? "Cannot clean up current attempt: adapter/tool ownership" : "Cannot recover stint: previous owner or adapter/tool ownership"} is live or unverifiable (attempt ${attempt.id}, owner ${attempt.owner.pid}, adapter ${attempt.pid}, marker ${attempt.marker ?? "unavailable"}). ${detail} Verify any named live writers or restore native process/cwd inspection, then restart Stintwork. No checkpoint or replacement was started.`,
+      `${ownerReleased ? "Cannot clean up current attempt: adapter/tool ownership" : "Cannot recover stint: previous owner or adapter/tool ownership"} is live or unverifiable (attempt ${attempt.id}, owner ${attempt.owner.pid}, adapter ${attempt.pid}, marker ${attempt.marker ?? "unavailable"}). ${detail} Verify any named live writers or restore native process/cwd inspection, then retry or restart Stintwork. No checkpoint or replacement was started.`,
     );
   const describe = (row: ProcessIdentity) =>
     `${row.pid} (${row.command.length > 120 ? `${row.command.slice(0, 119)}…` : row.command})`;
@@ -247,6 +249,7 @@ export async function stopStintProcesses(
   const frozen = new Set<number>();
   let groupFrozen = false;
   let groupKilled = false;
+  let retryCleanup: (() => Promise<void>) | undefined;
   // exec and setsid can change command/group without changing native identity or ancestry.
   const same = (left: ProcessIdentity, right: ProcessIdentity) =>
     left.identity === right.identity && left.parent === right.parent;
@@ -339,6 +342,30 @@ export async function stopStintProcesses(
     verified();
     signal(group, "SIGKILL");
     groupKilled = true;
+    // The macOS probe observed EPERM while killed groups exited. Twelve simulated
+    // Node adapter/agent/shell trees exited in at most 9 ms; five seconds allows
+    // substantial scheduling and real Codex overhead. Keep the freeze budget shorter.
+    const exitDeadline = now() + 5000;
+    retryCleanup = async () => {
+      let rows: ProcessIdentity[];
+      try {
+        rows = liveProcesses();
+      } catch {
+        throw blocked(
+          "Cannot inspect remaining writers; restore process inspection before retrying.",
+        );
+      }
+      const live = rows.find(
+        (row) =>
+          (row.group === attempt.pid ||
+            row.parent === attempt.pid ||
+            owned.get(row.pid)?.identity === row.identity ||
+            (attempt.marker !== null && row.command.includes(attempt.marker))) &&
+          !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
+      );
+      if (live)
+        throw blocked(`Live possible writer: PID ${describe(live)}. Stop it before retrying.`);
+    };
     for (;;) {
       let rows: ProcessIdentity[];
       try {
@@ -346,18 +373,16 @@ export async function stopStintProcesses(
       } catch {
         throw blocked("Cannot inspect remaining writers after SIGKILL.");
       }
-      if (
-        !rows.some(
-          (row) =>
-            (row.group === attempt.pid ||
-              row.parent === attempt.pid ||
-              owned.get(row.pid)?.identity === row.identity) &&
-            !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
-        )
-      )
-        return;
-      if (now() >= deadline)
-        throw blocked("Cleanup budget expired waiting for killed writers to exit.");
+      const remaining = rows.find(
+        (row) =>
+          (row.group === attempt.pid ||
+            row.parent === attempt.pid ||
+            owned.get(row.pid)?.identity === row.identity) &&
+          !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
+      );
+      if (!remaining) return;
+      if (now() >= exitDeadline)
+        throw blocked(`Cleanup budget expired waiting for PID ${describe(remaining)} to exit.`);
       await wait(10);
     }
   } catch (error) {
@@ -408,10 +433,13 @@ export async function stopStintProcesses(
         )
       )
         return;
-      if (failures.length)
-        throw blocked(
+      if (failures.length) {
+        const failure = blocked(
           `Frozen-writer release failed (${failures.join("; ")}). Original check: ${String(error)}`,
         );
+        failure.retryCleanup = retryCleanup;
+        throw failure;
+      }
     }
     if (!ownerReleased && worktree && error instanceof ProcessOwnershipError) {
       // Missing launch metadata cannot authorize signals, but native absence can still authorize fallback.
@@ -641,6 +669,7 @@ export async function stopStintProcesses(
       }
       throw failure;
     }
+    if (error instanceof ProcessOwnershipError && retryCleanup) error.retryCleanup = retryCleanup;
     if (!ownerReleased || !unstartedExit || !(error instanceof ProcessOwnershipError)) throw error;
     // ACP may close before Node delivers this server's ChildProcess exit event.
     // Only an unstarted local handle may use this proof. After session loading/work,

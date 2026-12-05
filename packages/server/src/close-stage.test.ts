@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher } from "@stintwork/agents/testing";
+import { ProcessOwnershipError } from "@stintwork/agents";
 import { pendingStintPermissions } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
@@ -93,7 +94,7 @@ const handoff = (unresolved = "None") => ({
   text: `## Where I stopped\nDone\n## Unresolved\n${unresolved}\n## Suggested next\nReview`,
 });
 
-test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as const)(
+test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cleanup"] as const)(
   "closes a stage through public actions: %s",
   async (scenario) => {
     const root = await mkdtemp(join(tmpdir(), "close-stage-flow-"));
@@ -115,24 +116,46 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as 
       }
       git(root, "add", ".");
       git(root, "commit", "-qm", "fixture");
+      let writerGone = false;
+      const launcher = createFakeAgentLauncher(
+        scenario === "permission"
+          ? [
+              {
+                type: "permission",
+                toolCall: { toolCallId: "permission" },
+                options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+              },
+            ]
+          : [{ type: "write", path: "GLOSSARY.md", content: "Proposed\n" }],
+        [
+          ...(scenario === "new"
+            ? [{ type: "write" as const, path: "AGENTS.md", content: "New proposal\n" }]
+            : []),
+          handoff(scenario === "unresolved" ? "Needs review" : "None"),
+        ],
+      );
       server = createProjectServer(root, join(root, "web"), {
-        launchAgent: createFakeAgentLauncher(
-          scenario === "permission"
-            ? [
-                {
-                  type: "permission",
-                  toolCall: { toolCallId: "permission" },
-                  options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-                },
-              ]
-            : [{ type: "write", path: "GLOSSARY.md", content: "Proposed\n" }],
-          [
-            ...(scenario === "new"
-              ? [{ type: "write" as const, path: "AGENTS.md", content: "New proposal\n" }]
-              : []),
-            handoff(scenario === "unresolved" ? "Needs review" : "None"),
-          ],
-        ),
+        launchAgent:
+          scenario === "cleanup"
+            ? (options) => {
+                const stint = launcher({ ...options, onCleanup: undefined });
+                return {
+                  ...stint,
+                  done: stint.done.then(() => {
+                    const failure = new ProcessOwnershipError(
+                      "Cleanup budget expired; PID 123 (tool) remains live.",
+                    );
+                    failure.retryCleanup = async () => {
+                      if (!writerGone)
+                        throw new ProcessOwnershipError(
+                          "Live possible writer: PID 123 (tool). Stop it before retrying.",
+                        );
+                    };
+                    throw failure;
+                  }),
+                };
+              }
+            : launcher,
         handoffTimeoutMs: 5000,
       });
       const project = server;
@@ -186,6 +209,21 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as 
           ...(confirmed ? { confirmedUnresolved: "Needs review" } : {}),
         });
       let response = await close();
+      if (scenario === "cleanup") {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          code: "cleanup-blocked",
+          cleanupReason: expect.stringContaining("PID 123"),
+        });
+        response = await close();
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          code: "cleanup-blocked",
+          cleanupReason: expect.stringContaining("PID 123"),
+        });
+        writerGone = true;
+        response = await close();
+      }
       if (scenario === "new") {
         expect(response.status).toBe(409);
         const changed = await response.json();
@@ -230,6 +268,21 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission"] as 
         "utf8",
       );
       expect(workflow).toContain("approved:");
+      if (scenario === "cleanup") {
+        expect((await close()).status).toBe(200);
+        const log = await (await import("node:fs/promises")).readFile(
+          join(root, ".stintwork/local/stints", `${stint.id}.jsonl`),
+          "utf8",
+        );
+        const entries = log
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(entries.filter((entry) => entry.type === "ended")).toHaveLength(1);
+        expect(
+          entries.filter((entry) => entry.type === "recovery" && entry.kind === "cleanup"),
+        ).toHaveLength(1);
+      }
       if (scenario === "unresolved") expect(workflow).toContain("unresolvedConfirmed: true");
       const review = await (await import("node:fs/promises")).readFile(
         join(worktree, ".scratch/first/review.yaml"),
