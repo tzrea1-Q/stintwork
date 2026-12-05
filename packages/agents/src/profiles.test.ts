@@ -75,7 +75,7 @@ const contracts = [
     modes: [],
     defaultMode: null,
     additionalDirectories: false,
-    configOptions: ["model", "reasoning_effort"],
+    configOptions: [],
   },
 ] as const;
 

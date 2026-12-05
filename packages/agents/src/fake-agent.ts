@@ -118,13 +118,6 @@ new AgentSideConnection(
                 },
               ]
             : []),
-          ...(options.settingsControls ? [] : profile.capabilities.configOptions).map((id) => ({
-            id,
-            name: id,
-            type: "select" as const,
-            currentValue: "fake",
-            options: [{ value: "fake", name: "Fake value" }],
-          })),
         ],
       };
     },

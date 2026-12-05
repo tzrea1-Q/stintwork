@@ -181,7 +181,13 @@ test("native process rows retain UID and omit zombies and the observed inspector
   expect(childProcess.spawnSync).toHaveBeenCalledWith(
     "/bin/ps",
     ["-axo", "pid=,ppid=,pgid=,uid=,lstart=,stat=,command="],
-    expect.objectContaining({ timeout: 1000 }),
+    expect.objectContaining({ timeout: 3000 }),
+  );
+  systemProcesses.read(750);
+  expect(childProcess.spawnSync).toHaveBeenLastCalledWith(
+    "/bin/ps",
+    ["-axo", "pid=,ppid=,pgid=,uid=,lstart=,stat=,command="],
+    expect.objectContaining({ timeout: 750 }),
   );
 });
 

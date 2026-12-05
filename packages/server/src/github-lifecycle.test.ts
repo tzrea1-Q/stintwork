@@ -65,6 +65,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/resolve-handoff",
       "/api/stints/:stintId/handoff-answer",
       "/api/stints/:stintId/replies",
+      "/api/stints/:stintId/settings",
       "/api/stints/:stintId/plans/:requestId",
       "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
@@ -87,8 +88,12 @@ test("every registered write route has an identity classification", async () => 
     const classified = [...projectOrReadOnly, ...localSafety, ...freshViewer].map(
       (path) => `POST ${path}`,
     );
+    classified.push(
+      "PATCH /api/stints/:stintId/replies/:replyId",
+      "DELETE /api/stints/:stintId/replies/:replyId",
+    );
     const registered = server.app.routes
-      .filter(({ method }) => method === "POST" || method === "DELETE")
+      .filter(({ method }) => ["POST", "PATCH", "DELETE"].includes(method))
       .map(({ method, path }) => `${method} ${path}`);
     expect(new Set(classified).size).toBe(classified.length);
     expect(registered.sort()).toEqual(classified.sort());
@@ -120,9 +125,16 @@ test.each([
   ["resolve handoff", "/api/stints/s1/resolve-handoff", {}],
   ["answer handoff", "/api/stints/s1/handoff-answer", {}],
   ["reply to stint", "/api/stints/s1/replies", { id: "reply", text: "Hello" }],
+  [
+    "change stint settings",
+    "/api/stints/s1/settings",
+    { setting: "permissionLevel", value: "ask" },
+  ],
+  ["edit queued reply", "/api/stints/s1/replies/reply", { text: "Edited" }, "PATCH"],
+  ["withdraw queued reply", "/api/stints/s1/replies/reply", {}, "DELETE"],
   ["finish stint", "/api/stints/s1/finish", {}],
   ["confirm agent", "/api/stints/s1/confirm-agent", {}],
-])("%s verifies the viewer inside the cache TTL", async (_name, path, body) => {
+])("%s verifies the viewer inside the cache TTL", async (_name, path, body, method = "POST") => {
   const root = await mkdtemp(join(tmpdir(), "github-write-viewer-"));
   const oldPath = process.env.PATH;
   let server: ReturnType<typeof createProjectServer> | undefined;
@@ -178,7 +190,7 @@ test.each([
     expect(initial.github.items).toHaveLength(1);
     await gh.script({ ...replies, "api user": { stdout: { id: 202, login: "202" } } });
     const response = await server.app.request(path, {
-      method: "POST",
+      method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });

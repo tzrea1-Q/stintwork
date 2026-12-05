@@ -257,6 +257,8 @@ export async function stopStintProcesses(
   // exec and setsid can change command/group without changing native identity or ancestry.
   const same = (left: ProcessIdentity, right: ProcessIdentity) =>
     left.identity === right.identity && left.parent === right.parent;
+  const exiting = (recorded: ProcessIdentity, current?: ProcessIdentity) =>
+    !!current && same(recorded, current) && !!current.state?.includes("E");
   function rememberOwned(rows: ProcessIdentity[]) {
     for (const row of rows) if (row.group === attempt.pid) owned.set(row.pid, row);
     // ponytail: small local process trees use repeated scans; index parent IDs if large trees make this budget expire.
@@ -307,7 +309,15 @@ export async function stopStintProcesses(
   };
   try {
     verified(checkOwner());
-    verified();
+    const initialRows = verified();
+    // Identity-matched exiting processes cannot write or create further descendants.
+    if (
+      [...owned.values()].every((row) => {
+        const current = initialRows.find((item) => item.pid === row.pid);
+        return !current || exiting(row, current);
+      })
+    )
+      return;
     signal(group, "SIGSTOP");
     // Freeze writers before walking their ancestry: a tool may have created its own process group.
     // Keep parents alive until every observed descendant is stopped, so ancestry cannot be lost.
@@ -317,18 +327,18 @@ export async function stopStintProcesses(
       let signalled = false;
       for (const row of owned.values()) {
         const current = rows.find((item) => item.pid === row.pid);
-        if (current?.group === attempt.pid || frozen.has(row.pid)) continue;
+        if (current?.group === attempt.pid || frozen.has(row.pid) || exiting(row, current))
+          continue;
         if (!verifyDescendant(row, rows)) continue;
         signal(row.pid, "SIGSTOP");
         signalled = true;
       }
       if (signalled) continue;
       if (
-        [...owned.values()].every(
-          (row) =>
-            !rows.find((item) => item.pid === row.pid)?.state ||
-            rows.find((item) => item.pid === row.pid)?.state?.includes("T"),
-        )
+        [...owned.values()].every((row) => {
+          const current = rows.find((item) => item.pid === row.pid);
+          return !current?.state || current.state.includes("T") || exiting(row, current);
+        })
       ) {
         // All observed writers are frozen; share this snapshot instead of running ps per kill.
         stoppedRows = rows;
@@ -338,7 +348,8 @@ export async function stopStintProcesses(
       await wait(10);
     }
     for (const row of [...owned.values()].reverse()) {
-      if (stoppedRows.find((item) => item.pid === row.pid)?.group === attempt.pid) continue;
+      const current = stoppedRows.find((item) => item.pid === row.pid);
+      if (current?.group === attempt.pid || exiting(row, current)) continue;
       if (!verifyDescendant(row, stoppedRows)) continue;
       signal(row.pid, "SIGKILL");
     }
@@ -384,6 +395,8 @@ export async function stopStintProcesses(
           !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
       );
       if (!remaining) return;
+      if (owned.get(remaining.pid)?.identity !== remaining.identity)
+        throw blocked(`Live possible writer: PID ${describe(remaining)}. Stop it before retrying.`);
       if (now() >= exitDeadline)
         throw blocked(`Cleanup budget expired waiting for PID ${describe(remaining)} to exit.`);
       await wait(10);
@@ -677,16 +690,70 @@ export async function stopStintProcesses(
     // ACP may close before Node delivers this server's ChildProcess exit event.
     // Only an unstarted local handle may use this proof. After session loading/work,
     // a vanished leader can have left reparented writers we can no longer identify.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        unstartedExit,
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(error), Math.max(0, deadline - now()));
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
+    let exitObserved = false;
+    let exitFailed = false;
+    void unstartedExit.then(
+      () => {
+        exitObserved = true;
+      },
+      () => {
+        exitFailed = true;
+      },
+    );
+    // Let an already-queued exit notification settle before inspecting the process table.
+    await Promise.resolve();
+    await Promise.resolve();
+    while (!exitObserved) {
+      if (exitFailed) throw error;
+      if (now() >= deadline) throw error;
+      let rows: ProcessIdentity[];
+      try {
+        rows = liveProcesses(Math.min(3000, Math.max(1, deadline - now())));
+      } catch {
+        throw error;
+      }
+      const possible = rows.filter(
+        (row) =>
+          row.group === attempt.pid ||
+          row.parent === attempt.pid ||
+          owned.get(row.pid)?.identity === row.identity ||
+          (attempt.marker !== null && row.command.includes(attempt.marker)),
+      );
+      if (
+        attempt.processGroup &&
+        attempt.identity &&
+        attempt.marker === `stintwork-${attempt.id}` &&
+        possible.length > 0 &&
+        possible.every((row) => {
+          const recorded = owned.get(row.pid);
+          return recorded
+            ? exiting(recorded, row)
+            : row.pid === attempt.pid &&
+                row.identity === attempt.identity &&
+                !!row.state?.includes("E");
+        })
+      )
+        return;
+      if (
+        attempt.processGroup &&
+        attempt.identity &&
+        attempt.marker === `stintwork-${attempt.id}` &&
+        !possible.length &&
+        !processes.exists(attempt.pid) &&
+        !processes.exists(group)
+      )
+        return;
+      // Never wait the cleanup budget on an unrelated, reused or uninspectable PID.
+      if (
+        !possible.some(
+          (row) =>
+            (row.pid === attempt.pid && row.identity === attempt.identity) ||
+            owned.get(row.pid)?.identity === row.identity,
+        )
+      )
+        throw error;
+      // Reinspect rather than waiting for an exit event that Node may deliver late.
+      await wait(Math.min(10, deadline - now()));
     }
     let rows: ProcessIdentity[];
     try {
@@ -697,9 +764,15 @@ export async function stopStintProcesses(
     if (
       rows.some(
         (row) =>
-          row.group === attempt.pid ||
-          row.parent === attempt.pid ||
-          owned.get(row.pid)?.identity === row.identity,
+          (row.group === attempt.pid ||
+            row.parent === attempt.pid ||
+            owned.get(row.pid)?.identity === row.identity ||
+            (attempt.marker !== null && row.command.includes(attempt.marker))) &&
+          !(
+            row.state?.includes("E") &&
+            (owned.get(row.pid)?.identity === row.identity ||
+              (row.pid === attempt.pid && row.identity === attempt.identity))
+          ),
       )
     )
       throw error;

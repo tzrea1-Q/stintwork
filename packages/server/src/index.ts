@@ -1298,7 +1298,7 @@ export function createProjectServer(
     await next();
   });
   app.use("/api/*", async (context, next) => {
-    if (context.req.method !== "POST" && context.req.method !== "DELETE") return next();
+    if (!["POST", "PATCH", "DELETE"].includes(context.req.method)) return next();
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin) return next();
     const path = new URL(context.req.url).pathname;

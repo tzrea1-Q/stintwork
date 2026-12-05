@@ -1345,3 +1345,186 @@ test("slow process scans still freeze and kill the verified tree", async () => {
   expect(fake.signal).toHaveBeenCalledWith(-20, "SIGKILL");
   expect(fake.table.size).toBe(0);
 });
+
+test("an unstarted adapter already absent does not wait for a missing exit event", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const fake = processes([]);
+    let settled = false;
+    const outcome = stopStintProcesses(
+      attempt,
+      true,
+      fake.control,
+      new Promise<void>(() => {}),
+    ).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    await outcome;
+    expect(fake.signal).not.toHaveBeenCalled();
+  } finally {
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+  }
+});
+
+test("an unstarted adapter disappearing during inspection does not wait for its exit event", async () => {
+  const fake = processes([]);
+  const read = fake.control.read;
+  let reads = 0;
+  let now = 0;
+  fake.control.read = (timeout) => {
+    if (++reads === 2) fake.table.set(20, adapter);
+    return read(timeout);
+  };
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, new Promise<void>(() => {}), undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+        fake.table.delete(20);
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(now).toBe(10);
+  expect(fake.signal).not.toHaveBeenCalled();
+});
+
+test("uninspectable unstarted ownership fails closed without waiting for the budget", async () => {
+  const fake = processes([]);
+  fake.control.read = () => {
+    throw new Error("inspection denied");
+  };
+  let waited = false;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, new Promise<void>(() => {}), undefined, {
+      wait: async () => {
+        waited = true;
+      },
+    }),
+  ).rejects.toThrow("Cannot inspect the adapter");
+  expect(waited).toBe(false);
+});
+
+test("absence cannot bypass missing process-group ownership proof", async () => {
+  const fake = processes([]);
+  await expect(
+    stopStintProcesses(
+      { ...attempt, processGroup: false },
+      true,
+      fake.control,
+      new Promise<void>(() => {}),
+    ),
+  ).rejects.toThrow("no process-group ownership proof");
+  expect(fake.signal).not.toHaveBeenCalled();
+});
+
+test("an identity-matched exiting writer does not consume the freeze budget", async () => {
+  const fake = processes([
+    adapter,
+    { pid: 21, parent: 20, group: 21, identity: "tool", command: "tool", state: "E" },
+  ]);
+  let now = 0;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(now).toBe(0);
+  expect(fake.signal).not.toHaveBeenCalledWith(21, "SIGSTOP");
+});
+
+test("group members already exiting do not hold the freeze or exit budget", async () => {
+  const child = { pid: 21, parent: 20, group: 20, identity: "tool", command: "tool", state: "E" };
+  const fake = processes([adapter, child]);
+  const signal = fake.control.signal;
+  fake.control.signal = (pid, value) => {
+    signal(pid, value);
+    if (pid === -20 && value === "SIGSTOP") fake.table.set(21, child);
+    if (pid === -20 && value === "SIGKILL") {
+      fake.table.set(20, { ...adapter, state: "E" });
+      fake.table.set(21, child);
+    }
+  };
+  let now = 0;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(now).toBe(0);
+});
+
+test("an entirely exiting owned tree is already quiescent", async () => {
+  const fake = processes([
+    { ...adapter, state: "E" },
+    { pid: 21, parent: 20, group: 21, identity: "tool", command: "tool", state: "E" },
+  ]);
+  let waited = false;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      wait: async () => {
+        waited = true;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(fake.signal).not.toHaveBeenCalled();
+  expect(waited).toBe(false);
+});
+
+test("a vanished unstarted adapter with an observed exiting descendant does not wait", async () => {
+  const fake = processes([
+    adapter,
+    { pid: 21, parent: 20, group: 21, identity: "tool", command: "tool", state: "E" },
+  ]);
+  const read = fake.control.read;
+  let reads = 0;
+  fake.control.read = (timeout) => {
+    if (++reads === 2) fake.table.delete(20);
+    return read(timeout);
+  };
+  let now = 0;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, new Promise<void>(() => {}), undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(now).toBe(0);
+  expect(fake.signal).not.toHaveBeenCalled();
+});
+
+test("an unverified process found after SIGKILL blocks immediately", async () => {
+  const fake = processes([adapter]);
+  const signal = fake.control.signal;
+  fake.control.signal = (pid, value) => {
+    signal(pid, value);
+    if (pid === -20 && value === "SIGKILL")
+      fake.table.set(99, {
+        pid: 99,
+        parent: 1,
+        group: 20,
+        identity: "unknown",
+        command: "unknown writer",
+        state: "S",
+      });
+  };
+  let waited = false;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      wait: async () => {
+        waited = true;
+      },
+    }),
+  ).rejects.toThrow("Live possible writer: PID 99");
+  expect(waited).toBe(false);
+});
