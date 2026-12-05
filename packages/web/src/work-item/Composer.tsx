@@ -3,6 +3,9 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPrimaryActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerFooterControls.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerModelEffort.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/QueuedRunsControl.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/useQueuedRunEdit.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/queuedMessageEdit.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
   pendingStintPermissions,
@@ -17,9 +20,11 @@ import {
   Clock3,
   FilePenLine,
   LoaderCircle,
+  Pencil,
   ShieldCheck,
   ShieldQuestion,
   Square,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
@@ -71,6 +76,8 @@ export function Composer({
   const [pending, setPending] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [settingsPending, setSettingsPending] = useState(false);
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
@@ -156,6 +163,14 @@ export function Composer({
   const queued = stint.events.some(
     (event) => event.type === "developer_message" && event.delivery === "queued",
   );
+  const messages = stint.events.filter(
+    (event): event is Extract<Stint["events"][number], { type: "developer_message" }> =>
+      event.type === "developer_message" && event.delivery === "queued",
+  );
+  const queuedReplies = [
+    ...messages.filter((message) => message.priority === "plan-revision").reverse(),
+    ...messages.filter((message) => message.priority !== "plan-revision"),
+  ];
   const closed = finishing || stint.finishing;
   const reason =
     finishing || stint.finishing
@@ -178,6 +193,49 @@ export function Composer({
         ? t.conversation.retryStop
         : t.conversation.stopTurn
     : t.conversation.send;
+  function cancelEdit() {
+    if (!editing) return;
+    setText(editing.draft);
+    setEditing(null);
+  }
+  async function changeQueued(id: string, updatedText?: string) {
+    if (sending.current || closed) return;
+    sending.current = true;
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/stints/${encodeURIComponent(stint.id)}/replies/${encodeURIComponent(id)}`,
+        {
+          method: updatedText === undefined ? "DELETE" : "PATCH",
+          ...(updatedText === undefined
+            ? {}
+            : {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: updatedText }),
+              }),
+        },
+      );
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        if (body && typeof body === "object" && "code" in body && body.code === "reply-delivered") {
+          if (editing?.id === id) cancelEdit();
+          throw new Error(t.conversation.replyAlreadySent);
+        }
+        throw new Error(t.conversation.actionFailed);
+      }
+      if (editing?.id === id) cancelEdit();
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.name !== "TypeError"
+          ? cause.message
+          : t.conversation.actionFailed,
+      );
+    } finally {
+      sending.current = false;
+      setPending(false);
+    }
+  }
   async function act(action: "replies" | "finish") {
     if (
       sending.current ||
@@ -187,6 +245,10 @@ export function Composer({
       (action === "replies" && !text.trim())
     )
       return;
+    if (action === "replies" && editing) {
+      await changeQueued(editing.id, text);
+      return;
+    }
     sending.current = true;
     setPending(true);
     setError("");
@@ -261,241 +323,363 @@ export function Composer({
     }
   }
   return (
-    <fieldset
-      aria-label={mode === "finish" ? t.conversation.finish : t.conversation.reply}
-      data-request-actions={mode === "plain" ? undefined : ""}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && canInterrupt && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          event.stopPropagation();
-          void interrupt();
-        }
-      }}
-      className={`min-w-0 w-full shrink-0 space-y-2 border border-input bg-card p-2 ${attached ? "relative z-10 rounded-xl" : "rounded-xl"}`}
-    >
-      {mode !== "finish" && (
-        <Textarea
-          data-composer-reply
-          aria-label={t.conversation.reply}
-          placeholder={
-            question
-              ? (question.input?.placeholder ?? t.conversation.chooseOption)
-              : permission
-                ? t.conversation.permissionReplyPlaceholder
-                : t.conversation.replyPlaceholder(agent)
-          }
-          rows={1}
-          className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
-          value={question ? (question.input?.value ?? "") : text}
-          disabled={!!closed || pending || !!question?.input?.disabled}
-          onChange={(event) => {
-            const next = event.target.value;
-            if (question) {
-              question.input?.change(next);
-              return;
-            }
-            setText(next);
-            if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
-            try {
-              sessionStorage.setItem(storageKey, JSON.stringify(key.current));
-            } catch {
-              /* Storage may be unavailable. */
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              if (question)
-                document
-                  .getElementById(question.form)
-                  ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-              else void act("replies");
-            }
-          }}
-        />
-      )}
-      {error && <p role="alert">{error}</p>}
-      {reason && reason !== t.conversation.working && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {queued && (stopPhase === "pending" || stopPhase === "timedOut")
-            ? t.conversation.sendsAfterStop
-            : reason}
-        </p>
-      )}
-      <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs text-muted-foreground"
-          data-composer-controls
+    <>
+      {queuedReplies.length > 0 && mode !== "finish" && (
+        <section
+          aria-label={t.conversation.queuedMessages}
+          data-queued-replies
+          className="relative mx-auto w-full max-w-4xl pb-4"
         >
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The plain agent label needs keyboard access to its tooltip. */}
-                <span className="shrink-0" tabIndex={0}>
-                  {agent}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>{t.conversation.settingsAgentHint}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-          <ComposerSelectControl
-            aria-label={t.conversation.settingsPermission}
-            leadingIcon={<PermissionIcon aria-hidden="true" />}
-            disabled={settingsPending || !!closed}
-            value={level}
-            onValueChange={(value) => void changeSetting("permissionLevel", value)}
-            options={(["ask", "edit-freely", "autonomous"] as const).map((value) => ({
-              value,
-              label: t.stints.permissionLevels[value],
-            }))}
-          />
-          {(["model", "reasoning_effort"] as const).map((setting) => {
-            const option = configOptions.find((entry) => entry.id === setting);
-            return option ? (
-              <ComposerSelectControl
-                key={setting}
-                aria-label={
-                  setting === "model" ? t.conversation.settingsModel : t.conversation.settingsEffort
-                }
-                className={setting === "model" ? "min-w-12 max-w-40 shrink" : undefined}
-                disabled={settingsPending || !!closed}
-                value={
-                  settings.pending[setting] ?? settings.applied[setting] ?? option.currentValue
-                }
-                onValueChange={(value) => void changeSetting(setting, value)}
-                options={option.options.map(({ value, name }) => ({ value, label: name }))}
-              />
-            ) : null;
-          })}
-          {!stint.waiting && Object.keys(settings.pending).length > 0 && (
-            <span role="status" className="shrink-0">
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      title={t.conversation.settingsNextTurn}
-                      className="rounded p-1 focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <Clock3 className="size-3.5" aria-hidden="true" />
-                      <span className="sr-only">{t.conversation.settingsNextTurn}</span>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t.conversation.settingsNextTurn}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            </span>
-          )}
-        </div>
-        {mode !== "finish" &&
-          (question ? (
-            <div className="flex items-center gap-2">
-              <Button
-                type="submit"
-                form={question.form}
-                variant="primary"
-                disabled={!question.ready || !!closed}
+          <span className="sr-only" aria-live="polite">
+            {t.conversation.queuedCount(queuedReplies.length)}
+          </span>
+          <ol className="flex max-h-48 flex-col items-end gap-3 overflow-y-auto">
+            {queuedReplies.map((reply) => (
+              <li
+                key={reply.id}
+                aria-current={editing?.id === reply.id ? "true" : undefined}
+                className="group/queued flex w-full flex-col items-end gap-1"
               >
-                {t.conversation.submit}
-              </Button>
-              {canInterrupt && (
+                <p
+                  data-queued-bubble
+                  className={`max-w-[80%] whitespace-pre-wrap rounded-2xl border border-dashed px-3 py-2 text-sm [overflow-wrap:anywhere] ${editing?.id === reply.id ? "border-primary/60 text-foreground" : "border-muted-foreground/40 text-muted-foreground"}`}
+                >
+                  {reply.text}
+                </p>
+                <div
+                  data-queued-actions
+                  className={`flex items-center gap-0.5 pe-1 text-xs text-muted-foreground transition-opacity duration-(--motion-duration-fade) group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [@media(pointer:coarse)]:opacity-100 ${editing?.id === reply.id ? "opacity-100" : "opacity-0"}`}
+                >
+                  {editing?.id === reply.id ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelEdit();
+                          inputRef.current?.focus();
+                        }
+                      }}
+                      onClick={() => {
+                        cancelEdit();
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      {t.conversation.cancelQueuedEdit}
+                    </Button>
+                  ) : (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-6"
+                            aria-label={t.conversation.editQueued}
+                            disabled={pending || !!closed || !!question}
+                            onClick={() => {
+                              setEditing({ id: reply.id, draft: editing?.draft ?? text });
+                              setText(reply.text);
+                              setError("");
+                              inputRef.current?.focus();
+                            }}
+                          >
+                            <Pencil aria-hidden="true" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.conversation.editQueued}</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-6"
+                          aria-label={t.conversation.removeQueued}
+                          disabled={pending || !!closed}
+                          onKeyDown={(event) => {
+                            if (
+                              editing &&
+                              event.key === "Escape" &&
+                              !event.nativeEvent.isComposing
+                            ) {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              cancelEdit();
+                              inputRef.current?.focus();
+                            }
+                          }}
+                          onClick={() => void changeQueued(reply.id)}
+                        >
+                          <X aria-hidden="true" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t.conversation.removeQueued}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      <fieldset
+        aria-label={mode === "finish" ? t.conversation.finish : t.conversation.reply}
+        data-request-actions={mode === "plain" ? undefined : ""}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && editing && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelEdit();
+            inputRef.current?.focus();
+            return;
+          }
+          if (event.key === "Escape" && canInterrupt && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            void interrupt();
+          }
+        }}
+        className={`min-w-0 w-full shrink-0 space-y-2 border border-input bg-card p-2 ${attached ? "relative z-10 rounded-xl" : "rounded-xl"}`}
+      >
+        {mode !== "finish" && (
+          <Textarea
+            ref={inputRef}
+            data-composer-reply
+            aria-label={t.conversation.reply}
+            placeholder={
+              question
+                ? (question.input?.placeholder ?? t.conversation.chooseOption)
+                : permission
+                  ? t.conversation.permissionReplyPlaceholder
+                  : t.conversation.replyPlaceholder(agent)
+            }
+            rows={1}
+            className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
+            value={question ? (question.input?.value ?? "") : text}
+            disabled={!!closed || pending || !!question?.input?.disabled}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (question) {
+                question.input?.change(next);
+                return;
+              }
+              setText(next);
+              if (editing) return;
+              if (key.current?.text !== next) key.current = { text: next, id: crypto.randomUUID() };
+              try {
+                sessionStorage.setItem(storageKey, JSON.stringify(key.current));
+              } catch {
+                /* Storage may be unavailable. */
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (question)
+                  document
+                    .getElementById(question.form)
+                    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+                else void act("replies");
+              }
+            }}
+          />
+        )}
+        {error && <p role="alert">{error}</p>}
+        {reason &&
+          reason !== t.conversation.working &&
+          (reason !== t.conversation.repliesQueued ||
+            mode === "finish" ||
+            stopPhase === "pending" ||
+            stopPhase === "timedOut") && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {queued && (stopPhase === "pending" || stopPhase === "timedOut")
+                ? t.conversation.sendsAfterStop
+                : reason}
+            </p>
+          )}
+        <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
+          <div
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs text-muted-foreground"
+            data-composer-controls
+          >
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The plain agent label needs keyboard access to its tooltip. */}
+                  <span className="shrink-0" tabIndex={0}>
+                    {agent}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{t.conversation.settingsAgentHint}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+            <ComposerSelectControl
+              aria-label={t.conversation.settingsPermission}
+              leadingIcon={<PermissionIcon aria-hidden="true" />}
+              disabled={settingsPending || !!closed}
+              value={level}
+              onValueChange={(value) => void changeSetting("permissionLevel", value)}
+              options={(["ask", "edit-freely", "autonomous"] as const).map((value) => ({
+                value,
+                label: t.stints.permissionLevels[value],
+              }))}
+            />
+            {(["model", "reasoning_effort"] as const).map((setting) => {
+              const option = configOptions.find((entry) => entry.id === setting);
+              return option ? (
+                <ComposerSelectControl
+                  key={setting}
+                  aria-label={
+                    setting === "model"
+                      ? t.conversation.settingsModel
+                      : t.conversation.settingsEffort
+                  }
+                  className={setting === "model" ? "min-w-12 max-w-40 shrink" : undefined}
+                  disabled={settingsPending || !!closed}
+                  value={
+                    settings.pending[setting] ?? settings.applied[setting] ?? option.currentValue
+                  }
+                  onValueChange={(value) => void changeSetting(setting, value)}
+                  options={option.options.map(({ value, name }) => ({ value, label: name }))}
+                />
+              ) : null;
+            })}
+            {!stint.waiting && Object.keys(settings.pending).length > 0 && (
+              <span role="status" className="shrink-0">
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        title={t.conversation.settingsNextTurn}
+                        className="rounded p-1 focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <Clock3 className="size-3.5" aria-hidden="true" />
+                        <span className="sr-only">{t.conversation.settingsNextTurn}</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t.conversation.settingsNextTurn}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </span>
+            )}
+          </div>
+          {mode !== "finish" &&
+            (question ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  type="submit"
+                  form={question.form}
+                  variant="primary"
+                  disabled={!question.ready || !!closed}
+                >
+                  {t.conversation.submit}
+                </Button>
+                {canInterrupt && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="danger"
+                          aria-label={
+                            stopPhase === "pending"
+                              ? t.conversation.stoppingTurn
+                              : stopPhase === "timedOut"
+                                ? t.conversation.retryStop
+                                : t.conversation.stopTurn
+                          }
+                          disabled={!!closed || stopPhase === "pending" || stopPhase === "landed"}
+                          onClick={() => void interrupt()}
+                        >
+                          {stopPhase === "pending" ? (
+                            <LoaderCircle className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Square fill="currentColor" aria-hidden="true" />
+                          )}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t.conversation.stopTurn}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                {permission && text.trim() && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="secondary"
+                          aria-label={t.conversation.send}
+                          disabled={!!closed || pending || stopPhase === "landed"}
+                          onClick={() => void act("replies")}
+                        >
+                          <ArrowUp aria-hidden="true" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t.conversation.send}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
                         type="button"
                         size="icon"
-                        variant="danger"
-                        aria-label={
-                          stopPhase === "pending"
-                            ? t.conversation.stoppingTurn
-                            : stopPhase === "timedOut"
-                              ? t.conversation.retryStop
-                              : t.conversation.stopTurn
+                        variant={showStop ? "danger" : "primary"}
+                        aria-label={actionLabel}
+                        disabled={
+                          !!closed ||
+                          pending ||
+                          stopPhase === "pending" ||
+                          (!showStop && !text.trim())
                         }
-                        disabled={!!closed || stopPhase === "pending" || stopPhase === "landed"}
-                        onClick={() => void interrupt()}
+                        onClick={() => {
+                          if (showStop) void interrupt();
+                          else void act("replies");
+                        }}
                       >
-                        {stopPhase === "pending" ? (
-                          <LoaderCircle className="animate-spin" aria-hidden="true" />
+                        {showStop ? (
+                          stopPhase === "pending" ? (
+                            <LoaderCircle className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Square fill="currentColor" aria-hidden="true" />
+                          )
                         ) : (
-                          <Square fill="currentColor" aria-hidden="true" />
+                          <ArrowUp aria-hidden="true" />
                         )}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>{t.conversation.stopTurn}</TooltipContent>
+                    <TooltipContent>{actionLabel}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              {permission && text.trim() && (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="secondary"
-                        aria-label={t.conversation.send}
-                        disabled={!!closed || pending || stopPhase === "landed"}
-                        onClick={() => void act("replies")}
-                      >
-                        <ArrowUp aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.send}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant={showStop ? "danger" : "primary"}
-                      aria-label={actionLabel}
-                      disabled={
-                        !!closed ||
-                        pending ||
-                        stopPhase === "pending" ||
-                        (!showStop && !text.trim())
-                      }
-                      onClick={() => {
-                        if (showStop) void interrupt();
-                        else void act("replies");
-                      }}
-                    >
-                      {showStop ? (
-                        stopPhase === "pending" ? (
-                          <LoaderCircle className="animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Square fill="currentColor" aria-hidden="true" />
-                        )
-                      ) : (
-                        <ArrowUp aria-hidden="true" />
-                      )}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{actionLabel}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            </div>
-          ))}
-        {mode === "finish" && (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={!!reason || permission || pending}
-            onClick={() => void act("finish")}
-          >
-            {t.conversation.finish}
-          </Button>
-        )}
-      </div>
-    </fieldset>
+              </div>
+            ))}
+          {mode === "finish" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!!reason || permission || pending}
+              onClick={() => void act("finish")}
+            >
+              {t.conversation.finish}
+            </Button>
+          )}
+        </div>
+      </fieldset>
+    </>
   );
 }

@@ -286,3 +286,110 @@ test("conversation replies, finish, stop and failure through project actions", a
     await rm(parent, { recursive: true, force: true });
   }
 });
+
+test("queued replies can be edited or withdrawn before delivery", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "queue-actions-"));
+  const root = join(parent, "project");
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
+  execFileSync("git", ["config", "user.name", "Developer"], { cwd: root });
+  execFileSync("git", ["config", "user.email", "developer@example.invalid"], { cwd: root });
+  for (const [path, text] of Object.entries({
+    "web/index.html": "Fixture",
+    ".gitignore": ".stintwork/local/\n",
+    ".scratch/first/workflow.yaml":
+      "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
+    ".scratch/first/spec.md": "# First",
+    ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none",
+  })) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  execFileSync("git", ["add", "--all"], { cwd: root });
+  execFileSync("git", ["commit", "--quiet", "-m", "Fixture"], { cwd: root });
+  const project = createProjectServer(root, join(root, "web"), {
+    launchAgent: createFakeAgentLauncher([{ type: "delay", milliseconds: 1500 }], [], {
+      afterTurnRequests: [
+        [
+          { type: "expect-prompt", includes: "Edited second" },
+          { type: "delay", milliseconds: 300 },
+        ],
+        [{ type: "expect-prompt", includes: "Third" }],
+      ],
+    }),
+  });
+  const request = (url: string, method: string, body?: unknown) =>
+    project.app.request(url, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+  try {
+    const started = await request("/api/stints", "POST", {
+      workItem: "first",
+      ticket: 1,
+      agent: "codex",
+      conversational: true,
+    });
+    expect(started.status).toBe(201);
+    const { stint } = await started.json();
+    const path = `/api/stints/${stint.id}/replies`;
+    for (const [id, text] of [
+      ["a", "First"],
+      ["b", "Second"],
+      ["c", "Third"],
+    ])
+      expect((await request(path, "POST", { id, text })).status).toBe(202);
+    expect((await request(`${path}/b`, "PATCH", { text: "Edited second" })).status).toBe(202);
+    expect((await request(`${path}/a`, "DELETE")).status).toBe(202);
+    const read = async (): Promise<Stint> =>
+      (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint;
+    expect((await read()).events.filter((event) => event.type === "developer_message")).toEqual([
+      { type: "developer_message", id: "a", text: "First", delivery: "withdrawn" },
+      { type: "developer_message", id: "b", text: "Edited second", delivery: "queued" },
+      { type: "developer_message", id: "c", text: "Third", delivery: "queued" },
+    ]);
+    await expect
+      .poll(
+        async () =>
+          (await read()).events.some(
+            (event) =>
+              event.type === "developer_message" &&
+              event.id === "b" &&
+              event.delivery === "delivered",
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    for (const method of ["PATCH", "DELETE"]) {
+      const response = await request(
+        `${path}/b`,
+        method,
+        method === "PATCH" ? { text: "Too late" } : undefined,
+      );
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ code: "reply-delivered" });
+    }
+    await expect
+      .poll(
+        async () =>
+          (await read()).events.some(
+            (event) =>
+              event.type === "developer_message" &&
+              event.id === "c" &&
+              event.delivery === "delivered",
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    expect((await read()).events).toContainEqual({
+      type: "developer_message",
+      id: "b",
+      text: "Edited second",
+      delivery: "delivered",
+    });
+  } finally {
+    await project.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});

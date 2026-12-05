@@ -76,6 +76,28 @@ test("developer messages preserve line breaks and name the speaker for screen re
   expect(message.parentElement).toHaveClass("ml-auto", "max-w-[80%]", "bg-muted");
 });
 
+test.each([
+  ["en", "Withdrawn"],
+  ["zh-CN", "已撤回"],
+] as const)("withdrawn replies are labelled in %s", (language, label) => {
+  localStorage.setItem(languageStorageKey, language);
+  const view = render(
+    <LanguageProvider>
+      <StintStream
+        stint={stint([
+          { type: "developer_message", id: "reply", text: "Withdrawn text", delivery: "queued" },
+          { type: "reply_delivery", id: "reply", delivery: "withdrawn" },
+        ])}
+        conversation
+      />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText("Withdrawn text")).toBeVisible();
+  expect(screen.getByText(label)).toBeVisible();
+  view.unmount();
+  localStorage.removeItem(languageStorageKey);
+});
+
 test("conversation uses its own type sizes for messages and the brief", async () => {
   const current = stint([
     { type: "message", id: "answer", text: "Answer with `inline code`" },

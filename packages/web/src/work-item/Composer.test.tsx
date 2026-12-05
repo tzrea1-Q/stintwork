@@ -140,8 +140,15 @@ test("queued replies block finish while sending remains available", async () => 
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(new Response("{}", { status: 202 }));
-  render(<Composer stint={stint} agent="Codex" />);
+  const view = render(<Composer stint={stint} agent="Codex" />);
+  expect(screen.queryByText("Replies are queued")).not.toBeInTheDocument();
+  const queue = screen.getByRole("region", { name: "Queued messages" });
+  expect(queue.closest("fieldset")).toBeNull();
+  expect(screen.getByText("1 queued message")).toHaveAttribute("aria-live", "polite");
+  expect(screen.getByText("First")).toHaveClass("border-dashed", "border-muted-foreground/40");
+  view.rerender(<Composer stint={stint} agent="Codex" mode="finish" />);
   expect(screen.getByText("Replies are queued")).toBeVisible();
+  view.rerender(<Composer stint={stint} agent="Codex" />);
   expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   await user.type(screen.getByRole("textbox"), "Second");
@@ -310,3 +317,80 @@ test("permission levels have distinct icons and keep pending text accessible", (
   view.rerender(<Composer stint={{ ...stint, events: [requested("autonomous")] }} agent="Codex" />);
   expect(permission().querySelector(".lucide-shield-check")).toBeInTheDocument();
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`queued replies can be edited, cancelled and removed in ${language}`, async () => {
+    const { LanguageProvider } = await import("../i18n/language");
+    const { en } = await import("../i18n/en");
+    const { zhCN } = await import("../i18n/zh-CN");
+    const t = language === "en" ? en : zhCN;
+    sessionStorage.removeItem("stintwork.reply.recovery-stint");
+    localStorage.setItem("stintwork.language", language);
+    const stint = {
+      ...recoveryStint("resumed"),
+      waiting: false,
+      events: [
+        { type: "developer_message" as const, id: "a", text: "First", delivery: "queued" as const },
+        {
+          type: "developer_message" as const,
+          id: "b",
+          text: "Second",
+          delivery: "queued" as const,
+        },
+      ],
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 202 }));
+    const user = userEvent.setup();
+    const view = render(
+      <LanguageProvider>
+        <Composer stint={stint} agent="Codex" />
+      </LanguageProvider>,
+    );
+    const input = screen.getByRole("textbox", { name: t.conversation.reply });
+    await user.type(input, "Original draft");
+    const edit = screen.getAllByRole("button", { name: t.conversation.editQueued });
+    await user.click(edit[0]);
+    expect(input).toHaveValue("First");
+    expect(input).toHaveFocus();
+    expect(screen.getByText("First", { selector: "p" })).toHaveClass("border-primary/60");
+    screen.getByRole("button", { name: t.conversation.cancelQueuedEdit }).focus();
+    await user.keyboard("{Escape}");
+    expect(input).toHaveValue("Original draft");
+    await user.click(screen.getAllByRole("button", { name: t.conversation.editQueued })[0]);
+    await user.clear(input);
+    await user.type(input, "Discard{Escape}");
+    expect(input).toHaveValue("Original draft");
+    expect(fetcher).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole("button", { name: t.conversation.editQueued })[0]);
+    await user.clear(input);
+    await user.type(input, "Edited{Enter}");
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        `/api/stints/${stint.id}/replies/a`,
+        expect.objectContaining({ method: "PATCH", body: JSON.stringify({ text: "Edited" }) }),
+      ),
+    );
+    expect(input).toHaveValue("Original draft");
+    await user.click(screen.getAllByRole("button", { name: t.conversation.removeQueued })[1]);
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        `/api/stints/${stint.id}/replies/b`,
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "reply-delivered" }), { status: 409 }),
+    );
+    await user.click(screen.getAllByRole("button", { name: t.conversation.editQueued })[0]);
+    await user.clear(input);
+    await user.type(input, "Too late{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.conversation.replyAlreadySent);
+    expect(input).toHaveValue("Original draft");
+    expect(screen.getByText("First")).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+  });
+}

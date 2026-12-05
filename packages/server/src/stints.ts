@@ -1575,6 +1575,53 @@ export function addStintRoutes(
     refresh();
     return context.json({ stintId: id }, 202);
   });
+  app.on(["PATCH", "DELETE"], "/api/stints/:stintId/replies/:replyId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    let text: string | undefined;
+    if (context.req.method === "PATCH") {
+      if (
+        context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !==
+        "application/json"
+      )
+        return context.json({ code: "invalid-reply" }, 400);
+      const body: unknown = await context.req.json().catch(() => null);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("text" in body) ||
+        typeof body.text !== "string" ||
+        !body.text.trim() ||
+        body.text.length > 100_000
+      )
+        return context.json({ code: "invalid-reply" }, 400);
+      text = body.text;
+    }
+    const id = context.req.param("stintId");
+    const replyId = context.req.param("replyId");
+    const state = [...active.values()].find((entry) => entry.id === id);
+    const index = state?.queue?.findIndex((reply) => reply.id === replyId) ?? -1;
+    if (
+      index < 0 ||
+      !state?.queue ||
+      !state.appendConversation ||
+      state.ending ||
+      state.suspending ||
+      state.stopRequested
+    )
+      return context.json({ code: "reply-delivered" }, 409);
+    if (text !== undefined) {
+      state.appendConversation({ type: "reply_edit", id: replyId, text });
+      state.queue[index] = { id: replyId, text };
+      state.accepted?.set(replyId, text);
+    } else {
+      state.appendConversation({ type: "reply_delivery", id: replyId, delivery: "withdrawn" });
+      state.queue.splice(index, 1);
+    }
+    refresh();
+    return context.json({ stintId: id }, 202);
+  });
   for (const action of ["replies", "finish"] as const)
     app.post(`/api/stints/:stintId/${action}`, async (context) => {
       const origin = context.req.header("origin");

@@ -1,6 +1,6 @@
 # 40 — Withdraw or edit a queued message
 
-Status: open
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -16,5 +16,17 @@ Changes:
 
 ## Acceptance criteria
 
-- [ ] Server tests cover withdraw, edit, keeping queue order, refusal after delivery, and recovery from the log.
-- [ ] Unit and browser tests cover the queued list, Remove, Edit with Escape, and the already-sent case, in en and zh-CN.
+- [x] Server tests cover withdraw, edit, keeping queue order, refusal after delivery, and recovery from the log.
+- [x] Unit and browser tests cover the queued list, Remove, Edit with Escape, and the already-sent case, in en and zh-CN.
+
+## Comments
+
+### 2026-12-04 — Codex
+
+Added durable queued-reply edits and withdrawals, replay and recovery, delivery-race refusal, and bilingual composer controls that preserve the existing draft. Adapted `apps/web/src/components/chat/QueuedRunsControl.tsx`, `useQueuedRunEdit.ts` and `queuedMessageEdit.ts` for the queue UI and edit flow. Added core, server, recovery and web unit tests, plus `queued-replies.spec.ts` for both languages, light and dark, and responsive widths. Browser verification is pending outside the sandbox.
+
+Checked the affected core, server and web unit tests, including a resumed server queue, plus `pnpm typecheck`, `pnpm lint` (14 existing warnings) and `pnpm format:check`. The browser spec was not run in the sandbox.
+
+### 2026-12-04 — Codex (visual follow-up)
+
+Moved the queue above the composer surface and adapted the dashed bubbles and hover/focus actions from `apps/web/src/components/chat/QueuedRunsControl.tsx`. The coordinator reported the earlier browser specs passed; the updated visual spec needs an outside-sandbox run.

@@ -185,3 +185,47 @@ test("recovery keeps a plan revision ahead of older queued replies", async () =>
     { id: "older", text: "Earlier" },
   ]);
 });
+
+test("edits and withdrawals replay without changing queue order", async () => {
+  const { reconstructReplies } = await import("./stints.js");
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "1",
+      event: { type: "developer_message", id: "a", text: "First", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: "2",
+      event: { type: "developer_message", id: "b", text: "Second", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: "3",
+      event: { type: "developer_message", id: "c", text: "Third", delivery: "queued" },
+    },
+    { type: "event", at: "4", event: { type: "reply_edit", id: "b", text: "Edited second" } },
+    { type: "event", at: "5", event: { type: "reply_delivery", id: "a", delivery: "withdrawn" } },
+  ];
+  expect(entries.every(isStintLogEntry)).toBe(true);
+  expect(reconstructReplies(entries).queued).toEqual([
+    { id: "b", text: "Edited second" },
+    { id: "c", text: "Third" },
+  ]);
+  let events: import("./stints.js").StintEvent[] = [];
+  for (const entry of entries)
+    if (entry.type === "event") events = mergeStintEvent(events, entry.event);
+  expect(events).toEqual([
+    { type: "developer_message", id: "a", text: "First", delivery: "withdrawn" },
+    { type: "developer_message", id: "b", text: "Edited second", delivery: "queued" },
+    { type: "developer_message", id: "c", text: "Third", delivery: "queued" },
+  ]);
+  events = mergeStintEvent(events, { type: "reply_delivery", id: "b", delivery: "delivered" });
+  events = mergeStintEvent(events, { type: "reply_edit", id: "b", text: "Too late" });
+  expect(events[1]).toEqual({
+    type: "developer_message",
+    id: "b",
+    text: "Edited second",
+    delivery: "delivered",
+  });
+});

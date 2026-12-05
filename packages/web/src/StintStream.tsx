@@ -692,7 +692,9 @@ export function StintStream({
                     ? t.conversation.delivered
                     : event.delivery === "uncertain"
                       ? t.conversation.deliveryUncertain
-                      : t.conversation.undelivered}
+                      : event.delivery === "withdrawn"
+                        ? t.conversation.withdrawn
+                        : t.conversation.undelivered}
               </small>
             )}
             {event.delivery === "uncertain" && stint.status === "running" && !stint.finishing && (

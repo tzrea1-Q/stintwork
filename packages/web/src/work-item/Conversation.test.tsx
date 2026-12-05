@@ -528,7 +528,11 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
   const input = screen.getByRole("textbox", { name: "Reply to the agent" });
   await user.type(input, "Please continue{Enter}");
   expect(input).toHaveValue("");
-  expect(screen.getByText("Please continue")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: en.conversation.queuedMessages })).getByText(
+      "Please continue",
+    ),
+  ).toBeVisible();
   expect(screen.getByText(en.conversation.queued(1))).toBeVisible();
   const first = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
   await act(async () =>
@@ -542,7 +546,11 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
   await user.keyboard("{Enter}");
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual(first);
   expect(input).toHaveValue("");
-  expect(screen.getByText("Please continue")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: en.conversation.queuedMessages })).getByText(
+      "Please continue",
+    ),
+  ).toBeVisible();
   await act(async () => resolve(new Response("{}", { status: 202 })));
   const next = {
     ...active,

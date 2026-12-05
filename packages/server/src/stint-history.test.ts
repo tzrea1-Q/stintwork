@@ -1328,6 +1328,61 @@ test("recovery restores applied and pending composer settings from the stint log
   await server.stop();
 });
 
+test("recovery delivers edited queued replies and excludes withdrawals", async () => {
+  const { project, registered, selected, logged, entries, started } = await savedRecovery("work");
+  entries.push(
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "a", text: "Removed", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "b", text: "Original", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "c", text: "Last", delivery: "queued" },
+    },
+    { type: "event", at: started.at, event: { type: "reply_edit", id: "b", text: "Edited" } },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "reply_delivery", id: "a", delivery: "withdrawn" },
+    },
+  );
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  registered.verifyRecovery = async () => selected;
+  let captured: Parameters<typeof registered.launch>[0] | undefined;
+  let finish!: (result: AgentStintResult) => void;
+  registered.launch = (options) => {
+    captured = options;
+    return {
+      ready: Promise.resolve(),
+      done: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      cancel: async () => finish({ stopReason: "cancelled" }),
+    };
+  };
+  const server = project({ agentRegistry: createAgentRegistry([registered]) });
+  await server.app.request("/api/health");
+  await expect.poll(() => captured).toBeDefined();
+  expect(await captured?.awaitDeveloper?.({ turn: 1, stopReason: "end_turn" })).toEqual({
+    kind: "reply",
+    id: "b",
+    text: "Edited",
+  });
+  expect(await captured?.awaitDeveloper?.({ turn: 2, stopReason: "end_turn" })).toEqual({
+    kind: "reply",
+    id: "c",
+    text: "Last",
+  });
+  await server.stop();
+});
+
 test.each(["handoff", "findings", "finalization"] as const)(
   "saved %s phase never reruns implementation and preserves Review identity",
   async (phase) => {

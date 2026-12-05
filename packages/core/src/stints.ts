@@ -168,9 +168,14 @@ export type StintEvent =
       id: string;
       text: string;
       priority?: "plan-revision";
-      delivery?: "queued" | "delivered" | "undelivered" | "uncertain";
+      delivery?: "queued" | "delivered" | "undelivered" | "uncertain" | "withdrawn";
     }
-  | { type: "reply_delivery"; id: string; delivery: "delivered" | "undelivered" | "uncertain" }
+  | {
+      type: "reply_delivery";
+      id: string;
+      delivery: "delivered" | "undelivered" | "uncertain" | "withdrawn";
+    }
+  | { type: "reply_edit"; id: string; text: string }
   | { type: "conversation_state"; state: "working" | "waiting" | "finishing"; at?: string }
   | { type: "message"; id: string; text: string; message?: CoreTextMessage; at?: string }
   | { type: "thought"; id: string; text: string }
@@ -309,6 +314,12 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
     return events.map((entry) =>
       entry.type === "developer_message" && entry.id === event.id
         ? { ...entry, delivery: event.delivery }
+        : entry,
+    );
+  if (event.type === "reply_edit")
+    return events.map((entry) =>
+      entry.type === "developer_message" && entry.id === event.id && entry.delivery === "queued"
+        ? { ...entry, text: event.text }
         : entry,
     );
   if (
@@ -669,13 +680,17 @@ export function isStintEvent(value: unknown): value is StintEvent {
       typeof event.text === "string" &&
       (event.priority === undefined || event.priority === "plan-revision") &&
       (event.delivery === undefined ||
-        ["queued", "delivered", "undelivered", "uncertain"].includes(String(event.delivery)))
+        ["queued", "delivered", "undelivered", "uncertain", "withdrawn"].includes(
+          String(event.delivery),
+        ))
     );
   if (event.type === "reply_delivery")
     return (
       typeof event.id === "string" &&
-      ["delivered", "undelivered", "uncertain"].includes(String(event.delivery))
+      ["delivered", "undelivered", "uncertain", "withdrawn"].includes(String(event.delivery))
     );
+  if (event.type === "reply_edit")
+    return typeof event.id === "string" && typeof event.text === "string";
   if (event.type === "conversation_state")
     return (
       ["working", "waiting", "finishing"].includes(String(event.state)) &&
