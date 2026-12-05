@@ -824,6 +824,11 @@ export const zhCN: Catalog = {
     latest: "跳转到最新内容",
   },
   conversation: {
+    settingsAgentHint: "Agent 在每个阶段选择。",
+    settingsPermission: "权限级别",
+    settingsModel: "模型",
+    settingsEffort: "推理强度",
+    settingsNextTurn: "从下一轮开始生效。",
     closeStage: {
       ready: (stage: string) => `准备结束${stage}？`,
       title: (stage: string) => `批准并进入${stage}`,

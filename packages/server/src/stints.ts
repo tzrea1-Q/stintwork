@@ -21,6 +21,8 @@ import {
   coreTextFields,
   type CoreText,
   isPermissionLevel,
+  stintSettings,
+  stintConfigOptions,
   type PermissionLevel,
   type AgentPreparationProgress,
   type AgentSelection,
@@ -1196,6 +1198,10 @@ export function addStintRoutes(
           },
         });
       if (recovery) verifyRecoveryWorktree(started.stint);
+      const restored = stintSettings(
+        readStint(stintFiles, id)?.events ?? [],
+        recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
+      );
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
         cwd: worktree.path,
@@ -1216,7 +1222,11 @@ export function addStintRoutes(
               },
             }
           : {}),
-        permissionLevel: recovery?.launch?.permissionLevel ?? brief.permissionLevel,
+        permissionLevel: isPermissionLevel(restored.applied.permissionLevel)
+          ? restored.applied.permissionLevel
+          : "edit-freely",
+        pendingSettings: restored.pending,
+        restoredSettings: restored.applied,
         questions: brief.questions,
         handoffTimeoutMs,
         waitForReplies: !!state.conversational,
@@ -1511,6 +1521,60 @@ export function addStintRoutes(
     }
   }
 
+  app.post("/api/stints/:stintId/settings", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("setting" in body) ||
+      !("value" in body) ||
+      typeof body.value !== "string" ||
+      !body.value ||
+      body.value.length > 200 ||
+      (body.setting !== "permissionLevel" &&
+        body.setting !== "model" &&
+        body.setting !== "reasoning_effort")
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const id = context.req.param("stintId");
+    const stint = readStint(stintFiles, id);
+    const state = [...active.values()].find((entry) => entry.id === id);
+    if (
+      !stint ||
+      !state?.handle?.queueSetting ||
+      !state.appendConversation ||
+      state.ending ||
+      state.finishing ||
+      state.suspending ||
+      state.recoveryBlocked
+    )
+      return context.json({ code: "ended" }, 409);
+    if (
+      body.setting === "permissionLevel"
+        ? !isPermissionLevel(body.value)
+        : !stintConfigOptions(stint.events).some(
+            (option) =>
+              option.id === body.setting &&
+              option.options.some((entry) => entry.value === body.value),
+          )
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    state.appendConversation({
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: body.setting, value: body.value },
+    });
+    state.handle.queueSetting(body.setting, body.value);
+    refresh();
+    return context.json({ stintId: id }, 202);
+  });
   for (const action of ["replies", "finish"] as const)
     app.post(`/api/stints/:stintId/${action}`, async (context) => {
       const origin = context.req.header("origin");

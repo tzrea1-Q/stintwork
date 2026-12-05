@@ -1289,6 +1289,45 @@ async function savedRecovery(phase: StintProgress["phase"]) {
   return { ...result, logged, started, entries, registered };
 }
 
+test("recovery restores applied and pending composer settings from the stint log", async () => {
+  const { project, registered, selected, logged, entries, started } = await savedRecovery("work");
+  for (const [kind, setting, value] of [
+    ["settings_requested", "permissionLevel", "autonomous"],
+    ["settings_applied", "permissionLevel", "autonomous"],
+    ["settings_requested", "model", "model-b"],
+    ["settings_applied", "model", "model-b"],
+    ["settings_requested", "reasoning_effort", "high"],
+  ])
+    entries.push({
+      type: "event",
+      at: started.at,
+      event: { type: "other", kind, update: { setting, value } },
+    });
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  registered.verifyRecovery = async () => selected;
+  let captured: Parameters<typeof registered.launch>[0] | undefined;
+  let finish!: (result: AgentStintResult) => void;
+  registered.launch = (options) => {
+    captured = options;
+    return {
+      ready: Promise.resolve(),
+      done: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      cancel: async () => finish({ stopReason: "cancelled" }),
+    };
+  };
+  const server = project({ agentRegistry: createAgentRegistry([registered]) });
+  await server.app.request("/api/health");
+  await expect.poll(() => captured).toBeDefined();
+  expect(captured).toMatchObject({
+    permissionLevel: "autonomous",
+    restoredSettings: { permissionLevel: "autonomous", model: "model-b" },
+    pendingSettings: { reasoning_effort: "high" },
+  });
+  await server.stop();
+});
+
 test.each(["handoff", "findings", "finalization"] as const)(
   "saved %s phase never reruns implementation and preserves Review identity",
   async (phase) => {

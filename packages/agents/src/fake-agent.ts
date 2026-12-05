@@ -25,7 +25,33 @@ if (options.ignoreSigterm) {
   setInterval(() => {}, 1000);
 }
 const profile = fakeAgentProfiles[(options.profile ?? "codex") as keyof typeof fakeAgentProfiles];
-const briefs = new Map<string, { cwd: string; prompts: number; mode: string | null }>();
+const briefs = new Map<
+  string,
+  { cwd: string; prompts: number; mode: string | null; model?: string; reasoning_effort?: string }
+>();
+const settings = (brief: { mode: string | null; model?: string; reasoning_effort?: string }) => [
+  {
+    id: "mode",
+    name: "Mode",
+    type: "select" as const,
+    currentValue: brief.mode ?? "workspace-write",
+    options: ["read-only", "workspace-write", "agent"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: "model",
+    name: "Model",
+    type: "select" as const,
+    currentValue: brief.model ?? "model-a",
+    options: ["model-a", "model-b"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: "reasoning_effort",
+    name: "Effort",
+    type: "select" as const,
+    currentValue: brief.reasoning_effort ?? "low",
+    options: ["low", "high"].map((value) => ({ value, name: value })),
+  },
+];
 const turns = new Map<string, AbortController>();
 const modes =
   profile.capabilities.defaultMode === null
@@ -77,6 +103,7 @@ new AgentSideConnection(
         sessionId: id,
         ...(modes ? { modes } : {}),
         configOptions: [
+          ...(options.settingsControls ? settings({ mode: profile.capabilities.defaultMode }) : []),
           ...(options.collaborationMode
             ? [
                 {
@@ -91,7 +118,7 @@ new AgentSideConnection(
                 },
               ]
             : []),
-          ...profile.capabilities.configOptions.map((id) => ({
+          ...(options.settingsControls ? [] : profile.capabilities.configOptions).map((id) => ({
             id,
             name: id,
             type: "select" as const,
@@ -102,6 +129,15 @@ new AgentSideConnection(
       };
     },
     async setSessionConfigOption({ sessionId, configId, value }) {
+      if (options.settingsControls && ["mode", "model", "reasoning_effort"].includes(configId)) {
+        const brief = briefs.get(sessionId);
+        assert.ok(brief);
+        assert.equal(typeof value, "string");
+        if (configId === "mode") brief.mode = value as string;
+        else if (configId === "model") brief.model = value as string;
+        else brief.reasoning_effort = value as string;
+        return { configOptions: settings(brief) };
+      }
       assert.equal(configId, "collaboration_mode");
       assert.equal(value, "plan");
       const brief = briefs.get(sessionId);
@@ -147,6 +183,7 @@ new AgentSideConnection(
                 controller.signal.addEventListener("abort", () => resolveHang(), { once: true });
             });
           else if (step.type === "expect-mode") assert.equal(brief.mode, step.mode);
+          else if (step.type === "expect-setting") assert.equal(brief[step.setting], step.value);
           else if (step.type === "expect-prompt")
             assert.ok(
               prompt.some(

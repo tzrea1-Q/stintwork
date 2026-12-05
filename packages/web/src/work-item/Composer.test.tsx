@@ -210,3 +210,77 @@ test("a pending permission keeps Stop and queues typed replies", async () => {
   );
   fetcher.mockRestore();
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`composer settings are available and explain pending changes in ${language}`, async () => {
+    const { LanguageProvider } = await import("../i18n/language");
+    const { en } = await import("../i18n/en");
+    const { zhCN } = await import("../i18n/zh-CN");
+    const t = language === "en" ? en : zhCN;
+    localStorage.setItem("stintwork.language", language);
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 202 }));
+    const stint = {
+      ...recoveryStint("resumed"),
+      waiting: false,
+      events: [
+        {
+          type: "other" as const,
+          kind: "config_option_update",
+          update: {
+            configOptions: [
+              {
+                id: "model",
+                name: "Model",
+                currentValue: "a",
+                options: [
+                  { name: "A", value: "a" },
+                  { name: "B", value: "b" },
+                ],
+              },
+              {
+                id: "reasoning_effort",
+                name: "Effort",
+                currentValue: "low",
+                options: [{ name: "Low", value: "low" }],
+              },
+            ],
+          },
+        },
+        {
+          type: "other" as const,
+          kind: "settings_requested",
+          update: { setting: "permissionLevel", value: "ask" },
+        },
+      ],
+    };
+    const view = render(
+      <LanguageProvider>
+        <Composer stint={stint} agent="Codex" />
+      </LanguageProvider>,
+    );
+    expect(screen.getByText("Codex").tagName).toBe("SPAN");
+    expect(screen.getByRole("combobox", { name: t.conversation.settingsPermission })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: t.conversation.settingsModel })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: t.conversation.settingsEffort })).toBeVisible();
+    expect(screen.getByText(t.conversation.settingsNextTurn)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("combobox", { name: t.conversation.settingsPermission }),
+    );
+    await userEvent.click(
+      screen.getByRole("option", { name: t.stints.permissionLevels.autonomous }),
+    );
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        `/api/stints/${stint.id}/settings`,
+        expect.objectContaining({
+          body: JSON.stringify({ setting: "permissionLevel", value: "autonomous" }),
+        }),
+      ),
+    );
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+  });
+}

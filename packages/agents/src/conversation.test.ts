@@ -8,6 +8,136 @@ import { stageCloseInstruction } from "@stintwork/core";
 import { continuationInstruction } from "./index.js";
 import { handoffPrompt } from "./handoff.js";
 
+test("a permission change is applied at the next turn using an advertised mode", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-setting-"));
+  try {
+    let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
+    const events: string[] = [];
+    const launcher = createFakeAgentLauncher([{ type: "expect-mode", mode: "read-only" }], [], {
+      afterTurnRequests: [[{ type: "expect-mode", mode: "workspace-write" }]],
+    });
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      permissionLevel: "ask",
+      prompt: "Work",
+      onEvent: (event) => {
+        if (event.type === "other" && event.kind === "settings_applied")
+          events.push(String(event.update.value));
+      },
+      awaitDeveloper: ({ turn }) =>
+        turn === 1
+          ? new Promise((resolve) => {
+              reply = resolve;
+            })
+          : Promise.resolve({ kind: "finish" }),
+    });
+    await expect.poll(() => reply !== undefined).toBe(true);
+    stint.queueSetting?.("permissionLevel", "autonomous");
+    expect(events).toEqual([]);
+    reply?.({ kind: "reply", id: "next", text: "Continue" });
+    await stint.done;
+    expect(events).toEqual(["autonomous"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("advertised model and effort are forwarded on the next turn", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-model-setting-"));
+  try {
+    let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
+    const launcher = createFakeAgentLauncher([], [], {
+      settingsControls: true,
+      afterTurnRequests: [
+        [
+          { type: "expect-mode", mode: "workspace-write" },
+          { type: "expect-setting", setting: "model", value: "model-b" },
+          { type: "expect-setting", setting: "reasoning_effort", value: "high" },
+        ],
+      ],
+    });
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      onEvent: () => {},
+      awaitDeveloper: ({ turn }) =>
+        turn === 1
+          ? new Promise((resolve) => {
+              reply = resolve;
+            })
+          : Promise.resolve({ kind: "finish" }),
+    });
+    await expect.poll(() => reply !== undefined).toBe(true);
+    stint.queueSetting?.("permissionLevel", "autonomous");
+    stint.queueSetting?.("model", "model-b");
+    stint.queueSetting?.("reasoning_effort", "high");
+    reply?.({ kind: "reply", id: "next", text: "Continue" });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("an unadvertised mode does not trigger an ACP setter", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-no-setting-"));
+  try {
+    let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
+    const launcher = createFakeAgentLauncher([], [], {
+      profile: "grok",
+      afterTurnRequests: [[{ type: "expect-mode", mode: null }]],
+    });
+    const stint = launcher({
+      agent: "grok",
+      cwd,
+      prompt: "Work",
+      onEvent: () => {},
+      awaitDeveloper: ({ turn }) =>
+        turn === 1
+          ? new Promise((resolve) => {
+              reply = resolve;
+            })
+          : Promise.resolve({ kind: "finish" }),
+    });
+    await expect.poll(() => reply !== undefined).toBe(true);
+    stint.queueSetting?.("permissionLevel", "ask");
+    stint.queueSetting?.("model", "not-advertised");
+    stint.queueSetting?.("reasoning_effort", "not-advertised");
+    reply?.({ kind: "reply", id: "next", text: "Continue" });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("restored settings are applied before the next agent prompt", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-restored-setting-"));
+  try {
+    const launcher = createFakeAgentLauncher(
+      [
+        { type: "expect-mode", mode: "workspace-write" },
+        { type: "expect-setting", setting: "model", value: "model-b" },
+        { type: "expect-setting", setting: "reasoning_effort", value: "high" },
+      ],
+      [],
+      { settingsControls: true },
+    );
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      permissionLevel: "autonomous",
+      restoredSettings: { model: "model-b", reasoning_effort: "high" },
+      onEvent: () => {},
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("interrupting a turn keeps the session open for a reply", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-interrupt-"));
   try {

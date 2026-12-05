@@ -823,6 +823,11 @@ export const en = {
     latest: "Jump to latest",
   },
   conversation: {
+    settingsAgentHint: "The agent is chosen per stage.",
+    settingsPermission: "Permission level",
+    settingsModel: "Model",
+    settingsEffort: "Reasoning effort",
+    settingsNextTurn: "Applies from the next turn.",
     closeStage: {
       ready: (stage: string) => `Ready to close ${stage}?`,
       title: (stage: string) => `Approve and move to ${stage}`,

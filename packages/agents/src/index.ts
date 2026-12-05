@@ -13,6 +13,8 @@ import {
   type StintPhase,
   type StintProcessAttempt,
   type StintProgress,
+  type StintSetting,
+  type StintSettings,
 } from "@stintwork/core";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -88,6 +90,8 @@ export type AgentStintOptions = {
   nativeExecutable?: string;
   env?: NodeJS.ProcessEnv;
   permissionLevel?: PermissionLevel;
+  pendingSettings?: StintSettings;
+  restoredSettings?: StintSettings;
   questions?: boolean;
   agent: string;
   cwd: string;
@@ -145,6 +149,7 @@ export type AgentStintResult = {
 export type AgentStint = {
   ready?: Promise<void>;
   done: Promise<AgentStintResult>;
+  queueSetting?: (setting: StintSetting, value: string) => void;
   cancel: () => Promise<void>;
   interruptTurn?: () => Promise<boolean>;
   suspend?: () => Promise<void>;
@@ -191,6 +196,8 @@ export function createAgentLauncher(
     awaitDeveloper,
     waitForReplies = true,
     permissionLevel = "edit-freely",
+    pendingSettings = {},
+    restoredSettings = {},
     questions = false,
   }) => {
     let resolveReady: () => void = () => {};
@@ -282,7 +289,12 @@ export function createAgentLauncher(
     let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
 
-    const policy = permissionPolicy(profile, permissionLevel);
+    let policy = permissionPolicy(profile, permissionLevel);
+    const queuedSettings: StintSettings = { ...pendingSettings };
+    let configOptions: NonNullable<
+      import("@agentclientprotocol/sdk").NewSessionResponse["configOptions"]
+    > = [];
+    let availableModes: string[] = [];
 
     async function safePath(path: string, directories = [cwd, ...additionalDirectories]) {
       if (!isAbsolute(path)) throw new CoreTextError({ code: "agent.absolutePaths" });
@@ -358,6 +370,7 @@ export function createAgentLauncher(
             if (settled || suspended || loading) return;
             try {
               const kind = update.sessionUpdate;
+              if (kind === "config_option_update") configOptions = update.configOptions;
               if (
                 (kind === "agent_message_chunk" || kind === "agent_thought_chunk") &&
                 update.content.type === "text"
@@ -652,19 +665,56 @@ export function createAgentLauncher(
           const opened = resume
             ? await acp.loadSession({ ...directories, sessionId: resume.sessionId })
             : await acp.newSession(directories);
+          configOptions = opened.configOptions ?? [];
+          availableModes = opened.modes?.availableModes.map(({ id }) => id) ?? [];
+          if (configOptions.length)
+            onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
           if (cancelled || settled) throw new CoreTextError({ code: "agent.stintCancelled" });
           acpId = resume ? resume.sessionId : (opened as { sessionId: string }).sessionId;
           // Synchronous persistence is part of opening the session, before even mode setup.
           onSession?.(acpId);
           if (policy.mode !== null) {
-            if (!opened.modes?.availableModes.some(({ id }) => id === policy.mode))
-              throw new Error(
-                `${profile.displayName} does not offer the required ${policy.mode} mode.`,
-              );
-            await acp.setSessionMode({
-              sessionId: acpId,
-              modeId: policy.mode,
-            });
+            // permissionPolicy keeps Codex autonomous in workspace-write; Stintwork approves requests.
+            const mode = policy.mode;
+            const option = configOptions.find(
+              (entry) => entry.id === "mode" && entry.type === "select",
+            );
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            if (choices.some((item) => item.value === mode)) {
+              const response = await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: "mode",
+                value: mode,
+              });
+              configOptions = response.configOptions;
+              onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+            } else if (availableModes.includes(mode)) {
+              await acp.setSessionMode({ sessionId: acpId, modeId: mode });
+            } else {
+              throw new Error(`${profile.displayName} does not offer the required ${mode} mode.`);
+            }
+          }
+          for (const setting of ["model", "reasoning_effort"] as const) {
+            const value = restoredSettings[setting];
+            const option = configOptions.find(
+              (entry) => entry.id === setting && entry.type === "select",
+            );
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            if (value && choices.some((item) => item.value === value)) {
+              const response = await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: setting,
+                value,
+              });
+              configOptions = response.configOptions;
+              onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+            }
           }
           if (questions && profile.id === "codex") {
             const option = opened.configOptions?.find(
@@ -772,6 +822,42 @@ export function createAgentLauncher(
             stopWaiting = undefined;
             if (cancelled) result = { ...result, stopReason: "cancelled" };
             if (action.kind === "finish") break;
+            for (const [setting, value] of Object.entries(queuedSettings) as [
+              StintSetting,
+              string,
+            ][]) {
+              const desired =
+                setting === "permissionLevel"
+                  ? permissionPolicy(profile, value as PermissionLevel).mode
+                  : value;
+              const configId = setting === "permissionLevel" ? "mode" : setting;
+              const option = configOptions.find(
+                (entry) => entry.id === configId && entry.type === "select",
+              );
+              const choices =
+                option?.type === "select"
+                  ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                  : [];
+              if (desired && option && choices.some((item) => item.value === desired)) {
+                const response = await acp.setSessionConfigOption({
+                  sessionId: acpId as string,
+                  configId,
+                  value: desired,
+                });
+                configOptions = response.configOptions;
+                onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+              } else if (
+                setting === "permissionLevel" &&
+                desired &&
+                availableModes.includes(desired)
+              ) {
+                await acp.setSessionMode({ sessionId: acpId as string, modeId: desired });
+              }
+              if (setting === "permissionLevel")
+                policy = permissionPolicy(profile, value as PermissionLevel);
+              onEvent({ type: "other", kind: "settings_applied", update: { setting, value } });
+              if (queuedSettings[setting] === value) delete queuedSettings[setting];
+            }
             onPhase?.("work", { reply: action.id });
             chunk = undefined;
             workActive = true;
@@ -942,6 +1028,9 @@ export function createAgentLauncher(
     return {
       ready,
       done,
+      queueSetting(setting, value) {
+        queuedSettings[setting] = value;
+      },
       interruptTurn() {
         if (turnInterrupt) return turnInterrupt;
         if (

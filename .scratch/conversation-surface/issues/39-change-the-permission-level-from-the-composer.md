@@ -1,6 +1,6 @@
 # 39 — Change the permission level from the composer
 
-Status: open
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -15,6 +15,14 @@ Changes:
 
 ## Acceptance criteria
 
-- [ ] Server tests cover changing the level mid-stint: the policy applies from the next permission request, the change is logged, and it survives recovery.
-- [ ] Agent tests cover forwarding the change to an agent that advertises the option, and making no call to one that does not.
-- [ ] Unit and browser tests cover the pickers, the "next turn" note and the plain agent label, in en and zh-CN, light and dark.
+- [x] Server tests cover changing the level mid-stint: the policy applies from the next permission request, the change is logged, and it survives recovery.
+- [x] Agent tests cover forwarding the change to an agent that advertises the option, and making no call to one that does not.
+- [x] Unit and browser tests cover the pickers, the "next turn" note and the plain agent label, in en and zh-CN, light and dark.
+
+## Comments
+
+### 2026-12-04 — Codex
+
+Added a per-stint settings endpoint, durable requested/applied events and recovery, next-turn ACP and permission-policy updates, and localized composer pickers with an agent tooltip. The installed Codex ACP advertises `read-only`, `workspace-write`, `agent`, and `agent-full-access`; Ask maps to `read-only`, while Edit freely and Autonomous both map to `workspace-write`, with Stintwork applying its own permission policy. It supports both session mode and config-option setters; model and reasoning effort use the advertised options. Added agent, server, recovery and bilingual composer tests, plus a bilingual light/dark browser spec. The browser spec requires an outside-sandbox run.
+
+Checked the affected core, agent, server and composer unit tests, including replay of applied and pending settings, plus `pnpm typecheck`, `pnpm lint` (14 existing warnings) and `pnpm format:check`. Playwright was not run in the sandbox; run `packages/web/e2e/composer-settings.spec.ts` outside it.

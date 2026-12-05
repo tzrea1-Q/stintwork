@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
-import type { Stint } from "@stintwork/core";
+import { stintSettings, type Stint } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -49,6 +49,16 @@ test("conversation replies, finish, stop and failure through project actions", a
       [
         { type: "expect-prompt", includes: "Early" },
         { type: "expect-prompt", includes: "Simplified Chinese" },
+        { type: "expect-mode", mode: "workspace-write" },
+        {
+          type: "permission",
+          toolCall: {
+            toolCallId: "setting-permission",
+            kind: "edit",
+            rawInput: { path: "result.txt" },
+          },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
         { type: "delay", milliseconds: 300 },
         { type: "message", text: "Received" },
       ],
@@ -105,6 +115,14 @@ test("conversation replies, finish, stop and failure through project actions", a
   try {
     expect((await post("/api/project/language", { language: "zh-CN" })).status).toBe(200);
     const stint = await start();
+    expect(
+      (
+        await post(`/api/stints/${stint.id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
     expect(stint.brief.language).toBe("zh-CN");
     expect((await post("/api/project/language", { language: "en" })).status).toBe(200);
     const [busy, concurrentDuplicate] = await Promise.all([
@@ -133,6 +151,18 @@ test("conversation replies, finish, stop and failure through project actions", a
         .map((event) => event.delivery),
     ).toEqual(["queued", "queued"]);
     await expect.poll(async () => (await read(stint.id)).waiting, { timeout: 10000 }).toBe(true);
+    const updated = await read(stint.id);
+    expect(updated.events).toContainEqual(
+      expect.objectContaining({
+        type: "permission_request",
+        toolCallId: "setting-permission",
+        automatic: true,
+      }),
+    );
+    expect(stintSettings(updated.events, "edit-freely")).toEqual({
+      applied: { permissionLevel: "autonomous" },
+      pending: {},
+    });
     await expect
       .poll(async () => {
         const snapshot = await (await project.app.request("/api/project")).json();

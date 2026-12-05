@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPrimaryActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerFooterControls.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerModelEffort.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { pendingStintPermissions, pendingStintQuestions, type Stint } from "@stintwork/core";
+import {
+  pendingStintPermissions,
+  pendingStintQuestions,
+  stintSettings,
+  stintConfigOptions,
+  type Stint,
+  type StintSetting,
+} from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
+import { SelectField } from "../ui/SelectField";
 
 export function Composer({
   stint,
@@ -53,6 +63,25 @@ export function Composer({
   const [pending, setPending] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState("");
+  const [settingsPending, setSettingsPending] = useState(false);
+  const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
+  const configOptions = stintConfigOptions(stint.events);
+  async function changeSetting(setting: StintSetting, value: string) {
+    setSettingsPending(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setting, value }),
+      });
+      if (!response.ok) throw new Error();
+    } catch {
+      setError(t.conversation.actionFailed);
+    } finally {
+      setSettingsPending(false);
+    }
+  }
   const [stopPhase, setStopPhase] = useState<null | "pending" | "timedOut" | "landed">(null);
   const stopPhaseRef = useRef(stopPhase);
   const stopId = useRef<string>();
@@ -276,8 +305,49 @@ export function Composer({
       {error && <p role="alert">{error}</p>}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>{agent}</span>
-          <span>{t.stints.permissionLevels[stint.brief.permissionLevel ?? "edit-freely"]}</span>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The plain agent label needs keyboard access to its tooltip. */}
+                <span tabIndex={0}>{agent}</span>
+              </TooltipTrigger>
+              <TooltipContent>{t.conversation.settingsAgentHint}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <SelectField
+            aria-label={t.conversation.settingsPermission}
+            className="w-auto"
+            disabled={settingsPending || !!closed}
+            value={
+              settings.pending.permissionLevel ?? settings.applied.permissionLevel ?? "edit-freely"
+            }
+            onValueChange={(value) => void changeSetting("permissionLevel", value)}
+            options={(["ask", "edit-freely", "autonomous"] as const).map((value) => ({
+              value,
+              label: t.stints.permissionLevels[value],
+            }))}
+          />
+          {(["model", "reasoning_effort"] as const).map((setting) => {
+            const option = configOptions.find((entry) => entry.id === setting);
+            return option ? (
+              <SelectField
+                key={setting}
+                aria-label={
+                  setting === "model" ? t.conversation.settingsModel : t.conversation.settingsEffort
+                }
+                className="w-auto"
+                disabled={settingsPending || !!closed}
+                value={
+                  settings.pending[setting] ?? settings.applied[setting] ?? option.currentValue
+                }
+                onValueChange={(value) => void changeSetting(setting, value)}
+                options={option.options.map(({ value, name }) => ({ value, label: name }))}
+              />
+            ) : null;
+          })}
+          {!stint.waiting && Object.keys(settings.pending).length > 0 && (
+            <span role="status">{t.conversation.settingsNextTurn}</span>
+          )}
           <p role={reason ? "status" : undefined}>
             {queued && (stopPhase === "pending" || stopPhase === "timedOut")
               ? t.conversation.sendsAfterStop
