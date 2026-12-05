@@ -71,8 +71,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
       const conversation = main.getByRole("region", { name: t.conversation.title });
-      await expect(conversation.getByText("Fixture reply")).toBeVisible();
-      await expect(conversation.getByText(t.conversation.queued(1))).toBeVisible();
+      const queue = main.getByRole("region", { name: t.conversation.queuedMessages });
+      await expect(queue.getByText("Fixture reply")).toBeVisible();
+      await expect(
+        conversation.locator(".stint-event-developer_message").filter({ hasText: "Fixture reply" }),
+      ).toHaveCount(0);
       await conversation.evaluate((element) => {
         element.scrollTop = 0;
         element.dispatchEvent(new Event("scroll"));
@@ -114,7 +117,7 @@ for (const language of ["en", "zh-CN"] as const) {
         .click();
       const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });
       if (await latestAfterAnswer.isVisible()) await latestAfterAnswer.click();
-      await expect(conversation.getByText("Fixture reply")).toBeVisible();
+      await expect(queue.getByText("Fixture reply")).toBeVisible();
       const completedTurn = conversation.getByRole("button", { name: t.timeline.worked });
       await expect(completedTurn).toBeVisible();
       await completedTurn.click();
@@ -152,7 +155,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.screenshot({ path: info.outputPath("large-timeline.png") });
       await page.reload();
       await expect(
-        page.getByRole("main", { name: item.title }).getByText("Fixture reply"),
+        page
+          .getByRole("main", { name: item.title })
+          .getByRole("region", { name: t.conversation.queuedMessages })
+          .getByText("Fixture reply"),
       ).toBeVisible();
     });
   }

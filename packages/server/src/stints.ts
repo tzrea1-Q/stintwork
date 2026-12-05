@@ -2022,9 +2022,10 @@ export function addStintRoutes(
       let preparationRecorded = false;
       let logCreated = false;
       async function recordPreparationFailure(preparationError: unknown) {
-        const reason = state.stopRequested
-          ? coreText({ code: "agent.preparationCancelled" })
-          : errorText(preparationError);
+        const reason =
+          state.stopRequested && !(preparationError instanceof ProcessOwnershipError)
+            ? coreText({ code: "agent.preparationCancelled" })
+            : errorText(preparationError);
         const path = join(prepareLogs(root).directory, `${state.id}.jsonl`);
         const at = new Date().toISOString();
         const started: StintLogEntry = {
@@ -2036,6 +2037,7 @@ export function addStintRoutes(
             stage: initialStage.id,
             ticket: ticket?.number ?? null,
             agent: initialAgent.id,
+            // Preparation runs in the project root before a work-item worktree exists.
             worktree: { path: root, branch: `stintwork/${workItem.slug}` },
             baseCommit: (
               await promisify(execFile)("git", ["rev-parse", "HEAD"], {
@@ -2144,10 +2146,11 @@ export function addStintRoutes(
               progress({ ...selected, phase: "ready" });
             } catch (error) {
               const auth =
-                error instanceof AgentAuthenticationError ||
-                (error instanceof Error &&
-                  (("code" in error && error.code === -32000) ||
-                    /authentication required/i.test(error.message)))
+                !(error instanceof ProcessOwnershipError) &&
+                (error instanceof AgentAuthenticationError ||
+                  (error instanceof Error &&
+                    (("code" in error && error.code === -32000) ||
+                      /authentication required/i.test(error.message))))
                   ? new AgentAuthenticationError(agent)
                   : undefined;
               agent.availability = {
@@ -2444,9 +2447,10 @@ export function addStintRoutes(
           active.delete(workItem.slug);
           return context.json(
             coreTextWire({
-              reason: state.stopRequested
-                ? coreText({ code: "agent.preparationCancelled" })
-                : errorText(error),
+              reason:
+                state.stopRequested && !(error instanceof ProcessOwnershipError)
+                  ? coreText({ code: "agent.preparationCancelled" })
+                  : errorText(error),
             }),
             503,
           );

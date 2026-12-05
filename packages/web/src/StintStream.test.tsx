@@ -88,7 +88,6 @@ test.each([
           { type: "developer_message", id: "reply", text: "Withdrawn text", delivery: "queued" },
           { type: "reply_delivery", id: "reply", delivery: "withdrawn" },
         ])}
-        conversation
       />
     </LanguageProvider>,
   );
@@ -1397,4 +1396,34 @@ test("automatic permission is a quiet single timeline record", async () => {
   const row = screen.getByText(/git add · Automatic · Yes, proceed/);
   expect(row).toBeVisible();
   expect(row.closest("section")).toBeNull();
+});
+
+test("queued and withdrawn replies stay out of the conversation stream", () => {
+  const view = render(
+    <StintStream
+      stint={stint([
+        { type: "developer_message", id: "q", text: "Queued text", delivery: "queued" },
+        { type: "developer_message", id: "w", text: "Withdrawn text", delivery: "withdrawn" },
+        { type: "developer_message", id: "d", text: "Delivered text", delivery: "delivered" },
+        { type: "developer_message", id: "u", text: "Undelivered text", delivery: "undelivered" },
+        { type: "developer_message", id: "x", text: "Uncertain text", delivery: "uncertain" },
+      ])}
+      conversation
+    />,
+  );
+  expect(view.queryByText("Queued text")).toBeNull();
+  expect(view.queryByText("Withdrawn text")).toBeNull();
+  expect(view.getByText("Delivered text")).toBeVisible();
+  expect(view.getByText("Undelivered text")).toBeVisible();
+  expect(view.getByText("Uncertain text")).toBeVisible();
+  view.rerender(
+    <StintStream
+      stint={stint([
+        { type: "developer_message", id: "q", text: "Queued text", delivery: "queued" },
+        { type: "reply_delivery", id: "q", delivery: "delivered" },
+      ])}
+      conversation
+    />,
+  );
+  expect(view.getByText("Queued text")).toBeVisible();
 });

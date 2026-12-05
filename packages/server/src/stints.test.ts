@@ -10,6 +10,7 @@ import {
   createAgentRegistry,
   createClaudeCodeAgent,
   createCodexAgent,
+  ProcessOwnershipError,
   readExecutableIdentity,
   adapterPins,
   type AgentLauncher,
@@ -990,6 +991,34 @@ test("preparation authentication-required records a failure and points to the de
     status: "preparation-failed",
     error: expect.stringContaining("codex login"),
   });
+});
+
+test("preparation records the original and cleanup errors without treating cleanup as authentication", async () => {
+  const launch = vi.fn<AgentLauncher>();
+  const { project, root } = await fixture(launch, {
+    agentRegistry: createAgentRegistry([{ ...codexProfile, launch }]),
+    prepareAgent: async () => {
+      throw new ProcessOwnershipError("Authentication required\nCleanup ownership failed");
+    },
+  });
+  const response = await start(project);
+  expect(response.status).toBe(503);
+  const files = await readdir(join(root, ".stintwork/local/stints"));
+  const entries = (await readFile(join(root, ".stintwork/local/stints", files[0]), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(entries[0].stint.worktree.path).toBe(root);
+  expect(entries.at(-1)).toMatchObject({
+    status: "preparation-failed",
+    error: "Authentication required\nCleanup ownership failed",
+  });
+  expect(
+    execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: root, encoding: "utf8" }).match(
+      /^worktree /gm,
+    ),
+  ).toHaveLength(1);
+  expect(launch).not.toHaveBeenCalled();
 });
 
 test("a disconnected start during preparation records a failure with its reason", async () => {

@@ -34,3 +34,11 @@ Injected process-control tests reproduce exiting/zombie rows and SIGCONT EPERM. 
 ### 2026-12-04 — Codex (completion)
 
 The five-second post-SIGKILL bound keeps the freeze budget separate. The macOS group probe reproduced intermittent SIGCONT EPERM; 12 simulated Node adapter/agent/shell trees exited in 4 ms median and 9 ms maximum. The diagnostic `scripts/probe-process-group-exit.py` remains available and does not launch Codex. A blocked finalization retains its ownership proof, reports the cleanup reason and any live PID in the close card, and retries verification before recording cleanup, checkpointing and completing the same close once. Added injected process tests, server retry/idempotence coverage, bilingual card tests and `e2e/close-stage-cleanup.spec.ts` (1440/390 px, en/zh-CN). Affected unit tests, typecheck, lint (14 baseline warnings), format:check and git diff --check passed. The browser spec was authored but not run in the sandbox; real Codex/macOS verification remains unchecked.
+
+### 2026-12-04 — Codex (loaded-host follow-up)
+
+Extended the freeze/kill budget to five seconds and reused the owner's verified process snapshot for the first adapter check while retaining independent identity checks around signals. Added injected 300 ms process scans and preserved the original operation error ahead of cleanup errors, including during preparation and authentication handling. The reported main-checkout path is the preparation record's project-root placeholder: readiness runs before worktree creation, and the old log does not establish whether readiness itself failed or only its cleanup failed.
+
+Affected injected ownership/readiness tests and the preparation-log server test passed. A full adapter-cache test attempt could not verify real process cleanup because the sandbox denied native `ps`; its nine process-dependent cases failed for that reason and need an outside-sandbox rerun. The readiness handshake may open a temporary ACP session in the project root without sending a work prompt; the historical log cannot show whether that session opened.
+
+Typecheck, lint (14 baseline warnings), format:check and the affected injected tests passed. The current log contains no recoverable original readiness error; any temporary preparation session has no work prompt and is not the work-item stint.

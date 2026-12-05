@@ -8,7 +8,7 @@ import {
   type AgentPreparationOptions,
   type PreparedAgent,
 } from "./adapter-cache.js";
-import { createAgentLauncher, type AgentLauncher } from "./index.js";
+import { createAgentLauncher, ProcessOwnershipError, type AgentLauncher } from "./index.js";
 import { claudeProfile, codexProfile } from "./profiles.js";
 
 // Explicit stint-start handshake. This API never sends a prompt or invokes authentication.
@@ -57,6 +57,7 @@ export async function prepareAgentForStint(
     options.signal?.throwIfAborted();
   } catch (error) {
     await cancel();
+    if (error instanceof ProcessOwnershipError) throw error;
     options.signal?.throwIfAborted();
     if (error instanceof AgentAuthenticationError || !isHandshakeIncompatibility(error))
       throw error;

@@ -32,7 +32,7 @@ export const systemProcesses: ProcessControl = {
       return (error as NodeJS.ErrnoException).code !== "ESRCH";
     }
   },
-  read(timeoutMs = 1000) {
+  read(timeoutMs = 3000) {
     // POSIX groups are created at launch, never inferred from a logged PID.
     const inspection = spawnSync(
       "/bin/ps",
@@ -205,21 +205,23 @@ export async function stopStintProcesses(
     processes.read(timeoutMs).filter((row) => !row.state?.includes("Z"));
   const checkOwner = () => {
     if (!ownerReleased && processes.exists(attempt.owner.pid)) {
-      let owner: ProcessIdentity | undefined;
+      let rows: ProcessIdentity[];
       try {
-        owner = liveProcesses().find((row) => row.pid === attempt.owner.pid);
+        rows = liveProcesses();
       } catch {
         throw blocked("Cannot inspect the recorded owner in the native process table.");
       }
+      const owner = rows.find((row) => row.pid === attempt.owner.pid);
       if (owner && (!attempt.owner.identity || owner.identity === attempt.owner.identity))
         throw blocked(`Recorded owner PID ${owner.pid} is still alive.`);
+      return rows;
     }
   };
   const group = attempt.processGroup ? -attempt.pid : attempt.pid;
-  const verified = () => {
+  const verified = (snapshot?: ProcessIdentity[]) => {
     let rows: ProcessIdentity[];
     try {
-      rows = liveProcesses();
+      rows = snapshot ?? liveProcesses();
     } catch {
       throw blocked("Cannot inspect the adapter in the native process table.");
     }
@@ -244,7 +246,9 @@ export async function stopStintProcesses(
   const wait =
     scanOptions.wait ??
     ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
-  const deadline = now() + 1000;
+  // Several native process-table scans may each take hundreds of milliseconds on a busy host.
+  // Bound freeze and kill separately from the post-kill exit wait, while allowing scheduler load.
+  const deadline = now() + 5000;
   const owned = new Map<number, ProcessIdentity>();
   const frozen = new Set<number>();
   let groupFrozen = false;
@@ -302,8 +306,7 @@ export async function stopStintProcesses(
     }
   };
   try {
-    checkOwner();
-    verified();
+    verified(checkOwner());
     verified();
     signal(group, "SIGSTOP");
     // Freeze writers before walking their ancestry: a tool may have created its own process group.
@@ -344,7 +347,7 @@ export async function stopStintProcesses(
     groupKilled = true;
     // The macOS probe observed EPERM while killed groups exited. Twelve simulated
     // Node adapter/agent/shell trees exited in at most 9 ms; five seconds allows
-    // substantial scheduling and real Codex overhead. Keep the freeze budget shorter.
+    // substantial scheduling and real Codex overhead; this budget starts after SIGKILL.
     const exitDeadline = now() + 5000;
     retryCleanup = async () => {
       let rows: ProcessIdentity[];

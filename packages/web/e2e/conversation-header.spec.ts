@@ -42,7 +42,11 @@ for (const language of ["en", "zh-CN"] as const) {
         const more = header.getByRole("button", { name: t.stints.moreActions });
         const close = header.getByRole("button", { name: t.stints.closeWorkItem });
         const conversation = main.getByRole("region", { name: t.conversation.title });
-        await expect(conversation.getByText("Fixture reply")).toBeVisible();
+        await expect(
+          page
+            .getByRole("region", { name: t.conversation.queuedMessages })
+            .getByText("Fixture reply"),
+        ).toBeVisible();
         await expect(heading).toHaveAttribute("title", item.title);
         await expect(details).toBeVisible();
         await expect(close).toBeVisible();

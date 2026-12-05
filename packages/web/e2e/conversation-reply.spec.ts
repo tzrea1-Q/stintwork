@@ -116,8 +116,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const main = page.getByRole("main", { name: item.title });
       await expect(main.getByText(t.conversation.delivered, { exact: true })).toBeVisible();
-      await expect(main.getByText(t.conversation.queued(1), { exact: true })).toBeVisible();
-      await expect(main.getByText(t.conversation.queued(2), { exact: true })).toBeVisible();
+      const queue = main.getByRole("region", { name: t.conversation.queuedMessages });
+      await expect(queue.getByRole("listitem")).toHaveText([/Second/, /Third/]);
+      await expect(
+        main.locator(".stint-event-developer_message").filter({ hasText: /Second|Third/ }),
+      ).toHaveCount(0);
       await expect(main.getByRole("button", { name: t.conversation.finish })).toHaveCount(0);
       await main.getByRole("textbox", { name: t.conversation.reply }).fill("Another reply");
       await expect(main.getByRole("button", { name: t.conversation.send })).toBeEnabled();
@@ -250,8 +253,13 @@ test("reply is queued immediately and restored with the reason when rejected", a
   await input.fill("Continue with the next change");
   await input.press("Enter");
   await expect(input).toHaveValue("");
-  await expect(conversation.getByText("Continue with the next change")).toBeVisible();
-  await expect(main.getByText(en.conversation.queued(1), { exact: true })).toBeVisible();
+  const queue = main.getByRole("region", { name: en.conversation.queuedMessages });
+  await expect(queue.getByText("Continue with the next change")).toBeVisible();
+  await expect(
+    conversation
+      .locator(".stint-event-developer_message")
+      .filter({ hasText: "Continue with the next change" }),
+  ).toHaveCount(0);
   release();
   await expect(input).toHaveValue("Continue with the next change");
   await expect(main.getByRole("alert")).toHaveText(en.conversation.replyFinishing);

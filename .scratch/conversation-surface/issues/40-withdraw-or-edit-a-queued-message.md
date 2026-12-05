@@ -30,3 +30,11 @@ Checked the affected core, server and web unit tests, including a resumed server
 ### 2026-12-04 — Codex (visual follow-up)
 
 Moved the queue above the composer surface and adapted the dashed bubbles and hover/focus actions from `apps/web/src/components/chat/QueuedRunsControl.tsx`. The coordinator reported the earlier browser specs passed; the updated visual spec needs an outside-sandbox run.
+
+### 2026-12-04 — Codex (timeline follow-up)
+
+Hide queued and withdrawn replies in the conversation stream; queued replies remain in the composer queue and delivered replies enter the timeline. Added stream coverage and updated timeline and conversation browser specs. Browser execution remains outside the sandbox.
+
+Affected stream and conversation unit tests passed. The updated timeline, conversation-header, conversation-reply and conversation-recovery-replies browser specs need an outside-sandbox run.
+
+The affected stream and conversation unit tests passed; typecheck, lint and format:check passed. The browser specifications require the coordinator's outside-sandbox run.

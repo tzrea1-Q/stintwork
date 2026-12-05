@@ -61,9 +61,13 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
         await expect(main.getByText(t.conversation.deliveryUncertain)).toBeVisible();
-        await expect(
-          main.getByText(interrupted ? t.conversation.undelivered : t.conversation.queued(1)),
-        ).toBeVisible();
+        if (interrupted) await expect(main.getByText(t.conversation.undelivered)).toBeVisible();
+        else
+          await expect(
+            main
+              .getByRole("region", { name: t.conversation.queuedMessages })
+              .getByText("Pending answer"),
+          ).toBeVisible();
         if (interrupted) await expect(main.getByText(/abcdef1/).first()).toBeVisible();
         if (!interrupted)
           await expect(main.getByRole("button", { name: t.conversation.sendAgain })).toBeVisible();

@@ -618,6 +618,16 @@ export function createAgentLauncher(
         fail,
       );
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let operationError: unknown;
+      function withOriginalError(error: unknown) {
+        if (operationError === undefined) return error;
+        const message = `${operationError instanceof Error ? operationError.message : String(operationError)}\n${error instanceof Error ? error.message : String(error)}`;
+        if (error instanceof Error) {
+          error.message = message;
+          return error;
+        }
+        return new Error(message);
+      }
       try {
         if (child.pid) {
           const identity = preparedAgent ? processIdentity(child.pid) : undefined;
@@ -943,6 +953,7 @@ export function createAgentLauncher(
         onPhase?.("finalization", { ...result, ...afterTurnResults });
         return { ...result, ...afterTurnResults };
       } catch (error) {
+        operationError = error;
         if (cancelled) return { stopReason: "cancelled" };
         const message = error instanceof Error ? error.message : String(error);
         if (
@@ -995,7 +1006,7 @@ export function createAgentLauncher(
           // Ownership failure still blocks checkpointing, but must not keep the CLI alive.
           child.unref();
           // biome-ignore lint/correctness/noUnsafeFinally: Preserve cleanup uncertainty instead of allowing a successful ending or checkpoint.
-          throw error;
+          throw withOriginalError(error);
         } finally {
           child.stdin.destroy();
           child.stdout.destroy();
@@ -1003,21 +1014,25 @@ export function createAgentLauncher(
         }
         await exited;
         await Promise.allSettled(writes);
-        if (processAttempt?.processGroup && !processAttempt.identity)
-          await stopStintProcesses(
-            processAttempt,
-            true,
-            undefined,
-            writersMayHaveStarted ? undefined : exited,
-          );
-        if (processAttempt) {
-          if (processAttempt.processGroup) onCleanup?.(processAttempt.id);
-          else if (preparedAgent || suspended) {
-            // biome-ignore lint/correctness/noUnsafeFinally: Cleanup uncertainty must override success/cancellation to prevent an unsafe checkpoint.
-            throw new ProcessOwnershipError(
-              `Verified process-tree cleanup is unavailable for this attempt on ${platform}. Only Linux and macOS with recorded process-group ownership are supported. The adapter exited, but its tools may still be writing. Verify and stop the old tools before restarting Stintwork. No checkpoint or completed suspension was recorded.`,
+        try {
+          if (processAttempt?.processGroup && !processAttempt.identity)
+            await stopStintProcesses(
+              processAttempt,
+              true,
+              undefined,
+              writersMayHaveStarted ? undefined : exited,
             );
+          if (processAttempt) {
+            if (processAttempt.processGroup) onCleanup?.(processAttempt.id);
+            else if (preparedAgent || suspended)
+              // biome-ignore lint/correctness/noUnsafeFinally: Missing ownership proof must block cleanup and preserve the earlier failure.
+              throw new ProcessOwnershipError(
+                `Verified process-tree cleanup is unavailable for this attempt on ${platform}. Only Linux and macOS with recorded process-group ownership are supported. The adapter exited, but its tools may still be writing. Verify and stop the old tools before restarting Stintwork. No checkpoint or completed suspension was recorded.`,
+              );
           }
+        } catch (error) {
+          // biome-ignore lint/correctness/noUnsafeFinally: Cleanup must block checkpointing while retaining the original failure.
+          throw withOriginalError(error);
         }
       }
     })();

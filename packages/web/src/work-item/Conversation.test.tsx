@@ -533,7 +533,7 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
       "Please continue",
     ),
   ).toBeVisible();
-  expect(screen.getByText(en.conversation.queued(1))).toBeVisible();
+  expect(screen.getByText(en.conversation.queuedCount(1))).toBeInTheDocument();
   const first = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
   await act(async () =>
     resolve(new Response(JSON.stringify({ code: "finishing" }), { status: 409 })),
@@ -560,8 +560,8 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
     <WorkItemDrawer item={{ ...item, activeStint: next }} onClose={() => {}} conversation />,
   );
   expect(
-    within(screen.getByRole("region", { name: "Conversation" })).getAllByText("Please continue"),
-  ).toHaveLength(1);
+    within(screen.getByRole("region", { name: "Conversation" })).queryByText("Please continue"),
+  ).not.toBeInTheDocument();
   view.unmount();
   fetcher.mockRestore();
 });

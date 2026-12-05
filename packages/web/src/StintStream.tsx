@@ -402,6 +402,13 @@ export function StintStream({
     attachedTool?: Extract<StintEvent, { type: "tool_call" }>,
     showMessageMeta = false,
   ) => {
+    if (
+      conversation &&
+      event.type === "developer_message" &&
+      (event.delivery === "withdrawn" ||
+        (event.delivery === "queued" && stint.status === "running"))
+    )
+      return null;
     if (event.type === "plan") {
       const occurrences = new Map<string, number>();
       const completed = event.entries.filter((entry) => entry.status === "completed").length;

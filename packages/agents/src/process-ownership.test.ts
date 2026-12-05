@@ -191,7 +191,7 @@ test.each(
         signal(pid, value);
         if (value === "SIGSTOP" && target) {
           stopped = true;
-          if (fault === "deadline") vi.setSystemTime(Date.now() + 1001);
+          if (fault === "deadline") vi.setSystemTime(Date.now() + 5001);
           if (fault === "stop-signal") throw new Error("uncertain stop delivery");
         }
       };
@@ -513,7 +513,7 @@ test("a missing leader without a delivered local exit stays blocked within the c
       fake.control,
       new Promise<void>(() => {}),
     ).catch((error) => error);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(await result).toBeInstanceOf(Error);
     expect(fake.signal).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
@@ -1321,4 +1321,27 @@ test("orphan scan shares its remaining budget across native reads, cwd inspectio
   expect(now).toBe(1000);
   expect(cwd).toHaveBeenCalledOnce();
   expect(fake.signal).not.toHaveBeenCalled();
+});
+
+test("slow process scans still freeze and kill the verified tree", async () => {
+  const fake = processes([
+    adapter,
+    { pid: 21, parent: 20, group: 21, identity: "tool", command: "tool" },
+  ]);
+  let now = 0;
+  const read = fake.control.read;
+  fake.control.read = () => {
+    now += 300;
+    return read();
+  };
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(fake.signal).toHaveBeenCalledWith(-20, "SIGKILL");
+  expect(fake.table.size).toBe(0);
 });
