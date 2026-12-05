@@ -25,7 +25,7 @@ Changes:
 - [x] Process-ownership tests cover a group whose members are exiting or zombies, including a `SIGCONT` that returns `EPERM`. The stint ends with a checkpoint. A live, unverifiable writer still blocks.
 - [x] A server test covers a close-stage request whose cleanup was blocked and is then retried after the processes exit. The flow completes exactly once.
 - [x] Unit and browser tests cover the close card's blocked-cleanup message and its retry, in en and zh-CN.
-- [ ] Verified on macOS with a real Codex stint: approving a stage ends the stint and advances it, at least three times in a row.
+- [x] Verified on macOS with a real Codex stint: approving a stage ends the stint and advances it, at least three times in a row.
 
 ### 2026-12-04 — Codex (partial)
 
@@ -42,3 +42,10 @@ Extended the freeze/kill budget to five seconds and reused the owner's verified 
 Affected injected ownership/readiness tests and the preparation-log server test passed. A full adapter-cache test attempt could not verify real process cleanup because the sandbox denied native `ps`; its nine process-dependent cases failed for that reason and need an outside-sandbox rerun. The readiness handshake may open a temporary ACP session in the project root without sending a work prompt; the historical log cannot show whether that session opened.
 
 Typecheck, lint (14 baseline warnings), format:check and the affected injected tests passed. The current log contains no recoverable original readiness error; any temporary preparation session has no work prompt and is not the work-item stint.
+
+### 2026-12-04 — Coordinator
+
+Verified on macOS with real Codex 0.173.0 (adapter 2.1.1) in a scratch project, using the CLI build of this branch. A driver answered the agent's questions, accepted the plan and posted close-stage.
+
+- Before the load fixes, with load average about 25, a start failed with "Cleanup budget expired before SIGKILL". At about 8, three Clarify stints in a row closed with all four steps done and advanced to Spec. Close to stint end took 11.0, 11.9 and 13.5 s.
+- After ad22c4b, with the full browser suite running at the same time (load average 24–27), three more stints in a row closed with all four steps done and advanced to Spec. Each created a checkpoint. Close to stint end took 26.7, 25.5 and 28.9 s.
