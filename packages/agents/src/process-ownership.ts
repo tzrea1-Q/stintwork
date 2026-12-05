@@ -246,6 +246,7 @@ export async function stopStintProcesses(
   const owned = new Map<number, ProcessIdentity>();
   const frozen = new Set<number>();
   let groupFrozen = false;
+  let groupKilled = false;
   // exec and setsid can change command/group without changing native identity or ancestry.
   const same = (left: ProcessIdentity, right: ProcessIdentity) =>
     left.identity === right.identity && left.parent === right.parent;
@@ -337,6 +338,7 @@ export async function stopStintProcesses(
     }
     verified();
     signal(group, "SIGKILL");
+    groupKilled = true;
     for (;;) {
       let rows: ProcessIdentity[];
       try {
@@ -347,9 +349,10 @@ export async function stopStintProcesses(
       if (
         !rows.some(
           (row) =>
-            row.group === attempt.pid ||
-            row.parent === attempt.pid ||
-            owned.get(row.pid)?.identity === row.identity,
+            (row.group === attempt.pid ||
+              row.parent === attempt.pid ||
+              owned.get(row.pid)?.identity === row.identity) &&
+            !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
         )
       )
         return;
@@ -366,12 +369,15 @@ export async function stopStintProcesses(
         /* Inspection uncertainty permits continuation, never an unverified kill. */
       }
       const failures: string[] = [];
+      let releaseFailuresArePermission = true;
       const release = (pid: number, value: NodeJS.Signals) => {
         try {
           processes.signal(pid, value);
         } catch (failure) {
-          if ((failure as NodeJS.ErrnoException).code !== "ESRCH")
+          if ((failure as NodeJS.ErrnoException).code !== "ESRCH") {
             failures.push(`${value} to ${pid}: ${String(failure)}`);
+            releaseFailuresArePermission &&= (failure as NodeJS.ErrnoException).code === "EPERM";
+          }
         }
       };
       for (const recorded of [...owned.values()].reverse()) {
@@ -389,6 +395,19 @@ export async function stopStintProcesses(
         if (recorded.group === attempt.pid) release(recorded.pid, "SIGCONT");
       for (const pid of frozen) release(pid, "SIGCONT");
       if (groupFrozen) release(group, "SIGCONT");
+      if (
+        groupKilled &&
+        releaseFailuresArePermission &&
+        rows &&
+        !rows.some(
+          (row) =>
+            (row.group === attempt.pid ||
+              row.parent === attempt.pid ||
+              owned.get(row.pid)?.identity === row.identity) &&
+            !(row.state?.includes("E") && owned.get(row.pid)?.identity === row.identity),
+        )
+      )
+        return;
       if (failures.length)
         throw blocked(
           `Frozen-writer release failed (${failures.join("; ")}). Original check: ${String(error)}`,

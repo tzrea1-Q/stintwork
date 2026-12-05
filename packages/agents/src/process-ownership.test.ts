@@ -45,6 +45,87 @@ function processes(rows: ProcessIdentity[]) {
 }
 const adapter = { pid: 20, group: 20, identity: "adapter-start", command: "stintwork-attempt" };
 
+test("a killed group whose members are exiting or zombies no longer blocks cleanup", async () => {
+  const fake = processes([
+    adapter,
+    { pid: 21, parent: 20, group: 20, identity: "tool", command: "tool" },
+  ]);
+  const signal = fake.control.signal;
+  fake.control.signal = (pid, value) => {
+    if (pid === -20 && value === "SIGKILL") {
+      fake.table.set(20, { ...adapter, state: "SE" });
+      fake.table.set(21, {
+        pid: 21,
+        parent: 20,
+        group: 20,
+        identity: "tool",
+        command: "tool",
+        state: "Z",
+      });
+    } else signal(pid, value);
+  };
+  let now = 0;
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+});
+
+test("SIGCONT EPERM is harmless only when an inspected killed group has no live writers", async () => {
+  const fake = processes([adapter]);
+  const signal = fake.control.signal;
+  let killed = false;
+  let now = 0;
+  let expiredReads = 0;
+  let continued = 0;
+  fake.control.signal = (pid, value) => {
+    if (value === "SIGKILL" && pid === -20) {
+      killed = true;
+      return;
+    }
+    if (value === "SIGCONT") {
+      continued++;
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    }
+    signal(pid, value);
+  };
+  const read = fake.control.read;
+  fake.control.read = () =>
+    killed && now >= 1000 && ++expiredReads > 1 ? [{ ...adapter, state: "Z" }] : read();
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).resolves.toBeUndefined();
+  expect(continued).toBeGreaterThan(0);
+});
+
+test("SIGCONT EPERM with an identified live writer still blocks cleanup", async () => {
+  const fake = processes([adapter]);
+  const signal = fake.control.signal;
+  let now = 0;
+  fake.control.signal = (pid, value) => {
+    if (pid === -20 && value === "SIGKILL") return;
+    if (value === "SIGCONT") throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    signal(pid, value);
+  };
+  await expect(
+    stopStintProcesses(attempt, true, fake.control, undefined, undefined, {
+      now: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
+    }),
+  ).rejects.toThrow("Frozen-writer release failed");
+});
+
 test.each(
   ["deadline", "verification", "inspection", "stop-signal", "kill-signal"].flatMap((fault) =>
     [20, 24].map((frozenPid) => ({ fault, frozenPid })),

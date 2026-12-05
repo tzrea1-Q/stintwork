@@ -26,3 +26,7 @@ Changes:
 - [ ] A server test covers a close-stage request whose cleanup was blocked and is then retried after the processes exit. The flow completes exactly once.
 - [ ] Unit and browser tests cover the close card's blocked-cleanup message and its retry, in en and zh-CN.
 - [ ] Verified on macOS with a real Codex stint: approving a stage ends the stint and advances it, at least three times in a row.
+
+### 2026-12-04 — Codex (partial)
+
+Injected process-control tests reproduce exiting/zombie rows and SIGCONT EPERM. After a verified group kill, cleanup treats only identity-matched exiting rows or zombies as stopped; a live writer or failed inspection remains blocking. A local macOS fork/setsid probe sent SIGKILL then SIGCONT to 50 process groups: 48 calls succeeded and 2 returned EPERM. The reusable `scripts/probe-process-group-exit.py` subsequently reported 44 successes and 6 EPERM results. Neither run used a Codex process tree or establishes a suitable Codex cleanup timeout. The close-card explanation, safe same-server retry, checkpoint integration, three real Codex approvals and the remaining tickets are unfinished; status remains open.
