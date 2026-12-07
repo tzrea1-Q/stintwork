@@ -1281,6 +1281,61 @@ test("default orphan inspection takes four scans with bounded scheduled waits", 
   }
 });
 
+test.each(["churn", "writer", "unreadable"] as const)(
+  "slow startup scans remain safe with %s",
+  async (scenario) => {
+    const uid = process.getuid?.() as number;
+    const fake = processes([]);
+    let now = 0;
+    let scan = 0;
+    const read = fake.control.read;
+    fake.control.read = () => {
+      now += 300;
+      return read();
+    };
+    fake.control.workingDirectories = () => {
+      now += 300;
+      return scenario === "writer" ? new Map([[21, process.cwd()]]) : new Map();
+    };
+    const update = () =>
+      fake.table.set(21, {
+        pid: 21,
+        group: 21,
+        uid,
+        identity: `${uid}:${scenario === "churn" ? scan : "persistent"}`,
+        command: "unrelated process",
+      });
+    update();
+    const result = inspectProcesses(
+      {
+        ...attempt,
+        identity: `${uid}:adapter`,
+        owner: { ...attempt.owner, identity: `${uid}:owner` },
+      },
+      false,
+      fake.control,
+      undefined,
+      process.cwd(),
+      {
+        now: () => now,
+        wait: async (ms) => {
+          now += ms;
+          scan++;
+          update();
+        },
+      },
+    );
+    if (scenario === "churn") await expect(result).resolves.toBeUndefined();
+    else
+      await expect(result).rejects.toThrow(
+        scenario === "writer" ? "Live possible writer" : "Cannot inspect working directory",
+      );
+    expect(now).toBeGreaterThan(3000);
+    expect(scan).toBe(3);
+    expect(fake.signal).not.toHaveBeenCalled();
+  },
+);
+
 test("orphan scan shares its remaining budget across native reads, cwd inspection and waits", async () => {
   const uid = process.getuid?.() as number;
   const fake = processes([

@@ -192,6 +192,7 @@ export function RequestArea({
         <Composer
           key={active.id}
           stint={active}
+          recoveryBlocked={item.recoveryCleanupBlocked}
           agent={agentName(active.agent, state.agents)}
           onOptimisticReply={onOptimisticReply}
           question={

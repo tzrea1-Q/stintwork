@@ -5,6 +5,33 @@ import { expect, test, vi } from "vitest";
 import { Board } from "../../Board";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 
+test("snapshot recovery block suppresses the composer's finishing and stop controls", async () => {
+  const stint = { ...recoveryStint("resuming"), finishing: true, waiting: false, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  snapshot.workItems[0].hasCloseStageProgress = true;
+  snapshot.workItems[0].recoveryCleanupBlocked = true;
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        blockers: ["agent-working"],
+        proposals: [],
+        unresolved: null,
+        recoveryCleanupReason: "Inspection failed",
+      }),
+    ),
+  );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  expect(
+    await screen.findByText(/could not confirm that the previous agent processes/),
+  ).toBeVisible();
+  expect(screen.queryByText("Finishing…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  view.unmount();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
 test("navigates requests and keeps a failed permission actionable", async () => {
   const request = recoveryPermission("live");
   const stint = {

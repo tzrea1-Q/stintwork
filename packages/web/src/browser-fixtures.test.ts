@@ -40,10 +40,14 @@ test("request browser snapshots are accepted in live and completed states", () =
     column: "clarify",
   });
   snapshot.workItems[0].hasCloseStageProgress = true;
+  snapshot.workItems[0].recoveryCleanupBlocked = true;
   valid(snapshot);
   const invalidProgress = JSON.parse(JSON.stringify(snapshot));
   invalidProgress.workItems[0].hasCloseStageProgress = "true";
   expect(() => readSnapshot(invalidProgress)).toThrow();
+  const invalidRecovery = JSON.parse(JSON.stringify(snapshot));
+  invalidRecovery.workItems[0].recoveryCleanupBlocked = "true";
+  expect(() => readSnapshot(invalidRecovery)).toThrow();
   snapshot.workItems[0].hasCloseStageProgress = false;
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),

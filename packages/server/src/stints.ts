@@ -133,6 +133,9 @@ type ActiveStint = {
   suspend?: () => Promise<void> | undefined;
   recoveryBlocked?: boolean;
   cleanupReason?: string;
+  startupCleanupBlocked?: boolean;
+  retryRecovery?: () => Promise<void>;
+  recoveryRetrying?: boolean;
   retryCleanup?: () => Promise<void>;
   ownsRecoveryReservation?: boolean;
   confirmSource?: () => void;
@@ -221,7 +224,10 @@ export function addStintRoutes(
         )
       )
         blockers.push("reply-queued");
-      if ((!state?.waiter || state.finishing || state.ending) && !state?.cleanupReason)
+      if (
+        (!state?.waiter || state.finishing || state.ending) &&
+        (!state?.cleanupReason || state.retryRecovery)
+      )
         blockers.push("agent-working");
     } else if (stint.status !== "finished" && stint.status !== "stopped")
       blockers.push("stint-not-ended");
@@ -244,8 +250,11 @@ export function addStintRoutes(
         proposals,
         unresolved: item.stage ? (stageUnresolvedHandoff(item, item.stage) ?? null) : null,
         canClose: blockers.length === 0,
-        ...(active.get(slug)?.cleanupReason
+        ...(active.get(slug)?.cleanupReason && !active.get(slug)?.retryRecovery
           ? { cleanupReason: active.get(slug)?.cleanupReason }
+          : {}),
+        ...(active.get(slug)?.retryRecovery
+          ? { recoveryCleanupReason: active.get(slug)?.cleanupReason }
           : {}),
         requirements,
         ...(progress ? { progress } : {}),
@@ -1521,6 +1530,31 @@ export function addStintRoutes(
     }
   }
 
+  app.post("/api/stints/:stintId/recovery/retry", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-recovery-retry" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return context.json({ code: "invalid-recovery-retry" }, 400);
+    const state = [...active.values()].find((entry) => entry.id === context.req.param("stintId"));
+    if (!state?.retryRecovery || state.recoveryRetrying || closing)
+      return context.json({ code: "recovery-not-retryable" }, 409);
+    state.recoveryRetrying = true;
+    try {
+      await state.retryRecovery();
+      if (state.recoveryBlocked || closing)
+        return context.json({ code: "cleanup-blocked", cleanupReason: state.cleanupReason }, 409);
+      return context.json({ status: "recovering" }, 202);
+    } finally {
+      state.recoveryRetrying = false;
+    }
+  });
+
   app.post("/api/stints/:stintId/settings", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -2503,7 +2537,7 @@ export function addStintRoutes(
   function recover(
     stint: Stint,
     entries: StintLogEntry[],
-    warn: (warning: Warning) => void,
+    warn: (warning: Warning) => unknown,
     valid: boolean,
     path: string,
     waitForDetail?: (signal: AbortSignal) => Promise<void>,
@@ -2518,7 +2552,13 @@ export function addStintRoutes(
       });
     if (active.has(stint.workItem)) {
       const previous = active.get(stint.workItem);
-      if (previous) previous.recoveryBlocked = true;
+      if (previous) {
+        previous.recoveryBlocked = true;
+        previous.cleanupReason = undefined;
+        previous.startupCleanupBlocked = false;
+        previous.retryCleanup = undefined;
+        previous.retryRecovery = undefined;
+      }
       warning(
         "Multiple unfinished stints name this work item. Resolve the conflicting logs before restarting Stintwork.",
       );
@@ -2671,147 +2711,184 @@ export function addStintRoutes(
         : waitForDetail?.(setupCancellation.signal);
     activeStintIds.add(stint.id);
     state.ownsRecoveryReservation = true;
-    state.preparation = Promise.resolve()
-      .then(async () => {
-        if (state.recoveryBlocked || state.suspending) return;
-        try {
-          // Completed suspension proves cleanup of every preceding attempt, even if later
-          // startup or invalid session metadata prevents resume. Later attempts need their own proof.
-          const uncleanedAttempts = entries.filter(
-            (entry, index): entry is Extract<StintLogEntry, { kind: "attempt" }> =>
-              index > cleanedThrough &&
-              !cleanedAttempts.has(index) &&
-              entry.type === "recovery" &&
-              entry.kind === "attempt",
+    let clearCleanupWarning: (() => void) | undefined;
+    const continueRecovery = async (checked?: () => void) => {
+      if (state.recoveryBlocked || state.suspending || closing) {
+        checked?.();
+        return;
+      }
+      // Completed suspension proves cleanup of every preceding attempt, even if later
+      // startup or invalid session metadata prevents resume. Later attempts need their own proof.
+      const uncleanedAttempts = entries.filter(
+        (entry, index): entry is Extract<StintLogEntry, { kind: "attempt" }> =>
+          index > cleanedThrough &&
+          !cleanedAttempts.has(index) &&
+          entry.type === "recovery" &&
+          entry.kind === "attempt",
+      );
+      try {
+        for (const entry of uncleanedAttempts)
+          await stopStintProcesses(
+            entry.attempt,
+            false,
+            undefined,
+            undefined,
+            stint.worktree.path,
+            options.recoveryProcessScan,
           );
-          for (const entry of uncleanedAttempts)
-            await stopStintProcesses(
-              entry.attempt,
-              false,
-              undefined,
-              undefined,
-              stint.worktree.path,
-              options.recoveryProcessScan,
-            );
-          // Old attempts can be proven absent without being eligible to resume implementation.
-          // Preserve a saved genuine ending: it only needs its existing finalization.
-          if (
-            recovery.progress?.phase !== "finalization" &&
-            uncleanedAttempts.some(
-              ({ attempt }) =>
-                !attempt.identity ||
-                !attempt.owner.identity ||
-                !attempt.processGroup ||
-                attempt.marker === null,
-            )
-          ) {
-            reason ??=
-              "Missing process ownership metadata in the recorded attempt; restart recovery uses a checkpoint and a new stint.";
-            // Persist fallback intent before cleanup proof can make a later startup skip this branch.
-            appendRecovery({
-              type: "recovery",
-              version: 1,
-              at: new Date().toISOString(),
-              kind: "resume",
-              state: "fallback",
-              reason,
-            });
-          }
-          // Make startup cleanup durable too, before another attempt can start or the server can crash.
-          if (uncleanedAttempts.length)
-            appendRecovery({
-              type: "recovery",
-              version: 1,
-              at: new Date().toISOString(),
-              kind: "resume",
-              state: "suspended",
-            });
-        } catch (error) {
-          state.recoveryBlocked = true;
-          warning(errorText(error).text);
-          refresh();
-          return;
-        }
-        await detailReady;
-        if (state.suspending) return;
-        if (
-          !state.stopRequested &&
-          !recovery.stopRequestedAt &&
-          recovery.progress?.phase !== "finalization" &&
-          !reason &&
-          recovery.state !== "fallback"
-        ) {
-          try {
-            verifyRecoveryWorktree(stint);
-          } catch (error) {
-            reason = errorText(error).text;
-          }
-        }
-        const replies = reconstructReplies(entries, recovery.progress);
-        state.queue = replies.queued;
-        state.accepted = new Map(
-          stint.events
-            .filter((event) => event.type === "developer_message")
-            .map((event) => [event.id, event.text]),
-        );
-        for (const id of replies.uncertain)
-          appendRecovery({
-            type: "event",
-            at: new Date().toISOString(),
-            event: { type: "reply_delivery", id, delivery: "uncertain" },
+      } catch (error) {
+        if (closing || state.suspending || state.recoveryBlocked) return;
+        state.recoveryBlocked = true;
+        state.cleanupReason = errorText(error).text;
+        state.startupCleanupBlocked = stint.ticket === null;
+        clearCleanupWarning?.();
+        const clear = warning(state.cleanupReason);
+        clearCleanupWarning = typeof clear === "function" ? (clear as () => void) : undefined;
+        state.retryRecovery = async () => {
+          if (closing) throw new Error("Server is stopping.");
+          state.recoveryBlocked = false;
+          await new Promise<void>((resolve) => {
+            state.preparation = startRecovery(resolve);
           });
-        if (recovery.interruptRequestedAt && recovery.progress && recovery.attempt) {
-          appendRecovery({ type: "interrupted", at: new Date().toISOString() });
-          appendRecovery({
-            type: "recovery",
-            version: 1,
-            at: new Date().toISOString(),
-            kind: "phase",
-            attemptId: recovery.attempt.id,
-            progress: { phase: "waiting" },
-          });
-          appendRecovery({
-            type: "event",
-            at: new Date().toISOString(),
-            event: { type: "conversation_state", state: "waiting" },
-          });
-          recovery.progress = { ...recovery.progress, phase: "waiting", reply: undefined };
-          recovery.interruptRequestedAt = undefined;
-        }
-        const entry: StintLogEntry = {
+        };
+        refresh();
+        checked?.();
+        return;
+      }
+      if (closing || state.suspending || state.recoveryBlocked) {
+        checked?.();
+        return;
+      }
+      clearCleanupWarning?.();
+      clearCleanupWarning = undefined;
+      state.cleanupReason = undefined;
+      state.startupCleanupBlocked = false;
+      state.retryRecovery = undefined;
+      // Old attempts can be proven absent without being eligible to resume implementation.
+      // Preserve a saved genuine ending: it only needs its existing finalization.
+      if (
+        recovery.progress?.phase !== "finalization" &&
+        uncleanedAttempts.some(
+          ({ attempt }) =>
+            !attempt.identity ||
+            !attempt.owner.identity ||
+            !attempt.processGroup ||
+            attempt.marker === null,
+        )
+      ) {
+        reason ??=
+          "Missing process ownership metadata in the recorded attempt; restart recovery uses a checkpoint and a new stint.";
+        // Persist fallback intent before cleanup proof can make a later startup skip this branch.
+        appendRecovery({
           type: "recovery",
           version: 1,
           at: new Date().toISOString(),
           kind: "resume",
-          state: recovery.state === "fallback" ? "fallback" : "resuming",
-          ...(recovery.reason ? { reason: recovery.reason } : {}),
-        };
-        ensureLocalIgnore(root);
-        appendRecovery(entry);
-        refresh();
-        const project = resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot);
-        const workItem = project.workItems.find((item) => item.slug === stint.workItem);
-        const evidence =
-          !!workItem &&
-          project.workflows[workItem.workflow]?.stages.find((stage) => stage.id === stint.stage)
-            ?.gate === "evidence";
-        await runStint(started, state, agent, evidence, recoverySequence, {
-          recovery,
-          savedPermissions: pendingStintPermissions({
-            ...stint,
-            recovery: { ...recovery, state: "resuming" },
-          }),
-          fallbackReason: reason,
-          logPath: join(root, path),
+          state: "fallback",
+          reason,
         });
-      })
-      .catch((error: unknown) => {
-        console.error("Could not recover stint:", stint.id, error);
-        warning(
-          `Could not recover stint: ${String(error)}. Repair the log storage and restart Stintwork.`,
-        );
-        refresh();
+      }
+      // Make startup cleanup durable too, before another attempt can start or the server can crash.
+      if (uncleanedAttempts.length)
+        appendRecovery({
+          type: "recovery",
+          version: 1,
+          at: new Date().toISOString(),
+          kind: "resume",
+          state: "suspended",
+        });
+      checked?.();
+      await detailReady;
+      if (closing || state.suspending) return;
+      if (
+        !state.stopRequested &&
+        !recovery.stopRequestedAt &&
+        recovery.progress?.phase !== "finalization" &&
+        !reason &&
+        recovery.state !== "fallback"
+      ) {
+        try {
+          verifyRecoveryWorktree(stint);
+        } catch (error) {
+          reason = errorText(error).text;
+        }
+      }
+      const replies = reconstructReplies(entries, recovery.progress);
+      state.queue = replies.queued;
+      state.accepted = new Map(
+        stint.events
+          .filter((event) => event.type === "developer_message")
+          .map((event) => [event.id, event.text]),
+      );
+      for (const id of replies.uncertain)
+        appendRecovery({
+          type: "event",
+          at: new Date().toISOString(),
+          event: { type: "reply_delivery", id, delivery: "uncertain" },
+        });
+      if (recovery.interruptRequestedAt && recovery.progress && recovery.attempt) {
+        appendRecovery({ type: "interrupted", at: new Date().toISOString() });
+        appendRecovery({
+          type: "recovery",
+          version: 1,
+          at: new Date().toISOString(),
+          kind: "phase",
+          attemptId: recovery.attempt.id,
+          progress: { phase: "waiting" },
+        });
+        appendRecovery({
+          type: "event",
+          at: new Date().toISOString(),
+          event: { type: "conversation_state", state: "waiting" },
+        });
+        recovery.progress = { ...recovery.progress, phase: "waiting", reply: undefined };
+        recovery.interruptRequestedAt = undefined;
+      }
+      const entry: StintLogEntry = {
+        type: "recovery",
+        version: 1,
+        at: new Date().toISOString(),
+        kind: "resume",
+        state: recovery.state === "fallback" ? "fallback" : "resuming",
+        ...(recovery.reason ? { reason: recovery.reason } : {}),
+      };
+      ensureLocalIgnore(root);
+      appendRecovery(entry);
+      refresh();
+      const project = resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot);
+      const workItem = project.workItems.find((item) => item.slug === stint.workItem);
+      const evidence =
+        !!workItem &&
+        project.workflows[workItem.workflow]?.stages.find((stage) => stage.id === stint.stage)
+          ?.gate === "evidence";
+      await runStint(started, state, agent, evidence, recoverySequence, {
+        recovery,
+        savedPermissions: pendingStintPermissions({
+          ...stint,
+          recovery: { ...recovery, state: "resuming" },
+        }),
+        fallbackReason: reason,
+        logPath: join(root, path),
       });
+    };
+    const startRecovery = (checked?: () => void) =>
+      Promise.resolve()
+        .then(() => continueRecovery(checked))
+        .catch((error: unknown) => {
+          // Shutdown must still cancel an agent that recovery already started.
+          if (!state.handle) state.recoveryBlocked = true;
+          state.retryRecovery = undefined;
+          state.startupCleanupBlocked = false;
+          state.cleanupReason = undefined;
+          console.error("Could not recover stint:", stint.id, error);
+          warning(
+            `Could not recover stint: ${String(error)}. Repair the log storage and restart Stintwork.`,
+          );
+          refresh();
+        })
+        // Every early return, including shutdown, must release a waiting retry request.
+        .finally(() => checked?.());
+    state.preparation = startRecovery();
   }
   return Object.assign(
     async () => {
@@ -2840,6 +2917,7 @@ export function addStintRoutes(
     },
     {
       isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
+      hasCleanupBlock: (slug: string) => !!active.get(slug)?.startupCleanupBlocked,
       workflowWrites,
       hasPermissionBinding: permissions.has,
       hasQuestionBinding: (stintId: string, requestId: string) =>

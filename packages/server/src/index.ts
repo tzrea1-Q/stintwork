@@ -368,6 +368,7 @@ export function createProjectServer(
     detailFailures.set(item.id, failure);
     updateGithubFreshness();
   }
+  let hasCleanupBlock = (_slug: string) => false;
   function readSnapshot(changedPaths?: readonly string[], redactGithub = false) {
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
@@ -436,9 +437,11 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot);
     for (const item of snapshot.workItems) {
       item.gateWriteActive = gateWriteActive(item.slug);
+      item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
         item.hasCloseStageProgress =
-          !!item.stage && readCloseProgress(root, item.slug)?.stage === item.stage;
+          !!item.stage &&
+          (hasCleanupBlock(item.slug) || readCloseProgress(root, item.slug)?.stage === item.stage);
       } catch {
         // Keep damaged progress reachable so the close card can show its error and retry.
         item.hasCloseStageProgress = !!item.stage;
@@ -1195,7 +1198,13 @@ export function createProjectServer(
               stopStints.recover(
                 stint,
                 entries,
-                (warning) => recoveryWarnings.push(warning),
+                (warning) => {
+                  recoveryWarnings.push(warning);
+                  return () => {
+                    const index = recoveryWarnings.indexOf(warning);
+                    if (index >= 0) recoveryWarnings.splice(index, 1);
+                  };
+                },
                 valid,
                 path,
                 (signal) =>
@@ -1246,7 +1255,13 @@ export function createProjectServer(
               stopStints.recover(
                 stint,
                 entries,
-                (warning) => recoveryWarnings.push(warning),
+                (warning) => {
+                  recoveryWarnings.push(warning);
+                  return () => {
+                    const index = recoveryWarnings.indexOf(warning);
+                    if (index >= 0) recoveryWarnings.splice(index, 1);
+                  };
+                },
                 valid,
                 path,
               );
@@ -1668,6 +1683,7 @@ export function createProjectServer(
       drainStintDetails();
     },
   );
+  hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);
   addHandoffAnswerRoute(
     app,

@@ -871,6 +871,11 @@ export const en = {
       handoffFailed: "Could not collect the handoff.",
       cleanupBlocked:
         "The handoff was collected, but the agent's processes have not been verified stopped. Stop any named process, then retry. No checkpoint has been made yet.",
+      recoveryCleanupBlocked:
+        "Stintwork could not confirm that the previous agent processes have stopped, so this stint is paused. Retry recovery; if it stays blocked, check the details for a process to stop.",
+      recoveryDetails: "Details",
+      retryRecovery: "Retry recovery",
+      recoveryFailed: "Recovery did not succeed. Try again.",
       checkpointFailed: "Could not create the checkpoint.",
       memoryFailed: "Could not record the memory decisions.",
       approvalFailed: "Could not approve the stage.",

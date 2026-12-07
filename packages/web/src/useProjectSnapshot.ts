@@ -180,6 +180,8 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
         (item.milestone === undefined || typeof item.milestone === "string") &&
         (item.hasCloseStageProgress === undefined ||
           typeof item.hasCloseStageProgress === "boolean") &&
+        (item.recoveryCleanupBlocked === undefined ||
+          typeof item.recoveryCleanupBlocked === "boolean") &&
         (item.headCommit === undefined || typeof item.headCommit === "string") &&
         (item.reviewEvidenceError === undefined || typeof item.reviewEvidenceError === "string") &&
         (item.riskyPaths === undefined || isRiskyPaths(item.riskyPaths)) &&

@@ -478,7 +478,8 @@ export async function stopStintProcesses(
       const {
         attempts = 4,
         intervalMs = 500,
-        timeoutMs = 3000,
+        // Four scans may each use four one-second native reads, plus three waits.
+        timeoutMs = 20000,
         now = Date.now,
         wait = (milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
       } = scanOptions;
@@ -488,7 +489,7 @@ export async function stopStintProcesses(
         attempts > 4 ||
         !Number.isFinite(timeoutMs) ||
         timeoutMs <= 0 ||
-        timeoutMs > 3000 ||
+        timeoutMs > 20000 ||
         !Number.isFinite(intervalMs) ||
         intervalMs < 0
       )

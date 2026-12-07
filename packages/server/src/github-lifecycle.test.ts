@@ -66,6 +66,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/handoff-answer",
       "/api/stints/:stintId/replies",
       "/api/stints/:stintId/settings",
+      "/api/stints/:stintId/recovery/retry",
       "/api/stints/:stintId/plans/:requestId",
       "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
@@ -125,6 +126,7 @@ test.each([
   ["resolve handoff", "/api/stints/s1/resolve-handoff", {}],
   ["answer handoff", "/api/stints/s1/handoff-answer", {}],
   ["reply to stint", "/api/stints/s1/replies", { id: "reply", text: "Hello" }],
+  ["retry recovery", "/api/stints/s1/recovery/retry", {}],
   [
     "change stint settings",
     "/api/stints/s1/settings",

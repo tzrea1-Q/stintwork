@@ -105,6 +105,7 @@ type Preview = {
   unresolved: string | null;
   progress?: Progress;
   cleanupReason?: string;
+  recoveryCleanupReason?: string;
 };
 
 export function CloseStageCard({
@@ -146,10 +147,51 @@ export function CloseStageCard({
   const [changed, setChanged] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
   const starting = useRef(false);
   const [complete, setComplete] = useState(false);
+  const loadVersion = useRef(0);
+  const lastRefreshKey = useRef<string>();
+  const active = item.activeStint;
+  const refreshKey = JSON.stringify({
+    stage: item.stage,
+    stageRecord: item.stage ? item.stages?.[item.stage] : undefined,
+    gateWriteActive: item.gateWriteActive,
+    progress: item.hasCloseStageProgress,
+    recoveryBlocked: item.recoveryCleanupBlocked,
+    active: active && [
+      active.id,
+      active.status,
+      active.waiting,
+      active.finishing,
+      active.checkpointCommit,
+    ],
+    stints: item.stints?.map((stint) => [
+      stint.id,
+      stint.stage,
+      stint.status,
+      stint.checkpointCommit,
+    ]),
+    memoryProposals: item.memoryProposals?.map((proposal) => [
+      proposal.path,
+      proposal.checkpointCommit,
+    ]),
+    requests: active?.events
+      ?.filter(
+        (event) =>
+          event.type.includes("permission") ||
+          event.type.includes("question") ||
+          event.type === "developer_message" ||
+          event.type === "reply_delivery",
+      )
+      .map((event) =>
+        event.type === "developer_message" ? [event.type, event.id, event.delivery] : event,
+      ),
+  });
   const load = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, applied?: () => void) => {
+      const version = ++loadVersion.current;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let data: Preview;
       try {
@@ -169,7 +211,8 @@ export function CloseStageCard({
       } finally {
         clearTimeout(timer);
       }
-      if (signal?.aborted) throw new Error(labels.loadFailed);
+      if (signal?.aborted || version !== loadVersion.current) return data;
+      applied?.();
       setPreview((previous) => ({ ...data, progress: data.progress ?? previous?.progress }));
       if (data.progress) {
         setExpanded(true);
@@ -181,26 +224,55 @@ export function CloseStageCard({
     [url, labels.loadFailed],
   );
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || busy || complete || lastRefreshKey.current === refreshKey) return;
     const controller = new AbortController();
-    void load(controller.signal).catch(() => {
+    void load(controller.signal, () => {
+      lastRefreshKey.current = refreshKey;
+    }).catch(() => {
       if (!controller.signal.aborted) setError(labels.loadFailed);
     });
     return () => controller.abort();
-  }, [expanded, load, labels.loadFailed]);
+  }, [expanded, busy, complete, refreshKey, load, labels.loadFailed]);
   useEffect(() => {
-    if (!busy) return;
+    if (!closing) return;
     const controller = new AbortController();
     const timer = window.setInterval(() => {
-      void load(controller.signal).catch(() => {});
+      if (closingRef.current) void load(controller.signal).catch(() => {});
     }, 1000);
     return () => {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [busy, load]);
+  }, [closing, load]);
+  async function retryRecovery() {
+    if (busy || !item.activeStint) return;
+    loadVersion.current++;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/stints/${encodeURIComponent(item.activeStint.id)}/recovery/retry`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!response.ok) {
+        setError(labels.recoveryFailed);
+      }
+      await load();
+    } catch {
+      setError(labels.recoveryFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function close(current = preview, confirmation = confirmed) {
     if (!current || busy) return;
+    loadVersion.current++;
+    closingRef.current = true;
+    setClosing(true);
     setBusy(true);
     setError("");
     setPreview(
@@ -232,6 +304,9 @@ export function CloseStageCard({
             : {}),
         }),
       });
+      closingRef.current = false;
+      setClosing(false);
+      loadVersion.current++;
       const result = await response.json();
       if (response.ok) {
         setComplete(true);
@@ -282,6 +357,9 @@ export function CloseStageCard({
     } catch {
       setError(labels.failedClose);
     } finally {
+      loadVersion.current++;
+      closingRef.current = false;
+      setClosing(false);
       setBusy(false);
     }
   }
@@ -322,6 +400,8 @@ export function CloseStageCard({
               .then(async (data) => {
                 if (
                   data.canClose === false ||
+                  data.cleanupReason ||
+                  data.recoveryCleanupReason ||
                   data.blockers.length ||
                   data.unresolved ||
                   data.proposals.length
@@ -360,6 +440,26 @@ export function CloseStageCard({
         )}
       </div>
     );
+  if (preview.recoveryCleanupReason)
+    return (
+      <section className="space-y-3 py-3 text-sm" aria-label={title}>
+        <p role="alert">{labels.recoveryCleanupBlocked}</p>
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">
+            {labels.recoveryDetails}
+          </summary>
+          <p className="whitespace-pre-wrap break-words">{preview.recoveryCleanupReason}</p>
+        </details>
+        {error && <p role="alert">{error}</p>}
+        <Button
+          variant="primary"
+          disabled={busy || state.githubReadOnly}
+          onClick={() => void retryRecovery()}
+        >
+          {labels.retryRecovery}
+        </Button>
+      </section>
+    );
   const blockers = preview.blockers;
   const showConfirmationReason = !!preview.unresolved && !confirmed;
   const action = (
@@ -373,7 +473,11 @@ export function CloseStageCard({
     >
       {showConfirmationReason
         ? labels.confirmApprove
-        : preview.progress?.steps.some((step) => step.status === "failed") && !changed.length
+        : preview.progress?.steps.some(
+              (step) =>
+                step.status === "failed" &&
+                !(preview.canClose && step.id === "handoff" && step.error === "finish-in-progress"),
+            ) && !changed.length
           ? labels.retry
           : title}
     </Button>
@@ -410,7 +514,12 @@ export function CloseStageCard({
       </p>
     );
   });
-  const errors = preview.progress?.steps.filter((step) => step.error) ?? [];
+  const steps = preview.progress?.steps.map((step) =>
+    preview.canClose && step.id === "handoff" && step.error === "finish-in-progress"
+      ? { ...step, status: "done" as const, error: undefined }
+      : step,
+  );
+  const errors = steps?.filter((step) => step.error) ?? [];
   return (
     <section className="space-y-3 py-3 text-sm" aria-label={title}>
       {preview.progress ? (
@@ -420,7 +529,7 @@ export function CloseStageCard({
         >
           <h3 className="font-semibold text-foreground">{title}</h3>
           <ol className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4" aria-live="polite">
-            {preview.progress.steps.map((step) => (
+            {steps?.map((step) => (
               <li key={step.id}>
                 {step.status === "done" ? "✓" : step.status === "failed" ? "!" : "○"}{" "}
                 {labels[step.id]} · {labels[step.status]}

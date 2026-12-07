@@ -5,6 +5,14 @@ import { expect, test, vi } from "vitest";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { Composer } from "./Composer";
 
+test("blocked recovery hides finishing and stop controls", () => {
+  const stint = { ...recoveryStint("resuming"), waiting: false, finishing: true };
+  render(<Composer stint={stint} agent="Codex" recoveryBlocked />);
+  expect(screen.queryByText("Finishing…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop current turn" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+});
+
 test("stop prevents duplicate clicks, retries after timeout, and guards the landed action", async () => {
   vi.useFakeTimers();
   try {

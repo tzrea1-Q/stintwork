@@ -39,10 +39,12 @@ export function Composer({
   mode = "plain",
   question,
   attached = false,
+  recoveryBlocked = false,
   onOptimisticReply,
 }: {
   stint: Stint;
   agent: string;
+  recoveryBlocked?: boolean;
   mode?: "plain" | "reply" | "finish";
   question?: {
     form: string;
@@ -158,7 +160,7 @@ export function Composer({
   const key = useRef(saved.current);
   const permissions = pendingStintPermissions(stint);
   const permission = permissions.length > 0;
-  const canInterrupt = !stint.waiting;
+  const canInterrupt = !stint.waiting && !recoveryBlocked;
   const working = canInterrupt && !permission && pendingStintQuestions(stint).length === 0;
   const queued = stint.events.some(
     (event) => event.type === "developer_message" && event.delivery === "queued",
@@ -171,9 +173,10 @@ export function Composer({
     ...messages.filter((message) => message.priority === "plan-revision").reverse(),
     ...messages.filter((message) => message.priority !== "plan-revision"),
   ];
-  const closed = finishing || stint.finishing;
-  const reason =
-    finishing || stint.finishing
+  const closed = finishing || stint.finishing || recoveryBlocked;
+  const reason = recoveryBlocked
+    ? ""
+    : finishing || stint.finishing
       ? t.conversation.finishing
       : queued
         ? t.conversation.repliesQueued
@@ -183,9 +186,10 @@ export function Composer({
             ? t.conversation.working
             : "";
   const showStop =
-    (canInterrupt && (permission || (working && !text.trim()))) ||
-    stopPhase === "pending" ||
-    stopPhase === "timedOut";
+    !recoveryBlocked &&
+    ((canInterrupt && (permission || (working && !text.trim()))) ||
+      stopPhase === "pending" ||
+      stopPhase === "timedOut");
   const actionLabel = showStop
     ? stopPhase === "pending"
       ? t.conversation.stoppingTurn
