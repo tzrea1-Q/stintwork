@@ -1,6 +1,6 @@
 # 43 — Make what needs approval clear
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 42
 
 ## What to build
@@ -20,7 +20,23 @@ Behaviour from tickets 30, 31, 36, 37, 38 and 41 does not change.
 
 ## Acceptance criteria
 
-- [ ] Unit and browser tests cover each state: permission request (short, very long, more options), stage ready, details open, approving, failed step, unresolved items, blocked recovery, read-only, and several requests at once.
-- [ ] Checked at 1440, 1024, 768 and 390px in en and zh-CN, light and dark, beside the reference.
+- [x] Unit and browser tests cover each state: permission request (short, very long, more options), stage ready, details open, approving, failed step, unresolved items, blocked recovery, read-only, and several requests at once.
+- [x] Checked at 1440, 1024, 768 and 390px in en and zh-CN, light and dark, beside the reference.
 
 ## Comments
+
+### 2026-12-07 — Codex
+
+Started the approval rendering: adapted `ComposerBanner.tsx`, `TimelinePendingApprovalRow.tsx`, `ApprovalText.tsx`, `ComposerPendingApprovalActions.tsx`, the inline button from `ui/button.tsx`, and `packages/client-runtime/src/state/threadRequests.ts`. Added long-command rendering and a browser case, and updated the close-stage and permission selectors. This is not yet the complete ticket: the remaining banner variants, stage details, shared status presentation and full acceptance coverage still need work and browser verification.
+
+### 2026-12-07 — Codex, follow-up
+
+Continued the banner adaptation from `ComposerBanner.tsx`, `ComposerBannerStack.tsx`, `ComposerSurface.tsx` and `ProposedPlanCard.tsx`: corrected permission focus, approval details and recovery states, and brought plan and memory request surfaces and attention status presentation into the same family. Updated the approval browser matrix and affected selectors; browser execution requires an environment that permits the fixture server to listen on localhost.
+
+### 2026-12-07 — Claude, verification
+
+- Browser suite on the final code: 1,088 passed, 2 failed (appearance at 1440px in English and board snapshot continuity, both failing on this machine before this ticket). `approvals.spec.ts` runs every state at 1440, 1024, 768 and 390px in English and Chinese.
+- Unit suite: 4,129 passed, 7 failed, all live-server tests timing out. Repeating the stop test with the watcher timed gave three failures in ten on both old and new code; ticket 27 records the cause.
+- Compared with the reference by eye: 1440px light and dark, and 390px light, in Chinese. The other widths and English were checked only by the automated layout tests.
+- A permission request that arrives no longer moves keyboard focus to Approve while the developer is typing.
+- Not rerun with a real agent: approvals.

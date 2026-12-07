@@ -177,6 +177,7 @@ export function Column({
               selected={selectedSlug === item.slug}
               showWorkflow={showWorkflow}
               workflow={workflows[item.workflow]}
+              attentionItems={attentionItems.filter((entry) => entry.workItem === item.slug)}
               attentionCount={attentionItems.filter((entry) => entry.workItem === item.slug).length}
               milestone={milestones.find((milestone) => milestone.id === item.milestone)}
               onOpen={onOpen}

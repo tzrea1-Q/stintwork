@@ -25,3 +25,9 @@ Remove the remaining stall without weakening snapshot correctness:
 - [ ] The coordinator's replay probe shows `GET /api/health` below 150 ms throughout a start.
 
 ## Comments
+
+### 2026-12-07 — Claude
+
+A source the ticket 26 profile did not list: on the developer's Mac, closing the project's file watcher blocks the event loop. Timed around `watcher.close()` in `stop()` during the WebSocket case of "Stop mid-turn" (12 directories, 20 paths): 1.1–25 s over ten runs at 6c5f8db and 1.4–60.7 s over ten runs at 459107d plus ticket 43. This is what makes the live HTTP and WebSocket server tests time out in `afterEach` here, on old and new code alike.
+
+Not yet measured: whether `watcher.unwatch()`, which a running server also calls, blocks the same way. Measure it first when this ticket starts. If it does, it may explain part of the start stall.

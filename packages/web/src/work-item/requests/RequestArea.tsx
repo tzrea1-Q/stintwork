@@ -4,7 +4,12 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { pendingStintPermissions } from "@stintwork/core";
+import { permissionSubject } from "../permission-subject";
+import { ComposerBanner } from "../ComposerBanner";
+import { requestKinds } from "../../attention-kinds";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
@@ -34,6 +39,37 @@ export function RequestArea({
     new URL(window.location.href).searchParams.get("request"),
   );
   const [error, setError] = useErrorText();
+  const [permissionOffscreen, setPermissionOffscreen] = useState(false);
+  const pendingPermission =
+    item.activeStint &&
+    pendingStintPermissions(item.activeStint).find((request) => request.kind !== "switch_mode");
+  const pendingPermissionId = pendingPermission?.requestId;
+  let permissionText: string | undefined;
+  if (pendingPermission && permissionOffscreen && item.activeStint) {
+    permissionText = `${t.conversation.waitingApproval} · ${permissionSubject(pendingPermission, undefined, item.activeStint.events).split("\n")[0]}`;
+  }
+  useEffect(() => {
+    if (!pendingPermissionId || typeof IntersectionObserver === "undefined") {
+      setPermissionOffscreen(false);
+      return;
+    }
+    let observer: IntersectionObserver | undefined;
+    const watch = () => {
+      const row = document.querySelector<HTMLElement>("[data-permission-id]");
+      if (!row || observer) return;
+      observer = new IntersectionObserver(([entry]) =>
+        setPermissionOffscreen(!entry.isIntersecting),
+      );
+      observer.observe(row);
+    };
+    watch();
+    const changes = new MutationObserver(watch);
+    changes.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      changes.disconnect();
+      observer?.disconnect();
+    };
+  }, [pendingPermissionId]);
   const [questionReady, setQuestionReady] = useState(false);
   const [questionInput, setQuestionInput] = useState<{
     value: string;
@@ -57,6 +93,7 @@ export function RequestArea({
   );
   const current = requests[index];
   const active = item.activeStint;
+  const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
   function jump(kind: "permission" | "question" | "reply" | "working") {
     const permission =
@@ -80,114 +117,151 @@ export function RequestArea({
       }
     }
   }
+  const pager =
+    requests.length > 1 ? (
+      <span className="flex shrink-0 items-center justify-end">
+        <span className="flex items-center gap-1">
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="xs"
+                  className="w-6 px-0"
+                  variant="ghost"
+                  aria-label={t.conversation.previousRequest}
+                  disabled={index === 0}
+                  onClick={() => setSelected(requests[index - 1].id)}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <span
+            role="status"
+            aria-live="polite"
+            aria-label={t.conversation.requestCount(index + 1, requests.length)}
+          >
+            {index + 1} / {requests.length}
+          </span>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="xs"
+                  className="w-6 px-0"
+                  variant="ghost"
+                  aria-label={t.conversation.nextRequest}
+                  disabled={index === requests.length - 1}
+                  onClick={() => setSelected(requests[index + 1].id)}
+                >
+                  <ChevronRight aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </span>
+      </span>
+    ) : null;
   return (
     <div className="flex min-h-0 flex-col">
-      {current && (
-        <section
-          aria-label={t.conversation.requests}
-          className={`flex min-h-0 flex-col rounded-t-xl border border-border bg-card text-foreground ${active ? "mx-4 -mb-2 pb-2" : ""}`}
-        >
-          {requests.length > 1 && (
-            <div className="flex shrink-0 items-center justify-end gap-2 px-3 pt-2">
-              <div className="flex items-center gap-2">
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="sm"
-                        aria-label={t.conversation.previousRequest}
-                        disabled={index === 0}
-                        onClick={() => setSelected(requests[index - 1].id)}
-                      >
-                        ‹
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-                <span
-                  role="status"
-                  aria-live="polite"
-                  aria-label={t.conversation.requestCount(index + 1, requests.length)}
-                >
-                  {index + 1} / {requests.length}
-                </span>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="sm"
-                        aria-label={t.conversation.nextRequest}
-                        disabled={index === requests.length - 1}
-                        onClick={() => setSelected(requests[index + 1].id)}
-                      >
-                        ›
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
-            </div>
-          )}
-          <div data-request-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
-            {current.kind === "question" && active && (
-              <QuestionPanel
-                key={current.id}
-                stintId={active.id}
-                request={current.request}
-                onReady={setQuestionReady}
-                onInput={setQuestionInput}
-              />
-            )}
-            {current.kind === "permission" && active && current.request.kind === "switch_mode" && (
-              <PlanCard
-                key={current.id}
-                stintId={active.id}
-                request={current.request}
-                stage={
-                  state.stage
-                    ? {
-                        name: stageName(state.workflow, state.stage, t),
-                        column: state.stage.column,
+      <section
+        data-request-section
+        aria-label={t.conversation.requests}
+        className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain"
+      >
+        {closeRequest && (
+          <CloseStageCard
+            key={closeRequest.id}
+            state={state}
+            onJump={jump}
+            openRequest={selected === closeRequest.id}
+            pager={current?.kind === "close-stage" ? pager : undefined}
+          />
+        )}
+        {current && current.kind !== "close-stage" && (
+          <RequestAttachment>
+            <ComposerBanner.Root
+              detached={!active}
+              density="spacious"
+              variant={
+                current.kind === "memory-proposal" || current.kind === "permission"
+                  ? "warning"
+                  : "default"
+              }
+            >
+              <div data-request-body className="flex min-h-min flex-1 flex-col">
+                {current.kind === "question" && active && (
+                  <QuestionPanel
+                    key={current.id}
+                    stintId={active.id}
+                    request={current.request}
+                    pager={pager}
+                    onReady={setQuestionReady}
+                    onInput={setQuestionInput}
+                  />
+                )}
+                {current.kind === "permission" &&
+                  active &&
+                  current.request.kind === "switch_mode" && (
+                    <PlanCard
+                      key={current.id}
+                      stintId={active.id}
+                      request={current.request}
+                      pager={pager}
+                      stage={
+                        state.stage
+                          ? {
+                              name: stageName(state.workflow, state.stage, t),
+                              column: state.stage.column,
+                            }
+                          : undefined
                       }
-                    : undefined
-                }
-              />
-            )}
-            {current.kind === "memory-proposal" && (
-              <>
-                <h4 tabIndex={-1} className="break-all pt-3 font-mono font-semibold">
-                  {current.proposal.path}
-                </h4>
-                <MemoryProposal
-                  key={current.proposal.id}
-                  item={current.proposal}
-                  onError={setError}
-                  variant="inline"
-                  showDetails={false}
-                  collapsibleDiff
-                  requestPanel
-                />
-                {error && <p role="alert">{error}</p>}
-              </>
-            )}
-            {current.kind === "close-stage" && (
-              <CloseStageCard
-                key={current.id}
-                state={state}
-                openRequest={selected === current.id}
-                onJump={jump}
-              />
-            )}
-          </div>
-        </section>
-      )}
-      {closeRequest && current?.kind !== "close-stage" && (
-        <div className="mx-4 -mb-2 rounded-t-xl border border-border bg-card px-3 pb-2 text-foreground">
-          <CloseStageCard state={state} onJump={jump} />
-        </div>
-      )}
+                    />
+                  )}
+                {current.kind === "memory-proposal" && (
+                  <>
+                    <MemoryProposal
+                      key={current.proposal.id}
+                      item={current.proposal}
+                      onError={setError}
+                      variant="inline"
+                      showDetails={false}
+                      collapsibleDiff
+                      requestPanel
+                      pager={pager}
+                    />
+                    {error && <p role="alert">{error}</p>}
+                  </>
+                )}
+              </div>
+            </ComposerBanner.Root>
+          </RequestAttachment>
+        )}
+        {active && pendingPermission && permissionOffscreen && (
+          <ComposerBanner.Attachment>
+            <ComposerBanner.Root variant="warning">
+              <ComposerBanner.Row>
+                <ComposerBanner.Icon>
+                  <requestKinds.permission.icon />
+                </ComposerBanner.Icon>
+                <ComposerBanner.Content>
+                  <span className="truncate" data-truncate title={permissionText}>
+                    {permissionText}
+                  </span>
+                </ComposerBanner.Content>
+                <ComposerBanner.Actions>
+                  <Button size="xs" variant="ghost" onClick={() => jump("permission")}>
+                    {t.conversation.approvalShow}
+                  </Button>
+                </ComposerBanner.Actions>
+              </ComposerBanner.Row>
+            </ComposerBanner.Root>
+          </ComposerBanner.Attachment>
+        )}
+      </section>
       {active && (
         <Composer
           key={active.id}
@@ -202,7 +276,6 @@ export function RequestArea({
               ? { form: `question-${active.id}`, ready: questionReady, input: questionInput }
               : undefined
           }
-          attached={!!current}
         />
       )}
     </div>

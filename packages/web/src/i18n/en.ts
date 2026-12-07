@@ -829,7 +829,7 @@ export const en = {
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
     closeStage: {
-      ready: (stage: string) => `Ready to close ${stage}?`,
+      ready: (stage: string) => `${stage} is ready for your approval`,
       title: (stage: string) => `Approve and move to ${stage}`,
       summary:
         "End the open stint, collect its handoff, checkpoint, record memory decisions, and approve the stage.",
@@ -861,7 +861,8 @@ export const en = {
       question: "A question needs your answer",
       confirmFirst: "Confirm the unresolved items below before approving.",
       readOnly: "This work item is read-only.",
-      closing: "Closing the stage…",
+      closing: "Approving…",
+      approvalDidNotFinish: "Approval did not finish",
       jump: "Show request",
       blocked: "Stage requirements are not yet met.",
       noCheckpoint:
@@ -873,6 +874,7 @@ export const en = {
         "The handoff was collected, but the agent's processes have not been verified stopped. Stop any named process, then retry. No checkpoint has been made yet.",
       recoveryCleanupBlocked:
         "Stintwork could not confirm that the previous agent processes have stopped, so this stint is paused. Retry recovery; if it stays blocked, check the details for a process to stop.",
+      recoveryTitle: "Recovery is blocked",
       recoveryDetails: "Details",
       retryRecovery: "Retry recovery",
       recoveryFailed: "Recovery did not succeed. Try again.",
@@ -937,8 +939,15 @@ export const en = {
     approvalAlwaysApprove: "Always approve",
     approvalDecline: "Decline",
     approvalAlwaysDecline: "Always decline",
+    approvalShow: "Show",
     approvalMore: "More",
+    approvalShowDetails: "Show details",
+    waitingYourAnswer: "Waiting for your answer",
+    waitingAnswer: "Waiting for an answer",
     waitingApproval: "Waiting for approval",
+    approvalCut: (count: number) =>
+      `… ${count.toLocaleString()} characters in the middle are not shown. The text ends with:`,
+    approvalScroll: "Scroll to read all of it.",
     waitingBelow: "Waiting for you · see below",
     of: "of",
     agentLanguage: "Agent language",

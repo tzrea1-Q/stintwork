@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  pendingStintPermissions,
+  pendingStintQuestions,
+  type AttentionItem,
   type AgentProfile,
   type Milestone,
   type ProjectSnapshot,
@@ -10,6 +13,7 @@ import {
 import { Bug, Layers3, Sparkles, Zap } from "lucide-react";
 import { m, useInView, useIsPresent } from "motion/react";
 import { forwardRef, useContext, useRef, useState } from "react";
+import { requestKinds } from "./attention-kinds";
 import { BoardMotionContext } from "./board-motion";
 import { useLanguage } from "./i18n/language";
 import { uncustomisedBuiltIn, workflowName } from "./i18n/workflow-names";
@@ -34,6 +38,7 @@ export const WorkItemCard = forwardRef<
     milestone?: Milestone;
     onOpen: (slug: string) => void;
     attentionCount?: number;
+    attentionItems?: AttentionItem[];
     workflow?: WorkflowDefinition;
     agents?: AgentProfile[];
     selected?: boolean;
@@ -46,6 +51,7 @@ export const WorkItemCard = forwardRef<
     milestone,
     onOpen,
     attentionCount = 0,
+    attentionItems = [],
     workflow,
     agents = [],
     selected = false,
@@ -87,15 +93,52 @@ export const WorkItemCard = forwardRef<
     !item.activeStint &&
     item.stints[0]?.status === "stopped" &&
     item.stints[0].stage === item.stage;
-  const status = running
-    ? "running"
-    : attentionCount > 0
+  const requestTypes = new Set<keyof typeof requestKinds>();
+  const pendingPermissions = item.activeStint ? pendingStintPermissions(item.activeStint) : [];
+  for (const entry of attentionItems) {
+    if (entry.kind === "permission")
+      requestTypes.add(
+        pendingPermissions.some(
+          (request) => request.requestId === entry.requestId && request.kind === "switch_mode",
+        )
+          ? "plan"
+          : "permission",
+      );
+    if (entry.kind === "memory-proposal") requestTypes.add(entry.kind);
+    if (entry.kind === "gate-ready") requestTypes.add("close-stage");
+  }
+  if (item.activeStint) {
+    if (pendingStintQuestions(item.activeStint).length) requestTypes.add("question");
+    if (pendingPermissions.some((entry) => entry.kind === "switch_mode")) requestTypes.add("plan");
+    if (pendingPermissions.some((entry) => entry.kind !== "switch_mode"))
+      requestTypes.add("permission");
+  }
+  const otherKinds = new Set(
+    attentionItems
+      .filter(
+        (entry) =>
+          entry.kind !== "permission" &&
+          entry.kind !== "memory-proposal" &&
+          entry.kind !== "gate-ready",
+      )
+      .map((entry) => entry.kind),
+  );
+  const kindCount = requestTypes.size + otherKinds.size;
+  const requestKind = kindCount === 1 ? [...requestTypes][0] : undefined;
+  const requestStatus = requestKind ? requestKinds[requestKind] : undefined;
+  const requestCount = Math.max(attentionCount, kindCount);
+  const RequestIcon = requestStatus?.icon;
+  const recovery = item.activeStint && recoveryStatus(item.activeStint, t);
+  const status =
+    attentionCount > 0 || requestTypes.size > 0
       ? "attention"
-      : blocked
-        ? "blocked"
-        : stopped
-          ? "stopped"
-          : undefined;
+      : running
+        ? "running"
+        : blocked
+          ? "blocked"
+          : stopped
+            ? "stopped"
+            : undefined;
   const agentId =
     item.stage && workflow
       ? stageAgent(item, item.stage, agents, { [workflow.id]: workflow })
@@ -233,7 +276,26 @@ export const WorkItemCard = forwardRef<
         </h3>
         {status && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {running || attentionCount > 0 ? (
+            {running && recovery && (requestStatus || kindCount > 1) && (
+              <span role="status">
+                <StatusChip status="running" pulse>
+                  {recovery}
+                </StatusChip>
+              </span>
+            )}
+            {requestStatus && RequestIcon ? (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 text-xs text-attention-foreground"
+              >
+                <RequestIcon className="size-3" aria-hidden="true" />
+                {t.conversation[requestStatus.text]}
+              </span>
+            ) : kindCount > 1 ? (
+              <span role="status" className="text-xs text-attention-foreground">
+                {t.card.needsYou(requestCount)}
+              </span>
+            ) : running || attentionCount > 0 ? (
               <span
                 role="status"
                 aria-label={!running ? t.card.attention(attentionCount) : undefined}
@@ -249,7 +311,7 @@ export const WorkItemCard = forwardRef<
                 {blocked ? t.card.blocked : t.overview.stintStatus.stopped}
               </StatusChip>
             )}
-            {running && attentionCount > 0 && (
+            {running && attentionCount > 0 && !requestStatus && kindCount <= 1 && (
               <span className="text-xs" role="status" aria-label={t.card.attention(attentionCount)}>
                 {t.card.needsYou(attentionCount)}
               </span>

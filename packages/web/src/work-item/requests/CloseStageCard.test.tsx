@@ -87,7 +87,7 @@ test("polls approval progress without letting a late poll overwrite the close re
   try {
     fireEvent.click(screen.getByRole("button", { name: "Approve and move to Spec" }));
     await act(async () => vi.advanceTimersByTimeAsync(1000));
-    expect(screen.getByText(/Handoff · Done/)).toBeVisible();
+    expect(screen.getByText("Handoff").closest("li")).toHaveTextContent("Handoff Done");
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(fetcher).toHaveBeenCalledTimes(4);
     await act(async () =>
@@ -555,7 +555,9 @@ test.each([
   const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
   const checkbox = within(card).getByRole("checkbox", { name: "GLOSSARY.md" });
   await user.click(checkbox);
-  const file = within(card).getByText(`GLOSSARY.md · ${en.conversation.closeStage[kind]}`);
+  const file = within(card).getByRole("button", {
+    name: new RegExp(`GLOSSARY.md.*${en.conversation.closeStage[kind]}`),
+  });
   await user.click(file);
   expect(card.querySelector("[data-diff-path='GLOSSARY.md']")).not.toBeNull();
   await user.click(within(card).getByRole("button", { name: "Preview" }));
@@ -708,12 +710,10 @@ test("keeps failed progress, disabled retry and its reasons before the checklist
   const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
   const progress = card.querySelector<HTMLElement>("[data-close-progress]");
   if (!progress) throw new Error("Progress panel missing");
-  expect(progress).toHaveClass("sticky");
   expect(within(progress).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(progress).getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
-  expect(within(progress).getByText(en.conversation.closeStage.working)).toBeVisible();
-  expect(within(progress).getByText(en.conversation.closeStage.confirmFirst)).toBeVisible();
-  expect(within(progress).getByRole("button", { name: "Confirm and approve" })).toBeDisabled();
+  expect(within(card).getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  expect(within(card).getByText(en.conversation.closeStage.working)).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Retry" })).toBeDisabled();
   expect(
     progress.compareDocumentPosition(within(card).getByRole("checkbox", { name: /GLOSSARY/ })) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -739,7 +739,7 @@ test("waiting stage accepts the real preview and opens its compact bar", async (
   const user = userEvent.setup();
   render(<CloseStageCard state={waiting} onJump={() => {}} />);
   const bar = await screen.findByRole("button", {
-    name: /Ready to close Clarify/,
+    name: /Clarify is ready for your approval/,
   });
   expect(bar).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText(en.conversation.closeStage.loading)).toBeNull();
@@ -787,7 +787,7 @@ test("collapsed waiting card does not fetch or show failure until opened", async
   } as DrawerState;
   const user = userEvent.setup();
   render(<CloseStageCard state={waiting} onJump={() => {}} />);
-  const bar = screen.getByRole("button", { name: /Ready to close Clarify/ });
+  const bar = screen.getByRole("button", { name: /Clarify is ready for your approval/ });
   expect(fetcher).not.toHaveBeenCalled();
   expect(screen.queryByRole("alert")).toBeNull();
   await user.click(bar);
@@ -801,7 +801,7 @@ test("a finished stint starts with the compact bar and no preview request", () =
   const fetcher = vi.spyOn(globalThis, "fetch");
   const finished = { ...state, item: { ...state.item, activeStint: null } } as DrawerState;
   render(<CloseStageCard state={finished} onJump={() => {}} />);
-  expect(screen.getByRole("button", { name: /Ready to close Clarify/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Clarify is ready for your approval/ })).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -815,4 +815,119 @@ test("a close already starting opens the collapsed card", async () => {
   expect(fetcher).not.toHaveBeenCalled();
   view.rerender(<CloseStageCard state={state} onJump={() => {}} />);
   expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("ready banner shows the full handoff in a truncated description and detaches without a composer", () => {
+  const finished = {
+    ...state,
+    item: {
+      ...state.item,
+      activeStint: null,
+      stints: [{ stage: "clarify", handoff: { nextStep: "A long next step" } }],
+    },
+  } as unknown as DrawerState;
+  render(<CloseStageCard state={finished} onJump={() => {}} />);
+  const card = screen.getByRole("region", { name: "Approve and move to Spec" });
+  expect(card).toHaveAttribute("data-composer-banner-surface", "detached");
+  expect(within(card).getByText("A long next step")).toHaveAttribute("title", "A long next step");
+  expect(within(card).getByText("A long next step")).toHaveAttribute("data-truncate");
+  expect(within(card).queryByRole("button", { name: /Details/ })).toBeNull();
+});
+
+test("the first approval opens proposals without posting, then the second approves", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { finishing: false } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  await user.click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+  expect(await screen.findByRole("checkbox", { name: "GLOSSARY.md" })).toBeVisible();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+test("loading and failed previews keep the banner and offer retry", async () => {
+  let reject!: (error: Error) => void;
+  vi.spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+    )
+    .mockResolvedValueOnce(response(preview));
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = screen.getByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByText(en.conversation.closeStage.loading)).toBeVisible();
+  expect(card.querySelector(".animate-spin")).not.toBeNull();
+  await act(async () => reject(new Error("offline")));
+  expect(card).toHaveAttribute("data-variant", "error");
+  await userEvent.setup().click(within(card).getByRole("button", { name: "Retry" }));
+  expect(await within(card).findByRole("checkbox", { name: "GLOSSARY.md" })).toBeVisible();
+});
+
+test.each([
+  ["permission-pending", "permission"],
+  ["question-pending", "question"],
+  ["reply-queued", "reply"],
+  ["agent-working", "working"],
+] as const)("%s explains the blocker and jumps to it", async (code, kind) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ ...preview, blockers: [code], unresolved: null }),
+  );
+  const jump = vi.fn();
+  render(<CloseStageCard state={state} onJump={jump} />);
+  await screen.findByText(en.conversation.closeStage[kind === "reply" ? "queued" : kind]);
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Show request" }));
+  expect(jump).toHaveBeenCalledWith(kind);
+});
+
+test("read-only approval explains why it is disabled", () => {
+  const waiting = {
+    ...state,
+    githubReadOnly: true,
+    item: { ...state.item, activeStint: { finishing: false } },
+  } as DrawerState;
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  expect(screen.getByText(en.conversation.closeStage.readOnly)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+});
+
+test("canClose false alone does not disable approval", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ ...preview, canClose: false, unresolved: null }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("all step errors remain visible together", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      progress: {
+        decisions: {},
+        unresolvedConfirmed: false,
+        steps: [
+          { id: "handoff", status: "failed", error: "handoff-failed" },
+          { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+        ],
+      },
+    }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByText(en.conversation.closeStage.handoffFailed)).toBeVisible();
+  expect(screen.getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Approve and move to Spec" })).toHaveAttribute(
+    "data-variant",
+    "error",
+  );
 });

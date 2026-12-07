@@ -53,6 +53,7 @@ const samples: Record<string, unknown[][]> = {
   "conversation.agentWaiting": [["Codex"], ["Agent 原文"]],
   "conversation.stageBrief": [["Clarify"], ["澄清"]],
   "conversation.queued": [[1], [2]],
+  "conversation.approvalCut": [[1]],
   "conversation.queuedCount": [[0], [1], [2]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [

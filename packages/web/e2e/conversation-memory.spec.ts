@@ -72,7 +72,7 @@ for (const language of ["en", "zh-CN"] as const) {
         ["GLOSSARY.md", "New glossary"],
         ["docs/adr/new.md", "New decision"],
       ]) {
-        const file = card.locator("summary").filter({ hasText: path });
+        const file = card.getByRole("button", { name: new RegExp(path) });
         await file.click();
         await card.getByRole("button", { name: t.conversation.closeStage.preview }).click();
         await expect(card.getByRole("heading", { name: heading })).toBeVisible();

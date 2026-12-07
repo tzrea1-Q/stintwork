@@ -25,6 +25,9 @@ import {
   ListChecks,
   LoaderCircle,
   MessageCircle,
+  Terminal,
+  FilePenLine,
+  Eye,
   Wrench,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -39,6 +42,9 @@ import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
 import { localizeHandoffHeadings } from "./work-item/timeline/rows";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
+import { requestKinds } from "./attention-kinds";
+import { permissionSubject } from "./work-item/permission-subject";
+import { ApprovalText } from "./work-item/ApprovalText";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
@@ -172,7 +178,7 @@ function PermissionPrompt({
     };
     const selected = new URL(window.location.href).searchParams.get("request");
     let mounted = true;
-    if (!selected || selected === identity)
+    if (selected === identity)
       queueMicrotask(() => {
         if (mounted) focus();
       });
@@ -224,74 +230,80 @@ function PermissionPrompt({
           : t.stints.permissionCancelledShort;
   }
   if (conversation) {
-    let subject = event.title ?? event.toolCallId;
-    if (event.details) {
-      try {
-        const input = JSON.parse(event.details)?.rawInput;
-        const command: unknown = input?.command;
-        if (typeof command === "string") subject = command;
-        else if (Array.isArray(command) && command.every((part) => typeof part === "string"))
-          subject = command.join(" ");
-      } catch {
-        // Older permission details may be plain text.
-      }
-    }
+    const subject = permissionSubject(event, attachedTool, stint.events);
     if (event.kind === "switch_mode")
       return (
         <AnimatedDisclosure
           label={
             <span>
-              {pending
-                ? t.conversation.waitingBelow
-                : outcome === t.needsYou.permissionFailed
-                  ? outcome
-                  : decision?.type === "permission" &&
-                      decision.decision.outcome === "selected" &&
-                      ["allow_once", "allow_always"].includes(decision.decision.kind)
-                    ? stint.stage === "implement"
-                      ? t.conversation.planImplementApproved
-                      : t.conversation.planDocumentsApproved
-                    : decision?.type === "permission" && decision.decision.outcome === "selected"
-                      ? t.conversation.approvalDecline
-                      : outcome}
+              {pending ? (
+                <span className="inline-flex items-center gap-1 text-xs text-attention-foreground">
+                  <requestKinds.permission.icon className="size-3" aria-hidden="true" />
+                  {t.conversation.waitingApproval}
+                </span>
+              ) : outcome === t.needsYou.permissionFailed ? (
+                outcome
+              ) : decision?.type === "permission" &&
+                decision.decision.outcome === "selected" &&
+                ["allow_once", "allow_always"].includes(decision.decision.kind) ? (
+                stint.stage === "implement" ? (
+                  t.conversation.planImplementApproved
+                ) : (
+                  t.conversation.planDocumentsApproved
+                )
+              ) : decision?.type === "permission" && decision.decision.outcome === "selected" ? (
+                t.conversation.approvalDecline
+              ) : (
+                outcome
+              )}
             </span>
           }
         >
-          <details>
-            <summary>{t.conversation.agentWording}</summary>
+          <Disclosure label={t.conversation.agentWording}>
             <p>{subject}</p>
             {event.options.map((option) => (
               <p key={option.optionId}>{option.name}</p>
             ))}
-          </details>
+          </Disclosure>
           <PermissionDetails details={event.details} />
         </AnimatedDisclosure>
       );
+    const kind = attachedTool?.kind ?? event.kind;
+    const Icon =
+      kind === "execute"
+        ? Terminal
+        : kind === "read"
+          ? Eye
+          : ["edit", "delete", "move"].includes(kind ?? "")
+            ? FilePenLine
+            : Wrench;
     return (
       <div
         ref={row}
         data-permission-id={pending ? identity : undefined}
-        className={`min-w-0 py-1 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) ${attachedTool ? "ml-6" : ""}`}
+        className="min-w-0 py-1 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)"
       >
         {pending ? (
-          (!attachedTool ||
-            (!attachedTool.command && event.title && event.title !== attachedTool.title)) && (
-            <p className="min-w-0 break-words text-muted-foreground">{subject}</p>
-          )
+          <div className="flex min-w-0 items-start gap-2">
+            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ApprovalText text={subject} label={event.title ?? t.stints.permissionRequested} />
+          </div>
         ) : (
           <p role="status" className="text-muted-foreground">
             {subject} · {outcome}
           </p>
         )}
         {pending ? (
-          <PermissionAnswer
-            timeline
-            notify={false}
-            showContext={false}
-            stintId={stint.id}
-            request={pending}
-            profile={profile}
-          />
+          <div className="ms-6">
+            <PermissionAnswer
+              timeline
+              notify={false}
+              showContext={false}
+              stintId={stint.id}
+              request={pending}
+              profile={profile}
+            />
+          </div>
         ) : null}
       </div>
     );
@@ -588,13 +600,12 @@ export function StintStream({
               {event.text}
             </Markdown>
             {next?.type === "permission_request" && (
-              <details>
-                <summary>{t.conversation.agentWording}</summary>
+              <Disclosure label={t.conversation.agentWording}>
                 <p>{next.title}</p>
                 {next.options.map((option) => (
                   <p key={option.optionId}>{option.name}</p>
                 ))}
-              </details>
+              </Disclosure>
             )}
           </AnimatedDisclosure>
         );

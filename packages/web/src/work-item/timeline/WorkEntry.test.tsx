@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { WorkEntry } from "./WorkEntry";
+import { QuestionEntry, WorkEntry } from "./WorkEntry";
 
 test("finished turns omit stale in-progress status", async () => {
   const user = (await import("@testing-library/user-event")).default.setup();
@@ -141,3 +141,16 @@ test.each(["read", "edit", "search", "delete", "move", "fetch", "other"])(
     expect(screen.getByText(/failed/)).toBeVisible();
   },
 );
+
+test("waiting question retains its text and exposes the complete truncated label", () => {
+  const message = `Please choose ${"a long answer ".repeat(30).trimEnd()}`;
+  render(
+    <QuestionEntry
+      waiting
+      event={{ type: "question_request", requestId: "q", message, questions: [], schema: {} }}
+    />,
+  );
+  const text = screen.getByTitle(`Waiting for your answer · ${message}`);
+  expect(text).toHaveAttribute("data-truncate");
+  expect(text).toHaveAttribute("title", `Waiting for your answer · ${message}`);
+});

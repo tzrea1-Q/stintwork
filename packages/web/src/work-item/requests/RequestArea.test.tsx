@@ -54,7 +54,7 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   expect(await within(row).findByRole("alert")).toHaveTextContent("Try again");
   expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
-  await user.click(within(area).getByRole("button", { name: /Ready to close/ }));
+  await user.click(within(area).getByRole("button", { name: /is ready for your approval/ }));
   expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
@@ -361,7 +361,7 @@ test("question attaches above the persistent composer and submits from its foote
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
   const composer = screen.getByRole("group", { name: "Reply to the agent" });
-  expect(area.getAttribute("class")).toContain("rounded-t-xl");
+  expect(area.querySelector("[data-composer-banner-surface=attached]")).not.toBeNull();
   expect(area.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
   expect(within(composer).getByText("Codex")).toBeVisible();
@@ -464,7 +464,7 @@ test("only the expanded close card requests a preview", async () => {
     );
   window.history.replaceState(null, "", `/?view=pipeline&item=${item.slug}`);
   const view = render(<Board snapshot={snapshot} />);
-  const bar = await screen.findByRole("button", { name: /Ready to close/ });
+  const bar = await screen.findByRole("button", { name: /is ready for your approval/ });
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
     0,
   );
@@ -481,7 +481,10 @@ test("only the expanded close card requests a preview", async () => {
   window.history.replaceState(null, "", "/");
 });
 
-test("a pending question remains above the visible close action", async () => {
+test("a stage banner joins the question and puts the pager in its actions", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ proposals: [], blockers: [], unresolved: null })),
+  );
   const { questionsFromSchema, summarizeStint } = await import("@stintwork/core");
   const schema = {
     type: "object",
@@ -512,8 +515,24 @@ test("a pending question remains above the visible close action", async () => {
   item.stints = [summarizeStint(stint)];
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
-  expect(screen.getByRole("radio", { name: "A" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeVisible();
+  const question = screen.getByRole("radio", { name: "A" });
+  const approval = screen.getByRole("button", { name: "Approve and move to Spec" });
+  expect(question).toBeVisible();
+  expect(approval).toBeVisible();
+  const stage = approval.closest("[data-composer-banner-surface]");
+  const questionBanner = question.closest("[data-composer-banner-surface]");
+  if (!stage || !questionBanner) throw new Error("Missing attached banners");
+  expect(
+    stage.compareDocumentPosition(questionBanner) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Next request" }));
+  const actions = screen
+    .getByRole("button", { name: "Previous request" })
+    .closest("[data-slot=composer-banner-actions]");
+  expect(actions).toContainElement(
+    await screen.findByRole("button", { name: "Approve and move to Spec" }),
+  );
+  expect(actions).toHaveTextContent("2 / 2");
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -569,14 +588,16 @@ test("handoff permission is inline with secondary options and a durable answer",
   const view = render(<Board snapshot={snapshot} />);
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing handoff permission");
-  await waitFor(() => expect(within(row).getByRole("button", { name: "Approve" })).toHaveFocus());
+  expect(within(row).getByRole("button", { name: "Approve" })).not.toHaveFocus();
   expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(within(row).getByRole("button", { name: "Decline" })).toBeEnabled();
   expect(within(row).queryByRole("button", { name: "Always approve" })).toBeNull();
   expect(within(row).queryByText("Full permission JSON")).toBeNull();
   await user.click(within(row).getByRole("button", { name: "More" }));
-  expect(within(row).getByRole("button", { name: "Always approve" })).toBeVisible();
-  expect(within(row).getByText("Full permission JSON")).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Always approve" })).toBeVisible();
+  await user.click(screen.getByRole("menuitem", { name: "Show details" }));
+  expect(screen.getByText("Full permission JSON")).toBeVisible();
+  await user.keyboard("{Escape}");
   await user.click(within(row).getByRole("button", { name: "Approve" }));
   expect(fetcher).toHaveBeenCalledWith(
     `/api/stints/${stint.id}/permissions/${request.requestId}`,
@@ -606,5 +627,83 @@ test("Needs you opens and focuses the selected permission in the timeline", asyn
   await waitFor(() => expect(within(row).getByRole("button", { name: "Approve" })).toHaveFocus());
   expect(within(row).getByRole("button", { name: "Approve" })).toBeVisible();
   view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("permission arrival leaves the composer's draft and focus untouched", async () => {
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  const reply = screen.getByRole("textbox", { name: "Reply to the agent" });
+  await user.click(reply);
+  await user.type(reply, "draft response");
+  const updated = structuredClone(snapshot);
+  if (!updated.workItems[0].activeStint) throw new Error("Missing active stint");
+  updated.workItems[0].activeStint.events.push(recoveryPermission("live"));
+  view.rerender(<Board snapshot={updated} />);
+  await screen.findByRole("button", { name: "Approve" });
+  expect(reply).toHaveFocus();
+  expect(reply).toHaveValue("draft response");
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("board shows recovery and pending approval together", () => {
+  const stint = { ...recoveryStint("resuming"), events: [recoveryPermission("reconnecting")] };
+  window.history.replaceState(null, "", "/?view=pipeline");
+  const view = render(<Board snapshot={recoverySnapshot(stint)} />);
+  const card = screen.getByRole("article", { name: /^recovery:/ });
+  expect(within(card).getByText("Resuming stint…")).toBeVisible();
+  expect(within(card).getByText("Waiting for approval")).toBeVisible();
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("off-screen permission banner shows the first command line with the full visible title", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        if (target.hasAttribute("data-permission-id")) {
+          queueMicrotask(() =>
+            this.callback(
+              [{ isIntersecting: false, target } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+      }
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const permission = {
+    ...recoveryPermission("live"),
+    title: "Short title",
+    details: JSON.stringify({ rawInput: { command: "echo full command\nsecond line" } }),
+  };
+  const tool = {
+    type: "tool_call" as const,
+    toolCallId: permission.toolCallId,
+    command: "tool fallback\nsecond line",
+  };
+  const stint = { ...recoveryStint("resumed"), waiting: false, events: [tool, permission] };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(stint)} />);
+  const text = await screen.findByText("Waiting for approval · echo full command");
+  expect(text).toHaveAttribute("data-truncate");
+  expect(text).toHaveAttribute("title", "Waiting for approval · echo full command");
+  view.rerender(
+    <Board
+      snapshot={recoverySnapshot({ ...stint, events: [tool, { ...permission, details: "{}" }] })}
+    />,
+  );
+  const fallback = await screen.findByText("Waiting for approval · tool fallback");
+  expect(fallback).toHaveAttribute("title", "Waiting for approval · tool fallback");
+  view.unmount();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });

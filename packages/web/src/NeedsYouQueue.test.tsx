@@ -337,13 +337,16 @@ test("Needs you opens a slide-over with source, waiting time, full command and p
   const { rerender } = render(<Board snapshot={attentionSnapshot()} />);
   expect(document.title).toBe("Permission requests need your attention · (1) Project · Stintwork");
   const card = within(screen.getByRole("article", { name: /^first:/ }));
-  expect(card.getByLabelText("1 open attention items")).toHaveTextContent("Needs you · 1");
+  expect(card.getByText("Waiting for approval")).toHaveTextContent("Waiting for approval");
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
   expect(screen.getByRole("button", { name: "Close Needs you" })).toHaveFocus();
   expect(within(queue).getByText(/Test Agent · Ticket 01/)).toBeInTheDocument();
   expect(within(queue).getByText(/Ticket 01 · Stint/)).toHaveTextContent("stint");
-  expect(within(queue).getByText(/Waiting/)).toHaveAttribute("datetime", "2026-10-09T10:15:00Z");
+  expect(within(queue).getByText(/Waiting/, { selector: "time" })).toHaveAttribute(
+    "datetime",
+    "2026-10-09T10:15:00Z",
+  );
   expect(within(queue).getByText(/pnpm test --filter/).textContent).toBe(
     "pnpm test --filter /full/path/to/project\n/full/path/to/file.ts",
   );
@@ -351,7 +354,7 @@ test("Needs you opens a slide-over with source, waiting time, full command and p
   rerender(<Board snapshot={attentionSnapshot([])} />);
   expect(screen.getByRole("button", { name: "Needs you 0", hidden: true })).toBeInTheDocument();
   expect(document.title).toBe("Project · Stintwork");
-  expect(screen.queryByLabelText("1 open attention items")).not.toBeInTheDocument();
+  expect(card.queryByText("Waiting for approval")).not.toBeInTheDocument();
   expect(within(queue).getByText("Nothing needs you right now.")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1079,9 +1082,9 @@ test.each(["en", "zh-CN"] as const)(
     expect(articles).toHaveLength(7);
     const sorted = sortAttentionItems(snapshot.attentionItems);
     const icons = [
-      "shield-check",
+      "shield",
       "brain",
-      "list-checks",
+      "shield",
       "key-round",
       "message-circle-question",
       "triangle-alert",

@@ -430,7 +430,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await summary.focus();
       await page.keyboard.press("Enter");
       await expect(live.locator("p").filter({ hasText: "Thinking here" })).toBeVisible();
-      await live.getByText("Command", { exact: true }).click();
+      const permission = live.locator("[data-permission-id]");
+      await expect(permission.locator("[data-approval-detail]").first()).toHaveText("echo hello");
+      await permission
+        .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
+        .click();
+      expect(answers).toBe(1);
+      await live.getByRole("button", { name: "Command" }).click();
       const output = live
         .getByRole("region", { name: t.codeBlock })
         .filter({ hasText: "Long output" });
@@ -438,12 +444,6 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
         true,
       );
-      const permission = live.locator("[data-permission-id]");
-      await expect(permission.locator(":scope > p").first()).toHaveText("echo hello");
-      await permission
-        .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
-        .click();
-      expect(answers).toBe(1);
       await expect(
         logs.nth(0).getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
       ).toHaveCount(0);

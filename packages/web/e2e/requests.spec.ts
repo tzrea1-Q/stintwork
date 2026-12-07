@@ -48,14 +48,16 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(page.locator("[data-working-row]")).toBeVisible();
         await expect(
           permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
-        ).toBeFocused();
+        ).not.toBeFocused();
         await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
         await permission.getByRole("button", { name: t.conversation.approvalMore }).focus();
         await page.keyboard.press("Enter");
         await expect(
-          permission.getByRole("button", { name: t.conversation.approvalAlwaysApprove }),
+          page.getByRole("menuitem", { name: t.conversation.approvalAlwaysApprove }),
         ).toBeVisible();
-        await expect(permission.getByText(t.needsYou.fullPermissionJson)).toBeVisible();
+        await page.getByRole("menuitem", { name: t.conversation.approvalShowDetails }).click();
+        await expect(page.getByText(t.needsYou.fullPermissionJson)).toBeVisible();
+        await page.keyboard.press("Escape");
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("inline-permission.png") });
         await permission
@@ -114,9 +116,11 @@ for (const language of ["en", "zh-CN"] as const) {
         const actions = area.locator("[data-request-actions]");
         await expect(actions).toHaveCount(1);
         await expect(actions.getByRole("button", { name: label })).toBeVisible();
-        const body = area.locator("[data-request-body]");
+        if (label === t.conversation.closeStage.confirmApprove) {
+          expect(await area.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+        }
         for (const position of [0, 1]) {
-          await body.evaluate((node, fraction) => {
+          await area.evaluate((node, fraction) => {
             node.scrollTop = fraction * node.scrollHeight;
           }, position);
           const bounds = await actions.boundingBox();
@@ -131,9 +135,11 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toBeVisible();
       await expect(
         permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
-      ).toBeFocused();
+      ).not.toBeFocused();
       await permission.getByRole("button", { name: t.conversation.approvalMore }).click();
-      await expect(permission.getByText(t.needsYou.fullPermissionJson)).toBeVisible();
+      await page.getByRole("menuitem", { name: t.conversation.approvalShowDetails }).click();
+      await expect(page.getByRole("dialog").getByText(t.needsYou.fullPermissionJson)).toBeVisible();
+      await page.keyboard.press("Escape");
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
       await area
         .getByRole("button", {

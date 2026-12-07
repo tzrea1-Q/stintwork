@@ -5,11 +5,13 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingApprovalActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, StintEvent } from "@stintwork/core";
-import { Fragment, useState } from "react";
+import { useState } from "react";
+import { Shield } from "lucide-react";
 import { toast } from "sonner";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { PermissionDetails } from "./PermissionDetails";
-import { Button } from "./ui/Button";
+import { Button, InlineButton } from "./ui/Button";
+import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -124,7 +126,7 @@ function PermissionAnswerBinding({
     const secondary = request.options.filter((option) => !primary.includes(option));
     const focusOption = primary.find((option) => option.kind === "allow_once") ?? primary[0];
     return (
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-5">
         {submitted ? (
           <p role="status">
             {t.stints.permissionAnswered}{" "}
@@ -132,67 +134,70 @@ function PermissionAnswerBinding({
           </p>
         ) : (
           <>
-            <span role="status" className="text-attention-foreground">
+            <span
+              role="status"
+              className="inline-flex items-center gap-1 text-attention-foreground"
+            >
+              <Shield className="size-3" aria-hidden="true" />
               {request.binding === "reconnecting"
                 ? t.needsYou.reconnectingPermission
                 : t.conversation.waitingApproval}
             </span>
+            <span aria-hidden="true">·</span>
             {primary.map((option) => (
-              <Fragment key={option.optionId}>
-                <span aria-hidden="true">·</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-auto min-h-0 rounded-none px-0 py-0 hover:underline"
-                  data-permission-primary={option === focusOption ? "" : undefined}
-                  aria-disabled={disabled || undefined}
-                  title={option.name}
-                  aria-description={option.name}
-                  onClick={() => {
-                    if (!disabled) void answer(option.optionId);
-                  }}
-                >
-                  {label(option)}
-                </Button>
-              </Fragment>
+              <InlineButton
+                key={option.optionId}
+                tone={option.kind === "reject_once" ? "muted" : "default"}
+                data-permission-primary={option === focusOption ? "" : undefined}
+                disabled={disabled}
+                aria-disabled={disabled || undefined}
+                title={
+                  option.kind === "reject_once" && profile?.capabilities.declineEndsTurn
+                    ? t.needsYou.declineEndsCurrentTurn
+                    : option.name
+                }
+                aria-description={
+                  option.kind === "reject_once" && profile?.capabilities.declineEndsTurn
+                    ? t.needsYou.declineEndsCurrentTurn
+                    : option.name
+                }
+                onClick={() => void answer(option.optionId)}
+              >
+                {label(option)}
+              </InlineButton>
             ))}
           </>
         )}
-        <span aria-hidden="true">·</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-auto min-h-0 rounded-none px-0 py-0 hover:underline"
-          aria-expanded={moreOpen}
-          onClick={() => setMoreOpen(!moreOpen)}
-        >
-          {t.conversation.approvalMore}
-        </Button>
-        {moreOpen && (
-          <div className="min-w-0 basis-full space-y-2 pl-6">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InlineButton tone="muted">{t.conversation.approvalMore}</InlineButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="end">
             {!submitted &&
               secondary.map((option) => (
-                <Button
+                <DropdownMenuItem
                   key={option.optionId}
-                  type="button"
-                  variant="secondary"
-                  size="sm"
                   disabled={disabled}
-                  title={option.name}
                   aria-description={option.name}
-                  onClick={() => void answer(option.optionId)}
+                  onSelect={() => void answer(option.optionId)}
                 >
                   {label(option)}
-                </Button>
+                </DropdownMenuItem>
               ))}
+            <DropdownMenuItem onSelect={() => setMoreOpen(true)}>
+              {t.conversation.approvalShowDetails}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
+          <DialogContent onKeyDown={(event) => event.stopPropagation()}>
+            <DialogTitle>{t.conversation.approvalShowDetails}</DialogTitle>
             <PermissionDetails details={request.details} />
             {profile?.capabilities.declineEndsTurn && (
               <p className="text-attention-foreground">{t.needsYou.declineEndsCurrentTurn}</p>
             )}
-          </div>
-        )}
+          </DialogContent>
+        </Dialog>
         {error && (
           <p role="alert" className="warning text-attention-foreground">
             {error}

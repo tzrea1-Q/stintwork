@@ -6,7 +6,7 @@ import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react"
 import { m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { kinds } from "./attention-kinds";
+import { kinds, requestKinds } from "./attention-kinds";
 import { CheckpointWarnings } from "./CheckpointWarnings";
 import { formatDuration } from "./duration";
 import { GateSummary } from "./GateSummary";
@@ -330,6 +330,17 @@ export function NeedsYouQueue({
                       tabIndex={-1}
                       className="attention-item border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
                     >
+                      {(request.kind === "question" || request.kind === "close-stage") &&
+                        (() => {
+                          const status = requestKinds[request.kind];
+                          const Icon = status.icon;
+                          return (
+                            <p className="inline-flex items-center gap-1 text-xs text-attention-foreground">
+                              <Icon className="size-3" aria-hidden="true" />
+                              {t.conversation[status.text]}
+                            </p>
+                          );
+                        })()}
                       <h3>
                         {request.kind === "question"
                           ? t.conversation.inputRequested
@@ -422,6 +433,20 @@ export function NeedsYouQueue({
                     <span className="absolute left-0 top-3">
                       <IconChip icon={presentation.icon} tone={presentation.tone} />
                     </span>
+                    {(item.kind === "permission" ||
+                      item.kind === "gate-ready" ||
+                      item.kind === "memory-proposal") &&
+                      (() => {
+                        const status =
+                          requestKinds[item.kind === "gate-ready" ? "close-stage" : item.kind];
+                        const Icon = status.icon;
+                        return (
+                          <p className="inline-flex items-center gap-1 text-xs text-attention-foreground">
+                            <Icon className="size-3" aria-hidden="true" />
+                            {t.conversation[status.text]}
+                          </p>
+                        );
+                      })()}
                     <h3>{title}</h3>
                     <p className="muted text-muted-foreground" data-queue-metadata>
                       {item.agent && item.kind !== "login-required" && (

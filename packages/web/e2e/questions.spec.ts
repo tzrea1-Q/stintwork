@@ -121,7 +121,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const working = conversation.locator("[data-working-row]");
         await expect(working).toBeVisible();
         const questionRow = conversation
-          .getByText(`${t.conversation.inputRequested} · Please choose`)
+          .getByText(`${t.conversation.waitingYourAnswer} · Please choose`)
           .first();
         await expect(questionRow).toBeVisible();
         expect((await working.boundingBox())?.y).toBeLessThan(

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { attentionSnapshot } from "./attention-test-fixtures";
 import { Board } from "./Board";
+import { MemoryProposal } from "./MemoryProposal";
 
 const proposal: MemoryProposalAttentionItem = {
   kind: "memory-proposal",
@@ -132,4 +133,19 @@ test("proposal card labels the path and styles hunk lines without changing diff 
   expect(code.querySelector('[data-diff-kind="added"]')).toHaveClass("bg-success-soft");
   expect(code.querySelectorAll("[data-diff-kind]")).toHaveLength(2);
   expect(code.querySelector("pre")).toHaveClass("overflow-auto");
+});
+
+test("request panel keeps decisions in the banner and shows only diff hunks", async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", fetcher);
+  render(<MemoryProposal item={proposal} onError={() => {}} requestPanel />);
+  const diff = screen.getByRole("region", { name: "Diff for GLOSSARY.md" });
+  expect(diff).toHaveTextContent("@@ -1 +1 @@");
+  expect(diff).not.toHaveTextContent("diff --git");
+  const accept = screen.getByRole("button", { name: "Accept memory proposal" });
+  expect(accept.closest("[data-request-actions]")).toContainElement(
+    screen.getByRole("button", { name: "Reject memory proposal" }),
+  );
+  await userEvent.setup().click(accept);
+  expect(fetcher).toHaveBeenCalledOnce();
 });

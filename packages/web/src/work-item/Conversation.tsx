@@ -15,6 +15,7 @@ import {
 } from "@stintwork/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
+import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
@@ -203,7 +204,10 @@ function Segment({
         ?.filter((proposal) => proposal.stintId === stint.id)
         .map((proposal) => (
           <p key={proposal.id} className="py-2 text-sm text-muted-foreground">
-            {proposal.path} · {state.t.conversation.waitingBelow}
+            {proposal.path} · <Shield className="inline size-3 text-attention-foreground" />{" "}
+            <span className="text-xs text-attention-foreground">
+              {state.t.conversation.waitingApproval}
+            </span>
           </p>
         ))}
 
@@ -216,7 +220,10 @@ function Segment({
             {state.t.stints.conversationGate(
               state.stage ? stageName(state.workflow, state.stage, state.t) : stint.stage,
             )}{" "}
-            · {state.t.conversation.waitingBelow}
+            · <Shield className="inline size-3 text-attention-foreground" />{" "}
+            <span className="text-xs text-attention-foreground">
+              {state.t.conversation.waitingApproval}
+            </span>
           </p>
         )}
       {last &&

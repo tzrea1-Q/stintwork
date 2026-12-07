@@ -1160,8 +1160,8 @@ test("a permission is attached to its matching tool step", () => {
   const view = render(<StintStream stint={stint([thought, tool, request])} conversation />);
   const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
-  const step = screen.getByRole("button", { name: "Run git" });
-  expect(step.parentElement?.parentElement).toContainElement(row);
+  expect(screen.queryByRole("button", { name: "Run git" })).toBeNull();
+  expect(within(row).getByText("git add")).toBeVisible();
   expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
@@ -1183,7 +1183,7 @@ test("matched command carries the approval line and focuses the localized primar
   expect(screen.queryByText("Write probe file")).toBeNull();
   const approve = within(row).getByRole("button", { name: "Approve" });
   expect(approve).toHaveAccessibleDescription("Yes, proceed");
-  await vi.waitFor(() => expect(approve).toHaveFocus());
+  expect(approve).not.toHaveFocus();
   expect(within(row).getByRole("button", { name: "Decline" })).toBeVisible();
   expect(within(row).getByRole("button", { name: "More" })).toHaveAttribute(
     "aria-expanded",
@@ -1223,10 +1223,10 @@ test.each(["en", "zh-CN"] as const)(
     expect(screen.getByRole("button", { name: "Agent custom" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: t.conversation.approvalMore }));
     expect(
-      screen.getByRole("button", { name: t.conversation.approvalAlwaysApprove }),
+      screen.getByRole("menuitem", { name: t.conversation.approvalAlwaysApprove }),
     ).toHaveAccessibleDescription("Agent always allow");
     expect(
-      screen.getByRole("button", { name: t.conversation.approvalAlwaysDecline }),
+      screen.getByRole("menuitem", { name: t.conversation.approvalAlwaysDecline }),
     ).toHaveAccessibleDescription("Agent always reject");
   },
 );
@@ -1426,4 +1426,56 @@ test("queued and withdrawn replies stay out of the conversation stream", () => {
     />,
   );
   expect(view.getByText("Queued text")).toBeVisible();
+});
+
+test("an arriving permission does not steal focus from a reply being typed", async () => {
+  const user = userEvent.setup();
+  const view = render(
+    <>
+      <textarea aria-label="Reply" />
+      <StintStream stint={stint([])} conversation />
+    </>,
+  );
+  const reply = screen.getByRole("textbox", { name: "Reply" });
+  await user.click(reply);
+  await user.type(reply, "draft reply");
+  view.rerender(
+    <>
+      <textarea aria-label="Reply" />
+      <StintStream stint={stint([request])} conversation />
+    </>,
+  );
+  await screen.findByRole("button", { name: "Approve" });
+  expect(reply).toHaveFocus();
+  expect(reply).toHaveValue("draft reply");
+});
+
+test("permission without a command or paths shows the request title", () => {
+  const tool = {
+    type: "tool_call" as const,
+    toolCallId: "git",
+    kind: "other",
+    title: "Short tool title",
+  };
+  const pending = { ...request, title: "Run the agent-specific action", details: "{}" };
+  const view = render(<StintStream stint={stint([tool, pending])} conversation />);
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing permission row");
+  expect(within(row).getByText("Run the agent-specific action")).toBeVisible();
+});
+
+test("full 40 kB command from request details wins over the attached tool's cut title", () => {
+  const command = `git apply <<'PATCH'\n${"x".repeat(40_000)}\nPATCH`;
+  const tool = {
+    type: "tool_call" as const,
+    toolCallId: "git",
+    kind: "execute",
+    title: "git apply…",
+    command: "git apply…",
+  };
+  const pending = { ...request, details: JSON.stringify({ rawInput: { command } }) };
+  const view = render(<StintStream stint={stint([tool, pending])} conversation />);
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing permission row");
+  expect(row.querySelector("[data-approval-detail=complete]")?.textContent).toBe(command);
 });

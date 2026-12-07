@@ -121,7 +121,7 @@ for (const language of ["en", "zh-CN"] as const) {
           drawer
             .locator("[data-permission-id]")
             .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
-        ).toBeFocused();
+        ).not.toBeFocused();
         const divider = live.locator(":scope > details > summary");
         await divider.click();
         await expect(

@@ -4,7 +4,7 @@
 
 import { questionContent, type StintEvent } from "@stintwork/core";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
 import { Textarea } from "../../ui/Textarea";
@@ -18,10 +18,12 @@ export function QuestionPanel({
   request,
   onReady,
   onInput,
+  pager,
 }: {
   stintId: string;
   request: QuestionRequest;
   onReady?: (ready: boolean) => void;
+  pager?: ReactNode;
   onInput?: (input: {
     value: string;
     disabled: boolean;
@@ -225,18 +227,24 @@ export function QuestionPanel({
           event.preventDefault();
           void submit();
         }}
-        className="space-y-3 py-3"
+        className="space-y-3 py-3 text-foreground"
       >
-        <p>{request.message}</p>
-        <div className="flex gap-2">
-          {!onReady && (
-            <Button type="submit" variant="primary" disabled={pending}>
-              {t.conversation.submit}
+        <div
+          data-composer-question-header
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
+          <p>{request.message}</p>
+          <div className="flex gap-2">
+            {pager}
+            {!onReady && (
+              <Button type="submit" variant="primary" disabled={pending}>
+                {t.conversation.submit}
+              </Button>
+            )}
+            <Button type="button" disabled={pending} onClick={() => void submit(true)}>
+              {t.conversation.decline}
             </Button>
-          )}
-          <Button type="button" disabled={pending} onClick={() => void submit(true)}>
-            {t.conversation.decline}
-          </Button>
+          </div>
         </div>
         {error && <p role="alert">{t.conversation.actionFailed}</p>}
       </form>
@@ -260,12 +268,18 @@ export function QuestionPanel({
       onKeyUpCapture={(event) => {
         if (event.key.startsWith("Arrow")) arrowKey.current = false;
       }}
-      className="space-y-3 py-3"
+      className="space-y-3 py-3 text-foreground"
     >
       <div className="px-1">
-        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>{codex ? question.prompt : question.title}</span>
-          <div className="flex items-center gap-2">
+        <div
+          data-composer-question-header="padded"
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+        >
+          <span className="min-w-0 flex-1 text-foreground">
+            {codex ? question.prompt : question.title}
+          </span>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {pager}
             {questions.length > 1 && (
               <div className="flex items-center gap-2">
                 <TooltipProvider>

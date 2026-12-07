@@ -20,6 +20,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import { requestKinds } from "../../attention-kinds";
 import { stintEventKind, useLanguage } from "../../i18n/language";
 import { CodeBlock } from "../../ui/CodeBlock";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
@@ -31,7 +32,9 @@ type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edi
 
 export function QuestionEntry({
   event,
+  waiting = false,
 }: {
+  waiting?: boolean;
   event: Extract<StintEvent, { type: "question_request" | "question_answer" }>;
 }) {
   const { t } = useLanguage();
@@ -49,6 +52,17 @@ export function QuestionEntry({
                 ? t.conversation.declined
                 : t.stints.cancelled
           }`;
+  if (waiting && event.type === "question_request") {
+    const message = `${t.conversation.waitingYourAnswer} · ${event.message}`;
+    return (
+      <div className="flex min-w-0 items-center gap-1 text-xs text-attention-foreground">
+        <requestKinds.question.icon className="size-3 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate" data-truncate title={message}>
+          {message}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-(--conversation-row-height) min-w-0 items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
       <MessageCircle className="size-4 shrink-0" aria-hidden="true" />

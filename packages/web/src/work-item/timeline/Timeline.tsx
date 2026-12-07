@@ -87,6 +87,15 @@ export function Timeline({
         previous.events[0].type === "tool_call" &&
         previous.events[0].toolCallId === row.event.toolCallId
       ) {
+        const permission = row.event;
+        const waiting =
+          !replay &&
+          pendingStintPermissions(stint).some(
+            (request) =>
+              request.requestId === permission.requestId &&
+              request.attemptId === permission.attemptId,
+          );
+        if (waiting) return renderEvent(row.event, index, false, previous.events[0]);
         return (
           <WorkEntry
             key={`permission-step:${index}`}
@@ -102,6 +111,15 @@ export function Timeline({
           <QuestionEntry
             key={`${row.event.type}:${row.event.requestId}:${index}`}
             event={row.event}
+            waiting={
+              row.event.type === "question_request" &&
+              !replay &&
+              pendingStintQuestions(stint).some(
+                (request) =>
+                  row.event.type === "question_request" &&
+                  request.requestId === row.event.requestId,
+              )
+            }
           />
         );
       const afterWork =

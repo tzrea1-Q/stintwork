@@ -33,7 +33,6 @@ export function Composer({
   projectPermissionLevel = "edit-freely",
   mode = "plain",
   question,
-  attached = false,
   recoveryBlocked = false,
   onOptimisticReply,
 }: {
@@ -53,7 +52,6 @@ export function Composer({
       change: (value: string) => void;
     };
   };
-  attached?: boolean;
   onOptimisticReply?: (
     reply: { stintId: string; id: string; text: string },
     rejected?: boolean,
@@ -455,7 +453,7 @@ export function Composer({
             void interrupt();
           }
         }}
-        className={`min-w-0 w-full shrink-0 space-y-2 border border-input bg-card p-2 ${attached ? "relative z-10 rounded-xl" : "rounded-xl"}`}
+        className="relative z-10 min-w-0 w-full shrink-0 space-y-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring"
       >
         {mode !== "finish" && (
           <Textarea
@@ -470,7 +468,7 @@ export function Composer({
                   : t.conversation.replyPlaceholder(agent)
             }
             rows={1}
-            className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-sm leading-5 shadow-none"
+            className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-base leading-5 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
             value={question ? (question.input?.value ?? "") : text}
             disabled={!!closed || pending || !!question?.input?.disabled}
             onChange={(event) => {
