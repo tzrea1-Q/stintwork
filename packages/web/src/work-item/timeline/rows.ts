@@ -204,6 +204,14 @@ export function deriveTimelineRows(
   };
   for (const [index, event] of stint.events.entries()) {
     if (handoffMessages.has(event)) continue;
+    if (
+      (event.type === "other" && event.kind === "settings_unavailable") ||
+      (event.type === "message" && event.message?.code === "agent.settingUnavailable")
+    ) {
+      flushTurn(false);
+      rows.push({ kind: "message", event });
+      continue;
+    }
     if (isSetup(event) || (event.type === "message" && index < preparationEnd)) {
       setup.push(event);
       continue;

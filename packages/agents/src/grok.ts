@@ -29,7 +29,7 @@ export function createGrokAgent(
   return {
     ...grokProfile,
     launch,
-    async prepare({ signal, cwd }) {
+    async prepare({ signal, cwd, onConfigOptions, onModelOptionsProbe }) {
       const executable = installedAgentIdentity("grok", env);
       if (!executable) throw new CoreTextError({ code: "agent.grokMissing" });
       const { stdout } = await promisify(execFile)(executable.path, ["--version"], {
@@ -45,8 +45,24 @@ export function createGrokAgent(
         agent: "grok",
         cwd,
         prompt: "",
-        onEvent: () => {},
+        onEvent: (event) => {
+          if (
+            event.type === "other" &&
+            event.kind === "config_option_update" &&
+            Array.isArray(event.update.configOptions)
+          )
+            onConfigOptions?.(event.update.configOptions);
+          if (
+            event.type === "other" &&
+            event.kind === "model_options_probe" &&
+            typeof event.update.model === "string" &&
+            Array.isArray(event.update.configOptions)
+          )
+            onModelOptionsProbe?.(event.update.model, event.update.configOptions);
+        },
         checkAvailability: true,
+        probeModelOptions: true,
+        probeModelOptionsTimeoutMs: 3000,
         nativeExecutable: executable.path,
       });
       let cancellation: Promise<void> | undefined;

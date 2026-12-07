@@ -528,6 +528,7 @@ export function Board({
         {view === "pipeline" && openItem && drawerItem && (
           <WorkItemDrawer
             conversation
+            projectPermissionLevel={snapshot.permissionLevel}
             mainHead={snapshot.mainHead}
             localTracker={snapshot.setup.tracker === "local-markdown"}
             workflows={snapshot.workflows}

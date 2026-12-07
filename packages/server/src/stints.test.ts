@@ -15,6 +15,7 @@ import {
   adapterPins,
   type AgentLauncher,
   type AgentStintOptions,
+  type AgentStintResult,
   type AgentPreparationOptions,
   type PreparedAgent,
 } from "@stintwork/agents";
@@ -37,6 +38,7 @@ import { createProjectServer } from "./index.js";
 import * as stintHistory from "./stint-history.js";
 import * as briefPreview from "./brief-preview.js";
 import * as workflowWrites from "./workflow-writes.js";
+import * as repoFiles from "./repo-files.js";
 
 const fixtures: {
   parent: string;
@@ -99,6 +101,258 @@ afterEach(async () => {
   }
   vi.unstubAllEnvs();
 });
+
+test("model loading requires explicit confirmation before preparing a missing adapter", async () => {
+  let prepares = 0;
+  let launches = 0;
+  const detectAvailability = vi.fn(async () => ({ available: true }));
+  const entry = {
+    ...codexProfile,
+    detectAvailability,
+    prepare: async (options: Omit<AgentPreparationOptions, "agent">) => {
+      prepares++;
+      await options.beforePrepare?.(
+        {
+          agent: "codex",
+          adapterVersion: "2.1.1",
+          source: "bundled",
+          reason: "missing",
+          phase: "selected",
+          downloadBytes: 1234,
+        },
+        options.signal ?? new AbortController().signal,
+      );
+      return {
+        source: "installed" as const,
+        reason: "native" as const,
+        executable: { path: process.execPath, version: "test", identity: "test" },
+      };
+    },
+    launch: (options: AgentStintOptions) => {
+      launches++;
+      options.onEvent({
+        type: "other",
+        kind: "config_option_update",
+        update: {
+          configOptions: [
+            {
+              id: "model",
+              category: "model",
+              name: "Model",
+              currentValue: "m",
+              options: [{ value: "m", name: "M" }],
+            },
+          ],
+        },
+      });
+      return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+    },
+  };
+  const { project } = await fixture(undefined, { agentRegistry: createAgentRegistry([entry]) });
+  const send = (confirm: boolean) =>
+    project.app.request("/api/agents/codex/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm }),
+    });
+  expect((await (await project.app.request("/api/agents/models")).json()).agents).toEqual({});
+  expect(detectAvailability).not.toHaveBeenCalled();
+  const missing = await send(false);
+  expect(missing.status).toBe(409);
+  expect(await missing.json()).toMatchObject({
+    code: "download-required",
+    download: { downloadBytes: 1234, source: "bundled" },
+  });
+  expect(launches).toBe(0);
+  expect((await send(true)).status).toBe(200);
+  expect(prepares).toBe(2);
+  expect(launches).toBe(1);
+  expect(
+    (await (await project.app.request("/api/agents/models")).json()).agents.codex.options[0]
+      .currentValue,
+  ).toBe("m");
+});
+
+test("cached model loading is single flight and never requires a download confirmation", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  let cancelled = 0;
+  const entry = {
+    ...codexProfile,
+    prepare: async () => {
+      calls++;
+      await gate;
+      return {
+        source: "installed" as const,
+        reason: "native" as const,
+        executable: { path: process.execPath, version: "test", identity: "test" },
+      };
+    },
+    launch: (options: AgentStintOptions) => {
+      options.onEvent({
+        type: "other",
+        kind: "config_option_update",
+        update: {
+          configOptions: [
+            { id: "model", name: "Model", currentValue: "a", options: [{ value: "a", name: "A" }] },
+          ],
+        },
+      });
+      return {
+        done: Promise.resolve({ stopReason: "end_turn" }),
+        cancel: async () => {
+          cancelled++;
+        },
+      };
+    },
+  };
+  const { project } = await fixture(undefined, { agentRegistry: createAgentRegistry([entry]) });
+  const load = () =>
+    project.app.request("/api/agents/codex/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+  const first = load();
+  const second = load();
+  try {
+    await expect.poll(() => calls).toBe(1);
+    release();
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    expect(cancelled).toBe(1);
+  } finally {
+    release();
+  }
+});
+
+test("starting a stint cancels and awaits the same agent's quiet model load", async () => {
+  let started = false;
+  let cleaned = false;
+  const entry = {
+    ...codexProfile,
+    prepare: async ({ signal }: Omit<AgentPreparationOptions, "agent">) => {
+      started = true;
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener(
+          "abort",
+          () => {
+            cleaned = true;
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+      throw new Error("cancelled");
+    },
+    launch: vi.fn(),
+  };
+  const launch: AgentLauncher = () => {
+    expect(cleaned).toBe(true);
+    return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+  };
+  const { project } = await fixture(launch, { agentRegistry: createAgentRegistry([entry]) });
+  const load = project.app.request("/api/agents/codex/models", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ quiet: true }),
+  });
+  await expect.poll(() => started).toBe(true);
+  const response = await start(project);
+  expect(response.status).toBe(201);
+  expect(cleaned).toBe(true);
+  expect((await load).status).toBe(409);
+});
+
+test("starting a stint waits for the quiet model probe process to be cleaned up", async () => {
+  let running = false;
+  let cleaned = false;
+  let cancelled = false;
+  let finish!: (result: AgentStintResult) => void;
+  const done = new Promise<AgentStintResult>((resolve) => {
+    finish = resolve;
+  });
+  const entry = {
+    ...codexProfile,
+    launch: () => {
+      running = true;
+      return {
+        done,
+        cancel: async () => {
+          cancelled = true;
+        },
+      };
+    },
+  };
+  const launch: AgentLauncher = () => {
+    expect(cleaned).toBe(true);
+    return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+  };
+  const { project } = await fixture(launch, { agentRegistry: createAgentRegistry([entry]) });
+  const load = project.app.request("/api/agents/codex/models", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ quiet: true }),
+  });
+  await expect.poll(() => running).toBe(true);
+  const starting = start(project);
+  await expect.poll(() => cancelled).toBe(true);
+  expect(cleaned).toBe(false);
+  cleaned = true;
+  finish({ stopReason: "cancelled" });
+  expect((await starting).status).toBe(201);
+  expect(cleaned).toBe(true);
+  expect((await load).status).toBe(409);
+});
+
+test("confirmed model loading waits for an unconfirmed request and retries preparation", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  const entry = {
+    ...codexProfile,
+    prepare: async (options: Omit<AgentPreparationOptions, "agent">) => {
+      calls++;
+      if (calls === 1) await gate;
+      await options.beforePrepare?.(
+        {
+          agent: "codex",
+          adapterVersion: "test",
+          source: "bundled",
+          reason: "missing",
+          phase: "selected",
+          downloadBytes: 1234,
+        },
+        options.signal ?? new AbortController().signal,
+      );
+      return {
+        source: "installed" as const,
+        reason: "native" as const,
+        executable: { path: process.execPath, version: "test", identity: "test" },
+      };
+    },
+    launch: () => ({ done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} }),
+  };
+  const { project } = await fixture(undefined, { agentRegistry: createAgentRegistry([entry]) });
+  const send = (confirm: boolean) =>
+    project.app.request("/api/agents/codex/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm }),
+    });
+  const first = send(false);
+  await expect.poll(() => calls).toBe(1);
+  const second = send(true);
+  release();
+  expect((await first).status).toBe(409);
+  expect((await second).status).toBe(200);
+  expect(calls).toBe(2);
+});
 function start(
   project: ReturnType<typeof createProjectServer>,
   body: unknown = { workItem: "first", ticket: 1, agent: "codex" },
@@ -145,6 +399,107 @@ test("an injected agent-neutral launcher records messages and a finished stint w
     status: "finished",
     events: [{ type: "message", text: "Recorded message" }],
   });
+});
+
+test("starting settings are logged before launch and passed to the agent", async () => {
+  let options: AgentStintOptions | undefined;
+  const { root, project } = await fixture((request) => {
+    options = request;
+    return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+  });
+  const response = await start(project, {
+    workItem: "first",
+    ticket: 1,
+    agent: "codex",
+    model: "m",
+    reasoning_effort: "high",
+    speed: "on",
+  });
+  expect(response.status).toBe(201);
+  const { stint }: { stint: Stint } = await response.json();
+  expect(options?.pendingSettings).toMatchObject({
+    model: "m",
+    reasoning_effort: "high",
+    speed: "on",
+  });
+  const text = await readFile(join(root, `.stintwork/local/stints/${stint.id}.jsonl`), "utf8");
+  const events =
+    foldStintLog(
+      text
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    )?.events ?? [];
+  expect(
+    events.filter((event) => event.type === "other" && event.kind === "settings_requested"),
+  ).toHaveLength(3);
+});
+
+test("a fresh catalog backfills the newest recorded stint without launching an agent", async () => {
+  const { root, project } = await fixture(({ onEvent }) => ({
+    done: Promise.resolve().then(() => {
+      onEvent({
+        type: "other",
+        kind: "config_option_update",
+        update: {
+          configOptions: [
+            {
+              id: "model",
+              category: "model",
+              name: "Model",
+              currentValue: "saved",
+              options: [{ value: "saved", name: "Saved" }],
+            },
+          ],
+        },
+      });
+      return { stopReason: "end_turn" };
+    }),
+    cancel: async () => {},
+  }));
+  const response = await start(project);
+  const { stint }: { stint: Stint } = await response.json();
+  await finished(project, stint.id);
+  const launch = vi.fn();
+  const other = createProjectServer(root, join(root, "web"), {
+    agentRegistry: createAgentRegistry([{ ...codexProfile, launch }]),
+    modelCatalogPath: join(root, "missing-model-cache.json"),
+  });
+  try {
+    const catalog = await (await other.app.request("/api/agents/models")).json();
+    expect(catalog.agents.codex.options[0].currentValue).toBe("saved");
+    expect(launch).not.toHaveBeenCalled();
+  } finally {
+    await other.stop();
+  }
+});
+
+test("a complete model catalog does not read stint logs", async () => {
+  const { root } = await fixture();
+  const cachePath = join(root, "catalog-test.json");
+  await writeFile(
+    cachePath,
+    JSON.stringify({
+      codex: {
+        options: [
+          { id: "model", name: "Model", currentValue: "a", options: [{ value: "a", name: "A" }] },
+        ],
+        effortsByModel: {},
+      },
+    }),
+  );
+  const server = createProjectServer(root, join(root, "web"), {
+    agentRegistry: createAgentRegistry([{ ...codexProfile, launch: vi.fn() }]),
+    modelCatalogPath: cachePath,
+  });
+  const read = vi.spyOn(repoFiles, "createNodeRepoFiles");
+  try {
+    expect((await server.app.request("/api/agents/models")).status).toBe(200);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+    await server.stop();
+  }
 });
 
 test("the workflow setup note persists its code and agent without translating the agent stream", async () => {
@@ -759,6 +1114,35 @@ function fakePreparation(afterConfirmation: () => void = () => {}) {
     return selectedPreparation;
   });
 }
+
+test("start preparation stores probed model efforts in the catalog", async () => {
+  const model = {
+    id: "model",
+    name: "Model",
+    currentValue: "a",
+    options: [{ value: "a", name: "A" }],
+  };
+  const effort = {
+    id: "reasoning_effort",
+    name: "Effort",
+    currentValue: "low",
+    options: [{ value: "low", name: "Low" }],
+  };
+  const prepareAgent = async (options: AgentPreparationOptions) => {
+    options.onConfigOptions?.([model, effort]);
+    options.onModelOptionsProbe?.("a", [model, effort]);
+    return selectedPreparation;
+  };
+  const launch: AgentLauncher = () => ({
+    done: Promise.resolve({ stopReason: "end_turn" }),
+    cancel: async () => {},
+  });
+  const { project } = await fixture(launch, { prepareAgent });
+  expect((await start(project)).status).toBe(201);
+  const catalog = await (await project.app.request("/api/agents/models")).json();
+  expect(catalog.agents.codex.effortsByModel.a.options[0].value).toBe("low");
+  expect(catalog.agents.codex.probedAt).toEqual(expect.any(String));
+});
 
 async function streamedStart(
   project: ReturnType<typeof createProjectServer>,

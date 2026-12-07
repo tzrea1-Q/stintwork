@@ -225,6 +225,7 @@ export { languageInstruction, stageCloseInstruction, type Language } from "./bri
 export {
   stintSettings,
   stintConfigOptions,
+  settingOption,
   type StintSetting,
   type StintSettings,
 } from "./stint-settings.js";

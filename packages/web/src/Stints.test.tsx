@@ -12,7 +12,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { codexProfile } from "../../agents/src/profiles";
-import { chooseOption } from "./select-test-helper";
+import { chooseAgent } from "./model-picker-test-helper";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const item = indexProject(
@@ -49,6 +49,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function isolateModelCatalog() {
+  const original = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/agents/models")
+        return Promise.resolve(new Response(JSON.stringify({ agents: {} })));
+      if (/^\/api\/agents\/[^/]+\/models$/.test(url))
+        return Promise.resolve(new Response(JSON.stringify({ catalog: null })));
+      return original(input, init);
+    }),
+  );
+}
+
 test("the picker renders registry names and posts the selected registered agent id", async () => {
   const user = userEvent.setup();
   vi.stubGlobal(
@@ -71,13 +86,18 @@ test("the picker renders registry names and posts the selected registered agent 
         new Response(JSON.stringify({ stint: { agent: "second-agent" } }), { status: 201 }),
       ),
   );
+  isolateModelCatalog();
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
-  const picker = await screen.findByRole("combobox", { name: "Agent" });
+  const picker = await screen.findByRole("button", { name: "Model" });
   await waitFor(() => expect(picker).toHaveTextContent("First agent"));
   expect(picker).toHaveTextContent("First agent");
   expect(screen.queryByRole("option", { name: "Codex" })).not.toBeInTheDocument();
-  await chooseOption(user, picker, "Second agent");
+  await chooseAgent(
+    user,
+    within(screen.getByRole("dialog", { name: "Brief preview" })),
+    "Second agent",
+  );
   await user.click(screen.getByRole("button", { name: "Start" }));
   expect(fetch).toHaveBeenLastCalledWith("/api/stints", {
     method: "POST",
@@ -104,7 +124,7 @@ test("an empty registry explains why starting a stint is unavailable", async () 
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
   await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByText("No agents are registered.");
-  expect(screen.getByRole("combobox", { name: "Agent" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
 });
 
@@ -139,6 +159,7 @@ test("Start posts ticket selection, closes the preview, and the drawer streams c
         new Response(JSON.stringify({ stint: applyStintLogEntry(null, started) }), { status: 201 }),
       ),
   );
+  isolateModelCatalog();
   const { rerender } = render(<WorkItemDrawer item={item} onClose={() => {}} />);
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByRole("button", { name: "Copy prompt" });
@@ -238,6 +259,7 @@ test("a rejected start retains the copyable brief and displays the reason", asyn
         }),
       ),
   );
+  isolateModelCatalog();
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByRole("button", { name: "Copy prompt" });

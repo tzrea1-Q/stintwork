@@ -61,6 +61,24 @@ export function Timeline({
     )
       return null;
     if (row.kind === "message") {
+      if (row.event.type === "other" && row.event.kind === "settings_unavailable") {
+        const { setting, value, currentValue, valueName, currentName } = row.event.update;
+        const label =
+          setting === "model"
+            ? t.stints.modelPicker.model
+            : setting === "speed"
+              ? t.stints.modelPicker.speed
+              : t.stints.modelPicker.effort;
+        return (
+          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
+            {t.coreText["agent.settingUnavailable"]({
+              setting: label,
+              value: String(valueName || value),
+              current: String(currentName || currentValue || "default"),
+            })}
+          </p>
+        );
+      }
       const previous = siblings[index - 1];
       if (
         row.event.type === "permission_request" &&

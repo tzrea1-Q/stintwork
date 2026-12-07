@@ -12,30 +12,25 @@ import {
   pendingStintQuestions,
   stintSettings,
   stintConfigOptions,
+  isPermissionLevel,
+  type AgentProfile,
+  type PermissionLevel,
   type Stint,
   type StintSetting,
 } from "@stintwork/core";
-import {
-  ArrowUp,
-  Clock3,
-  FilePenLine,
-  LoaderCircle,
-  Pencil,
-  ShieldCheck,
-  ShieldQuestion,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowUp, Clock3, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
-import { ComposerSelectControl } from "./ComposerControl";
+import { ModelPicker, PermissionMenu } from "./ModelPicker";
 
 export function Composer({
   stint,
   agent,
+  agents = [],
+  projectPermissionLevel = "edit-freely",
   mode = "plain",
   question,
   attached = false,
@@ -44,6 +39,8 @@ export function Composer({
 }: {
   stint: Stint;
   agent: string;
+  agents?: readonly AgentProfile[];
+  projectPermissionLevel?: PermissionLevel;
   recoveryBlocked?: boolean;
   mode?: "plain" | "reply" | "finish";
   question?: {
@@ -83,10 +80,8 @@ export function Composer({
   const [settingsPending, setSettingsPending] = useState(false);
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
-  const level =
-    settings.pending.permissionLevel ?? settings.applied.permissionLevel ?? "edit-freely";
-  const PermissionIcon =
-    level === "ask" ? ShieldQuestion : level === "autonomous" ? ShieldCheck : FilePenLine;
+  const selectedLevel = settings.pending.permissionLevel ?? settings.applied.permissionLevel;
+  const level = isPermissionLevel(selectedLevel) ? selectedLevel : "edit-freely";
   async function changeSetting(setting: StintSetting, value: string) {
     setSettingsPending(true);
     setError("");
@@ -359,6 +354,11 @@ export function Composer({
                       variant="ghost"
                       size="sm"
                       onKeyDown={(event) => {
+                        if (
+                          event.defaultPrevented ||
+                          !event.currentTarget.contains(event.target as Node)
+                        )
+                          return;
                         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                           event.preventDefault();
                           event.stopPropagation();
@@ -408,6 +408,11 @@ export function Composer({
                           disabled={pending || !!closed}
                           onKeyDown={(event) => {
                             if (
+                              event.defaultPrevented ||
+                              !event.currentTarget.contains(event.target as Node)
+                            )
+                              return;
+                            if (
                               editing &&
                               event.key === "Escape" &&
                               !event.nativeEvent.isComposing
@@ -436,6 +441,7 @@ export function Composer({
         aria-label={mode === "finish" ? t.conversation.finish : t.conversation.reply}
         data-request-actions={mode === "plain" ? undefined : ""}
         onKeyDown={(event) => {
+          if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
           if (event.key === "Escape" && editing && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.stopPropagation();
@@ -483,6 +489,8 @@ export function Composer({
               }
             }}
             onKeyDown={(event) => {
+              if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node))
+                return;
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 if (question)
@@ -509,51 +517,51 @@ export function Composer({
           )}
         <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
           <div
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs text-muted-foreground"
+            className="flex min-w-0 flex-1 items-center justify-end gap-1 overflow-x-auto text-xs text-muted-foreground"
             data-composer-controls
           >
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The plain agent label needs keyboard access to its tooltip. */}
-                  <span className="shrink-0" tabIndex={0}>
-                    {agent}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>{t.conversation.settingsAgentHint}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-            <ComposerSelectControl
-              aria-label={t.conversation.settingsPermission}
-              leadingIcon={<PermissionIcon aria-hidden="true" />}
+            {level !== projectPermissionLevel && (
+              <PermissionMenu
+                value={level}
+                disabled={settingsPending || !!closed}
+                onChange={(value) => void changeSetting("permissionLevel", value)}
+              />
+            )}
+            <ModelPicker
+              agents={agents}
+              agentName={agent}
+              advertised={configOptions}
+              fixedAgent
               disabled={settingsPending || !!closed}
-              value={level}
-              onValueChange={(value) => void changeSetting("permissionLevel", value)}
-              options={(["ask", "edit-freely", "autonomous"] as const).map((value) => ({
-                value,
-                label: t.stints.permissionLevels[value],
-              }))}
+              value={{
+                agent: stint.agent,
+                permissionLevel: level,
+                model: settings.pending.model ?? settings.applied.model,
+                reasoning_effort:
+                  settings.pending.reasoning_effort ?? settings.applied.reasoning_effort,
+                speed: settings.pending.speed ?? settings.applied.speed,
+              }}
+              onChange={(choice) => {
+                if (choice.permissionLevel !== level)
+                  void changeSetting("permissionLevel", choice.permissionLevel);
+                else if (
+                  choice.model &&
+                  choice.model !== (settings.pending.model ?? settings.applied.model)
+                )
+                  void changeSetting("model", choice.model);
+                else if (
+                  choice.reasoning_effort &&
+                  choice.reasoning_effort !==
+                    (settings.pending.reasoning_effort ?? settings.applied.reasoning_effort)
+                )
+                  void changeSetting("reasoning_effort", choice.reasoning_effort);
+                else if (
+                  choice.speed &&
+                  choice.speed !== (settings.pending.speed ?? settings.applied.speed)
+                )
+                  void changeSetting("speed", choice.speed);
+              }}
             />
-            {(["model", "reasoning_effort"] as const).map((setting) => {
-              const option = configOptions.find((entry) => entry.id === setting);
-              return option ? (
-                <ComposerSelectControl
-                  key={setting}
-                  aria-label={
-                    setting === "model"
-                      ? t.conversation.settingsModel
-                      : t.conversation.settingsEffort
-                  }
-                  className={setting === "model" ? "min-w-12 max-w-40 shrink" : undefined}
-                  disabled={settingsPending || !!closed}
-                  value={
-                    settings.pending[setting] ?? settings.applied[setting] ?? option.currentValue
-                  }
-                  onValueChange={(value) => void changeSetting(setting, value)}
-                  options={option.options.map(({ value, name }) => ({ value, label: name }))}
-                />
-              ) : null;
-            })}
             {!stint.waiting && Object.keys(settings.pending).length > 0 && (
               <span role="status" className="shrink-0">
                 <TooltipProvider>

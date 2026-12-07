@@ -27,29 +27,51 @@ if (options.ignoreSigterm) {
 const profile = fakeAgentProfiles[(options.profile ?? "codex") as keyof typeof fakeAgentProfiles];
 const briefs = new Map<
   string,
-  { cwd: string; prompts: number; mode: string | null; model?: string; reasoning_effort?: string }
->();
-const settings = (brief: { mode: string | null; model?: string; reasoning_effort?: string }) => [
   {
-    id: "mode",
+    cwd: string;
+    prompts: number;
+    mode: string | null;
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+  }
+>();
+const settings = (brief: {
+  mode: string | null;
+  model?: string;
+  reasoning_effort?: string;
+  speed?: string;
+}) => [
+  {
+    id: options.settingsCategories ? "vendor-mode" : "mode",
+    ...(options.settingsCategories ? { category: "mode" } : {}),
     name: "Mode",
     type: "select" as const,
     currentValue: brief.mode ?? "workspace-write",
     options: ["read-only", "workspace-write", "agent"].map((value) => ({ value, name: value })),
   },
   {
-    id: "model",
+    id: options.settingsCategories ? "vendor-model" : "model",
+    ...(options.settingsCategories ? { category: "model" } : {}),
     name: "Model",
     type: "select" as const,
     currentValue: brief.model ?? "model-a",
     options: ["model-a", "model-b"].map((value) => ({ value, name: value })),
   },
   {
-    id: "reasoning_effort",
+    id: options.settingsCategories ? "vendor-effort" : "reasoning_effort",
+    ...(options.settingsCategories ? { category: "thought_level" } : {}),
     name: "Effort",
     type: "select" as const,
     currentValue: brief.reasoning_effort ?? "low",
     options: ["low", "high"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: "fast-mode",
+    name: "Speed",
+    type: "select" as const,
+    currentValue: brief.speed ?? "off",
+    options: ["off", "on"].map((value) => ({ value, name: value })),
   },
 ];
 const turns = new Map<string, AbortController>();
@@ -98,7 +120,14 @@ new AgentSideConnection(
         assert.ok(additionalDirectories?.every(isAbsolute));
       }
       const id = randomUUID();
-      briefs.set(id, { cwd, prompts: 0, mode: profile.capabilities.defaultMode });
+      briefs.set(id, {
+        cwd,
+        prompts: 0,
+        mode: profile.capabilities.defaultMode,
+        ...(options.settingsControls
+          ? { model: "model-a", reasoning_effort: "low", speed: "off" }
+          : {}),
+      });
       return {
         sessionId: id,
         ...(modes ? { modes } : {}),
@@ -122,13 +151,28 @@ new AgentSideConnection(
       };
     },
     async setSessionConfigOption({ sessionId, configId, value }) {
-      if (options.settingsControls && ["mode", "model", "reasoning_effort"].includes(configId)) {
+      if ((configId === "model" || configId === "vendor-model") && options.modelProbeDelayMs)
+        await delay(options.modelProbeDelayMs);
+      if (
+        options.settingsControls &&
+        [
+          "mode",
+          "model",
+          "reasoning_effort",
+          "fast-mode",
+          "vendor-mode",
+          "vendor-model",
+          "vendor-effort",
+        ].includes(configId)
+      ) {
         const brief = briefs.get(sessionId);
         assert.ok(brief);
         assert.equal(typeof value, "string");
-        if (configId === "mode") brief.mode = value as string;
-        else if (configId === "model") brief.model = value as string;
-        else brief.reasoning_effort = value as string;
+        if (configId === "mode" || configId === "vendor-mode") brief.mode = value as string;
+        else if (configId === "model" || configId === "vendor-model") brief.model = value as string;
+        else if (configId === "reasoning_effort" || configId === "vendor-effort")
+          brief.reasoning_effort = value as string;
+        else brief.speed = value as string;
         return { configOptions: settings(brief) };
       }
       assert.equal(configId, "collaboration_mode");

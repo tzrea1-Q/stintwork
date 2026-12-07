@@ -39,7 +39,23 @@ export async function prepareAgentForStint(
     preparedAgent: prepared,
     prompt: "",
     checkAvailability: true,
-    onEvent: () => {},
+    probeModelOptions: true,
+    probeModelOptionsTimeoutMs: 3000,
+    onEvent: (event) => {
+      if (
+        event.type === "other" &&
+        event.kind === "config_option_update" &&
+        Array.isArray(event.update.configOptions)
+      )
+        options.onConfigOptions?.(event.update.configOptions);
+      if (
+        event.type === "other" &&
+        event.kind === "model_options_probe" &&
+        typeof event.update.model === "string" &&
+        Array.isArray(event.update.configOptions)
+      )
+        options.onModelOptionsProbe?.(event.update.model, event.update.configOptions);
+    },
   });
   void handshake.done.catch(() => {});
   let cancelling: Promise<void> | undefined;

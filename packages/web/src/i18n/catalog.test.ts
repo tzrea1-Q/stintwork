@@ -64,6 +64,8 @@ const samples: Record<string, unknown[][]> = {
   "stints.preparation.reasons.native": [["Antigravity CLI"]],
   "board.githubStatus.incompleteItems": [[0], [1], [2]],
   "coreText.agent.antigravityVersion": [[{ reason: "unparseable" }]],
+  "coreText.agent.settingUnavailable": [[{ setting: "model", value: "old", current: "new" }]],
+  "stints.modelPicker.download": [["136 MB"]],
   "coreText.github.labelledChildExcluded": [[{ issue: "12" }]],
   "coreText.github.childrenExcluded": [[{ issue: "12" }]],
   "coreText.github.relationshipCap": [[{ issue: "12" }]],

@@ -16,7 +16,7 @@ import { codexProfile } from "../../agents/src/profiles";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { StintHistory } from "./StintHistory";
 import { StintStream } from "./StintStream";
-import { chooseOption } from "./select-test-helper";
+import { choosePermission, openPermissionMenu } from "./model-picker-test-helper";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const files = createMemoryRepoFiles({
@@ -138,19 +138,21 @@ test("Chinese resume brief uses glossary permission names and preserves the prom
   await user.click(screen.getByRole("button", { name: /^开始.* Stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "简报预览" }));
   await sheet.findByRole("heading", { name: "完整提示词" });
-  await user.click(sheet.getByRole("combobox", { name: "权限级别" }));
+  await openPermissionMenu(user, sheet);
   for (const name of ["问询", "自由编辑", "自主"])
-    expect(screen.getByRole("option", { name })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
   await user.keyboard("{Escape}");
-  await chooseOption(user, sheet.getByRole("combobox", { name: "权限级别" }), "问询");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  await user.keyboard("{Escape}");
+  await choosePermission(user, sheet, "问询");
   const requests = vi.mocked(fetch).mock.calls.length;
   act(() => changeLanguage("en"));
   expect(screen.getByRole("dialog", { name: "Brief preview" })).toBeInTheDocument();
-  expect(sheet.getByRole("combobox", { name: "Permission level" })).toHaveTextContent("Ask");
+  expect(sheet.getByRole("button", { name: "Permission level" })).toHaveTextContent("Ask");
   act(() => changeLanguage("zh-CN"));
-  expect(sheet.getByRole("combobox", { name: "权限级别" })).toHaveTextContent("问询");
+  expect(sheet.getByRole("button", { name: "权限级别" })).toHaveTextContent("问询");
   expect(fetch).toHaveBeenCalledTimes(requests);
-  await chooseOption(user, sheet.getByRole("combobox", { name: "权限级别" }), "自由编辑");
+  await choosePermission(user, sheet, "自由编辑");
   expect(sheet.getByText("Handoff 原文 café")).toBeInTheDocument();
   expect(sheet.getByText("checkpoint-sha")).toBeInTheDocument();
   expect(

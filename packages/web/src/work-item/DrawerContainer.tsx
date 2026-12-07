@@ -64,6 +64,7 @@ export function DrawerContainer({ state }: { state: DrawerState }) {
               if (
                 event.key === "Escape" &&
                 !event.defaultPrevented &&
+                event.currentTarget.contains(event.target as Node) &&
                 !reviewOpen &&
                 !(
                   event.target instanceof Element &&

@@ -1567,7 +1567,19 @@ test.each(["startup", "retry"] as const)(
 );
 
 test("recovery restores applied and pending composer settings from the stint log", async () => {
-  const { project, registered, selected, logged, entries, started } = await savedRecovery("work");
+  const { root, project, registered, selected, logged, entries, started } =
+    await savedRecovery("work");
+  const cachePath = join(root, "models-test.json");
+  const model = {
+    id: "model",
+    name: "Model",
+    currentValue: "default",
+    options: [
+      { value: "default", name: "Default" },
+      { value: "model-b", name: "B" },
+    ],
+  };
+  await writeFile(cachePath, JSON.stringify({ codex: { options: [model], effortsByModel: {} } }));
   for (const [kind, setting, value] of [
     ["settings_requested", "permissionLevel", "autonomous"],
     ["settings_applied", "permissionLevel", "autonomous"],
@@ -1586,6 +1598,11 @@ test("recovery restores applied and pending composer settings from the stint log
   let finish!: (result: AgentStintResult) => void;
   registered.launch = (options) => {
     captured = options;
+    options.onEvent({
+      type: "other",
+      kind: "config_option_update",
+      update: { configOptions: [{ ...model, currentValue: "model-b" }] },
+    });
     return {
       ready: Promise.resolve(),
       done: new Promise((resolve) => {
@@ -1594,7 +1611,10 @@ test("recovery restores applied and pending composer settings from the stint log
       cancel: async () => finish({ stopReason: "cancelled" }),
     };
   };
-  const server = project({ agentRegistry: createAgentRegistry([registered]) });
+  const server = project({
+    agentRegistry: createAgentRegistry([registered]),
+    modelCatalogPath: cachePath,
+  });
   await server.app.request("/api/health");
   await expect.poll(() => captured).toBeDefined();
   expect(captured).toMatchObject({
@@ -1602,6 +1622,8 @@ test("recovery restores applied and pending composer settings from the stint log
     restoredSettings: { permissionLevel: "autonomous", model: "model-b" },
     pendingSettings: { reasoning_effort: "high" },
   });
+  const catalog = await (await server.app.request("/api/agents/models")).json();
+  expect(catalog.agents.codex.options[0].currentValue).toBe("default");
   await server.stop();
 });
 

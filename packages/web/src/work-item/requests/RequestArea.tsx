@@ -194,6 +194,8 @@ export function RequestArea({
           stint={active}
           recoveryBlocked={item.recoveryCleanupBlocked}
           agent={agentName(active.agent, state.agents)}
+          agents={state.agents}
+          projectPermissionLevel={state.projectPermissionLevel}
           onOptimisticReply={onOptimisticReply}
           question={
             current?.kind === "question"

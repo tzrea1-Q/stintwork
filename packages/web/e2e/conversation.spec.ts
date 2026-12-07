@@ -10,9 +10,11 @@ import { dialogBrief, dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
 import { stubLanguagePreference } from "./support/language-preference";
+import { stubModelCatalog } from "./support/model-catalog";
 
 test.beforeEach(async ({ page }) => {
   await stubLanguagePreference(page);
+  await stubModelCatalog(page);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -187,8 +189,10 @@ for (const override of [false, true]) {
     const preview = page.getByRole("dialog", { name: en.stints.briefPreview });
     await expect(preview.getByRole("heading", { name: en.stints.fullPrompt })).toBeVisible();
     if (override) {
-      await preview.getByRole("combobox", { name: en.stints.agent }).click();
-      await page.getByRole("option", { name: /Claude Code/ }).click();
+      await preview.getByRole("button", { name: en.stints.modelPicker.model }).click();
+      await page.getByRole("button", { name: "Claude Code" }).click();
+      await page.getByRole("option", { name: en.stints.modelPicker.defaultModel }).click();
+      await page.keyboard.press("Escape");
     }
     await preview.getByRole("button", { name: en.stints.start, exact: true }).click();
     await expect(preview).toBeHidden();

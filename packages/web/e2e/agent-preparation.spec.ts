@@ -8,9 +8,11 @@ import { dialogBrief, dialogItem, dialogSnapshot, gate } from "./dialogs.fixture
 import { assertLayout } from "./layout-check";
 
 import { stubLanguagePreference } from "./support/language-preference";
+import { stubModelCatalog } from "./support/model-catalog";
 
 test.beforeEach(async ({ page }) => {
   await stubLanguagePreference(page);
+  await stubModelCatalog(page);
 });
 
 async function capture(page: Page, testInfo: TestInfo, state: string) {
@@ -220,7 +222,10 @@ for (const language of ["en", "zh-CN"] as const) {
               ).toBeVisible();
               await assertLayout(page, { region: ".brief-preview-sheet" });
             }
-            const picker = dialog.getByRole("combobox", { name: t.stints.agent, exact: true });
+            const picker = dialog.getByRole("button", {
+              name: t.stints.modelPicker.model,
+              exact: true,
+            });
             await picker.click();
             await expect(page.getByRole("listbox")).toBeVisible();
             await page.keyboard.press("Escape");
@@ -292,8 +297,18 @@ for (const language of ["en", "zh-CN"] as const) {
           ).toBeVisible();
           await expect(dialog.getByText("Codex 0.159.3", { exact: false })).toBeVisible();
           const progress = dialog.getByRole("progressbar", { name: t.stints.preparation.progress });
-          await expect(progress).not.toHaveAttribute("aria-valuenow");
           const spinner = progress.locator("svg");
+          const spinnerBox = await spinner.boundingBox();
+          const labelBox = await dialog.locator("[data-preparation-label]").boundingBox();
+          expect(spinnerBox).not.toBeNull();
+          expect(labelBox).not.toBeNull();
+          if (spinnerBox && labelBox)
+            expect(
+              Math.abs(spinnerBox.y + spinnerBox.height / 2 - labelBox.y - labelBox.height / 2),
+            ).toBeLessThanOrEqual(1);
+          if (spinnerBox && labelBox)
+            expect(spinnerBox.x + spinnerBox.width).toBeLessThan(labelBox.x);
+          await expect(progress).not.toHaveAttribute("aria-valuenow");
           await expect(spinner).toHaveCSS("animation-name", "spin");
           await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
           await expect(spinner).toHaveCSS("animation-name", "none");

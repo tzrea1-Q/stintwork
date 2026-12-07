@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { attentionProfile, attentionSnapshot } from "./attention-test-fixtures";
 import { Board } from "./Board";
-import { chooseOption } from "./select-test-helper";
+import { chooseAgent } from "./model-picker-test-helper";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const warning =
@@ -55,13 +55,9 @@ test("choosing Grok in the brief preview shows the permission warning before Sta
   const preview = within(screen.getByRole("dialog", { name: "Brief preview" }));
   expect(await preview.findByRole("alert")).toHaveTextContent(warning);
   expect(preview.getByRole("button", { name: "Start" })).toBeEnabled();
-  await chooseOption(
-    user,
-    preview.getByRole("combobox", { name: "Agent" }),
-    attentionProfile.displayName,
-  );
+  await chooseAgent(user, preview, attentionProfile.displayName);
   expect(preview.queryByText(warning)).not.toBeInTheDocument();
-  await chooseOption(user, preview.getByRole("combobox", { name: "Agent" }), /Grok/);
+  await chooseAgent(user, preview, /Grok/);
   expect(preview.getByRole("alert")).toHaveTextContent(warning);
 });
 

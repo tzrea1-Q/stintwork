@@ -23,6 +23,7 @@ import {
   isPermissionLevel,
   stintSettings,
   stintConfigOptions,
+  settingOption,
   type PermissionLevel,
   type AgentPreparationProgress,
   type AgentSelection,
@@ -102,6 +103,7 @@ import {
   type CloseProgress,
   type CloseStepId,
 } from "./close-stage-progress.js";
+import { createModelCatalog } from "./model-catalog.js";
 
 export type StintServerOptions = {
   launchAgent?: AgentLauncher;
@@ -110,6 +112,7 @@ export type StintServerOptions = {
   recoverySetupTimeoutMs?: number;
   recoveryProcessScan?: Parameters<typeof stopStintProcesses>[5];
   prepareAgent?: (options: AgentPreparationOptions) => Promise<PreparedAgent>;
+  modelCatalogPath?: string;
 };
 
 type ActiveStint = {
@@ -176,6 +179,205 @@ export function addStintRoutes(
   refreshGithubDetail?: (number: number) => Promise<unknown>,
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
+  const catalog = createModelCatalog(options.modelCatalogPath);
+  let backfilled = false;
+  const modelLoads = new Map<string, Promise<{ status: number; body: Record<string, unknown> }>>();
+  const quietModelLoads = new Map<
+    string,
+    { controller: AbortController; done: Promise<unknown> }
+  >();
+  app.get("/api/agents/models", (context) => {
+    if (!backfilled && [...registry.keys()].some((id) => !catalog.entries[id])) {
+      backfilled = true;
+      const loadedAgents = new Set(Object.keys(catalog.entries));
+      for (const stint of [...indexStints(createNodeRepoFiles(root)).stints].sort((a, b) =>
+        b.startedAt.localeCompare(a.startedAt),
+      )) {
+        if (loadedAgents.has(stint.agent)) continue;
+        let first = true;
+        for (const event of stint.events) {
+          if (event.type === "other" && event.kind === "config_option_update") {
+            catalog.record(stint.agent, event, true, first);
+            first = false;
+          }
+        }
+        if (catalog.entries[stint.agent]) loadedAgents.add(stint.agent);
+      }
+    }
+    return context.json({ agents: catalog.entries });
+  });
+  app.post("/api/agents/:id/models", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      ("confirm" in body && typeof body.confirm !== "boolean") ||
+      ("quiet" in body && typeof body.quiet !== "boolean")
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const id = context.req.param("id");
+    const agent = registry.get(id);
+    if (!agent) return context.json({ code: "agent-not-found" }, 404);
+    if (!("confirm" in body && body.confirm === true)) {
+      const pending = modelLoads.get(`${id}:true`);
+      if (pending) {
+        const result = await pending;
+        return context.json(result.body, result.status === 200 ? 200 : 409);
+      }
+    }
+    if ("confirm" in body && body.confirm === true) {
+      const pending = modelLoads.get(`${id}:false`);
+      if (pending) {
+        const result = await pending;
+        if (result.status === 200) return context.json(result.body, 200);
+      }
+    }
+    const loadKey = `${id}:${"confirm" in body && body.confirm === true}`;
+    let loading = modelLoads.get(loadKey);
+    if (!loading) {
+      const controller = new AbortController();
+      loading = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+          () => controller.abort(),
+          60_000,
+        );
+        let handle: AgentStint | undefined;
+        let cancellation: Promise<void> | undefined;
+        const stop = () => {
+          if (handle) cancellation ??= handle.cancel().catch(() => {});
+        };
+        let first = true;
+        let modelRead = false;
+        let preparation: ReturnType<NonNullable<typeof agent.prepare>> | undefined;
+        const aborted = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+            once: true,
+          });
+        });
+        try {
+          preparation = agent.prepare?.({
+            cwd: root,
+            signal: controller.signal,
+            beforePrepare: async (event) => {
+              if (!("confirm" in body && body.confirm === true))
+                throw Object.assign(new Error("download required"), { download: event });
+              clearTimeout(timer);
+              timer = undefined;
+            },
+            onProgress: (event) => {
+              if (event.phase === "smoke" && !timer)
+                timer = setTimeout(() => controller.abort(), 60_000);
+            },
+            onConfigOptions: (configOptions) => {
+              catalog.record(
+                id,
+                {
+                  type: "other",
+                  kind: "config_option_update",
+                  update: { configOptions },
+                },
+                true,
+                first,
+              );
+              first = false;
+              modelRead ||= !!settingOption(
+                stintConfigOptions([
+                  { type: "other", kind: "config_option_update", update: { configOptions } },
+                ]),
+                "model",
+              );
+            },
+            onModelOptionsProbe: (model, configOptions) =>
+              catalog.record(id, {
+                type: "other",
+                kind: "model_options_probe",
+                update: { model, configOptions },
+              }),
+          });
+          const selected = await Promise.race([preparation, aborted]);
+          if (!timer) timer = setTimeout(() => controller.abort(), 60_000);
+          first = true;
+          controller.signal.throwIfAborted();
+          handle = agent.launch({
+            agent: id,
+            cwd: root,
+            prompt: "",
+            checkAvailability: true,
+            probeModelOptions: true,
+            ...(selected && "adapterEntry" in selected
+              ? { preparedAgent: selected }
+              : selected?.executable?.path
+                ? { nativeExecutable: selected.executable.path }
+                : {}),
+            onEvent: (event) => {
+              catalog.record(id, event, true, first);
+              if (event.type === "other" && event.kind === "config_option_update") {
+                first = false;
+                modelRead ||= !!settingOption(stintConfigOptions([event]), "model");
+              }
+            },
+          });
+          controller.signal.addEventListener("abort", stop, { once: true });
+          try {
+            await Promise.race([handle.done, aborted]);
+            controller.signal.throwIfAborted();
+          } finally {
+            controller.signal.removeEventListener("abort", stop);
+          }
+          return { status: 200, body: { catalog: catalog.entries[id] ?? null } };
+        } catch (error) {
+          if (controller.signal.aborted && modelRead)
+            return { status: 200, body: { catalog: catalog.entries[id] } };
+          if (error && typeof error === "object" && "download" in error)
+            return { status: 409, body: { code: "download-required", download: error.download } };
+          if (error instanceof AgentAuthenticationError)
+            return { status: 409, body: { code: "login-required" } };
+          if (
+            error instanceof CoreTextError &&
+            ["agent.grokMissing", "agent.antigravityMissing"].includes(error.coreText.code ?? "")
+          )
+            return { status: 409, body: { code: "missing-cli", reason: error.message } };
+          return {
+            status: 409,
+            body: {
+              code: controller.signal.aborted ? "timeout" : "load-failed",
+              reason: errorText(error).text,
+            },
+          };
+        } finally {
+          clearTimeout(timer);
+          stop();
+          await cancellation;
+          if (handle && controller.signal.aborted)
+            await handle.done.catch((error) => {
+              if (error instanceof ProcessOwnershipError) throw error;
+            });
+          if (controller.signal.aborted)
+            await preparation?.catch((error) => {
+              if (error instanceof ProcessOwnershipError) throw error;
+            });
+        }
+      })();
+      modelLoads.set(loadKey, loading);
+      if ("quiet" in body && body.quiet === true)
+        quietModelLoads.set(id, { controller, done: loading });
+      const forget = () => {
+        if (modelLoads.get(loadKey) === loading) modelLoads.delete(loadKey);
+        if (quietModelLoads.get(id)?.controller === controller) quietModelLoads.delete(id);
+      };
+      void loading.then(forget, forget);
+    }
+    const result = await loading;
+    return context.json(result.body, result.status === 200 ? 200 : 409);
+  });
   const handoffTimeoutMs = options.handoffTimeoutMs ?? 90_000;
   if (!Number.isFinite(handoffTimeoutMs) || handoffTimeoutMs < 0)
     throw new Error("Handoff timeout must be a non-negative number of milliseconds.");
@@ -1211,6 +1413,7 @@ export function addStintRoutes(
         readStint(stintFiles, id)?.events ?? [],
         recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
       );
+      let firstConfigAdvertisement = !recovery;
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
         cwd: worktree.path,
@@ -1316,6 +1519,9 @@ export function addStintRoutes(
         ...(evidence ? { afterTurnRequests: [handoffRequest, findingsRequest] } : {}),
         onEvent: (event) => {
           if (state.ending || state.suspending) return;
+          catalog.record(agentId, event, true, firstConfigAdvertisement);
+          if (event.type === "other" && event.kind === "config_option_update")
+            firstConfigAdvertisement = false;
           append({ type: "event", at: new Date().toISOString(), event });
           if (event.type === "permission_request" && event.logicalRequestId)
             reconciling.delete(event.logicalRequestId);
@@ -1570,11 +1776,12 @@ export function addStintRoutes(
       !("setting" in body) ||
       !("value" in body) ||
       typeof body.value !== "string" ||
-      !body.value ||
+      !body.value.trim() ||
       body.value.length > 200 ||
       (body.setting !== "permissionLevel" &&
         body.setting !== "model" &&
-        body.setting !== "reasoning_effort")
+        body.setting !== "reasoning_effort" &&
+        body.setting !== "speed")
     )
       return context.json({ code: "invalid-settings" }, 400);
     const id = context.req.param("stintId");
@@ -1590,14 +1797,11 @@ export function addStintRoutes(
       state.recoveryBlocked
     )
       return context.json({ code: "ended" }, 409);
+    if (body.setting === "permissionLevel" && !isPermissionLevel(body.value))
+      return context.json({ code: "invalid-settings" }, 400);
     if (
-      body.setting === "permissionLevel"
-        ? !isPermissionLevel(body.value)
-        : !stintConfigOptions(stint.events).some(
-            (option) =>
-              option.id === body.setting &&
-              option.options.some((entry) => entry.value === body.value),
-          )
+      body.setting !== "permissionLevel" &&
+      !settingOption(stintConfigOptions(stint.events), body.setting)
     )
       return context.json({ code: "invalid-settings" }, 400);
     state.appendConversation({
@@ -1944,6 +2148,13 @@ export function addStintRoutes(
         (!Number.isSafeInteger(body.ticket) || (body.ticket as number) <= 0)) ||
       ("agent" in body && typeof body.agent !== "string") ||
       ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel)) ||
+      (["model", "reasoning_effort", "speed"] as const).some(
+        (setting) =>
+          setting in body &&
+          (typeof (body as Record<string, unknown>)[setting] !== "string" ||
+            !(body as Record<string, string>)[setting].trim() ||
+            (body as Record<string, string>)[setting].length > 200),
+      ) ||
       ("conversational" in body && typeof body.conversational !== "boolean")
     ) {
       return context.json(
@@ -2000,6 +2211,11 @@ export function addStintRoutes(
           }),
           400,
         );
+      const quietLoad = quietModelLoads.get(agentId);
+      if (quietLoad) {
+        quietLoad.controller.abort();
+        await quietLoad.done;
+      }
       await refreshAgentAvailability(agent, true);
       const unavailable = agentUnavailable(agent);
       if (unavailable) return context.json(coreTextWire({ reason: unavailable }), 409);
@@ -2117,9 +2333,29 @@ export function addStintRoutes(
                 : agent.prepare;
           if (prepareAgent) {
             try {
+              let firstPreparationOptions = true;
               selected = await prepareAgent({
                 cwd: root,
                 signal: state.setupCancellation?.signal,
+                onConfigOptions: (configOptions) => {
+                  catalog.record(
+                    agent.id,
+                    {
+                      type: "other",
+                      kind: "config_option_update",
+                      update: { configOptions },
+                    },
+                    true,
+                    firstPreparationOptions,
+                  );
+                  firstPreparationOptions = false;
+                },
+                onModelOptionsProbe: (model, configOptions) =>
+                  catalog.record(agent.id, {
+                    type: "other",
+                    kind: "model_options_probe",
+                    update: { model, configOptions },
+                  }),
                 onProgress: (event) => {
                   progress(event);
                   agent.availability = {
@@ -2411,7 +2647,7 @@ export function addStintRoutes(
           writeFileSync(path, `${JSON.stringify(coreTextWire(started))}\n`, { flag: "wx" });
           logCreated = true;
           activeStintIds.add(id);
-          const sequence = 1;
+          let sequence = 1;
           broadcast(
             coreTextWire({
               type: "stint",
@@ -2421,6 +2657,23 @@ export function addStintRoutes(
               entry: started,
             }) as StintLiveMessage,
           );
+          for (const setting of ["model", "reasoning_effort", "speed"] as const) {
+            const value = (body as Record<string, unknown>)[setting];
+            if (typeof value !== "string") continue;
+            const entry: StintLogEntry = {
+              type: "event",
+              at: new Date().toISOString(),
+              event: { type: "other", kind: "settings_requested", update: { setting, value } },
+            };
+            appendStintLog(path, entry);
+            broadcast({
+              type: "stint",
+              stintId: id,
+              workItem: workItem.slug,
+              sequence: ++sequence,
+              entry,
+            });
+          }
           await yieldImmediate();
           refresh([path, workflowFile]);
           const reason = await runStint(

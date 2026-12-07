@@ -47,6 +47,7 @@ test("advertised model and effort are forwarded on the next turn", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-model-setting-"));
   try {
     let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
+    const applied: string[] = [];
     const launcher = createFakeAgentLauncher([], [], {
       settingsControls: true,
       afterTurnRequests: [
@@ -61,7 +62,10 @@ test("advertised model and effort are forwarded on the next turn", async () => {
       agent: "codex",
       cwd,
       prompt: "Work",
-      onEvent: () => {},
+      onEvent: (event) => {
+        if (event.type === "other" && event.kind === "settings_applied")
+          applied.push(String(event.update.setting));
+      },
       awaitDeveloper: ({ turn }) =>
         turn === 1
           ? new Promise((resolve) => {
@@ -71,10 +75,11 @@ test("advertised model and effort are forwarded on the next turn", async () => {
     });
     await expect.poll(() => reply !== undefined).toBe(true);
     stint.queueSetting?.("permissionLevel", "autonomous");
-    stint.queueSetting?.("model", "model-b");
     stint.queueSetting?.("reasoning_effort", "high");
+    stint.queueSetting?.("model", "model-b");
     reply?.({ kind: "reply", id: "next", text: "Continue" });
     await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(applied).toEqual(["permissionLevel", "model", "reasoning_effort"]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -133,6 +138,170 @@ test("restored settings are applied before the next agent prompt", async () => {
       awaitDeveloper: async () => ({ kind: "finish" }),
     });
     await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("requested model, effort and speed are applied before the first prompt", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-initial-settings-"));
+  try {
+    const events: string[] = [];
+    const launcher = createFakeAgentLauncher(
+      [
+        { type: "expect-setting", setting: "model", value: "model-b" },
+        { type: "expect-setting", setting: "reasoning_effort", value: "high" },
+        { type: "expect-setting", setting: "speed", value: "on" },
+      ],
+      [],
+      { settingsControls: true },
+    );
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      pendingSettings: { model: "model-b", reasoning_effort: "high", speed: "on" },
+      onEvent: (event) => {
+        if (event.type === "other" && event.kind === "settings_applied")
+          events.push(String(event.update.setting));
+      },
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(events).toEqual(["model", "reasoning_effort", "speed"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("advertised option categories work when the ids are agent-specific", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-category-settings-"));
+  try {
+    const launcher = createFakeAgentLauncher(
+      [
+        { type: "expect-mode", mode: "workspace-write" },
+        { type: "expect-setting", setting: "model", value: "model-b" },
+        { type: "expect-setting", setting: "reasoning_effort", value: "high" },
+      ],
+      [],
+      { settingsControls: true, settingsCategories: true },
+    );
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      pendingSettings: { model: "model-b", reasoning_effort: "high" },
+      onEvent: () => {},
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a removed starting choice is rejected and the agent uses its advertised default", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-unavailable-setting-"));
+  try {
+    const events: string[] = [];
+    const launcher = createFakeAgentLauncher(
+      [{ type: "expect-setting", setting: "model", value: "model-a" }],
+      [],
+      { settingsControls: true },
+    );
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      pendingSettings: { model: "removed" },
+      onEvent: (event) => {
+        if (event.type === "other" && event.kind === "settings_unavailable")
+          events.push(`${event.update.value}:${event.update.currentValue}`);
+      },
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(events).toEqual(["removed:model-a"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a model probe visits the advertised models without sending a prompt", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-model-probe-"));
+  try {
+    const models: string[] = [];
+    const launcher = createFakeAgentLauncher(
+      [{ type: "error", message: "A probe must not prompt" }],
+      [],
+      { settingsControls: true },
+    );
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "",
+      checkAvailability: true,
+      probeModelOptions: true,
+      onEvent: (event) => {
+        if (event.type === "other" && event.kind === "model_options_probe")
+          models.push(String(event.update.model));
+      },
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(models).toEqual(["model-a", "model-b"]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a slow model probe stops at its budget without failing the handshake", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-model-probe-timeout-"));
+  try {
+    const launcher = createFakeAgentLauncher([], [], {
+      settingsControls: true,
+      modelProbeDelayMs: 2000,
+    });
+    let openedAt = 0;
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "",
+      checkAvailability: true,
+      probeModelOptions: true,
+      probeModelOptionsTimeoutMs: 50,
+      onEvent: (event) => {
+        if (!openedAt && event.type === "other" && event.kind === "config_option_update")
+          openedAt = Date.now();
+      },
+    });
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(openedAt).toBeGreaterThan(0);
+    expect(Date.now() - openedAt).toBeLessThan(1500);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("cancelling an in-flight model probe finishes cleanup without waiting for the option", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-model-probe-cancel-"));
+  try {
+    const launcher = createFakeAgentLauncher([], [], {
+      settingsControls: true,
+      modelProbeDelayMs: 2000,
+    });
+    const stint = launcher({
+      agent: "codex",
+      cwd,
+      prompt: "",
+      checkAvailability: true,
+      probeModelOptions: true,
+      onEvent: () => {},
+    });
+    await stint.ready;
+    const started = Date.now();
+    await stint.cancel();
+    await stint.done;
+    expect(Date.now() - started).toBeLessThan(1500);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

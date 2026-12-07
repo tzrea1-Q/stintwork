@@ -2,6 +2,7 @@
 
 import {
   type AgentProfile,
+  type PermissionLevel,
   builtInWorkflows,
   type Milestone,
   type Warning,
@@ -40,8 +41,10 @@ export function WorkItemDrawer({
   full = false,
   onFullChange,
   conversation = false,
+  projectPermissionLevel,
 }: {
   conversation?: boolean;
+  projectPermissionLevel?: PermissionLevel;
   full?: boolean;
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
@@ -94,6 +97,7 @@ export function WorkItemDrawer({
   }
   const state = useDrawerState({
     item,
+    projectPermissionLevel,
     initialUrlOpen,
     mainHead,
     localTracker,
@@ -190,6 +194,7 @@ export function WorkItemDrawer({
             if (
               event.key === "Escape" &&
               !event.defaultPrevented &&
+              event.currentTarget.contains(event.target as Node) &&
               !state.reviewOpen &&
               !document.querySelector('[role="tooltip"]') &&
               !(

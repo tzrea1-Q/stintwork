@@ -6,6 +6,7 @@ import {
   builtInWorkflows,
   gateReadiness,
   type Milestone,
+  type PermissionLevel,
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -40,8 +41,10 @@ export function useDrawerState({
   full = false,
   onFullChange,
   conversation = false,
+  projectPermissionLevel,
 }: {
   conversation?: boolean;
+  projectPermissionLevel?: PermissionLevel;
   full?: boolean;
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
@@ -403,6 +406,7 @@ export function useDrawerState({
     shipPaused,
     setShipPaused,
     activeProfile,
+    projectPermissionLevel,
     workflow,
     stage,
     branch,

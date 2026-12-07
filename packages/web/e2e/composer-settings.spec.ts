@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
 import { summarizeStint } from "@stintwork/core";
+import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
@@ -11,7 +12,6 @@ import { stubLanguagePreference } from "./support/language-preference";
 for (const language of ["en", "zh-CN"] as const) {
   for (const theme of ["light", "dark"] as const) {
     for (const width of [1440, 1024, 768, 390]) {
-      if (theme === "dark" && width !== 1440 && width !== 390) continue;
       test(`composer settings ${language} ${theme} ${width}`, async ({ page }) => {
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: 900 });
@@ -24,6 +24,7 @@ for (const language of ["en", "zh-CN"] as const) {
           { language, theme },
         );
         const snapshot = structuredClone(dialogSnapshot);
+        snapshot.agents = [codexProfile, claudeProfile];
         const item = snapshot.workItems[0];
         const stint = {
           ...recoveryStint("resumed"),
@@ -54,6 +55,15 @@ for (const language of ["en", "zh-CN"] as const) {
                       { value: "high", name: "High" },
                     ],
                   },
+                  {
+                    id: "fast-mode",
+                    name: "Speed",
+                    currentValue: "off",
+                    options: [
+                      { value: "off", name: "Standard" },
+                      { value: "on", name: "Fast" },
+                    ],
+                  },
                 ],
               },
             },
@@ -72,36 +82,30 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         let setting: unknown;
+        let interrupts = 0;
+        await page.route("**/api/stints/settings-live/interrupt", (route) => {
+          interrupts++;
+          return route.fulfill({ status: 202, json: {} });
+        });
         await page.route("**/api/stints/settings-live/settings", (route) => {
           setting = route.request().postDataJSON();
           return route.fulfill({ status: 202, json: {} });
         });
+        await page.route("**/api/agents/models", (route) =>
+          route.fulfill({ json: { agents: {} } }),
+        );
+        await page.route("**/api/agents/*/models", (route) =>
+          route.fulfill({ json: { catalog: null } }),
+        );
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
         await expect(main.getByTitle(t.conversation.settingsNextTurn)).toBeVisible();
-        await expect(
-          main.getByRole("combobox", { name: t.conversation.settingsModel }),
-        ).toBeVisible();
-        if (width === 390) {
-          const label = main
-            .getByRole("combobox", { name: t.conversation.settingsModel })
-            .locator("[data-truncate]");
-          await expect(label).toHaveAttribute("title", "Model A with a very long display name");
-          expect(await label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
-            true,
-          );
-        }
-        await expect(
-          main.getByRole("combobox", { name: t.conversation.settingsEffort }),
-        ).toBeVisible();
-        const agent = main.getByText("Codex", { exact: true }).last();
-        await expect(agent).toHaveJSProperty("tagName", "SPAN");
-        await agent.hover();
-        await expect(page.getByRole("tooltip")).toContainText(t.conversation.settingsAgentHint);
-        const permission = main.getByRole("combobox", { name: t.conversation.settingsPermission });
+        const model = main.getByRole("button", { name: t.stints.modelPicker.model });
+        await expect(model).toContainText("Model A with a very long display name");
+        const permission = main.getByRole("button", { name: t.conversation.settingsPermission });
         const stop = main.getByRole("button", { name: t.conversation.stopTurn });
         const assertSameRow = async (action: typeof stop) => {
-          const controlBox = await permission.boundingBox();
+          const controlBox = await model.boundingBox();
           const actionBox = await action.boundingBox();
           expect(controlBox).not.toBeNull();
           expect(actionBox).not.toBeNull();
@@ -116,18 +120,35 @@ for (const language of ["en", "zh-CN"] as const) {
         };
         await assertSameRow(stop);
         await assertLayout(page);
-        await main.getByRole("combobox", { name: t.conversation.settingsPermission }).click();
-        await assertLayout(page);
-        await page.getByRole("option", { name: t.stints.permissionLevels.autonomous }).click();
+        await permission.click();
+        await page
+          .getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.autonomous) })
+          .click();
         await expect
           .poll(() => setting)
           .toEqual({ setting: "permissionLevel", value: "autonomous" });
-        await main.getByRole("combobox", { name: t.conversation.settingsModel }).click();
+        await model.click();
+        await assertLayout(page);
+        await expect(page.getByRole("button", { name: claudeProfile.displayName })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
+        const search = page.getByRole("searchbox", { name: t.stints.modelPicker.search });
+        await search.fill("Model B");
         await page.getByRole("option", { name: "Model B" }).click();
         await expect.poll(() => setting).toEqual({ setting: "model", value: "b" });
-        await main.getByRole("combobox", { name: t.conversation.settingsEffort }).click();
-        await page.getByRole("option", { name: "High" }).click();
+        await page.getByRole("radio", { name: "High" }).click();
         await expect.poll(() => setting).toEqual({ setting: "reasoning_effort", value: "high" });
+        await page.getByRole("radio", { name: t.stints.modelPicker.fast }).click();
+        await expect.poll(() => setting).toEqual({ setting: "speed", value: "on" });
+        await page.getByRole("button", { name: t.stints.modelPicker.favourite }).click();
+        await expect(
+          page.getByRole("button", { name: t.stints.modelPicker.unfavourite }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(search).toBeHidden();
+        await expect(stop).toBeVisible();
+        expect(interrupts).toBe(0);
         await main.getByRole("textbox", { name: t.conversation.reply }).fill("Reply");
         await assertSameRow(main.getByRole("button", { name: t.conversation.send }));
       });

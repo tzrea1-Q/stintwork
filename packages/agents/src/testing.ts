@@ -18,7 +18,7 @@ export type FakeAgentStep =
   | { type: "commit"; message: string }
   | { type: "expect-prompt"; includes: string }
   | { type: "expect-mode"; mode: string | null }
-  | { type: "expect-setting"; setting: "model" | "reasoning_effort"; value: string }
+  | { type: "expect-setting"; setting: "model" | "reasoning_effort" | "speed"; value: string }
   | {
       type: "question";
       mode: "form" | "url";
@@ -49,6 +49,8 @@ export function createFakeAgentLauncher(
     afterTurnRequests?: readonly (readonly FakeAgentStep[])[];
     collaborationMode?: boolean;
     settingsControls?: boolean;
+    settingsCategories?: boolean;
+    modelProbeDelayMs?: number;
     expectElicitation?: boolean;
     profile?: keyof typeof fakeAgentProfiles;
     agentId?: string;

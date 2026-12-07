@@ -38,6 +38,49 @@ function DrawerExample({ worktree = false }: { worktree?: boolean }) {
   );
 }
 
+test("picker and permission Escape stay inside the work item", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const fetcher = vi.fn(
+    async (_url: RequestInfo | URL) =>
+      new Response(JSON.stringify({ agents: {} }), { status: 200 }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const item = indexProject(createMemoryRepoFiles({ ".scratch/first/spec.md": "# First" }), {
+    name: "Project",
+  }).workItems[0];
+  const stint = { ...recoveryStint("resumed"), workItem: item.slug, waiting: false, events: [] };
+  item.activeStint = stint;
+  item.stints = [summarizeStint(stint)];
+  const onClose = vi.fn();
+  const user = userEvent.setup();
+  render(<WorkItemDrawer item={item} agents={[codexProfile]} onClose={onClose} conversation />);
+  const model = await screen.findByRole("button", { name: "Model" });
+  await user.click(model);
+  const search = screen.getByRole("searchbox", { name: "Search models" });
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  expect(screen.getByRole("menu")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(search).toBeVisible();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(search).not.toBeInTheDocument());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  const reply = screen.getByRole("textbox", { name: "Reply to the agent" });
+  reply.focus();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(true),
+  );
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 test("the drawer is portalled, contains keyboard focus and returns it after dismissal", async () => {
   const user = userEvent.setup();
   const { container } = render(<DrawerExample />);

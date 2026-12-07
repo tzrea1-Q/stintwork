@@ -16,9 +16,11 @@ import {
 import { assertLayout } from "./layout-check";
 
 import { stubLanguagePreference } from "./support/language-preference";
+import { stubModelCatalog } from "./support/model-catalog";
 
 test.beforeEach(async ({ page }) => {
   await stubLanguagePreference(page);
+  await stubModelCatalog(page);
 });
 
 async function capture(page: Page, dialog: Locator, testInfo: TestInfo, state: string) {
@@ -569,59 +571,52 @@ for (const language of ["en", "zh-CN"] as const) {
             name: new RegExp(`^(${t.stints.start}|${t.stints.preparation.retry})$`),
           });
           await expect(start).toBeEnabled();
-          const agent = dialog.getByRole("combobox", { name: t.stints.agent, exact: true });
-          const permission = dialog.getByRole("combobox", {
-            name: t.stints.permissionLevel,
+          const agent = dialog.getByRole("button", {
+            name: t.stints.modelPicker.model,
             exact: true,
           });
           const badge = dialog.getByText(t.stints.preparation.states["not-prepared"], {
             exact: true,
           });
           const agentBox = await agent.boundingBox();
-          const permissionBox = await permission.boundingBox();
           const badgeBox = await badge.boundingBox();
-          expect(agentBox && permissionBox && badgeBox).toBeTruthy();
-          if (!agentBox || !permissionBox || !badgeBox)
-            throw new Error("Missing settings geometry");
-          expect(
-            Math.abs(agentBox.y + agentBox.height / 2 - (badgeBox.y + badgeBox.height / 2)),
-          ).toBeLessThan(2);
-          if (width >= 768) {
-            expect(Math.abs(agentBox.y - permissionBox.y)).toBeLessThan(2);
-            const permissionCell = await permission.locator("xpath=ancestor::dd[1]").boundingBox();
-            if (!permissionCell) throw new Error("Missing permission cell geometry");
-            expect(permissionBox.width).toBeLessThan(permissionCell.width - 8);
-          } else expect(permissionBox.y).toBeGreaterThan(agentBox.y);
-          for (const control of [agent, permission]) {
-            const row = control.locator('xpath=ancestor::*[@role="group"][1]');
-            const iconBox = await row.locator("svg").first().boundingBox();
-            const labelBox = await row.locator("dt").boundingBox();
-            if (!iconBox || !labelBox) throw new Error("Missing settings label geometry");
-            expect(
-              Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2)),
-            ).toBeLessThan(2);
-            const controlBox = await control.boundingBox();
-            if (!controlBox) throw new Error("Missing settings control geometry");
-            expect(
-              Math.abs(labelBox.y + labelBox.height / 2 - (controlBox.y + controlBox.height / 2)),
-            ).toBeLessThan(2);
+          if (!agentBox || !badgeBox) throw new Error("Missing settings geometry");
+          const badgeSameRow =
+            Math.abs(agentBox.y + agentBox.height / 2 - (badgeBox.y + badgeBox.height / 2)) < 2;
+          if (width >= 640) expect(badgeSameRow).toBe(true);
+          else if (!badgeSameRow) {
+            expect(badgeBox.y).toBeGreaterThanOrEqual(agentBox.y + agentBox.height);
+            expect(Math.abs(badgeBox.x - agentBox.x)).toBeLessThan(2);
           }
+          const row = agent.locator('xpath=ancestor::*[@role="group"][1]');
+          const iconBox = await row.locator("svg").first().boundingBox();
+          const labelBox = await row.locator("dt").boundingBox();
+          if (!iconBox || !labelBox) throw new Error("Missing settings label geometry");
+          expect(
+            Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2)),
+          ).toBeLessThan(2);
+          if (badgeSameRow)
+            expect(
+              Math.abs(labelBox.y + labelBox.height / 2 - (agentBox.y + agentBox.height / 2)),
+            ).toBeLessThan(2);
           await expect(dialog.getByText(t.stints.notPreparedExplanation)).toBeVisible();
           await expect(dialog.getByText(t.stints.chooseAgent)).toHaveCount(0);
-          for (const label of [t.stints.agent, t.stints.permissionLevel]) {
-            const picker = dialog.getByRole("combobox", { name: label, exact: true });
-            await picker.scrollIntoViewIfNeeded();
-            await picker.click();
-            await capture(
-              page,
-              page.getByRole("listbox"),
-              testInfo,
-              label === t.stints.agent ? "brief-agent-open" : "brief-permission-level-open",
-            );
-            await page.keyboard.press("Escape");
-            await expect(picker).toBeFocused();
-            await expect(dialog).toBeVisible();
-          }
+          await agent.click();
+          await capture(
+            page,
+            page.locator('[data-radix-popper-content-wrapper] [data-state="open"]').first(),
+            testInfo,
+            "brief-model-open",
+          );
+          await page.getByRole("button", { name: t.conversation.settingsPermission }).click();
+          await expect(
+            page.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.ask) }),
+          ).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(page.locator('[role="menu"]')).toBeHidden();
+          await page.keyboard.press("Escape");
+          await expect(agent).toBeFocused();
+          await expect(dialog).toBeVisible();
           await reachable(page, start);
           const content = dialog.locator(".brief-preview-content");
           const promptHeading = dialog.getByRole("heading", { name: t.stints.fullPrompt });

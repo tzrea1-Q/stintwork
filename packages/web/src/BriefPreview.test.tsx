@@ -74,6 +74,7 @@ test.each([
   expect(screen.getByText(reason)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^开始.* Stint$/ })).toBeDisabled();
   localStorage.removeItem(languageStorageKey);
+  localStorage.removeItem("stintwork.modelPicker");
 });
 const agents = [codexProfile];
 
@@ -246,7 +247,7 @@ test("opens the drawer's brief sheet, shows every section and copies the exact p
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const preview = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await preview.findByRole("heading", { name: `Reads ${brief.pointers.length} files` });
-  for (const heading of ["Agent", `Reads ${brief.pointers.length} files`, "Full prompt"]) {
+  for (const heading of ["Model", `Reads ${brief.pointers.length} files`, "Full prompt"]) {
     expect(preview.getByRole("heading", { name: heading })).toBeInTheDocument();
   }
   expect(preview.getByText("First stint: no earlier handoff.")).toHaveClass(
@@ -268,9 +269,9 @@ test("opens the drawer's brief sheet, shows every section and copies the exact p
     ).toHaveTextContent(pointer.reason.text);
   }
 
-  expect(preview.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Codex");
-  await user.click(preview.getByRole("combobox", { name: "Agent" }));
-  expect(screen.getByRole("option", { name: "Codex" })).not.toHaveAttribute(
+  expect(preview.getByRole("button", { name: "Model" })).toHaveTextContent("Codex");
+  await user.click(preview.getByRole("button", { name: "Model" }));
+  expect(screen.getByRole("button", { name: "Codex" })).not.toHaveAttribute(
     "aria-disabled",
     "true",
   );
@@ -291,7 +292,7 @@ test("opens the drawer's brief sheet, shows every section and copies the exact p
     "/api/agents",
     expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),
   );
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(5);
 });
 
 test("blocked and resolved implementation tickets show disabled reasons, and Ship cannot start", () => {
@@ -503,7 +504,9 @@ test.each(["en", "zh-CN"] as const)(
       }),
     );
     expect(
-      screen.getByText(t.stints.preparation.phases.installing, { exact: true }),
+      screen
+        .getByText(t.stints.preparation.phases.installing, { exact: true })
+        .closest('[role="status"]'),
     ).toHaveAttribute("role", "status");
     const indicator = screen.getByRole("progressbar", { name: t.stints.preparation.progress });
     expect(indicator).not.toHaveAttribute("aria-valuenow");
@@ -794,8 +797,8 @@ test("retry retains the bundled selection version, size and executable until res
 });
 
 test.each([
-  ["en", "Start stint", "Agent", "Experimental"],
-  ["zh-CN", "开始 Stint", "Agent", "实验性"],
+  ["en", "Start stint", "Model", "Experimental"],
+  ["zh-CN", "开始 Stint", "模型", "实验性"],
 ])(
   "%s brief marks experimental agents in the selector and readiness",
   async (language, start, agentLabel, label) => {
@@ -831,10 +834,12 @@ test.each([
       </LanguageProvider>,
     );
     await user.click(screen.getByRole("button", { name: start }));
-    const picker = await screen.findByRole("combobox", { name: agentLabel });
+    const picker = await screen.findByRole("button", { name: agentLabel });
     await user.click(picker);
-    await user.click(screen.getByRole("option", { name: `Grok Build (${label})` }));
-    expect(picker).toHaveTextContent(`Grok Build (${label})`);
+    await user.click(screen.getByRole("button", { name: "Grok Build" }));
+    expect(picker).not.toHaveTextContent("Grok Build");
+    await user.click(screen.getByRole("option", { name: /Default model|默认模型/ }));
+    expect(picker).toHaveTextContent("Grok Build");
     expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -843,9 +848,9 @@ test.each([
           : "使用你已安装的 Grok Build 和登录状态。",
       ),
     ).toBeInTheDocument();
-    await user.click(picker);
-    await user.click(screen.getByRole("option", { name: `Antigravity CLI (${label})` }));
-    expect(picker).toHaveTextContent(`Antigravity CLI (${label})`);
+    await user.click(screen.getByRole("button", { name: "Antigravity CLI" }));
+    await user.click(screen.getByRole("option", { name: /Default model|默认模型/ }));
+    expect(picker).toHaveTextContent("Antigravity CLI");
     expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -905,11 +910,11 @@ test.each([en, zhCN])(
     await user.click(screen.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }));
     const sheet = within(screen.getByRole("dialog", { name: t.stints.briefPreview }));
     const helper = await sheet.findByText(t.stints.notPreparedExplanation);
-    const agent = sheet.getByRole("combobox", { name: t.stints.agent });
-    const level = sheet.getByRole("combobox", { name: t.stints.permissionLevel });
+    const agent = sheet.getByRole("button", { name: t.stints.modelPicker.model });
     const badge = sheet.getByText(t.stints.preparation.states["not-prepared"], { exact: true });
-    expect(agent.parentElement?.parentElement).toContainElement(badge);
-    expect(agent.closest(".grid")).toContainElement(level);
+    expect(agent.parentElement).toContainElement(badge);
+    await user.click(agent);
+    expect(screen.getByRole("button", { name: t.conversation.settingsPermission })).toBeVisible();
     expect(agent.closest(".grid")).not.toContainElement(helper);
     expect(sheet.queryByText(t.stints.chooseAgent)).not.toBeInTheDocument();
   },

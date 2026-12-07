@@ -365,7 +365,15 @@ test("question attaches above the persistent composer and submits from its foote
   expect(area.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
   expect(within(composer).getByText("Codex")).toBeVisible();
-  expect(within(composer).getByText("Edit freely")).toBeVisible();
+  await user.click(within(composer).getByRole("button", { name: "Model" }));
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  expect(screen.getByRole("menuitemradio", { name: /^Edit freely/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  await user.keyboard("{Escape}");
   expect(within(composer).getByRole("button", { name: "Submit" })).toBeDisabled();
   expect(within(composer).getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   expect(within(composer).getByRole("textbox")).toHaveAttribute(

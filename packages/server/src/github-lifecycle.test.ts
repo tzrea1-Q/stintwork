@@ -40,6 +40,7 @@ test("every registered write route has an identity classification", async () => 
     const projectOrReadOnly = [
       "/api/project/permission-level",
       "/api/project/language",
+      "/api/agents/:id/models",
       "/api/github/discovery/:action",
       "/api/github/items/:number/refresh",
       "/api/work-items/preview",

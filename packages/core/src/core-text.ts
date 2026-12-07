@@ -17,6 +17,11 @@ export const coreTextEnglish = {
     "Missing process ownership metadata in the recorded attempt; restart recovery uses a checkpoint and a new stint.",
   "recovery.blocked": template({ detail: "string" }, ({ detail }) => detail),
   "agent.cliChanged": "Agent CLI changed during inspection. Retry preparation.",
+  "agent.settingUnavailable": template(
+    { setting: "string", value: "string", current: "string" },
+    ({ setting, value, current }) =>
+      `The requested ${setting} choice ${value} is unavailable; the agent will use ${current}.`,
+  ),
   "recovery.antigravity":
     "Antigravity CLI is experimental; restart recovery uses a checkpoint and a new stint.",
   "agent.antigravityLogin":

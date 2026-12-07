@@ -22,6 +22,24 @@ import { zhCN } from "../../i18n/zh-CN";
 import { fixtureEvents } from "../../../e2e/timeline.fixture";
 
 const base = { status: "finished" as const, waiting: false, finishing: false };
+test("an unavailable setting remains visible after preparation and a completed turn", () => {
+  const notice: StintEvent = {
+    type: "other",
+    kind: "settings_unavailable",
+    update: { setting: "model", value: "old", currentValue: "default" },
+  };
+  const rows = deriveTimelineRows({
+    ...base,
+    events: [
+      { type: "message", id: "agent-preparation-1", text: "Preparing" },
+      notice,
+      { type: "conversation_state", state: "working" },
+      { type: "message", id: "1", text: "Answer" },
+      { type: "conversation_state", state: "waiting" },
+    ],
+  });
+  expect(rows).toContainEqual({ kind: "message", event: notice });
+});
 test("the live progress replay keeps the former last message inside the completed turn", () => {
   const events: StintEvent[] = fixtureEvents().filter(
     (event) =>

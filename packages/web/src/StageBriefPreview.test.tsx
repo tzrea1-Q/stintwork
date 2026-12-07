@@ -179,7 +179,7 @@ test("a stage preview defaults to its stage agent rather than the first register
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
-  expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code");
+  expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent("Claude Code");
   await user.click(sheet.getByRole("button", { name: "Start" }));
   expect(fetch).toHaveBeenCalledWith(
     "/api/stints",
@@ -224,9 +224,13 @@ test("a stage preview keeps an unavailable stage agent selected and explains the
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
-  expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent(/Grok/);
-  await user.click(sheet.getByRole("combobox", { name: "Agent" }));
-  expect(screen.getByRole("option", { name: /Grok/ })).toHaveAttribute("aria-disabled", "true");
+  expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent(/Grok/);
+  await user.click(sheet.getByRole("button", { name: "Model" }));
+  const unavailable = screen.getByRole("button", { name: /Grok/ });
+  expect(unavailable).toHaveClass("opacity-40");
+  await user.hover(unavailable);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("grok login");
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   expect(sheet.getByRole("button", { name: "Start" })).toBeDisabled();
   expect(sheet.getByText("Authentication required. Use grok login.")).toBeInTheDocument();

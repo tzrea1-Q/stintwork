@@ -1282,6 +1282,8 @@ export function createProjectServer(
     return initialization;
   }
   app.use("/api/*", async (context, next) => {
+    if (context.req.method === "GET" && new URL(context.req.url).pathname === "/api/agents/models")
+      return next();
     try {
       const ready = initialize();
       if (

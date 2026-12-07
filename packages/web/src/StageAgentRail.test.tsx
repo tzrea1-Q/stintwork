@@ -265,14 +265,15 @@ test("the brief preview defaults to the persisted stage agent and starts that ag
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await waitFor(() =>
-    expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code"),
+    expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent("Claude Code"),
   );
-  expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code");
-  await user.click(sheet.getByRole("combobox", { name: "Agent" }));
-  expect(screen.getByRole("option", { name: /Grok Build.*grok login/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent("Claude Code");
+  await user.click(sheet.getByRole("button", { name: "Model" }));
+  const unavailable = screen.getByRole("button", { name: "Grok Build" });
+  expect(unavailable).toHaveClass("opacity-40");
+  await user.hover(unavailable);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("grok login");
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await user.click(sheet.getByRole("button", { name: "Start" }));
   expect(fetch).toHaveBeenLastCalledWith("/api/stints", {

@@ -8,16 +8,14 @@ import {
   briefAvailability,
   builtInWorkflows,
   defaultPermissionLevel,
-  isPermissionLevel,
   type PermissionLevel,
-  permissionLevels,
   permissionPolicy,
   readCoreTextWire,
   stageAgent,
   type Ticket,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { Copy, FileText, LoaderCircle, Shield, User, X } from "lucide-react";
+import { Copy, FileText, LoaderCircle, Bot, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -43,7 +41,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dial
 import { Disclosure } from "./ui/Disclosure";
 import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
-import { SelectField } from "./ui/SelectField";
+import { ModelPicker, PermissionMenu, recentModelChoice } from "./work-item/ModelPicker";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
 import { agentName } from "./agent-name";
@@ -314,10 +312,14 @@ function BriefPreviewSheet({
   const closeButton = useRef<HTMLButtonElement>(null);
   const [closeTip, setCloseTip] = useState(false);
   const agentAvailabilityId = useId();
-  const selectId = useId();
   const [brief, setBrief] = useState<Brief | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [agent, setAgent] = useState("");
+  const [modelChoice, setModelChoice] = useState<{
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+  }>({});
   const [permissionLevel, setPermissionLevel] = useState<PermissionLevel>(defaultPermissionLevel);
   const [projectDefault, setProjectDefault] = useState<PermissionLevel>(defaultPermissionLevel);
   const [savingDefault, setSavingDefault] = useState(false);
@@ -431,7 +433,9 @@ function BriefPreviewSheet({
         if (!request.signal.aborted) {
           setBrief(preview);
           setAgents(registry.agents);
-          setAgent(preview.agent ?? registry.agents[0]?.id ?? "");
+          const initialAgent = preview.agent ?? registry.agents[0]?.id ?? "";
+          setAgent(initialAgent);
+          setModelChoice(recentModelChoice(initialAgent));
           setPermissionLevel(preview.permissionLevel ?? defaultPermissionLevel);
           setProjectDefault(preview.permissionLevel ?? defaultPermissionLevel);
         }
@@ -513,6 +517,7 @@ function BriefPreviewSheet({
           ticket: ticketNumber,
           agent,
           permissionLevel,
+          ...modelChoice,
           ...(conversational ? { conversational: true } : {}),
         }),
       });
@@ -629,52 +634,34 @@ function BriefPreviewSheet({
             </section>
           )}
           <section className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <section aria-label={t.stints.agent} className="brief-agent min-w-0">
+            <div className="grid grid-cols-1 gap-4">
+              <section aria-label={t.stints.modelPicker.model} className="brief-agent min-w-0">
                 <PropertyList className="[&_h3]:m-0 [&_dt]:mt-0 [&_[role=group]]:items-center [&_[role=group]]:py-0">
                   <PropertyRow
-                    icon={User}
-                    label={<h3>{t.stints.agent}</h3>}
+                    icon={Bot}
+                    label={<h3>{t.stints.modelPicker.model}</h3>}
                     value={
-                      <div className="flex min-w-0 items-center gap-2">
-                        <label htmlFor={`${selectId}-agent`} className="min-w-0">
-                          <span className="sr-only">{t.stints.agent}</span>
-                          <SelectField
-                            id={`${selectId}-agent`}
-                            className="w-auto"
-                            aria-label={t.stints.agent}
-                            value={agent}
-                            onValueChange={(value) => {
-                              setAgent(value);
-                              setPreparation(null);
-                              setStartError("");
-                              setCancelled(false);
-                            }}
-                            aria-describedby={agentAvailabilityId}
-                            disabled={!agents.length || starting}
-                            options={[
-                              ...(agent && !selectedAgent
-                                ? [
-                                    {
-                                      value: agent,
-                                      disabled: true,
-                                      label: `${agent} — ${t.stints.notRegistered}`,
-                                    },
-                                  ]
-                                : []),
-                              ...agents.map((candidate) => {
-                                const availability = agentUnavailable(candidate);
-                                const reason =
-                                  availability === null ? null : translateCoreText(availability, t);
-                                return {
-                                  value: candidate.id,
-                                  disabled: !!reason,
-                                  label: `${candidate.displayName}${candidate.experimental ? ` (${t.stints.experimental})` : ""}${reason ? ` — ${reason}` : ""}`,
-                                };
-                              }),
-                            ]}
-                          />
-                        </label>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <ModelPicker
+                          agents={agents}
+                          value={{ agent, permissionLevel, ...modelChoice }}
+                          disabled={!agents.length || starting}
+                          onChange={(choice) => {
+                            setAgent(choice.agent);
+                            setPermissionLevel(choice.permissionLevel);
+                            setModelChoice({
+                              model: choice.model,
+                              reasoning_effort: choice.reasoning_effort,
+                              speed: choice.speed,
+                            });
+                            setPreparation(null);
+                            setStartError("");
+                            setCancelled(false);
+                          }}
+                        />
+                        {permissionLevel !== projectDefault && (
+                          <PermissionMenu value={permissionLevel} onChange={setPermissionLevel} />
+                        )}
                         {selectedAgent && (
                           <Badge
                             className="shrink-0 whitespace-nowrap"
@@ -705,72 +692,49 @@ function BriefPreviewSheet({
                   />
                 </PropertyList>
               </section>
-              <section>
-                <PropertyList className="[&_h3]:m-0 [&_dt]:mt-0 [&_[role=group]]:items-center [&_[role=group]]:py-0">
-                  <PropertyRow
-                    icon={Shield}
-                    label={<h3>{t.stints.permissionLevel}</h3>}
-                    value={
-                      <label htmlFor={`${selectId}-permissionLevel`}>
-                        <span className="sr-only">{t.stints.permissionLevel}</span>
-                        <SelectField
-                          id={`${selectId}-permissionLevel`}
-                          className="w-auto"
-                          aria-label={t.stints.permissionLevel}
-                          value={permissionLevel}
-                          disabled={!brief || starting || savingDefault}
-                          onValueChange={(value) => {
-                            if (isPermissionLevel(value)) setPermissionLevel(value);
-                          }}
-                          options={permissionLevels.map((level) => ({
-                            value: level,
-                            label: t.stints.permissionLevels[level],
-                          }))}
-                        />
-                      </label>
-                    }
-                  />
-                </PropertyList>
-                {permissionLevel !== projectDefault && (
-                  <>
-                    <p className="muted text-muted-foreground">
-                      {t.stints.projectDefault} {t.stints.permissionLevels[projectDefault]}
-                    </p>
-                    <Button
-                      disabled={
-                        !brief || starting || savingDefault || permissionLevel === projectDefault
-                      }
-                      onClick={async () => {
-                        setSavingDefault(true);
-                        setDefaultError("");
-                        try {
-                          const response = await fetch("/api/project/permission-level", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ permissionLevel }),
-                          });
-                          if (!response.ok) {
-                            const body = await readResponseJson(response);
-                            throw new CoreTextError(body, t.stints.saveDefaultFailed);
-                          }
-                          setProjectDefault(permissionLevel);
-                        } catch (error) {
-                          setDefaultError(error instanceof Error ? error : String(error));
-                        } finally {
-                          setSavingDefault(false);
+              {(permissionLevel !== projectDefault || defaultError) && (
+                <section>
+                  {permissionLevel !== projectDefault && (
+                    <>
+                      <p className="muted text-muted-foreground">
+                        {t.stints.projectDefault} {t.stints.permissionLevels[projectDefault]}
+                      </p>
+                      <Button
+                        disabled={
+                          !brief || starting || savingDefault || permissionLevel === projectDefault
                         }
-                      }}
-                    >
-                      {t.stints.useProjectDefault}
-                    </Button>
-                  </>
-                )}
-                {defaultError && (
-                  <p role="alert" className="warning text-attention-foreground">
-                    {defaultError}
-                  </p>
-                )}
-              </section>
+                        onClick={async () => {
+                          setSavingDefault(true);
+                          setDefaultError("");
+                          try {
+                            const response = await fetch("/api/project/permission-level", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ permissionLevel }),
+                            });
+                            if (!response.ok) {
+                              const body = await readResponseJson(response);
+                              throw new CoreTextError(body, t.stints.saveDefaultFailed);
+                            }
+                            setProjectDefault(permissionLevel);
+                          } catch (error) {
+                            setDefaultError(error instanceof Error ? error : String(error));
+                          } finally {
+                            setSavingDefault(false);
+                          }
+                        }}
+                      >
+                        {t.stints.useProjectDefault}
+                      </Button>
+                    </>
+                  )}
+                  {defaultError && (
+                    <p role="alert" className="warning text-attention-foreground">
+                      {defaultError}
+                    </p>
+                  )}
+                </section>
+              )}
             </div>
             {selection && !starting && !preparation ? (
               <Disclosure
@@ -795,12 +759,7 @@ function BriefPreviewSheet({
                 selectedAgent.availability?.kind === "login-required") && (
                 <div className="space-y-4">
                   {(activePreparation || cancelled) && (
-                    <div role="status">
-                      {cancelled
-                        ? prepCopy.cancelled
-                        : phase
-                          ? prepCopy.phases[phase]
-                          : prepCopy.phases.smoke}
+                    <div role="status" className="inline-flex items-center gap-2">
                       {activePreparation &&
                         phase &&
                         phase !== "selected" &&
@@ -809,7 +768,7 @@ function BriefPreviewSheet({
                             role="progressbar"
                             aria-label={prepCopy.progress}
                             aria-valuetext={prepCopy.phases[phase]}
-                            className="mt-2 inline-flex text-muted-foreground"
+                            className="inline-flex items-center text-muted-foreground"
                           >
                             <LoaderCircle
                               aria-hidden="true"
@@ -817,6 +776,13 @@ function BriefPreviewSheet({
                             />
                           </div>
                         )}
+                      <span data-preparation-label>
+                        {cancelled
+                          ? prepCopy.cancelled
+                          : phase
+                            ? prepCopy.phases[phase]
+                            : prepCopy.phases.smoke}
+                      </span>
                     </div>
                   )}
                   {startError && (

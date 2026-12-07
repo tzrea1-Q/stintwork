@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { recoveryStint } from "../recovery-test-fixtures";
+import { codexProfile } from "../../../agents/src/profiles";
 import { Composer } from "./Composer";
 
 test("blocked recovery hides finishing and stop controls", () => {
@@ -69,6 +70,45 @@ test("Escape interrupts from the focused composer", async () => {
   );
   fetcher.mockRestore();
 });
+
+test("a prevented key event in the reply box does not interrupt", () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const stint = { ...recoveryStint("resumed"), events: [], waiting: false };
+  render(<Composer stint={stint} agent="Codex" />);
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  event.preventDefault();
+  screen.getByRole("textbox", { name: "Reply to the agent" }).dispatchEvent(event);
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  fetcher.mockRestore();
+});
+
+test.each(["picker", "permission"] as const)(
+  "Escape in the open %s closes only that overlay without interrupting",
+  async (overlay) => {
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ agents: {} }), { status: 200 }));
+    const stint = { ...recoveryStint("resumed"), events: [], waiting: false };
+    const user = userEvent.setup();
+    render(<Composer stint={stint} agent="Codex" agents={[codexProfile]} />);
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    const search = screen.getByRole("searchbox", { name: "Search models" });
+    if (overlay === "permission") {
+      await user.click(screen.getByRole("button", { name: "Permission level" }));
+      expect(screen.getByRole("menu")).toBeVisible();
+    }
+    await user.keyboard("{Escape}");
+    if (overlay === "permission") {
+      await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+      expect(search).toBeVisible();
+    } else await waitFor(() => expect(search).not.toBeInTheDocument());
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+    expect(screen.getByRole("button", { name: "Stop current turn" })).toBeVisible();
+    fetcher.mockRestore();
+  },
+);
 
 test("composer sends a multiline reply and closes on finish", async () => {
   const user = userEvent.setup();
@@ -275,23 +315,22 @@ for (const language of ["en", "zh-CN"] as const) {
         <Composer stint={stint} agent="Codex" />
       </LanguageProvider>,
     );
-    expect(screen.getByText("Codex").tagName).toBe("SPAN");
-    const permissionControl = screen.getByRole("combobox", {
+    const permissionControl = screen.getByRole("button", {
       name: t.conversation.settingsPermission,
     });
     expect(permissionControl).toBeVisible();
-    expect(permissionControl).toHaveClass("border-transparent", "hover:bg-accent");
+    expect(permissionControl).toHaveClass("whitespace-nowrap");
     expect(permissionControl.querySelector("svg")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: t.conversation.settingsModel })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: t.conversation.settingsEffort })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: t.stints.modelPicker.model }));
+    expect(screen.getByRole("searchbox", { name: t.stints.modelPicker.search })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Low" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     expect(screen.getByTitle(t.conversation.settingsNextTurn)).toHaveTextContent(
       t.conversation.settingsNextTurn,
     );
+    await userEvent.click(screen.getByRole("button", { name: t.conversation.settingsPermission }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: t.conversation.settingsPermission }),
-    );
-    await userEvent.click(
-      screen.getByRole("option", { name: t.stints.permissionLevels.autonomous }),
+      screen.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.autonomous) }),
     );
     await waitFor(() =>
       expect(fetcher).toHaveBeenCalledWith(
@@ -310,8 +349,8 @@ for (const language of ["en", "zh-CN"] as const) {
 test("permission levels have distinct icons and keep pending text accessible", () => {
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
   const view = render(<Composer stint={stint} agent="Codex" />);
-  const permission = () => screen.getByRole("combobox", { name: "Permission level" });
-  expect(permission().querySelector(".lucide-file-pen-line")).toBeInTheDocument();
+  const permission = () => screen.getByRole("button", { name: "Permission level" });
+  expect(screen.queryByRole("button", { name: "Permission level" })).toBeNull();
   const requested = (value: string) => ({
     type: "other" as const,
     kind: "settings_requested",

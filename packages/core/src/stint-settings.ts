@@ -2,25 +2,51 @@
 import { isPermissionLevel, type PermissionLevel } from "./permission-levels.js";
 import type { StintEvent } from "./stints.js";
 
-export type StintSetting = "permissionLevel" | "model" | "reasoning_effort";
+export type StintSetting = "permissionLevel" | "model" | "reasoning_effort" | "speed";
 export type StintSettings = Partial<Record<StintSetting, string>>;
+
+export function settingOption<T extends { id: string; category?: string | null }>(
+  options: readonly T[],
+  setting: Exclude<StintSetting, "permissionLevel">,
+): T | undefined {
+  const category =
+    setting === "model" ? "model" : setting === "reasoning_effort" ? "thought_level" : "speed";
+  const ids = setting === "speed" ? ["fast-mode", "speed"] : [setting];
+  return (
+    options.find((option) => option.category === category) ??
+    options.find((option) => ids.includes(option.id))
+  );
+}
 
 export function stintSettings(events: readonly StintEvent[], initial: PermissionLevel) {
   const applied: StintSettings = { permissionLevel: initial };
   const pending: StintSettings = {};
   for (const event of events) {
-    if (event.type !== "other" || !["settings_requested", "settings_applied"].includes(event.kind))
+    if (
+      event.type !== "other" ||
+      !["settings_requested", "settings_applied", "settings_unavailable"].includes(event.kind)
+    )
       continue;
     const { setting, value } = event.update;
     if (
-      (setting !== "permissionLevel" && setting !== "model" && setting !== "reasoning_effort") ||
+      (setting !== "permissionLevel" &&
+        setting !== "model" &&
+        setting !== "reasoning_effort" &&
+        setting !== "speed") ||
       typeof value !== "string" ||
       !value ||
       (setting === "permissionLevel" && !isPermissionLevel(value))
     )
       continue;
     if (event.kind === "settings_requested") pending[setting] = value;
-    else {
+    else if (event.kind === "settings_unavailable") {
+      if (pending[setting] === value) delete pending[setting];
+      if (applied[setting] === value) {
+        const current = event.update.currentValue;
+        if (typeof current === "string" && current) applied[setting] = current;
+        else delete applied[setting];
+      }
+    } else {
       applied[setting] = value;
       if (pending[setting] === value) delete pending[setting];
     }
@@ -31,8 +57,10 @@ export function stintSettings(events: readonly StintEvent[], initial: Permission
 export function stintConfigOptions(events: readonly StintEvent[]): {
   id: string;
   name: string;
+  category?: string;
+  description?: string;
   currentValue: string;
-  options: { value: string; name: string }[];
+  options: { value: string; name: string; description?: string }[];
 }[] {
   const update = [...events]
     .reverse()
@@ -67,9 +95,30 @@ export function stintConfigOptions(events: readonly StintEvent[]): {
       typeof option.value === "string" &&
       "name" in option &&
       typeof option.name === "string"
-        ? [{ value: option.value, name: option.name }]
+        ? [
+            {
+              value: option.value,
+              name: option.name,
+              ...("description" in option && typeof option.description === "string"
+                ? { description: option.description }
+                : {}),
+            },
+          ]
         : [],
     );
-    return [{ id: item.id, name: item.name, currentValue: item.currentValue, options }];
+    return [
+      {
+        id: item.id,
+        name: item.name,
+        currentValue: item.currentValue,
+        options,
+        ...("category" in item && typeof item.category === "string"
+          ? { category: item.category }
+          : {}),
+        ...("description" in item && typeof item.description === "string"
+          ? { description: item.description }
+          : {}),
+      },
+    ];
   });
 }

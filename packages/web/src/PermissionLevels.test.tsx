@@ -12,7 +12,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { claudeProfile, codexProfile, grokProfile } from "../../agents/src/profiles";
 import { StageBriefPreview } from "./BriefPreview";
 import { en } from "./i18n/en";
-import { chooseOption } from "./select-test-helper";
+import { chooseAgent, choosePermission, expectPermission } from "./model-picker-test-helper";
 
 const files = createMemoryRepoFiles({
   ".scratch/first/workflow.yaml": "workflow: feature\nstage: spec\n",
@@ -40,10 +40,9 @@ test.each(permissionLevels)(
     await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
     await sheet.findByRole("heading", { name: "Full prompt" });
-    const selector = sheet.getByRole("combobox", { name: "Permission level" });
-    expect(selector).toHaveTextContent(en.stints.permissionLevels[level]);
+    await expectPermission(user, sheet, en.stints.permissionLevels[level]);
     expect(sheet.queryByRole("button", { name: "Use as project default" })).not.toBeInTheDocument();
-    await chooseOption(user, selector, "Autonomous");
+    await choosePermission(user, sheet, "Autonomous");
     await user.click(sheet.getByRole("button", { name: "Start" }));
     expect(fetch).toHaveBeenCalledWith(
       "/api/stints",
@@ -82,12 +81,12 @@ test("Edit freely is the fallback and changing the project default is explicit a
   await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
-  expect(sheet.getByRole("combobox", { name: "Permission level" })).toHaveTextContent(
-    "Edit freely",
-  );
-  await chooseOption(user, sheet.getByRole("combobox", { name: "Permission level" }), "Ask");
+  await expectPermission(user, sheet, "Edit freely");
+  await choosePermission(user, sheet, "Ask");
   expect(sheet.getByText("Project default: Edit freely")).toBeInTheDocument();
-  expect(fetch.mock.calls).toHaveLength(2);
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/project/permission-level")).toHaveLength(
+    0,
+  );
   await user.click(sheet.getByRole("button", { name: "Use as project default" }));
   expect(await sheet.findByRole("alert")).toHaveTextContent("Read-only config.");
   expect(sheet.getByText("Project default: Edit freely")).toBeInTheDocument();
@@ -126,15 +125,11 @@ test("warnings follow the chosen agent and level before starting", async () => {
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("alert")).toHaveTextContent("without asking");
-  await chooseOption(user, sheet.getByRole("combobox", { name: "Agent" }), "Claude Code");
+  await chooseAgent(user, sheet, "Claude Code");
   expect(sheet.queryByRole("alert")).not.toBeInTheDocument();
-  await chooseOption(user, sheet.getByRole("combobox", { name: "Agent" }), /Grok/);
+  await chooseAgent(user, sheet, /Grok/);
   for (const level of permissionLevels) {
-    await chooseOption(
-      user,
-      sheet.getByRole("combobox", { name: "Permission level" }),
-      en.stints.permissionLevels[level],
-    );
+    await choosePermission(user, sheet, en.stints.permissionLevels[level]);
     expect(sheet.getByRole("alert")).toHaveTextContent("always-approve");
     expect(sheet.getByRole("alert")).toHaveTextContent("cannot enforce the worktree boundary");
   }
