@@ -95,3 +95,13 @@ Attempt 2 on `41c6895` used a fresh project and an empty agent cache. Create and
 6. Prepare and start uses the same label for "show the source" and "confirm".
 
 **Browser review.** The real work item was reviewed at 1440 and 390 px in en and zh-CN; the conversation, dividers, handoffs, findings and Ship divider render without clipping.
+
+**Coordinator, 2026-12-09: repeatable checks at `38bf50f`.**
+- Full unit suite: 4,421 of 4,423 passed. The 2 failures are the SIGKILL and slow-startup cases, which also fail on the pre-M23 base on this machine.
+- Full browser suite: 1,259 passed at `33a0b77`. Nothing under `packages/web` changed after it.
+- Typecheck, lint (14 warnings, 9 infos) and format:check pass.
+- `pnpm desktop:build` and `pnpm desktop:check` pass.
+
+The full unit run at `33a0b77` found a regression from ticket 08 (`61b7d7c`). A recovered conversational Review stint finished as soon as it recovered, ignoring its queued replies, because the uncertain-delivery check looked at the wrong event. Fixed in `a3ec9ac`. That fix's new-turn guard stopped a resolved ticket's stint from finishing after a restart; it was removed in `38bf50f`. Recovery now finishes a settled ticket, fix or Review stint unattended, as ADR 0033 describes, and a queued or uncertain reply keeps it open.
+
+The maintainer walkthrough runs on the app built from `38bf50f`.
