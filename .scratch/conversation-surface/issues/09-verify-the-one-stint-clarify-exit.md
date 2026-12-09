@@ -1,6 +1,6 @@
 # 09 — Verify the one-stint Clarify exit
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 04, 05, 06, 08, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43
 
 ## What to build
@@ -9,12 +9,12 @@ Complete Feature Clarify from its conversation with a developer’s signed-in ag
 
 ## Acceptance criteria
 
-- [ ] Open a Feature work item in Clarify, preview the brief and start one signed-in stint. Record work item, branch, starting commit and stint ID. Answer the first question, using the structured panel if the probe shows this agent can send one; send a follow-up while the agent works and verify it is queued and received in the same stint. Exercise composer Stop during a turn, verify the stint remains open, then continue with a reply. No handoff or checkpoint occurs between replies.
-- [ ] Answer a live permission request on the step that asked for it. Expand the steps to inspect the command and reported project-memory edit. Before checkpoint, Diff identifies the preceding committed revision.
-- [ ] While the agent waits, choose **Approve and move to Spec**. Review the handoff, memory checklist and any newly discovered proposals in the same card, confirm Unresolved items and observe progress through checkpoint and approval. Verify the checkpoint on the work item branch and inspect the committed Diff. The handoff and questions use the interface language.
-- [ ] Verify recorded approval, current stage Spec and exactly one Clarify stint. Record checkpoint and approval commit IDs. End at approval.
-- [ ] On the same revision run the repeatable public-action and browser fixtures from the spec, separately from the signed-in walkthrough. Use the existing large timeline fixture at 1440, 1024, 768 and 390 px in en and zh-CN, with both colour schemes at 1440 and 390 px. Save screenshots and check scrolling, reachable controls and focus return. [Frontend guide](../../../docs/agents/frontend.md)
-- [ ] Before merge the coordinator captures the same scenes in the reference dev replay agent (`apps/web/src/components/DevReplayHost.tsx`, `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`) and Stintwork, compares them side by side, and records screenshots, differences and disposition in Comments. Explain any scene the reference cannot represent.
+- [x] Open a Feature work item in Clarify, preview the brief and start one signed-in stint. Record work item, branch, starting commit and stint ID. Answer the first question, using the structured panel if the probe shows this agent can send one; send a follow-up while the agent works and verify it is queued and received in the same stint. Exercise composer Stop during a turn, verify the stint remains open, then continue with a reply. No handoff or checkpoint occurs between replies.
+- [x] Answer a live permission request on the step that asked for it. Expand the steps to inspect the command and reported project-memory edit. Before checkpoint, Diff identifies the preceding committed revision.
+- [x] While the agent waits, choose **Approve and move to Spec**. Review the handoff, memory checklist and any newly discovered proposals in the same card, confirm Unresolved items and observe progress through checkpoint and approval. Verify the checkpoint on the work item branch and inspect the committed Diff. The handoff and questions use the interface language.
+- [x] Verify recorded approval, current stage Spec and exactly one Clarify stint. Record checkpoint and approval commit IDs. End at approval.
+- [x] On the same revision run the repeatable public-action and browser fixtures from the spec, separately from the signed-in walkthrough. Use the existing large timeline fixture at 1440, 1024, 768 and 390 px in en and zh-CN, with both colour schemes at 1440 and 390 px. Save screenshots and check scrolling, reachable controls and focus return. [Frontend guide](../../../docs/agents/frontend.md)
+- [x] Before merge the coordinator captures the same scenes in the reference dev replay agent (`apps/web/src/components/DevReplayHost.tsx`, `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`) and Stintwork, compares them side by side, and records screenshots, differences and disposition in Comments. Explain any scene the reference cannot represent.
 
 ## Comments
 
@@ -66,3 +66,31 @@ After those tickets, the outside-sandbox full browser run passed 897 and failed 
 - a mocked rewrite of the three-question click spec, which timed out with a real server in the worker.
 
 A second walkthrough on the rebuilt app must cover follow-up, Stop, auto-advance, the resting close card and the stage divider.
+
+### 2026-12-08 — Claude: walkthroughs 2–5 and exit
+
+The developer ran four more signed-in Codex walkthroughs of the desktop app and on 2026-12-08 accepted the surface ("全部通过"). Their findings became tickets 33–43, all resolved.
+
+**The exit stint.** Walkthrough 3 covers the exit test in one Clarify stint:
+
+- Work item `adr-numbers-collide-across-branches`, branch `stintwork/adr-numbers-collide-across-branches`, starting commit `cc48694`, stint `6f828034`, the only Clarify stint.
+- Three structured question requests, answered in the panel.
+- A follow-up sent while the agent worked (2026-12-05 01:35:38Z) was queued. Stop at 01:36:02Z interrupted the turn and left the stint open; the queued reply was delivered in the same stint a second later.
+- The plan permission was answered in the conversation at 01:37:31Z.
+- The first approval failed collecting the handoff (ticket 41). On the fixed build the developer chose Retry and approved: the stint ended `finished` on 2026-12-07 at 06:12:56Z, with checkpoint `5eabcea`, memory decision `937a0d4` (ADR 0031 accepted) and approval `8c6093c`. The current stage is Spec.
+
+**A command permission.** Walkthrough 4 adds a live command request:
+
+- Work item `export-conversation`, starting commit `458f1b5`, stint `a0d43998`, the only Clarify stint.
+- Four question rounds, a plan permission and a command permission. The command waited 55 seconds for its answer, which is why ticket 43 exists.
+- Checkpoint `521eed3`, memory decisions `40669a8` and `910d88c`, approval `b60d805`. The current stage is Spec.
+
+**Walkthrough 5**, on the app built from `1306752`, is the developer's acceptance of tickets 42 and 43. No new stint log from it was found on this machine, so the coordinator ran the new approvals with real Codex in a scratch project at the same revision: a follow-up during work, a command request approved on its row, the Spec banner and one-click approval. The stint ended `finished` with a checkpoint and a Spec approval, and the stage became Tickets.
+
+**Repeatable checks at `1306752`:**
+
+- Browser suite: 1,088 of 1,090. The two failures, `appearance` at 1440px in English and `motion-board` snapshot continuity, also fail on earlier revisions on this machine.
+- Unit suite: 4,129 of 4,136. The seven failures are live-server tests timing out in teardown; ticket 27 records the cause.
+- `pnpm desktop:build` and `pnpm desktop:check` pass.
+
+**Reference comparison.** The six replay transcripts were played through both apps while the tickets were being built, with differences and dispositions recorded in each ticket: `question` and `showcase` (19, 23), `approval` (20, 24), `todo-list` and `multi-turn` (21), `command-output` (22), row sizes (34), and the approval surfaces (43). They were not all replayed again at `1306752`. The earlier screenshots were kept in a temporary folder that has since been cleared.

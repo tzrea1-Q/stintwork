@@ -302,6 +302,8 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 
 **Exit test:** complete a feature's Clarify stage in one stint inside the conversation, including replies, permission requests, memory-proposal decisions, the handoff and the developer's approval. Starting Spec automatically belongs to M23.
 
+Accepted by the maintainer on 2026-12-08. The evidence is in [conversation-surface 09](../.scratch/conversation-surface/issues/09-verify-the-one-stint-clarify-exit.md).
+
 ### M23 · The workflow runs itself · L
 
 - Add the orchestrator and gate cards; start the next stage with its default agent after approval.
