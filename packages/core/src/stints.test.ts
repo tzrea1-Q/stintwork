@@ -27,6 +27,19 @@ test("replayed attempts preserve a hidden work-group boundary", () => {
   expect(result?.events).toEqual([{ type: "other", kind: "attempt_boundary", update: {} }]);
 });
 
+test("a fix stint retains its finding ids when its log is replayed and summarized", () => {
+  const entry = JSON.parse(
+    JSON.stringify({
+      ...started,
+      stint: { ...started.stint, kind: "fix", findingIds: ["review:1"] },
+    }),
+  );
+  expect(isStintLogEntry(entry)).toBe(true);
+  const stint = foldStintLog([entry]);
+  expect(stint && summarizeStint(stint)).toMatchObject({ kind: "fix", findingIds: ["review:1"] });
+  expect(isStintLogEntry({ ...entry, stint: { ...entry.stint, findingIds: [1] } })).toBe(false);
+});
+
 test("an interrupted log entry atomically restores waiting recovery state", () => {
   const entries: StintLogEntry[] = [
     started,
@@ -206,7 +219,7 @@ test("committed warnings preserve commit identities, with no arbitrary content f
   expect(stint && summarizeStint(stint).checkpointWarnings).toEqual([warning]);
 });
 
-const started: StintLogEntry = {
+const started: Extract<StintLogEntry, { type: "started" }> = {
   type: "started",
   at: "2026-10-09T10:00:00Z",
   stint: {

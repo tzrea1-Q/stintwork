@@ -152,13 +152,13 @@ test("Chinese review decisions preserve agent findings, paths and diff text", as
   expect(screen.getByRole("button", { name: "关闭审查" })).toBeInTheDocument();
 });
 
-test("Chinese send back records the decision and preserves a custom stage name", async () => {
+test("Chinese send back records the decision and names the fix agent", async () => {
   const user = userEvent.setup();
   const fetchMock = vi.fn(async (_url: string, options?: RequestInit) =>
     reply(
       options?.method
         ? {
-            stageName: "Custom implementation 原文",
+            stageName: "Review",
             decisions: [
               {
                 kind: "finding",
@@ -178,13 +178,14 @@ test("Chinese send back records the decision and preserves a custom stage name",
     <LanguageProvider>
       <ReviewOverlay
         item={{ ...item(), stints: [stint], headCommit: "reviewed" }}
+        fixAgent="Custom Agent 原文"
         onClose={() => {}}
       />
     </LanguageProvider>,
   );
   await user.click(screen.getByRole("button", { name: "退回" }));
   expect(await screen.findByRole("status")).toHaveTextContent(
-    "Custom implementation 原文已重新打开。",
+    "审查发现已退回，在审查阶段由 Custom Agent 原文进行修复。",
   );
   expect(screen.getByRole("article", { name: finding.title })).toHaveTextContent("已退回");
   expect(screen.getByRole("button", { name: "退回" })).toBeDisabled();

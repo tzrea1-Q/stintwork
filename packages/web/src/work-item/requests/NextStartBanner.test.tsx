@@ -155,3 +155,34 @@ test("the login command can be copied", async () => {
   expect(await navigator.clipboard.readText()).toBe("codex login");
   expect(screen.getByRole("button", { name: en.conversation.nextStart.copied })).toBeVisible();
 });
+
+test.each([en, zhCN])("fix intent describes its findings while starting and after failure", (t) => {
+  const fix = {
+    ...intent,
+    kind: "fix" as const,
+    findingIds: ["one", "two"],
+    targetStage: "review",
+  };
+  const view = render(
+    <NextStartBanner state={{ ...state, t, item: { ...state.item, nextStart: fix } }} />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    t === en ? "Starting a fix of 2 findings · Codex" : "正在启动修复 2 项审查发现 · Codex",
+  );
+  view.rerender(
+    <NextStartBanner
+      state={{
+        ...state,
+        t,
+        item: {
+          ...state.item,
+          nextStart: { ...fix, state: "failed", lastFailure: { code: "start-failed" } },
+        },
+      }}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    t === en ? "Could not start a fix of 2 findings · Codex" : "无法启动修复 2 项审查发现 · Codex",
+  );
+  expect(screen.getByRole("button", { name: t.conversation.nextStart.retry })).toBeVisible();
+});

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { stageAgent } from "@stintwork/core";
+import { agentName } from "./agent-name";
 import {
   type AgentProfile,
   type PermissionLevel,
@@ -116,6 +118,7 @@ export function WorkItemDrawer({
     onFullChange,
     conversation,
   });
+  const implementationStage = state.workflow.stages.find((stage) => stage.column === "implement");
   useEffect(() => {
     if (!conversation) return;
     if (state.skipInitialFocus.current) {
@@ -259,6 +262,14 @@ export function WorkItemDrawer({
                   reviewStageId={state.reviewStageId}
                   target={state.reviewTarget}
                   item={item}
+                  fixAgent={
+                    implementationStage
+                      ? agentName(
+                          stageAgent(item, implementationStage.id, state.agents, state.workflows),
+                          state.agents,
+                        )
+                      : undefined
+                  }
                   onClose={() => {
                     state.setReviewOpen(false);
                     state.setReviewTarget(undefined);

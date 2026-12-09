@@ -861,7 +861,9 @@ export function StintStream({
                 <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                   <span className="sr-only">{t.conversation.developer}: </span>
                   <span className="block font-medium">
-                    {t.conversation.stageBrief(briefStage ?? stint.stage)}
+                    {stint.kind === "fix"
+                      ? t.conversation.fixBrief
+                      : t.conversation.stageBrief(briefStage ?? stint.stage)}
                   </span>
                   {briefRequest && (
                     <span className="line-clamp-3 whitespace-pre-wrap group-open/brief:hidden">

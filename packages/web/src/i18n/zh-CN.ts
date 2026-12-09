@@ -576,8 +576,9 @@ export const zhCN: Catalog = {
       mergeBase: "合并基点 ",
       branchHead: "分支最新提交 ",
       outsideLabel: (path: string) => joinChinese(path, "差异范围之外的审查发现"),
-      reopened: (stage: string) =>
-        joinChinese(stage, "已重新打开。审查发现将包含在下一份实现简报中。"),
+      sentBack: (agent: string) => joinChinese("审查发现已退回，在审查阶段由", agent, "进行修复。"),
+      implementationAgent: "实现阶段的 Agent",
+      noImplementation: "此工作流没有实现阶段，无法退回审查发现进行修复。",
       recorded: (kind: string, status: string) => joinChinese(kind, "已记录为", status, "。"),
       riskyPath: "风险路径",
       finding: "审查发现",
@@ -848,6 +849,10 @@ export const zhCN: Catalog = {
       resumeFailed: "无法继续执行，请检查工单后重试。",
     },
     nextStart: {
+      startingFix: (count, agent) => `正在启动修复 ${count} 项审查发现 · ${agent}…`,
+      failedFix: (count, agent) => `无法启动修复 ${count} 项审查发现 · ${agent}`,
+      fix: "修复",
+      findingsSentBack: (count) => `${count} 项审查发现已退回`,
       approve: (stage, agent) => `批准并开始${stage} · ${agent}`,
       approveTicket: (ticket, agent) =>
         `批准并开始工单 ${String(ticket).padStart(2, "0")} · ${agent}`,
@@ -1008,6 +1013,7 @@ export const zhCN: Catalog = {
     permissionPending: "请先处理权限请求",
     showBrief: "显示完整简报",
     stageBrief: (stage: string) => `${stage}简报`,
+    fixBrief: "修复简报",
     hideBrief: "收起完整简报",
     working: "Agent 正在工作",
     repliesQueued: "有回复正在排队",

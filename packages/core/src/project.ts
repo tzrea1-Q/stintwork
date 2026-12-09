@@ -91,6 +91,7 @@ export type ProjectSnapshot = {
     stints: StintSummary[];
     activeStint: Stint | null;
     nextStart?: StartIntent;
+    sendBackReason?: "no-implementation-stage";
     sequence?: SequenceStatus;
     nextStageStart?: {
       stage: string;
@@ -270,6 +271,11 @@ export function indexProject(
       const activeStint = stints.find((stint) => stint.status === "running") ?? null;
       return {
         ...item,
+        ...(loaded.workflows[item.workflow]?.stages.find((stage) => stage.id === item.stage)
+          ?.gate === "evidence" &&
+        !loaded.workflows[item.workflow].stages.some((stage) => stage.column === "implement")
+          ? { sendBackReason: "no-implementation-stage" as const }
+          : {}),
         ...(setup.tracker === "github-issues" && activeStint?.ticket != null
           ? {
               tickets: item.tickets.map((ticket) =>

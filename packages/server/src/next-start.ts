@@ -97,6 +97,15 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !record(value.cause) ||
     !string(value.cause.stage) ||
     !string(value.cause.commit) ||
+    (value.cause.reviewNote !== undefined && !string(value.cause.reviewNote)) ||
+    (value.kind !== undefined && value.kind !== "fix") ||
+    (value.kind === "fix" &&
+      (!string(value.cause.reviewNote) ||
+        !Array.isArray(value.findingIds) ||
+        value.findingIds.length === 0 ||
+        value.findingIds.some((id) => !string(id)))) ||
+    (value.kind !== "fix" &&
+      (value.findingIds !== undefined || value.cause.reviewNote !== undefined)) ||
     (value.cause.resume !== undefined && value.cause.resume !== true) ||
     (value.cause.ticket !== undefined &&
       (!Number.isSafeInteger(value.cause.ticket) || (value.cause.ticket as number) < 1)) ||

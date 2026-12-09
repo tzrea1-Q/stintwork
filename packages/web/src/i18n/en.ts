@@ -576,8 +576,9 @@ export const en = {
       mergeBase: "Merge base ",
       branchHead: "Branch head ",
       outsideLabel: (path: string) => `${path} findings outside the diff`,
-      reopened: (stage: string) =>
-        `${stage} reopened. Review findings will be included in the next implement brief.`,
+      sentBack: (agent: string) => `Findings sent back for a fix in Review · ${agent}.`,
+      implementationAgent: "implementation agent",
+      noImplementation: "This workflow has no implementation stage to fix findings.",
       recorded: (kind: string, status: string) => `${kind} recorded as ${status}.`,
       riskyPath: "Risky path",
       finding: "Finding",
@@ -853,6 +854,13 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
+      startingFix: (count: number, agent: string) =>
+        `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
+      failedFix: (count: number, agent: string) =>
+        `Could not start a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}`,
+      fix: "Fix",
+      findingsSentBack: (count: number) =>
+        `${count} ${count === 1 ? "finding" : "findings"} sent back`,
       starting: (stage: string, agent: string) => `Starting ${stage} · ${agent}…`,
       failed: (stage: string, agent: string) => `Could not start ${stage} · ${agent}`,
       login: "The agent needs you to log in.",
@@ -1019,6 +1027,7 @@ export const en = {
     permissionPending: "Answer the permission request first",
     showBrief: "Show full brief",
     stageBrief: (stage: string) => `${stage} brief`,
+    fixBrief: "Fix brief",
     hideBrief: "Hide full brief",
     working: "The agent is working",
     repliesQueued: "Replies are queued",

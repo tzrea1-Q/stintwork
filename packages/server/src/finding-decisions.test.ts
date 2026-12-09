@@ -15,9 +15,9 @@ import { createAgentRegistry } from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
 import {
   indexProject,
+  latestReviewStint,
   parseReviewDecisions,
   parseReviewDeveloperNotes,
-  type Brief,
   type Stint,
   type WorkflowId,
 } from "@stintwork/core";
@@ -28,6 +28,7 @@ import { addBriefPreviewRoute } from "./brief-preview.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import { addStintHistoryRoute } from "./stint-history.js";
 import { addStintRoutes } from "./stints.js";
+import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { createProjectFiles } from "./work-item-files.js";
 import * as reviewWrites from "./review-writes.js";
 
@@ -50,7 +51,7 @@ function git(root: string, ...args: string[]) {
   }).trim();
 }
 
-function fixture(workflow: WorkflowId = "feature", approved = true) {
+function fixture(workflow: WorkflowId = "feature", approved = true, fixAgent = "codex") {
   const parent = mkdtempSync(join(tmpdir(), "stintwork-finding-decisions-"));
   const root = join(parent, "project");
   git(parent, "init", "--quiet", "--initial-branch=main", root);
@@ -63,7 +64,7 @@ function fixture(workflow: WorkflowId = "feature", approved = true) {
     ".scratch/example/issues/01-limit.md": "# Limit\nStatus: resolved\nBlocked by: none",
     ...(approved
       ? {
-          [workflowPath]: `workflow: ${workflow}\nstage: review\nstages:\n  ${implementation}:\n    approved: {by: Developer Tests, at: '2026-10-09T10:00:00Z', commit: previous}\n`,
+          [workflowPath]: `workflow: ${workflow}\nstage: review\nstages:\n  ${implementation}:\n    ${fixAgent === "codex" ? "" : `agent: ${fixAgent}\n    `}approved: {by: Developer Tests, at: '2026-10-09T10:00:00Z', commit: previous}\n`,
         }
       : {}),
     "src/example.ts": "export const limit = 1;\n",
@@ -96,6 +97,10 @@ function fixture(workflow: WorkflowId = "feature", approved = true) {
         (options.prompt.includes("/code-review") ? (holdReview ? heldReview : review) : implement)(
           options,
         ),
+    },
+    {
+      ...fakeAgentProfiles.claude,
+      launch: createFakeAgentLauncher([{ type: "hang" }], [], { profile: "claude" }),
     },
   ]);
   const app = new Hono();
@@ -135,6 +140,76 @@ function fixture(workflow: WorkflowId = "feature", approved = true) {
     },
   };
 }
+
+test("sending findings back starts one fix in Review with the implementation agent", async () => {
+  const { app } = fixture("feature", true, "claude");
+  const review = await ended(app, (await start(app)).id);
+  const ids = review.findings?.findings?.map((finding) => finding.id) ?? [];
+  expect(ids).toHaveLength(4);
+  const responses = await Promise.all([
+    post(app, "/api/work-items/example/findings/send-back", { reason: "Keep the old API." }),
+    post(app, "/api/work-items/example/findings/send-back", { reason: "Keep the old API." }),
+  ]);
+  expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+  await expect
+    .poll(async () => {
+      const intent = await (await app.request("/api/work-items/example/next-start")).json();
+      return JSON.stringify({ state: intent?.state, failure: intent?.lastFailure });
+    })
+    .toBe('{"state":"started"}');
+  const intent = await (await app.request("/api/work-items/example/next-start")).json();
+  expect(intent).toMatchObject({
+    targetStage: "review",
+    kind: "fix",
+    findingIds: ids,
+    agent: "claude",
+  });
+  const fix = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint as Stint;
+  expect(fix).toMatchObject({
+    stage: "review",
+    kind: "fix",
+    findingIds: ids,
+    agent: "claude",
+    status: "running",
+  });
+  for (const text of [
+    "Missing limit",
+    "src/example.ts:1",
+    "Missing limit needs attention.",
+    "Keep the old API.",
+  ])
+    expect(fix.brief.prompt).toContain(text);
+  const snapshot = await (await app.request("/api/project")).json();
+  expect(snapshot.workItems[0]).toMatchObject({
+    stage: "review",
+    stages: { implement: { approved: { by: "Developer Tests", commit: "previous" } } },
+    stints: [
+      expect.objectContaining({ id: fix.id, kind: "fix", findingIds: ids }),
+      expect.objectContaining({ id: review.id, findings: review.findings }),
+    ],
+  });
+  expect(latestReviewStint(snapshot.workItems[0].stints)?.id).toBe(review.id);
+  expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(409);
+});
+
+test("send-back reports unavailable wiring without recording a decision", async () => {
+  const { app, readProjectFiles, worktree } = await reviewed();
+  const head = git(worktree, "rev-parse", "HEAD");
+  const isolated = new Hono();
+  addFindingDecisionRoutes(
+    isolated,
+    readProjectFiles,
+    () => {},
+    () => false,
+    new Set(),
+    () => false,
+  );
+  const response = await post(isolated, "/api/work-items/example/findings/send-back");
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: "fix-start-unavailable" });
+  expect(git(worktree, "rev-parse", "HEAD")).toBe(head);
+  expect(await (await app.request("/api/work-items/example/next-start")).json()).toBeNull();
+});
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -224,7 +299,7 @@ test("resolve, accept with reason and reopen persist one decision per finding id
   expect(git(worktree, "rev-parse", "HEAD")).toBe(before);
 });
 
-test("send back atomically reopens Implement, includes only open findings and consumes review notes on start", async () => {
+test("send back records only open findings and preserves Implement approval", async () => {
   const { app, root, worktree, ids } = await reviewed();
   expect((await decide(app, ids[1], "accepted", "Deliberate compatibility")).status).toBe(200);
   expect((await decide(app, ids[3], "resolved")).status).toBe(200);
@@ -233,31 +308,28 @@ test("send back atomically reopens Implement, includes only open findings and co
   expect(response.status).toBe(200);
   const result = await response.json();
   expect(result).toMatchObject({
-    stage: "implement",
+    stage: "review",
     record: { by: "Developer Tests", commit: before },
     decisions: [
       { id: ids[0], status: "sent-back" },
       { id: ids[2], status: "sent-back" },
     ],
   });
-  expect(git(worktree, "show", "--format=", "--name-only", result.commit).split("\n")).toEqual([
-    reviewPath,
-    workflowPath,
-  ]);
+  expect(git(worktree, "show", "--format=", "--name-only", result.commit)).toBe(reviewPath);
   for (const id of [ids[0], ids[2]])
     expect(git(worktree, "log", "-1", "--format=%B")).toContain(
       `Record finding ${id} as sent-back for example`,
     );
   const snapshot = await (await app.request("/api/project")).json();
   expect(snapshot.workItems[0]).toMatchObject({
-    stage: "implement",
+    stage: "review",
     stages: {
       implement: {
-        reopened: result.record,
         approved: { by: "Developer Tests", at: "2026-10-09T10:00:00Z", commit: "previous" },
       },
     },
   });
+  expect(snapshot.workItems[0].stages.implement.reopened).toBeUndefined();
   expect(readFileSync(join(root, workflowPath), "utf8")).toContain("stage: review");
   const reviewText = readFileSync(join(worktree, reviewPath), "utf8");
   expect(parseReviewDecisions(reviewText).find((decision) => decision.id === ids[1])).toMatchObject(
@@ -266,29 +338,25 @@ test("send back atomically reopens Implement, includes only open findings and co
   const notes = parseReviewDeveloperNotes(reviewText);
   expect(notes).toHaveLength(1);
   expect(notes[0]).toMatchObject({ source: "review", at: result.record.at });
-  for (let preview = 0; preview < 2; preview++) {
-    const brief: Brief = await (await app.request("/api/work-items/example/brief-preview")).json();
-    expect(brief.developerNotes).toEqual(notes);
-    expect(brief.prompt).toContain("Review note (");
-    expect(brief.prompt).toContain("## Review findings");
-    expect(brief.prompt).toContain("Missing limit");
-    expect(brief.prompt).toContain("Extra finding");
-    expect(brief.prompt).not.toContain("Naming mismatch");
-    expect(brief.prompt).not.toContain("Resolved finding");
-  }
-  const implement = await start(app);
-  expect(implement.brief.developerNotes).toEqual(notes);
-  expect((await ended(app, implement.id)).status).toBe("finished");
-  const next: Brief = await (await app.request("/api/work-items/example/brief-preview")).json();
-  expect(next.developerNotes).toEqual([]);
-  expect(next.prompt).not.toContain("## Review findings");
+  await expect
+    .poll(
+      async () => (await (await app.request("/api/work-items/example/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const intent = await (await app.request("/api/work-items/example/next-start")).json();
+  const fix: Stint = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint;
+  expect(fix.brief.developerNotes).toEqual(notes);
+  for (const text of ["## Review findings", "Missing limit", "Extra finding"])
+    expect(fix.brief.prompt).toContain(text);
+  for (const text of ["Naming mismatch", "Resolved finding"])
+    expect(fix.brief.prompt).not.toContain(text);
   expect(parseReviewDeveloperNotes(readFileSync(join(worktree, reviewPath), "utf8"))).toEqual(
     notes,
   );
   expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(409);
 });
 
-test("send back reopens inferred Review after only a review-agent choice, without inventing approval", async () => {
+test("send back from inferred Review preserves the chosen Review agent without inventing approval", async () => {
   const { app, root } = fixture("feature", false);
   const inferred = await (await app.request("/api/project")).json();
   expect(inferred.workItems[0]).toMatchObject({ stage: "review", inferred: true, stages: {} });
@@ -307,37 +375,32 @@ test("send back reopens inferred Review after only a review-agent choice, withou
   expect(response.status, await response.clone().text()).toBe(200);
   const result = await response.json();
   expect(result).toMatchObject({
-    stage: "implement",
+    stage: "review",
     record: { by: "Developer Tests", at: expect.any(String), commit: before, source: "review" },
     decisions: review.findings?.findings?.map(({ id }) => ({ id, status: "sent-back" })),
   });
   expect(git(worktree, "rev-list", "--count", `${before}..HEAD`)).toBe("1");
-  expect(git(worktree, "show", "--format=", "--name-only", result.commit).split("\n")).toEqual([
-    reviewPath,
-    workflowPath,
-  ]);
-  const reopened = await (await app.request("/api/project")).json();
-  expect(reopened.workItems[0]).toMatchObject({
-    stage: "implement",
-    inferred: false,
-    stages: { implement: { reopened: result.record }, review: { agent: "codex" } },
+  expect(git(worktree, "show", "--format=", "--name-only", result.commit)).toBe(reviewPath);
+  const snapshot = await (await app.request("/api/project")).json();
+  expect(snapshot.workItems[0]).toMatchObject({
+    stage: "review",
+    stages: { review: { agent: "codex" } },
   });
-  expect(reopened.workItems[0].stages.implement.approved).toBeUndefined();
+  expect(snapshot.workItems[0].stages.implement?.approved).toBeUndefined();
   expect(
-    reopened.workItems[0].tickets.every(({ resolved }: { resolved: boolean }) => resolved),
+    snapshot.workItems[0].tickets.every(({ resolved }: { resolved: boolean }) => resolved),
   ).toBe(true);
-  const preview: Brief = await (await app.request("/api/work-items/example/brief-preview")).json();
-  expect(preview.developerNotes).toHaveLength(1);
-  expect(preview.developerNotes?.[0]).toMatchObject({ source: "review", at: result.record.at });
-  expect(preview.prompt).toContain("## Review findings");
-  expect(preview.prompt).toContain("Missing limit needs attention.");
-  const implement = await start(app);
-  expect(implement.stage).toBe("implement");
-  expect(implement.brief.developerNotes).toEqual(preview.developerNotes);
-  expect((await ended(app, implement.id)).status).toBe("finished");
-  const consumed: Brief = await (await app.request("/api/work-items/example/brief-preview")).json();
-  expect(consumed.developerNotes).toEqual([]);
-  expect(consumed.prompt).not.toContain("## Review findings");
+  await expect
+    .poll(
+      async () => (await (await app.request("/api/work-items/example/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const intent = await (await app.request("/api/work-items/example/next-start")).json();
+  const fix: Stint = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint;
+  expect(fix.stage).toBe("review");
+  expect(fix.brief.developerNotes).toHaveLength(1);
+  expect(fix.brief.developerNotes?.[0]).toMatchObject({ source: "review", at: result.record.at });
+  expect(fix.brief.prompt).toContain("Missing limit needs attention.");
 });
 
 test.each([
@@ -394,28 +457,26 @@ test.each([
   ["bug", "fix"],
   ["quick", "do"],
 ] as const)(
-  "send back reuses the %s workflow's %s gate and consumes its note",
-  async (workflow, stage) => {
-    const { app, worktree } = await reviewed(workflow);
+  "send back uses the %s workflow's %s agent in Review",
+  async (workflow, implementation) => {
+    const { app } = await reviewed(workflow);
     const response = await post(app, "/api/work-items/example/findings/send-back");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ stage });
-    const previewPath =
-      workflow === "quick"
-        ? "/api/work-items/example/tickets/1/brief-preview"
-        : "/api/work-items/example/brief-preview";
-    if (workflow === "quick")
-      writeFileSync(
-        join(worktree, ".scratch/example/issues/01-limit.md"),
-        "# Limit\nStatus: ready-for-agent\nBlocked by: none",
-      );
-    const preview: Brief = await (await app.request(previewPath)).json();
-    expect(preview.prompt).toContain("## Review findings");
-    const next = await start(app, workflow === "quick" ? 1 : null);
-    expect(next.stage).toBe(stage);
-    expect((await ended(app, next.id)).status).toBe("finished");
-    const later: Brief = await (await app.request(previewPath)).json();
-    expect(later.developerNotes).toEqual([]);
+    expect(await response.json()).toMatchObject({ stage: "review" });
+    await expect
+      .poll(
+        async () => (await (await app.request("/api/work-items/example/next-start")).json())?.state,
+      )
+      .toBe("started");
+    const intent = await (await app.request("/api/work-items/example/next-start")).json();
+    const fix: Stint = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint;
+    expect(fix).toMatchObject({ stage: "review", kind: "fix", agent: "codex" });
+    expect(fix.brief.prompt).toContain("## Review findings");
+    const snapshot = await (await app.request("/api/project")).json();
+    expect(snapshot.workItems[0].stages[implementation].approved).toMatchObject({
+      commit: "previous",
+    });
+    expect(snapshot.workItems[0].stages[implementation].reopened).toBeUndefined();
   },
 );
 
@@ -449,6 +510,17 @@ test("failed send-back commits roll back workflow, decisions and review notes", 
   expect(readFileSync(join(worktree, workflowPath), "utf8")).toBe(workflow);
   expect(existsSync(join(worktree, reviewPath))).toBe(false);
   expect(git(worktree, "status", "--porcelain")).toBe("");
+  const pending = await (await app.request("/api/work-items/example/next-start")).json();
+  expect(pending).toMatchObject({ state: "close-pending", kind: "fix", attempts: [] });
+  rmSync(hook);
+  expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(200);
+  await expect
+    .poll(
+      async () => (await (await app.request("/api/work-items/example/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const started = await (await app.request("/api/work-items/example/next-start")).json();
+  expect(started.startId).not.toBe(pending.startId);
 });
 
 test("a concurrent finding or gate write is refused while send back is committing", async () => {

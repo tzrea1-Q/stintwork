@@ -19,6 +19,7 @@ import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
+import { FindingCard, FindingsRail, reviewFindings } from "../ReviewFindings";
 import {
   CoreTextError,
   readResponseJson,
@@ -52,6 +53,7 @@ export function conversationSegments(stints: StintSummary[], active: Stint | nul
 export function segmentLabel(stint: StintSummary, state: DrawerState) {
   const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
   return [
+    stint.kind === "fix" ? state.t.conversation.nextStart.fix : null,
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
@@ -103,6 +105,10 @@ function Segment({
     state.t.stints.staleHistory,
   ]);
   const recorded = active ?? replay;
+  const report =
+    stint.kind !== "fix" && stint.findings
+      ? reviewFindings([stint], state.item.reviewDecisions, state.item, state.reviewStageId)
+      : null;
   const cause = recorded?.cause;
   const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
@@ -128,7 +134,12 @@ function Segment({
           <>
             {segmentLabel(stint, state)} ·{" "}
             <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
-            {cause && (
+            {stint.kind === "fix" && (
+              <span className="block text-sm font-normal">
+                {state.t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0)}
+              </span>
+            )}
+            {cause && stint.kind !== "fix" && (
               <span className="block text-sm font-normal">
                 {cause.resume && stint.ticket !== null
                   ? state.t.conversation.nextStart.resumeCause(stint.ticket)
@@ -195,6 +206,22 @@ function Segment({
       )}
       {error && <p role="alert">{error}</p>}
       {!active && <HandoffCard stint={stint} compact />}
+      {report && (
+        <section aria-label={state.t.stints.reviewFindings}>
+          <h4>{state.t.stints.reviewFindings}</h4>
+          <FindingsRail
+            {...report}
+            anchor={(finding) => `conversation-${stint.id}-${finding.id}`}
+          />
+          {report.findings.map((finding) => (
+            <FindingCard
+              key={finding.id}
+              finding={finding}
+              anchor={`conversation-${stint.id}-${finding.id}`}
+            />
+          ))}
+        </section>
+      )}
       {state.item.reviewDecisions
         ?.filter(
           (decision) =>

@@ -175,7 +175,10 @@ const samples: Record<string, unknown[][]> = {
   "review.diff.addedLines": [[0], [1], [2], [null]],
   "review.diff.removedLines": [[0], [1], [2], [null]],
   "review.diff.outsideLabel": [["src/中文.ts"]],
-  "review.diff.reopened": [["Implement 原文"]],
+  "conversation.nextStart.startingFix": [[2, "Codex"]],
+  "conversation.nextStart.failedFix": [[2, "Codex"]],
+  "conversation.nextStart.findingsSentBack": [[2]],
+  "review.diff.sentBack": [["Codex"]],
   "review.diff.recorded": [
     ["Finding", "resolved"],
     ["审查发现", "已解决"],

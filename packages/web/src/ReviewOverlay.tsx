@@ -275,6 +275,7 @@ export function ReviewOverlay({
   outsideDiff,
   reviewStageId = "review",
   target,
+  fixAgent,
 }: {
   item: EvidenceContext & {
     slug: string;
@@ -284,10 +285,12 @@ export function ReviewOverlay({
     reviewDecisions?: ReviewDecision[];
     riskyPaths?: RiskyPath[];
     stage?: string | null;
+    sendBackReason?: "no-implementation-stage";
   };
   onClose: () => void;
   open?: boolean;
   onExitComplete?: () => void;
+  fixAgent?: string;
   reviewStageId?: string;
   target?: "findings" | "checks" | "risky-paths";
 } & ReviewSlots) {
@@ -347,7 +350,11 @@ export function ReviewOverlay({
         },
       );
       const result = await readResponseJson(response);
-      if (!response.ok) throw new CoreTextError(result, t.review.diff.updateError);
+      if (!response.ok) {
+        if (result.code === "no-implementation-stage")
+          throw new Error(t.review.diff.noImplementation);
+        throw new CoreTextError(result, t.review.diff.updateError);
+      }
       const updated: ReviewDecision[] = result.decisions ?? [result.decision];
       setDecisions((previous) => [
         ...previous.filter(
@@ -358,9 +365,7 @@ export function ReviewOverlay({
       ]);
       if (action === "send-back") {
         setSentBack(true);
-        setMessage(
-          t.review.diff.reopened(result.stageName ?? t.workflows.feature.stages.implement),
-        );
+        setMessage(t.review.diff.sentBack(fixAgent ?? t.review.diff.implementationAgent));
       } else
         setMessage(
           t.review.diff.recorded(
@@ -529,6 +534,9 @@ export function ReviewOverlay({
               {t.review.diff.readOnly}
             </DialogDescription>
           </div>
+          {item.sendBackReason === "no-implementation-stage" && (
+            <p className="mt-2 text-sm text-muted-foreground">{t.review.diff.noImplementation}</p>
+          )}
           <div className="review-header-actions absolute right-3 top-3 flex items-start gap-1 md:right-6 md:top-6">
             <Button
               variant="outline"
@@ -549,6 +557,7 @@ export function ReviewOverlay({
                 saving ||
                 stintActive ||
                 sentBack ||
+                item.sendBackReason === "no-implementation-stage" ||
                 item.stage !== reviewStageId ||
                 !evidence.findings.some(
                   (finding) => !finding.historical && finding.status === "open",
@@ -579,11 +588,15 @@ export function ReviewOverlay({
           </div>
         </header>
         {actionError && (
-          <p role="alert" className="warning text-attention-foreground">
+          <p role="alert" className="px-3 py-2 text-sm text-attention-foreground md:px-6">
             {actionError}
           </p>
         )}
-        {message && <p role="status">{message}</p>}
+        {message && (
+          <p role="status" className="px-3 py-2 text-sm text-muted-foreground md:px-6">
+            {message}
+          </p>
+        )}
         <fieldset
           aria-label={t.review.diff.panes}
           className="flex min-w-0 shrink-0 gap-1 border-b border-border px-3 py-2 md:hidden"

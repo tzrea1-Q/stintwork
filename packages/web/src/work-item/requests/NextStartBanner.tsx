@@ -108,7 +108,13 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-1">
           <span className="text-base font-medium text-foreground">
-            {working ? labels.starting(name, agent) : labels.failed(name, agent)}
+            {intent.kind === "fix"
+              ? working
+                ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
+                : labels.failedFix(intent.findingIds?.length ?? 0, agent)
+              : working
+                ? labels.starting(name, agent)
+                : labels.failed(name, agent)}
           </span>
           {!working && <span className="whitespace-pre-wrap break-words">{reason}</span>}
           {!working && command && (

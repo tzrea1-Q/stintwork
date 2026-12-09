@@ -178,7 +178,7 @@ export async function readResponseJson(response: Response) {
       !Array.isArray(body) &&
       (typeof body.reason === "string" || isCoreTextMessage(body.reasonMessage))
       ? body
-      : { reason: raw || response.statusText };
+      : { reason: raw || response.statusText, code: body?.code };
   } catch {
     return { reason: raw || response.statusText };
   }

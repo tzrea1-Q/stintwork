@@ -686,3 +686,58 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
     window.history.replaceState(null, "", "/");
   },
 );
+
+test("a fix divider preserves the preceding Review report and shows the fix brief and handoff", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const base = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abc",
+  };
+  const review = { ...base, id: "review", findings: { commit: "abc", findings: [] } };
+  const fix = {
+    ...base,
+    id: "fix",
+    kind: "fix" as const,
+    findingIds: ["one", "two"],
+    startedAt: "2026-10-26T12:00:00Z",
+    brief: { ...base.brief, prompt: "Fix brief text" },
+    handoff: {
+      stint: "fix",
+      agent: "codex" as const,
+      stoppedAt: "Fix handoff text",
+      unresolved: "None",
+      nextStep: "Review",
+    },
+    findings: { commit: "abc", findings: [] },
+  };
+  const snapshot = recoverySnapshot();
+  snapshot.workItems[0].workflow = "feature";
+  snapshot.workItems[0].stage = "review";
+  snapshot.workItems[0].column = "review";
+  snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [summarizeStint(review), summarizeStint(fix)];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(
+      async (input) =>
+        new Response(JSON.stringify({ stint: String(input).endsWith("/fix") ? fix : review })),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
+  expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
+  expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
+  expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
+  expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});

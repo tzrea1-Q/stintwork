@@ -27,7 +27,10 @@ export type EvidenceContext = {
 /** Only the latest Review stint supplies current evidence; older stints remain history. */
 export function latestReviewStint(stints: readonly StintSummary[], stageId = "review") {
   return (
-    stints.find(({ stage, status }) => stage === stageId && status !== "preparation-failed") ?? null
+    stints.find(
+      ({ stage, status, kind }) =>
+        stage === stageId && status !== "preparation-failed" && kind !== "fix",
+    ) ?? null
   );
 }
 

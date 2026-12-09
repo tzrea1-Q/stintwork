@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { gateReadiness } from "./gates.js";
 import { deriveAttentionItems } from "./attention.js";
 import { indexProject } from "./project.js";
-import { evidenceStale } from "./review-evidence.js";
+import { evidenceStale, latestReviewStint } from "./review-evidence.js";
 import { createMemoryRepoFiles } from "./work-items.js";
 import type { StintSummary } from "./stints.js";
 import type { CheckResult } from "./checks.js";
@@ -237,6 +237,13 @@ test("the latest Review replaces older sent-back, stale and failed reports, incl
   expect(gateReadiness(workItem).ready).toBe(false);
   workItem.stints[0].status = "stopped";
   expect(gateReadiness(workItem).ready).toBe(false);
+});
+
+test("a fix stint does not replace the latest Review report", () => {
+  const fix = { ...review, id: "fix", kind: "fix" as const, findings: undefined };
+  expect(latestReviewStint([fix, review])).toEqual(review);
+  const laterReview = { ...review, id: "later", findings: { commit: head, findings: [] } };
+  expect(latestReviewStint([laterReview, fix, review])).toEqual(laterReview);
 });
 
 test("unavailable evidence never enables approval", () => {

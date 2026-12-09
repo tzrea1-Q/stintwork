@@ -207,6 +207,8 @@ export type Stint = {
   id: string;
   workItem: string;
   stage: string;
+  kind?: "review" | "fix";
+  findingIds?: string[];
   ticket: number | null;
   agent: string;
   conversational?: boolean;
@@ -215,6 +217,7 @@ export type Stint = {
     commit: string;
     ticket?: number;
     resume?: true;
+    reviewNote?: string;
     modelFallback?: string;
     model?: string;
   };
@@ -247,6 +250,8 @@ export type StintSummary = Pick<
   | "id"
   | "workItem"
   | "stage"
+  | "kind"
+  | "findingIds"
   | "ticket"
   | "agent"
   | "status"
@@ -275,6 +280,8 @@ export type StintLogEntry =
         | "id"
         | "workItem"
         | "stage"
+        | "kind"
+        | "findingIds"
         | "ticket"
         | "agent"
         | "worktree"
@@ -660,6 +667,8 @@ export function summarizeStint(stint: Stint): StintSummary {
     id,
     workItem,
     stage,
+    ...(stint.kind ? { kind: stint.kind } : {}),
+    ...(stint.findingIds ? { findingIds: stint.findingIds } : {}),
     ticket,
     agent,
     status,
@@ -833,6 +842,10 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (key) => typeof stint[key] === "string",
     ) &&
     (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
+    (stint.kind === undefined || stint.kind === "review" || stint.kind === "fix") &&
+    (stint.findingIds === undefined ||
+      (Array.isArray(stint.findingIds) &&
+        stint.findingIds.every((id) => typeof id === "string" && id.length > 0))) &&
     (stint.cause === undefined ||
       (!!stint.cause &&
         typeof stint.cause === "object" &&
@@ -843,7 +856,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
         ((stint.cause as Record<string, unknown>).ticket === undefined ||
           (Number.isSafeInteger((stint.cause as Record<string, unknown>).ticket) &&
             Number((stint.cause as Record<string, unknown>).ticket) > 0)) &&
-        ["modelFallback", "model"].every(
+        ["modelFallback", "model", "reviewNote"].every(
           (key) =>
             (stint.cause as Record<string, unknown>)[key] === undefined ||
             typeof (stint.cause as Record<string, unknown>)[key] === "string",

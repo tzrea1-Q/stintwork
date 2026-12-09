@@ -4,7 +4,6 @@ import {
   errorText,
   coreText,
   latestReviewStint,
-  workflowGate,
   type ReviewDecision,
 } from "@stintwork/core";
 
@@ -31,6 +30,14 @@ export function addFindingDecisionRoutes(
   readReviewEvidence?: ReviewEvidenceReader,
   getSnapshot?: () => ProjectSnapshot,
   getGithub?: () => GithubDiscovery | undefined,
+  prepareFix?: (details: {
+    slug: string;
+    stage: string;
+    implementation: string;
+    commit: string;
+    noteId: string;
+    findingIds: string[];
+  }) => (committed: boolean) => void,
 ) {
   for (const action of ["decision", "send-back", "accept-risky-path"] as const) {
     const route = action === "accept-risky-path" ? "risky-paths/accept" : `findings/${action}`;
@@ -167,7 +174,11 @@ export function addFindingDecisionRoutes(
         : `.scratch/${slug}/workflow.yaml`;
       if (
         snapshot.warnings.some(
-          ({ path }) => path === reviewPath || (action === "send-back" && path === workflowPath),
+          ({ path, code }) =>
+            path === reviewPath ||
+            (action === "send-back" &&
+              path === workflowPath &&
+              !(item.github && code === "github-workflow-divergence")),
         )
       )
         return context.json(
@@ -205,6 +216,10 @@ export function addFindingDecisionRoutes(
       const implementation = snapshot.workflows[item.workflow].stages.find(
         (stage) => stage.column === "implement",
       );
+      if (action === "send-back" && !implementation)
+        return context.json({ code: "no-implementation-stage" }, 409);
+      if (action === "send-back" && !prepareFix)
+        return context.json({ code: "fix-start-unavailable" }, 409);
       if (
         action === "send-back" &&
         (snapshot.workflows[item.workflow].stages.find(({ id }) => id === item.stage)?.gate !==
@@ -293,15 +308,6 @@ export function addFindingDecisionRoutes(
         const sendBack =
           action === "send-back" && implementation
             ? {
-                workflow: workflowGate(
-                  item.github ? workflowText : project.files.read(workflowPath),
-                  item,
-                  implementation.id,
-                  "reopen",
-                  record,
-                  snapshot.workflows,
-                ),
-                workflowPath,
                 note: {
                   id: `review:${randomUUID()}`,
                   at,
@@ -313,11 +319,31 @@ export function addFindingDecisionRoutes(
                       (finding) =>
                         `### ${finding.title}\nFinding ${finding.id} · ${finding.axis} · ${finding.severity}\n${finding.path}:${finding.line}\n${finding.body}`,
                     ),
+                    ...(reason ? [`Developer note: ${reason}`] : []),
                   ].join("\n\n"),
                 },
               }
             : undefined;
-        const commit = await saveWorkItemReview(worktree, slug, decisions, undefined, sendBack);
+        const dispatch =
+          sendBack &&
+          implementation &&
+          prepareFix?.({
+            slug,
+            stage: item.stage as string,
+            implementation: implementation.id,
+            commit: record.commit,
+            noteId: sendBack.note.id,
+            findingIds: selected.map((finding) => finding.id),
+          });
+        if (sendBack && !dispatch) throw new Error("Fix start unavailable");
+        let commit: string;
+        try {
+          commit = await saveWorkItemReview(worktree, slug, decisions, undefined, sendBack);
+        } catch (error) {
+          dispatch?.(false);
+          throw error;
+        }
+        dispatch?.(true);
         refresh();
         return context.json(
           coreTextWire(
@@ -325,8 +351,10 @@ export function addFindingDecisionRoutes(
               ? { decision: decisions[0], commit }
               : {
                   decisions,
-                  stage: implementation?.id,
-                  stageName: implementation?.name,
+                  stage: item.stage,
+                  stageName: snapshot.workflows[item.workflow].stages.find(
+                    ({ id }) => id === item.stage,
+                  )?.name,
                   record,
                   commit,
                 },

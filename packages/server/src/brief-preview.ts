@@ -112,6 +112,7 @@ export async function prepareStintBrief(
   chosenAgent?: string,
   chosenLevel?: PermissionLevel,
   githubSource?: GithubBriefSource,
+  fix?: { noteId: string },
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -352,7 +353,7 @@ export async function prepareStintBrief(
   let reviewNotes: DeveloperNote[];
   try {
     reviewNotes =
-      stage.column === "implement"
+      stage.column === "implement" || fix
         ? parseReviewDeveloperNotes(files.read(`.scratch/${slug}/review.yaml`))
         : [];
   } catch (error) {
@@ -362,12 +363,21 @@ export async function prepareStintBrief(
     language: readProjectLanguage(root) ?? "en",
     files,
     workItem,
-    stage,
+    stage: fix
+      ? {
+          ...stage,
+          ...snapshot.workflows[workItem.workflow].stages.find(
+            (entry) => entry.column === "implement",
+          ),
+          id: stage.id,
+          name: stage.name,
+        }
+      : stage,
     ticket,
     lastHandoff: previous?.handoff,
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
-      reviewNotes,
+      fix ? reviewNotes.filter((note) => note.id === fix.noteId) : reviewNotes,
     ),
     checkpointCommit,
     changedPaths,
@@ -405,7 +415,7 @@ export async function prepareStintBrief(
       agent,
       permissionLevel,
       warnings: policy?.warnings ?? [],
-      ...(stage.gate === "evidence"
+      ...(stage.gate === "evidence" && !fix
         ? {
             prompt: `${brief.prompt}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
           }

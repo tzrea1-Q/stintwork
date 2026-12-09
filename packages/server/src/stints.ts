@@ -27,6 +27,8 @@ import {
   settingOption,
   defaultPermissionLevel,
   approvalReopenState,
+  parseReviewDeveloperNotes,
+  parseReviewDecisions,
   type PermissionLevel,
   type AgentPreparationProgress,
   type AgentSelection,
@@ -526,6 +528,30 @@ export function addStintRoutes(
     projectLocalApprovals(snapshot, root, project);
     const item = snapshot.workItems.find((candidate) => candidate.slug === intent.workItem);
     if (!item || item.stage !== intent.targetStage || item.merged) return false;
+    if (intent.kind === "fix") {
+      const worktree = project.worktreePaths.get(item.slug);
+      if (!worktree || intent.cause.stage !== item.stage || !intent.cause.reviewNote) return false;
+      try {
+        const text = execFileSync("git", ["show", `HEAD:.scratch/${item.slug}/review.yaml`], {
+          cwd: worktree,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        return (
+          parseReviewDeveloperNotes(text).some(({ id }) => id === intent.cause.reviewNote) &&
+          (intent.findingIds ?? []).every((id) =>
+            parseReviewDecisions(text).some(
+              (decision) =>
+                decision.kind === "finding" &&
+                decision.id === id &&
+                decision.status === "sent-back",
+            ),
+          )
+        );
+      } catch {
+        return false;
+      }
+    }
     if (intent.cause.ticket !== undefined) {
       if (intent.cause.stage !== item.stage) return false;
       const worktree = project.worktreePaths.get(item.slug);
@@ -833,6 +859,11 @@ export function addStintRoutes(
       try {
         let intent = readStartIntent(root, slug);
         const recordedState = intent?.state;
+        if (intent?.state === "close-pending" && intent.kind === "fix") {
+          if (!approvalCurrent(intent)) continue;
+          reserveAndDispatch(transitionStartIntent(intent, { type: "approved" }), "close-pending");
+          continue;
+        }
         if (!intent || !["ready", "starting", "uncertain"].includes(intent.state)) continue;
         if (intent.state === "starting" || intent.state === "uncertain") {
           const id = intent.attempts.at(-1)?.id;
@@ -1424,6 +1455,54 @@ export function addStintRoutes(
     readReviewEvidence,
     githubSource?.getSnapshot,
     githubSource?.getGithub,
+    ({ slug, stage, implementation, commit, noteId, findingIds }) => {
+      const project = readProjectFiles();
+      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      const item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item || item.stage !== stage) throw new Error("Review stage changed");
+      const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+      try {
+        const prior = readStartIntent(root, slug);
+        if (
+          prior &&
+          (["ready", "starting", "uncertain"].includes(prior.state) ||
+            (prior.state === "close-pending" && approvalCurrent(prior)))
+        )
+          throw new Error("Start already pending");
+        const indexed = indexStints(project.files);
+        if (indexed.warnings.length) throw new Error("Stint history unavailable");
+        const history = indexed.stints;
+        const agent = stageAgent(item, implementation, [...registry.values()], snapshot.workflows);
+        const intent: StartIntent = {
+          workItem: slug,
+          cause: { stage, commit, reviewNote: noteId },
+          targetStage: stage,
+          kind: "fix",
+          findingIds,
+          agent,
+          settings: nextStartSettings(
+            history.filter((stint) => stint.workItem === slug),
+            history,
+            agent,
+            snapshot.permissionLevel ?? defaultPermissionLevel,
+            catalog.entries[agent]?.options,
+          ),
+          startId: randomUUID(),
+          state: "close-pending",
+          attempts: [],
+        };
+        writeStartIntent(root, intent);
+        return (committed) => {
+          release();
+          if (!committed) return;
+          const ready = transitionStartIntent(intent, { type: "approved" });
+          reserveAndDispatch(ready, "close-pending");
+        };
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
   );
   addMemoryProposalRoutes(
     app,
@@ -1903,9 +1982,9 @@ export function addStintRoutes(
       if (!attempt) throw new Error("Agent reply has no recorded process attempt.");
       recordRecovery({ kind: "phase", attemptId: attempt.id, progress: { phase: "work", reply } });
     };
-    function finishResolvedTicket() {
+    function finishSettledStint() {
       if (
-        ticket !== null &&
+        (ticket !== null || started.stint.kind === "fix") &&
         (!recovery || resumeEstablished) &&
         state.waiter &&
         !state.queue?.length &&
@@ -1924,7 +2003,8 @@ export function addStintRoutes(
         if (
           current &&
           item?.stage === started.stint.stage &&
-          item.tickets.some((entry) => entry.number === ticket && entry.resolved) &&
+          (started.stint.kind === "fix" ||
+            item.tickets.some((entry) => entry.number === ticket && entry.resolved)) &&
           !pendingStintPermissions(current).length &&
           !pendingStintQuestions(current).length &&
           !current.events.some(
@@ -2205,7 +2285,7 @@ export function addStintRoutes(
             } else {
               state.waiter = resolve;
               state.appendConversation?.({ type: "conversation_state", state: "waiting" });
-              finishResolvedTicket();
+              finishSettledStint();
             }
           }),
         onProcess: (processAttempt) => {
@@ -2435,7 +2515,7 @@ export function addStintRoutes(
         refresh();
       }
       resumeEstablished = true;
-      finishResolvedTicket();
+      finishSettledStint();
       if (agent.detectAvailability) {
         agent.availability = {
           ...agent.availability,
@@ -2944,7 +3024,7 @@ export function addStintRoutes(
   async function startStint(
     context: Context,
     body: StartBody,
-    cause?: { stage: string; commit: string; ticket?: number; resume?: true },
+    cause?: StartIntent["cause"],
     startId?: string,
   ) {
     if (closing)
@@ -2968,6 +3048,7 @@ export function addStintRoutes(
         "agent" in body ? (body.agent as string) : undefined,
         "permissionLevel" in body ? (body.permissionLevel as PermissionLevel) : undefined,
         githubSource,
+        cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
       );
       await yieldImmediate();
       refresh();
@@ -3081,6 +3162,12 @@ export function addStintRoutes(
             id: state.id as string,
             workItem: workItem.slug,
             stage: initialStage.id,
+            ...(cause?.reviewNote
+              ? {
+                  kind: "fix" as const,
+                  findingIds: readStartIntent(root, workItem.slug)?.findingIds,
+                }
+              : {}),
             ticket: ticket?.number ?? null,
             agent: initialAgent.id,
             // Preparation runs in the project root before a work-item worktree exists.
@@ -3266,6 +3353,7 @@ export function addStintRoutes(
               agent.id,
               result.brief.permissionLevel,
               githubSource,
+              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
             );
             state.setupCancellation?.signal.throwIfAborted();
             if (verified.reason) throw new CoreTextError(verified.reason);
@@ -3319,6 +3407,7 @@ export function addStintRoutes(
               agent.id,
               result.brief.permissionLevel,
               githubSource,
+              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
             );
             if (prepared.reason) throw new CoreTextError(prepared.reason);
           } catch (error) {
@@ -3421,6 +3510,7 @@ export function addStintRoutes(
               agent.id,
               brief.permissionLevel,
               githubSource,
+              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
             );
             if (review.reason) throw new CoreTextError(review.reason);
             brief = {
@@ -3454,6 +3544,12 @@ export function addStintRoutes(
               id,
               workItem: workItem.slug,
               stage: stage.id,
+              ...(cause?.reviewNote
+                ? {
+                    kind: "fix" as const,
+                    findingIds: readStartIntent(root, workItem.slug)?.findingIds,
+                  }
+                : {}),
               ticket: ticket?.number ?? null,
               agent: agent.id,
               worktree,
@@ -3521,7 +3617,7 @@ export function addStintRoutes(
             started,
             state,
             agent,
-            stage.gate === "evidence",
+            stage.gate === "evidence" && !cause?.reviewNote,
             sequence,
             {
               preparedAgent,
@@ -3965,6 +4061,7 @@ export function addStintRoutes(
       const project = resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot);
       const workItem = project.workItems.find((item) => item.slug === stint.workItem);
       const evidence =
+        stint.kind !== "fix" &&
         !!workItem &&
         project.workflows[workItem.workflow]?.stages.find((stage) => stage.id === stint.stage)
           ?.gate === "evidence";

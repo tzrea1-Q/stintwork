@@ -31,6 +31,9 @@ import { addRoadmapRoute } from "./roadmap.js";
 import { addGateRoutes } from "./gates.js";
 import { addShipRoutes } from "./ship.js";
 import { addStintRoutes } from "./stints.js";
+import { addStintHistoryRoute } from "./stint-history.js";
+import { createNodeRepoFiles } from "./repo-files.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { createDetailPublisher } from "./github-tickets.js";
 import { requireCurrentGithubApproval } from "./github-gates.js";
 
@@ -308,72 +311,162 @@ test("GitHub item routes resolve the discovered item and persist its stage agent
 });
 
 test("a finding at Review can be decided and sent back using the GitHub workflow", async () => {
-  const { root, worktree, git, post } = await fixture();
-  const head = git(worktree, "rev-parse", "HEAD");
-  const log = join(root, ".stintwork/local/stints/review.jsonl");
-  mkdirSync(dirname(log), { recursive: true });
+  const { root, worktree, git, project, refresh, source, registry, getSnapshot } = await fixture();
+  const workflows = join(root, ".stintwork/workflows");
+  mkdirSync(workflows, { recursive: true });
   writeFileSync(
-    log,
-    [
-      {
-        type: "started",
-        at: "2026-01-01T00:00:00Z",
-        stint: {
-          id: "review",
-          workItem: "github-1",
-          stage: "review",
-          ticket: null,
-          agent: "codex",
-          worktree: { path: worktree, branch: "stintwork/github-1" },
-          baseCommit: head,
-          brief: { prompt: "", skill: null, lastHandoff: null, changedPaths: [], pointers: [] },
-        },
-      },
-      {
-        type: "ended",
-        at: "2026-01-01T00:01:00Z",
-        status: "finished",
-        checkpointCommit: head,
-        findings: {
-          commit: head,
-          findings: [
-            {
-              id: "finding-1",
-              axis: "Spec",
-              severity: "major",
-              path: "src/file.ts",
-              line: 1,
-              title: "Missing limit",
-              body: "Add a limit.",
-            },
-            {
-              id: "finding-2",
-              axis: "Spec",
-              severity: "minor",
-              path: "src/file.ts",
-              line: 2,
-              title: "Other",
-              body: "Fix it.",
-            },
-          ],
-        },
-      },
-    ]
-      .map((entry) => JSON.stringify(entry))
-      .join("\n") + "\n",
+    join(workflows, "feature.yaml"),
+    "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: implement, name: Implement, column: implement, skill: /implement, gate: manual }\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
   );
-  const decision = await post("/api/work-items/github-1/findings/decision", {
-    id: "finding-2",
-    status: "resolved",
-  });
-  expect(decision.status, await decision.text()).toBe(200);
-  const response = await post("/api/work-items/github-1/findings/send-back", {});
-  expect(response.status, await response.text()).toBe(200);
-  expect(readFileSync(join(worktree, workflowPath), "utf8")).toContain("stage: implement");
-  expect(readFileSync(join(worktree, ".scratch/github-1/review.yaml"), "utf8")).toContain(
-    "finding-1",
+  writeFileSync(
+    join(worktree, workflowPath),
+    `${readFileSync(join(worktree, workflowPath), "utf8")}stages:\n  implement:\n    agent: claude\n    approved: { by: Test, at: '2026-01-01T00:00:00Z', commit: previous }\n`,
   );
-  expect(git(worktree, "show", "--format=", "--name-only", "HEAD")).toContain(workflowPath);
+  git(worktree, "add", workflowPath);
+  git(worktree, "commit", "-qm", "choose implementation agent");
+  const workflow = readFileSync(join(worktree, workflowPath), "utf8");
+  const app = new Hono();
+  const launch = vi.fn(createFakeAgentLauncher([{ type: "hang" }], [], { profile: "claude" }));
+  const stop = addStintRoutes(
+    app,
+    root,
+    project,
+    {
+      agentRegistry: createAgentRegistry([
+        ...registry.values(),
+        { ...fakeAgentProfiles.claude, launch },
+      ]),
+      launchAgent: launch,
+    },
+    () => {},
+    refresh,
+    undefined,
+    undefined,
+    undefined,
+    {
+      ...source,
+      readDetail: async () => ({
+        spec: "# Parent",
+        comments: [],
+        tickets: [],
+        complete: true,
+        warnings: [],
+      }),
+    },
+  );
+  addStintHistoryRoute(app, createNodeRepoFiles(root));
+  const post = (path: string, body: unknown) =>
+    app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  try {
+    const head = git(worktree, "rev-parse", "HEAD");
+    const log = join(root, ".stintwork/local/stints/review.jsonl");
+    mkdirSync(dirname(log), { recursive: true });
+    writeFileSync(
+      log,
+      [
+        {
+          type: "started",
+          at: "2026-01-01T00:00:00Z",
+          stint: {
+            id: "review",
+            workItem: "github-1",
+            stage: "review",
+            ticket: null,
+            agent: "codex",
+            worktree: { path: worktree, branch: "stintwork/github-1" },
+            baseCommit: head,
+            brief: { prompt: "", skill: null, lastHandoff: null, changedPaths: [], pointers: [] },
+          },
+        },
+        {
+          type: "ended",
+          at: "2026-01-01T00:01:00Z",
+          status: "finished",
+          checkpointCommit: head,
+          findings: {
+            commit: head,
+            findings: [
+              {
+                id: "finding-1",
+                axis: "Spec",
+                severity: "major",
+                path: "src/file.ts",
+                line: 1,
+                title: "Missing limit",
+                body: "Add a limit.",
+              },
+              {
+                id: "finding-2",
+                axis: "Spec",
+                severity: "minor",
+                path: "src/file.ts",
+                line: 2,
+                title: "Other",
+                body: "Fix it.",
+              },
+            ],
+          },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
+    );
+    const decision = await post("/api/work-items/github-1/findings/decision", {
+      id: "finding-2",
+      status: "resolved",
+    });
+    expect(decision.status, await decision.text()).toBe(200);
+    expect(getSnapshot().warnings).toEqual([]);
+    expect(resolveProjectSnapshot(project(), getSnapshot).warnings).toContainEqual(
+      expect.objectContaining({ path: workflowPath, code: "github-workflow-divergence" }),
+    );
+    expect(await (await app.request("/api/work-items/github-1/next-start")).json()).toBeNull();
+    expect(launch).not.toHaveBeenCalled();
+    const response = await post("/api/work-items/github-1/findings/send-back", {
+      reason: "Please fix this.",
+    });
+    expect(response.status, await response.text()).toBe(200);
+    await expect
+      .poll(
+        async () =>
+          (await (await app.request("/api/work-items/github-1/next-start")).json())?.state,
+        { timeout: 15000 },
+      )
+      .toBe("started");
+    const intent = await (await app.request("/api/work-items/github-1/next-start")).json();
+    expect(intent).toMatchObject({
+      targetStage: "review",
+      kind: "fix",
+      findingIds: ["finding-1"],
+      agent: "claude",
+    });
+    const fix = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint;
+    expect(fix).toMatchObject({
+      workItem: "github-1",
+      stage: "review",
+      kind: "fix",
+      findingIds: ["finding-1"],
+      agent: "claude",
+    });
+    expect(fix.brief.prompt).toContain("Missing limit");
+    expect(fix.brief.prompt).toContain("src/file.ts:1");
+    expect(fix.brief.prompt).toContain("Please fix this.");
+    expect(launch).toHaveBeenCalledOnce();
+    expect(readFileSync(join(worktree, workflowPath), "utf8")).toBe(workflow);
+    expect(readFileSync(join(worktree, ".scratch/github-1/review.yaml"), "utf8")).toContain(
+      "finding-1",
+    );
+    expect(git(worktree, "show", "--format=", "--name-only", "HEAD")).toContain(
+      ".scratch/github-1/review.yaml",
+    );
+    expect((await post("/api/work-items/github-1/findings/send-back", {})).status).toBe(409);
+  } finally {
+    await stop();
+  }
 });
 
 test.each(["read-only", "stale"] as const)(
