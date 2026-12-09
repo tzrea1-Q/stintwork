@@ -199,7 +199,7 @@ export function addStintRoutes(
   readReviewEvidence?: ReviewEvidenceReader,
   warn: (warning: Warning) => void = () => {},
   githubSource?: GithubBriefSource,
-  refreshGithubDetail?: (number: number) => Promise<unknown>,
+  refreshGithubDetail?: (number: number) => Promise<boolean>,
   checks?: ReturnType<typeof createChecks>,
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
@@ -1078,7 +1078,7 @@ export function addStintRoutes(
         );
       });
   }
-  async function continueTicketSequence(workItem: string) {
+  async function continueTicketSequence(workItem: string, trackerReady = true) {
     await startingIntents.get(workItem);
     if (closing || active.has(workItem)) return;
     const project = readProjectFiles();
@@ -1138,6 +1138,7 @@ export function addStintRoutes(
         event: { type: "other", kind: "sequence_selection_started", update: {} },
       });
       selection =
+        !trackerReady ||
         trackerUnavailable(item, snapshot, true) ||
         !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
           ? { kind: "tracker-unavailable" }
@@ -2462,6 +2463,16 @@ export function addStintRoutes(
             );
           })().catch((error) => console.error("Could not start automatic fix:", error));
         }
+        const githubNumber = /^github-(\d+)$/.exec(workItem)?.[1];
+        const githubRefresh =
+          githubNumber &&
+          githubSource?.getSnapshot().setup.tracker === "github-issues" &&
+          refreshGithubDetail
+            ? refreshGithubDetail(Number(githubNumber)).catch((error: unknown) => {
+                console.error("Could not refresh GitHub detail after stint:", error);
+                return false;
+              })
+            : undefined;
         if (
           ticket !== null &&
           unattendedFinish &&
@@ -2469,19 +2480,10 @@ export function addStintRoutes(
           checkpointCommit &&
           details.handoff
         ) {
-          void continueTicketSequence(started.stint.workItem).catch((error) =>
-            console.error("Could not continue ticket sequence:", error),
-          );
+          void Promise.resolve(githubRefresh)
+            .then((ready) => continueTicketSequence(started.stint.workItem, ready !== false))
+            .catch((error) => console.error("Could not continue ticket sequence:", error));
         }
-        const githubNumber = /^github-(\d+)$/.exec(workItem)?.[1];
-        if (
-          githubNumber &&
-          githubSource?.getSnapshot().setup.tracker === "github-issues" &&
-          refreshGithubDetail
-        )
-          void refreshGithubDetail(Number(githubNumber)).catch((error: unknown) => {
-            console.error("Could not refresh GitHub detail after stint:", error);
-          });
       }
     }
     let attempt: StintProcessAttempt | undefined = recovery?.attempt;

@@ -1731,6 +1731,8 @@ export function createProjectServer(
     async (number) => {
       pendingStintDetails.add(number);
       drainStintDetails();
+      const pending = sharedDetails.get(number);
+      return !!pending && pending.generation === trackerGeneration && (await pending.read) === 200;
     },
     checks,
   );
