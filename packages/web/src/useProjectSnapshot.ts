@@ -217,6 +217,9 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
             typeof item.nextStageStart.stage === "string" &&
             (item.nextStageStart.agent === null || typeof item.nextStageStart.agent === "string") &&
             typeof item.nextStageStart.willStart === "boolean" &&
+            (item.nextStageStart.ticket === undefined ||
+              (Number.isSafeInteger(item.nextStageStart.ticket) &&
+                Number(item.nextStageStart.ticket) > 0)) &&
             (item.nextStageStart.reason === undefined ||
               typeof item.nextStageStart.reason === "string"))) &&
         (item.hasCloseStageProgress === undefined ||

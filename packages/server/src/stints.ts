@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  selectNextTicket,
+  stageAgent,
   coreTextWire,
   errorText,
   CoreTextError,
@@ -36,7 +38,7 @@ import {
   type Warning,
 } from "@stintwork/core";
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
@@ -523,6 +525,20 @@ export function addStintRoutes(
     projectLocalApprovals(snapshot, root, project);
     const item = snapshot.workItems.find((candidate) => candidate.slug === intent.workItem);
     if (!item || item.stage !== intent.targetStage || item.merged) return false;
+    if (intent.cause.ticket !== undefined) {
+      if (intent.cause.stage !== item.stage) return false;
+      const worktree = project.worktreePaths.get(item.slug);
+      if (!worktree || !/^[a-f0-9]{40,64}$/i.test(intent.cause.commit)) return false;
+      try {
+        execFileSync("git", ["cat-file", "-e", `${intent.cause.commit}^{commit}`], {
+          cwd: worktree,
+          stdio: "ignore",
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    }
     const approval = item.stages[intent.cause.stage]?.approved;
     if (
       !approval ||
@@ -655,7 +671,13 @@ export function addStintRoutes(
           }
           const started = await startStint(
             detached,
-            { workItem: slug, ticket: null, agent, ...intent.settings, conversational: true },
+            {
+              workItem: slug,
+              ticket: intent.ticket ?? null,
+              agent,
+              ...intent.settings,
+              conversational: true,
+            },
             intent.cause,
             intent.attempts.at(-1)?.id,
           );
@@ -1222,6 +1244,7 @@ export function addStintRoutes(
         workItem: slug,
         cause: { stage: progress.stage, commit },
         targetStage: target.id,
+        ...(choice.ticket === undefined ? {} : { ticket: choice.ticket }),
         agent,
         settings,
         startId: randomUUID(),
@@ -1558,6 +1581,8 @@ export function addStintRoutes(
       };
     }
     let workStarted = false;
+    let unattendedFinish = false;
+    let interruptedTurn = false;
     async function end(
       status: "finished" | "stopped" | "failed" | "interrupted",
       details: {
@@ -1696,6 +1721,49 @@ export function addStintRoutes(
         state.releaseOwnership = undefined;
         active.delete(workItem);
         refresh();
+        if (
+          ticket !== null &&
+          unattendedFinish &&
+          status === "finished" &&
+          checkpointCommit &&
+          details.handoff
+        ) {
+          const checkpoint = checkpointCommit;
+          void (async () => {
+            await startingIntents.get(workItem);
+            if (closing || active.has(workItem)) return;
+            const project = readProjectFiles();
+            const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+            const item = snapshot.workItems.find((entry) => entry.slug === workItem);
+            if (!item || item.stage !== started.stint.stage) return;
+            const selection = selectNextTicket(item.tickets);
+            if (selection.kind !== "ready") return;
+            const history = indexStints(project.files).stints;
+            if (history.some((entry) => entry.workItem === workItem && entry.status === "running"))
+              return;
+            const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+            if (!agent) return;
+            const intent: StartIntent = {
+              workItem,
+              cause: { stage: item.stage, ticket, commit: checkpoint },
+              targetStage: item.stage,
+              ticket: selection.ticket,
+              agent,
+              settings: nextStartSettings(
+                history.filter((entry) => entry.workItem === workItem),
+                history,
+                agent,
+                snapshot.permissionLevel ?? defaultPermissionLevel,
+                catalog.entries[agent]?.options,
+              ),
+              startId: randomUUID(),
+              state: "ready",
+              attempts: [],
+            };
+            writeStartIntent(root, intent);
+            reserveAndDispatch(intent);
+          })().catch((error) => console.error("Could not continue ticket sequence:", error));
+        }
         const githubNumber = /^github-(\d+)$/.exec(workItem)?.[1];
         if (
           githubNumber &&
@@ -1717,6 +1785,44 @@ export function addStintRoutes(
       if (!attempt) throw new Error("Agent reply has no recorded process attempt.");
       recordRecovery({ kind: "phase", attemptId: attempt.id, progress: { phase: "work", reply } });
     };
+    function finishResolvedTicket() {
+      if (
+        ticket !== null &&
+        (!recovery || resumeEstablished) &&
+        !!state.waiter &&
+        !state.queue?.length &&
+        !interruptedTurn &&
+        !state.turnInterrupt &&
+        !state.stopRequested &&
+        !state.suspending &&
+        !closing
+      ) {
+        const current = readStint(stintFiles, id);
+        const project = readProjectFiles();
+        const item = resolveProjectSnapshot(project, githubSource?.getSnapshot).workItems.find(
+          (entry) => entry.slug === workItem,
+        );
+        const plan = current?.events.filter((event) => event.type === "plan").at(-1);
+        if (
+          current &&
+          item?.stage === started.stint.stage &&
+          item.tickets.some((entry) => entry.number === ticket && entry.resolved) &&
+          !pendingStintPermissions(current).length &&
+          !pendingStintQuestions(current).length &&
+          !current.events.some(
+            (event) => event.type === "reply_delivery" && event.delivery === "uncertain",
+          ) &&
+          !(plan?.type === "plan" && plan.entries.some((entry) => entry.status !== "completed"))
+        ) {
+          state.appendConversation?.({ type: "conversation_state", state: "finishing" });
+          state.finishing = true;
+          unattendedFinish = true;
+          const waiter = state.waiter;
+          state.waiter = undefined;
+          waiter({ kind: "finish" });
+        }
+      }
+    }
     let sessionId = recovery?.sessionId;
     state.suspend = async () => {
       if (
@@ -1981,6 +2087,7 @@ export function addStintRoutes(
             } else {
               state.waiter = resolve;
               state.appendConversation?.({ type: "conversation_state", state: "waiting" });
+              finishResolvedTicket();
             }
           }),
         onProcess: (processAttempt) => {
@@ -2009,7 +2116,11 @@ export function addStintRoutes(
         onPhase: (phase, result) => {
           if (state.ending || state.suspending || (state.stopRequested && phase === "work")) return;
           if (!attempt) throw new Error("Agent phase has no recorded process attempt.");
-          if (phase === "work") state.turnWorking = true;
+          if (phase === "work") {
+            state.turnWorking = true;
+            interruptedTurn = false;
+          }
+          if (phase === "waiting" && result.interrupted) interruptedTurn = true;
           else if (phase === "waiting") state.turnWorking = false;
           if (phase === "waiting" && state.turnInterrupt) {
             state.recordInterrupt?.("landed");
@@ -2206,6 +2317,7 @@ export function addStintRoutes(
         refresh();
       }
       resumeEstablished = true;
+      finishResolvedTicket();
       if (agent.detectAvailability) {
         agent.availability = {
           ...agent.availability,
@@ -2714,7 +2826,7 @@ export function addStintRoutes(
   async function startStint(
     context: Context,
     body: StartBody,
-    cause?: { stage: string; commit: string },
+    cause?: { stage: string; commit: string; ticket?: number },
     startId?: string,
   ) {
     if (closing)

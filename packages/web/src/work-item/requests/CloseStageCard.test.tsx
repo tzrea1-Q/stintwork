@@ -1528,3 +1528,22 @@ test("approval button keeps move wording when no stint starts", () => {
   render(<CloseStageCard state={target} onJump={() => {}} />);
   expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeVisible();
 });
+
+test.each([
+  [en, "Approve and start ticket 01 · Codex"],
+  [zhCN, "批准并开始工单 01 · Codex"],
+] as const)("approval button names the next ticket", (t, label) => {
+  const target = {
+    ...state,
+    t,
+    agents: [{ id: "codex", displayName: "Codex" }],
+    item: {
+      ...state.item,
+      stage: "tickets",
+      activeStint: { ...state.item.activeStint, finishing: false, waiting: true },
+      nextStageStart: { stage: "implement", ticket: 1, agent: "codex", willStart: true },
+    },
+  } as unknown as DrawerState;
+  render(<CloseStageCard state={target} onJump={() => {}} />);
+  expect(screen.getByRole("button", { name: label })).toBeVisible();
+});

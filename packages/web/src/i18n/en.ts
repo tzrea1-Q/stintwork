@@ -830,6 +830,8 @@ export const en = {
     settingsNextTurn: "Applies from the next turn.",
     nextStart: {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
+      approveTicket: (ticket: number, agent: string) =>
+        `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
       starting: (stage: string, agent: string) => `Starting ${stage} · ${agent}…`,
       failed: (stage: string, agent: string) => `Could not start ${stage} · ${agent}`,
       login: "The agent needs you to log in.",
@@ -851,6 +853,8 @@ export const en = {
       copied: "Copied",
       copyFailed: "Could not copy the command.",
       cause: (stage: string) => `Started after ${stage} was approved`,
+      ticketCause: (ticket: number) =>
+        `Started after ticket ${String(ticket).padStart(2, "0")} was resolved`,
       fallback: (remembered: string, selected: string) =>
         `Remembered model ${remembered} is unavailable; using ${selected}.`,
     },

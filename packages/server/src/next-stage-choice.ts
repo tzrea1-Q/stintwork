@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  selectNextTicket,
   stageAgent,
   type AgentProfile,
   type ProjectSnapshot,
@@ -10,20 +11,22 @@ export function nextStageChoice(
   item: ProjectSnapshot["workItems"][number],
   workflows: WorkflowDefinitions,
   agents: readonly Pick<AgentProfile, "id">[],
-) {
+): NonNullable<ProjectSnapshot["workItems"][number]["nextStageStart"]> | null {
   const stages = workflows[item.workflow].stages;
   const position = stages.findIndex((candidate) => candidate.id === item.stage);
   const stage = position < 0 ? undefined : stages[position + 1];
   if (!stage) return null;
-  const reason = !stage.skill
-    ? "no-skill"
-    : stage.column === "implement" && item.tickets.length > 0
-      ? "ticket-sequencing-pending"
-      : undefined;
-  return {
-    stage: stage.id,
-    agent: reason ? null : stageAgent(item, stage.id, agents, workflows),
-    willStart: !reason,
-    ...(reason ? { reason } : {}),
-  };
+  if (!stage.skill) return { stage: stage.id, agent: null, willStart: false, reason: "no-skill" };
+  if (stage.column === "implement" && item.tickets.length > 0) {
+    const selection = selectNextTicket(item.tickets);
+    if (selection.kind !== "ready")
+      return { stage: stage.id, agent: null, willStart: false, reason: selection.kind };
+    return {
+      stage: stage.id,
+      agent: stageAgent(item, stage.id, agents, workflows),
+      willStart: true,
+      ticket: selection.ticket,
+    };
+  }
+  return { stage: stage.id, agent: stageAgent(item, stage.id, agents, workflows), willStart: true };
 }

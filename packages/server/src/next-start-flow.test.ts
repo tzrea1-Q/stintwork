@@ -26,6 +26,7 @@ test.each([
   "recover-reopened",
   "no-skill",
   "tickets",
+  "tickets-blocked",
 ] as const)("approval next start: %s", async (scenario) => {
   const root = await mkdtemp(join(tmpdir(), "next-start-flow-"));
   const git = (...args: string[]) =>
@@ -45,17 +46,17 @@ test.each([
     }
     git("add", ".");
     git("commit", "-qm", "fixture");
-    if (scenario === "no-skill" || scenario === "tickets") {
+    if (scenario === "no-skill" || scenario === "tickets" || scenario === "tickets-blocked") {
       await mkdir(join(root, ".stintwork/workflows"), { recursive: true });
       await writeFile(
         join(root, ".stintwork/workflows/feature.yaml"),
         `id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: clarify, name: Clarify, column: clarify, skill: /clarify, gate: manual }\n${scenario === "no-skill" ? "  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }" : "  - { id: implement, name: Implement, column: implement, skill: /implement, gate: manual }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }"}\n`,
       );
-      if (scenario === "tickets") {
+      if (scenario === "tickets" || scenario === "tickets-blocked") {
         await mkdir(join(root, ".scratch/first/issues"), { recursive: true });
         await writeFile(
           join(root, ".scratch/first/issues/01-first.md"),
-          "# 01 - First\n\nStatus: ready-for-agent\nBlocked by: none\n",
+          `# 01 - First\n\nStatus: ${scenario === "tickets-blocked" ? "deferred" : "ready-for-agent"}\nBlocked by: none\n`,
         );
       }
       git("add", ".");
@@ -136,12 +137,19 @@ test.each([
         willStart: false,
         reason: "no-skill",
       });
-    else if (scenario === "tickets")
+    else if (scenario === "tickets-blocked")
       expect(nextPreview.next).toEqual({
         stage: "implement",
         agent: null,
         willStart: false,
-        reason: "ticket-sequencing-pending",
+        reason: "blocked",
+      });
+    else if (scenario === "tickets")
+      expect(nextPreview.next).toEqual({
+        stage: "implement",
+        agent: "codex",
+        willStart: true,
+        ticket: 1,
       });
     else expect(nextPreview.next).toEqual({ stage: "spec", agent: "codex", willStart: true });
     const snapshotBefore = await (await project.app.request("/api/project")).json();
@@ -185,15 +193,25 @@ test.each([
       ).toBeNull();
       return;
     }
-    if (scenario === "tickets") {
-      expect(result.next).toEqual({
-        state: "not-started",
-        stage: "implement",
-        reason: "ticket-sequencing-pending",
-      });
+    if (scenario === "tickets-blocked") {
+      expect(result.next).toEqual({ state: "not-started", stage: "implement", reason: "blocked" });
       expect(
         await (await project.app.request("/api/work-items/first/next-start")).json(),
       ).toBeNull();
+      return;
+    }
+    if (scenario === "tickets") {
+      expect(result.next).toMatchObject({ state: "starting", stage: "implement" });
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/next-start")).json()).state,
+          { timeout: 10000 },
+        )
+        .toBe("started");
+      expect(
+        await (await project.app.request("/api/work-items/first/next-start")).json(),
+      ).toMatchObject({ targetStage: "implement", ticket: 1 });
       return;
     }
     if (

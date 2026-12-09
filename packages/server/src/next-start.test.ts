@@ -61,6 +61,11 @@ test("intent storage replaces records atomically and refuses unsafe paths", asyn
     const ready = transitionStartIntent(intent, { type: "approved" });
     writeStartIntent(root, ready);
     expect(readStartIntent(root, "first")).toEqual(ready);
+    const ticketIntent = { ...ready, ticket: 2 };
+    writeStartIntent(root, ticketIntent);
+    expect(readStartIntent(root, "first")).toEqual(ticketIntent);
+    writeStartIntent(root, { ...ready, ticket: -1 });
+    expect(() => readStartIntent(root, "first")).toThrow();
     expect(() => writeStartIntent(root, { ...intent, workItem: "../outside" })).toThrow();
     symlinkSync(join(root, "outside"), join(root, ".stintwork/local/next-start/second.json"));
     expect(() => readStartIntent(root, "second")).toThrow();

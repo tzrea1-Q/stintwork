@@ -97,7 +97,11 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !record(value.cause) ||
     !string(value.cause.stage) ||
     !string(value.cause.commit) ||
+    (value.cause.ticket !== undefined &&
+      (!Number.isSafeInteger(value.cause.ticket) || (value.cause.ticket as number) < 1)) ||
     !string(value.targetStage) ||
+    (value.ticket !== undefined &&
+      (!Number.isSafeInteger(value.ticket) || (value.ticket as number) < 1)) ||
     !string(value.agent) ||
     !record(value.settings) ||
     !isPermissionLevel(value.settings.permissionLevel) ||

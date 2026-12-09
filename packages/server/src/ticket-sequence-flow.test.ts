@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
+import { createAgentRegistry, createCodexAgent, prepareAgent } from "@stintwork/agents";
+import { adapterCacheFixture } from "../../agents/test/adapter-cache-fixture.js";
+import { verifyRecordedAgent } from "../../agents/src/adapter-cache.js";
+import { expect, test } from "vitest";
+import { createProjectServer } from "./index.js";
+
+test.each(["hand-started", "restart"])(
+  "%s resolved ticket finishes and starts the next eligible ticket",
+  async (scenario) => {
+    const root = await mkdtemp(join(tmpdir(), "ticket-flow-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+    let server: ReturnType<typeof createProjectServer> | undefined;
+    let cacheRoot: string | undefined;
+    try {
+      git("init", "-q");
+      git("config", "user.name", "Test");
+      git("config", "user.email", "test@example.invalid");
+      for (const [path, content] of Object.entries({
+        "web/index.html": "Test",
+        ".scratch/first/workflow.yaml":
+          "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
+        ".scratch/first/spec.md": "# First",
+        ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none\n",
+        ".scratch/first/issues/02-second.md": "# Second\nStatus: ready-for-agent\nBlocked by: 01\n",
+        ".scratch/first/issues/03-deferred.md": "# Third\nStatus: deferred\nBlocked by: none\n",
+      })) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), content);
+      }
+      git("add", ".");
+      git("commit", "-qm", "fixture");
+      let launches = 0;
+      const cache = scenario === "restart" ? await adapterCacheFixture("codex") : undefined;
+      cacheRoot = cache?.root;
+      const selected = cache ? await prepareAgent(cache.options) : undefined;
+      const env = cache ? { ...cache.options.env, TEST_RECOVERY: "resume" } : undefined;
+      const recovered = cache && env ? createCodexAgent({ env }) : undefined;
+      if (recovered && selected && cache && env) {
+        recovered.prepare = async () => selected;
+        recovered.verifyRecovery = (launch, cwd) =>
+          verifyRecordedAgent(launch, { ...cache.options, cwd, env });
+      }
+      const agent = {
+        ...(recovered ?? fakeAgentProfiles.codex),
+        launch: (...args: Parameters<ReturnType<typeof createFakeAgentLauncher>>) => {
+          if (recovered) {
+            launches++;
+            return recovered.launch(...args);
+          }
+          const work =
+            ++launches === 1 && scenario === "hand-started"
+              ? [
+                  {
+                    type: "write" as const,
+                    path: ".scratch/first/issues/01-first.md",
+                    content: "# First\nStatus: resolved\nBlocked by: none\n",
+                  },
+                ]
+              : [];
+          return createFakeAgentLauncher(work, [
+            {
+              type: "message",
+              text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+            },
+          ])(...args);
+        },
+      };
+      server = createProjectServer(root, join(root, "web"), {
+        agentRegistry: createAgentRegistry([agent]),
+      });
+      let project = server;
+      const response = await project.app.request("/api/stints", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          workItem: "first",
+          ticket: 1,
+          agent: "codex",
+          conversational: true,
+        }),
+      });
+      expect(response.status, await response.clone().text()).toBe(201);
+      const { stint } = await response.json();
+      if (scenario === "restart") {
+        await expect
+          .poll(
+            async () =>
+              (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.waiting,
+            { timeout: 10000 },
+          )
+          .toBe(true);
+        await project.stop();
+        await writeFile(
+          join(stint.worktree.path, ".scratch/first/issues/01-first.md"),
+          "# First\nStatus: resolved\nBlocked by: none\n",
+        );
+        server = createProjectServer(root, join(root, "web"), {
+          agentRegistry: createAgentRegistry([agent]),
+        });
+        project = server;
+      }
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.status,
+          { timeout: 10000 },
+        )
+        .toBe("finished");
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/next-start")).json())?.ticket,
+          { timeout: 10000 },
+        )
+        .toBe(2);
+      const first = (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint;
+      expect(first.handoff).toBeTruthy();
+      expect(first.checkpointCommit).toBeTruthy();
+      const entries = (
+        await readFile(join(root, `.stintwork/local/stints/${stint.id}.jsonl`), "utf8")
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(entries.filter((entry) => entry.type === "ended")).toHaveLength(1);
+      expect(
+        execFileSync(
+          "git",
+          ["rev-list", "--count", `${stint.baseCommit}..${first.checkpointCommit}`],
+          { cwd: stint.worktree.path, encoding: "utf8" },
+        ).trim(),
+      ).toBe("1");
+      const intent = await (await project.app.request("/api/work-items/first/next-start")).json();
+      expect(intent.cause).toEqual({
+        stage: "implement",
+        ticket: 1,
+        commit: first.checkpointCommit,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/next-start")).json())?.state,
+          { timeout: 10000 },
+        )
+        .toBe("started");
+      const next = await (await project.app.request("/api/work-items/first/next-start")).json();
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.waiting,
+          { timeout: 10000 },
+        )
+        .toBe(true);
+      expect(
+        (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.status,
+      ).toBe("running");
+      expect(launches).toBe(scenario === "restart" ? 3 : 2);
+      await writeFile(
+        join(stint.worktree.path, ".scratch/first/issues/02-second.md"),
+        "# Second\nStatus: resolved\nBlocked by: 01\n",
+      );
+      await writeFile(
+        join(stint.worktree.path, ".scratch/first/issues/03-deferred.md"),
+        "# Third\nStatus: resolved\nBlocked by: none\n",
+      );
+      const reply = await project.app.request(`/api/stints/${next.stintId}/replies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "continue", text: "Continue" }),
+      });
+      expect(reply.status).toBe(202);
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.status,
+          { timeout: 10000 },
+        )
+        .toBe("finished");
+      const gate = await (await project.app.request("/api/work-items/first/close-stage")).json();
+      expect(gate.canClose).toBe(true);
+    } finally {
+      await server?.stop();
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-worktrees`, { recursive: true, force: true });
+      if (cacheRoot) await rm(cacheRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["all-ready", "deferred"])("approving Tickets sequences %s tickets", async (scenario) => {
+  const root = await mkdtemp(join(tmpdir(), "ticket-approval-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    const tickets = [
+      ["01-first.md", "First", "none"],
+      ["02-second.md", "Second", "01"],
+      ["03-third.md", "Third", "none"],
+    ];
+    const files: Record<string, string> = {
+      "web/index.html": "Test",
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: tickets\n",
+      ".scratch/first/spec.md": "# First\n",
+      ".stintwork/workflows/feature.yaml":
+        "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: tickets, name: Tickets, column: tickets, skill: /tickets, gate: manual }\n  - { id: implement, name: Implement, column: implement, skill: /implement, gate: manual }\n  - { id: review, name: Review, column: review, skill: /review, gate: manual }\n",
+    };
+    for (const [path, title, blocked] of tickets)
+      files[`.scratch/first/issues/${path}`] =
+        `# ${title}\nStatus: ${scenario === "deferred" && path.startsWith("02") ? "deferred" : "ready-for-agent"}\nBlocked by: ${blocked}\n`;
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    let launches = 0;
+    const agent = {
+      ...fakeAgentProfiles.codex,
+      launch: (...args: Parameters<ReturnType<typeof createFakeAgentLauncher>>) => {
+        launches++;
+        const ticket = tickets.find(([path]) => args[0].prompt.includes(`issues/${path}`));
+        const work = ticket
+          ? [
+              {
+                type: "write" as const,
+                path: `.scratch/first/issues/${ticket[0]}`,
+                content: `# ${ticket[1]}\nStatus: resolved\nBlocked by: ${ticket[2]}\n`,
+              },
+            ]
+          : [];
+        return createFakeAgentLauncher(work, [
+          {
+            type: "message",
+            text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+          },
+        ])(...args);
+      },
+    };
+    server = createProjectServer(root, join(root, "web"), {
+      agentRegistry: createAgentRegistry([agent]),
+    });
+    const project = server;
+    const post = (path: string, body: unknown) =>
+      project.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const start = await post("/api/stints", {
+      workItem: "first",
+      agent: "codex",
+      conversational: true,
+    });
+    expect(start.status).toBe(201);
+    const initial = (await start.json()).stint;
+    await expect
+      .poll(
+        async () =>
+          (await (await project.app.request(`/api/stints/${initial.id}`)).json()).stint.waiting,
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    const approval = await post("/api/work-items/first/close-stage", {
+      decisions: {},
+      previewHashes: {},
+      unresolvedConfirmed: false,
+    });
+    expect(approval.status, await approval.clone().text()).toBe(200);
+    expect((await approval.json()).next).toMatchObject({ state: "starting", stage: "implement" });
+    await expect
+      .poll(
+        async () => {
+          const projectState = await (await project.app.request("/api/project")).json();
+          const stints = projectState.workItems[0].stints.filter(
+            (entry: { ticket: number | null }) => entry.ticket !== null,
+          );
+          return (
+            stints.length === (scenario === "deferred" ? 2 : 3) &&
+            stints.every((entry: { status: string }) => entry.status === "finished")
+          );
+        },
+        { timeout: 30000 },
+      )
+      .toBe(true);
+    expect(
+      (await (await project.app.request("/api/work-items/first/close-stage")).json()).canClose,
+    ).toBe(scenario !== "deferred");
+    const item = (await (await project.app.request("/api/project")).json()).workItems.find(
+      (entry: { slug: string }) => entry.slug === "first",
+    );
+    const sequence = item.stints
+      .filter((entry: { ticket: number | null }) => entry.ticket !== null)
+      .sort((a: { startedAt: string }, b: { startedAt: string }) =>
+        a.startedAt.localeCompare(b.startedAt),
+      );
+    expect(sequence.map((entry: { ticket: number }) => entry.ticket)).toEqual(
+      scenario === "deferred" ? [1, 3] : [1, 2, 3],
+    );
+    expect(
+      sequence.every(
+        (entry: { status: string; checkpointCommit: string; handoff: unknown }) =>
+          entry.status === "finished" && entry.checkpointCommit && entry.handoff,
+      ),
+    ).toBe(true);
+    expect(item.stints.some((entry: { status: string }) => entry.status === "running")).toBe(false);
+    expect(
+      item.tickets
+        .filter((entry: { resolved: boolean }) => !entry.resolved)
+        .map((entry: { number: number }) => entry.number),
+    ).toEqual(scenario === "deferred" ? [2] : []);
+    for (const [index, entry] of sequence.entries()) {
+      const record = (await (await project.app.request(`/api/stints/${entry.id}`)).json()).stint;
+      expect(record.brief.prompt).toContain(`issues/${tickets[entry.ticket - 1][0]}`);
+      if (index > 0)
+        expect(record.cause).toMatchObject({
+          stage: "implement",
+          ticket: sequence[index - 1].ticket,
+          commit: sequence[index - 1].checkpointCommit,
+        });
+      expect(
+        execFileSync(
+          "git",
+          ["rev-list", "--count", `${record.baseCommit}..${record.checkpointCommit}`],
+          { cwd: record.worktree.path, encoding: "utf8" },
+        ).trim(),
+      ).toBe("1");
+      const log = (await readFile(join(root, `.stintwork/local/stints/${entry.id}.jsonl`), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(log.filter((line) => line.type === "ended")).toHaveLength(1);
+    }
+    expect(launches).toBe(scenario === "deferred" ? 3 : 4);
+  } finally {
+    await server?.stop();
+    await rm(root, { recursive: true, force: true });
+    await rm(`${root}-worktrees`, { recursive: true, force: true });
+  }
+});

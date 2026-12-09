@@ -831,6 +831,8 @@ export const zhCN: Catalog = {
     settingsNextTurn: "从下一轮开始生效。",
     nextStart: {
       approve: (stage, agent) => `批准并开始${stage} · ${agent}`,
+      approveTicket: (ticket, agent) =>
+        `批准并开始工单 ${String(ticket).padStart(2, "0")} · ${agent}`,
       starting: (stage, agent) => `正在启动${stage} · ${agent}…`,
       failed: (stage, agent) => `无法启动${stage} · ${agent}`,
       login: "此 Agent 需要你登录。",
@@ -852,6 +854,7 @@ export const zhCN: Catalog = {
       copied: "已复制",
       copyFailed: "无法复制命令。",
       cause: (stage) => `${stage}已批准后自动开始`,
+      ticketCause: (ticket) => `工单 ${String(ticket).padStart(2, "0")} 完成后自动开始`,
       fallback: (remembered, selected) => `记住的模型 ${remembered} 不可用；已改用 ${selected}。`,
     },
     closeStage: {

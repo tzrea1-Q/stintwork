@@ -210,7 +210,13 @@ export type Stint = {
   ticket: number | null;
   agent: string;
   conversational?: boolean;
-  cause?: { stage: string; commit: string; modelFallback?: string; model?: string };
+  cause?: {
+    stage: string;
+    commit: string;
+    ticket?: number;
+    modelFallback?: string;
+    model?: string;
+  };
   status: StintStatus;
   startedAt: string;
   endedAt: string | null;

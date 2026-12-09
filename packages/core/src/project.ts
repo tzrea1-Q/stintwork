@@ -94,6 +94,7 @@ export type ProjectSnapshot = {
       stage: string;
       agent: string | null;
       willStart: boolean;
+      ticket?: number;
       reason?: string;
     } | null;
     gateWriteActive?: boolean;

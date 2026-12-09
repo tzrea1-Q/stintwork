@@ -191,7 +191,13 @@ type Progress = {
 };
 type Preview = {
   canClose?: boolean;
-  next?: { stage: string; agent: string | null; willStart: boolean; reason?: string } | null;
+  next?: {
+    stage: string;
+    agent: string | null;
+    willStart: boolean;
+    ticket?: number;
+    reason?: string;
+  } | null;
   proposals: Proposal[];
   blockers: string[];
   unresolved: string | null;
@@ -248,7 +254,12 @@ export function CloseStageCard({
   const nextChoice = preview?.next ?? item.nextStageStart;
   const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
   const title = nextAgent
-    ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
+    ? nextChoice?.ticket === undefined
+      ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
+      : t.conversation.nextStart.approveTicket(
+          nextChoice.ticket,
+          agentName(nextAgent, state.agents),
+        )
     : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
