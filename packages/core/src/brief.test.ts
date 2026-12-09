@@ -478,6 +478,28 @@ test.each([
   }
 });
 
+test("custom stage IDs retain planning instructions from workflow semantics", () => {
+  const clarify = compileBrief({
+    ...input(),
+    stage: {
+      id: "triage",
+      name: "Triage",
+      column: "clarify",
+      skill: "/grill-with-docs",
+      gate: "manual",
+      questions: true,
+    },
+    ticket: null,
+  });
+  expect(clarify.prompt).toContain("Do not write the spec or tickets; later stages do.");
+  const build = compileBrief({
+    ...input(),
+    stage: { id: "build", name: "Build", column: "implement", skill: "/implement", gate: "manual" },
+    ticket: null,
+  });
+  expect(build.prompt).toContain("Do not create another work item folder.");
+});
+
 test.each(["spec", "tickets"] as const)(
   "custom %s gates keep output instructions when their stage name and column change",
   (gate) => {

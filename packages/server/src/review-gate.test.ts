@@ -52,6 +52,7 @@ async function fixture(
   implementationAgent = "codex",
   fixHandoff = handoff,
   checksConfig = "checks:\n  - name: Test\n    command: node check.cjs\n",
+  customStages = false,
 ) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-review-gate-"));
   const root = join(parent, "project");
@@ -69,7 +70,7 @@ async function fixture(
     ".scratch/first/issues/01-limit.md": "# Limit\nStatus: resolved\nBlocked by: none",
     ".scratch/first/workflow.yaml": historical
       ? "workflow: feature\nstage: implement\nstages:\n  implement:\n    approved: { by: Developer, at: '2026-10-09T10:00:00Z', commit: previous }\n    reopened: { by: Developer, at: '2026-10-10T10:00:00Z', source: review, commit: previous }\n"
-      : `workflow: feature\nstage: review\n${implementationAgent === "codex" ? "" : `stages:\n  implement:\n    agent: ${implementationAgent}\n`}`,
+      : `workflow: feature\nstage: ${customStages ? "check" : "review"}\n${implementationAgent === "codex" ? "" : `stages:\n  ${customStages ? "build" : "implement"}:\n    agent: ${implementationAgent}\n`}`,
     ...(historical
       ? {
           ".scratch/first/review.yaml": recordReviewDeveloperNote(
@@ -90,12 +91,16 @@ async function fixture(
           ),
         }
       : {}),
-    ...(noImplementation
+    ...(customStages
       ? {
-          ".stintwork/workflows/feature.yaml":
-            "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
+          ".stintwork/workflows/feature.yaml": `id: feature\nname: Custom\ndefaultAgent: codex\nstages:\n${noImplementation ? "" : "  - { id: build, name: Build, column: implement, skill: /build, gate: manual }\n"}  - { id: check, name: Check, column: review, skill: /code-review, gate: evidence }\n  - { id: release, name: Release, column: ship, skill: null, gate: merge }\n`,
         }
-      : {}),
+      : noImplementation
+        ? {
+            ".stintwork/workflows/feature.yaml":
+              "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
+          }
+        : {}),
     "src/example.ts": "export const limit = 1;\n",
   }))
     await write(root, path, text);
@@ -231,6 +236,61 @@ test.each(["fix-dispatch", "re-review-write"] as const)(
           name.endsWith(".jsonl"),
         ),
       ).toHaveLength(1);
+    }
+  },
+);
+
+test.each([true, false])(
+  "custom evidence stage handles findings with implementation stage: %s",
+  async (hasImplementation) => {
+    const { project, root } = await fixture(
+      [findingReply, "No findings"],
+      [],
+      !hasImplementation,
+      false,
+      [],
+      [],
+      "claude",
+      handoff,
+      "permissionLevel: ask\nchecks:\n  - name: Test\n    command: node check.cjs\n",
+      true,
+    );
+    const mainBefore = git(root, "rev-parse", "main");
+    const response = await post(project, "/api/stints", {
+      workItem: "first",
+      conversational: true,
+    });
+    expect(response.status).toBe(201);
+    await expect
+      .poll(
+        async () => {
+          const snapshot = await item(project);
+          return hasImplementation
+            ? snapshot.stints.filter(
+                (entry) =>
+                  entry.stage === "check" && entry.kind !== "fix" && entry.status === "finished",
+              ).length
+            : snapshot.stints.filter((entry) => entry.status === "finished").length;
+        },
+        { timeout: 20000 },
+      )
+      .toBe(hasImplementation ? 2 : 1);
+    const snapshot = await item(project);
+    const fixes = snapshot.stints.filter((entry) => entry.kind === "fix");
+    for (const entry of snapshot.stints) {
+      const { stint } = await (await project.app.request(`/api/stints/${entry.id}`)).json();
+      expect(stint.brief.permissionLevel).toBe("ask");
+    }
+    expect(git(root, "rev-parse", "main")).toBe(mainBefore);
+    expect(git(root, "remote")).toBe("");
+    expect(git(root, "for-each-ref", "--format=%(refname)", "refs/remotes")).toBe("");
+    expect(fixes).toHaveLength(hasImplementation ? 1 : 0);
+    if (hasImplementation) {
+      expect(fixes[0]).toMatchObject({ stage: "check", agent: "claude" });
+      expect(latestReviewStint(snapshot.stints, "check")?.findings?.findings).toEqual([]);
+    } else {
+      expect(snapshot.sendBackReason).toBe("no-implementation-stage");
+      expect(await (await project.app.request(`${endpoint}/next-start`)).json()).toBeNull();
     }
   },
 );

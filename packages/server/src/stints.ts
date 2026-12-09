@@ -599,8 +599,7 @@ export function addStintRoutes(
         latest.id === intent.attempts.at(-1)?.id;
       const fix = ownAttempt ? selected.at(-2) : latest;
       if (
-        !fix ||
-        fix.kind !== "fix" ||
+        fix?.kind !== "fix" ||
         fix.id !== intent.cause.reReview.fixStintId ||
         fix.status !== "finished" ||
         fix.checkpointCommit !== intent.cause.commit ||

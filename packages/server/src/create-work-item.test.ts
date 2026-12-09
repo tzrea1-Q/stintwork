@@ -376,6 +376,64 @@ test("create and start returns a durable intent and repeated submission does not
     .toBe("started");
 });
 
+test.each([
+  { workflow: "bug", stage: "diagnose", skill: "/diagnosing-bugs" },
+  { workflow: "quick", stage: "do", skill: "/implement" },
+  { workflow: "team", stage: "triage", skill: "/triage" },
+])(
+  "create and start uses the first YAML stage for $workflow",
+  async ({ workflow, stage, skill }) => {
+    const { root, project, agent } = fixture();
+    if (workflow === "team") {
+      mkdirSync(join(root, ".stintwork/workflows"));
+      writeFileSync(
+        join(root, ".stintwork/workflows/team.yaml"),
+        `id: team
+name: Team
+defaultAgent: codex
+stages:
+  - { id: triage, name: Triage, column: clarify, skill: /triage, gate: manual }
+  - { id: build, name: Build, column: implement, skill: /build, gate: manual }
+  - { id: check, name: Check, column: review, skill: /check, gate: evidence }
+  - { id: release, name: Release, column: ship, skill: null, gate: merge }
+`,
+      );
+      git(root, "add", ".stintwork/workflows/team.yaml");
+      git(root, "commit", "-qm", "Add workflow");
+    }
+    writeFileSync(join(root, ".stintwork/config"), "permissionLevel: ask\n");
+    git(root, "add", ".stintwork/config");
+    git(root, "commit", "-qm", "Set permissions");
+    const options: Parameters<typeof agent.launch>[0][] = [];
+    const launch = createFakeAgentLauncher(
+      [],
+      [
+        {
+          type: "message",
+          text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+        },
+      ],
+      { settingsControls: true },
+    );
+    agent.launch = (value) => {
+      options.push(value);
+      return launch(value);
+    };
+    const response = await action(project, {
+      title: "New Idea",
+      workflow,
+      start: { agent: "codex", startId: `first-${workflow}` },
+    });
+    expect(response.status, await response.clone().text()).toBe(201);
+    expect((await response.json()).nextStart).toMatchObject({ stage, agent: "codex" });
+    await expect.poll(() => options.length, { timeout: 10000 }).toBe(1);
+    expect(options[0].prompt).toContain(skill);
+    expect(options[0].permissionLevel).toBe("ask");
+    expect(git(root, "remote")).toBe("");
+    expect(git(root, "for-each-ref", "--format=%(refname)", "refs/remotes")).toBe("");
+  },
+);
+
 test("creation applies chosen settings, retains defaults, and compares retries", async () => {
   const { project } = fixture();
   const input = {

@@ -6,6 +6,7 @@ import {
   type ProjectSnapshot,
   type WorkflowDefinitions,
 } from "@stintwork/core";
+import { githubTrackerUnavailable } from "./sequence-status.js";
 
 export function nextStageChoice(
   item: ProjectSnapshot["workItems"][number],
@@ -17,6 +18,8 @@ export function nextStageChoice(
   const stage = position < 0 ? undefined : stages[position + 1];
   if (!stage) return null;
   if (!stage.skill) return { stage: stage.id, agent: null, willStart: false, reason: "no-skill" };
+  if (stage.column === "implement" && githubTrackerUnavailable(item))
+    return { stage: stage.id, agent: null, willStart: false, reason: "tracker-unavailable" };
   if (stage.column === "implement" && item.tickets.length > 0) {
     const selection = selectNextTicket(item.tickets);
     if (selection.kind !== "ready")

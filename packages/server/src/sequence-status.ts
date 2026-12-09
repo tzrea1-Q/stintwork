@@ -32,6 +32,16 @@ export function itemSequence(
   );
 }
 
+export function githubTrackerUnavailable(item: ProjectSnapshot["workItems"][number]): boolean {
+  return !!(
+    item.github &&
+    (item.github.stale ||
+      item.github.ticketsStale ||
+      item.github.ticketsKnown === false ||
+      item.github.complete === false)
+  );
+}
+
 export function trackerUnavailable(
   item: ProjectSnapshot["workItems"][number],
   snapshot: ProjectSnapshot,
@@ -45,6 +55,6 @@ export function trackerUnavailable(
         (warning.path.startsWith(`.scratch/${item.slug}/issues/`) &&
           !/^(Blocked by references missing ticket |Dependency cycle;)/.test(warning.message)),
     ) ||
-    !!(item.github && (item.github.stale || item.github.ticketsKnown === false))
+    githubTrackerUnavailable(item)
   );
 }

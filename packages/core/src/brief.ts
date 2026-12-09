@@ -252,7 +252,8 @@ export function compileBrief({
   const planningOutput =
     stage.gate === "spec" ||
     stage.gate === "tickets" ||
-    (stage.gate === "manual" && (stage.column === "clarify" || stage.id === "do"));
+    (stage.gate === "manual" &&
+      (stage.column === "clarify" || (stage.column === "implement" && !ticket)));
   const prompt = [
     ...(stage.skill ? [`${stage.skill} ${ticket?.path ?? `.scratch/${workItem.slug}/`}`] : []),
     ...(workItem.intent?.trim() ? [`What the developer asked for:\n${workItem.intent}`] : []),
@@ -297,7 +298,7 @@ export function compileBrief({
                 ? [
                     `- Write tickets to \`.scratch/${workItem.slug}/issues/\` as \`NN-<slug>.md\`, numbered from 01 in dependency order, each with \`Status: ready-for-agent\` and a \`Blocked by:\` line.`,
                   ]
-                : stage.column === "clarify" && stage.id === "clarify"
+                : stage.column === "clarify" && stage.questions
                   ? [
                       "- Settle open questions; record agreed terms in GLOSSARY.md and decisions in docs/adr/.",
                       "- Do not write the spec or tickets; later stages do.",

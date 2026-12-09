@@ -2,6 +2,7 @@
 import { createMemoryRepoFiles, indexProject } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { nextStageChoice } from "./next-stage-choice.js";
+import { trackerUnavailable } from "./sequence-status.js";
 
 function choice(first: string, second = "ready-for-agent", blockers = "01") {
   const snapshot = indexProject(
@@ -49,5 +50,44 @@ test("reports why no ticket can start", () => {
     agent: null,
     willStart: false,
     reason: "unknown-blocker",
+  });
+});
+
+test.each([
+  { ticketsKnown: true, ticketsStale: true },
+  { ticketsKnown: false, ticketsStale: false },
+  { ticketsKnown: true, ticketsStale: false, complete: false },
+])("unavailable GitHub tickets never authorize the next implementation stint: %j", (state) => {
+  const snapshot = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: tickets\n",
+      ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none\n",
+    }),
+    { name: "Test" },
+  );
+  const item = snapshot.workItems[0];
+  item.github = {
+    repository: "owner/repo",
+    repositoryId: "R",
+    issueId: "I",
+    number: 1,
+    url: "https://github.com/owner/repo/issues/1",
+    complete: true,
+    bound: true,
+    ...state,
+  };
+  expect(trackerUnavailable(item, snapshot, true)).toBe(true);
+  expect(nextStageChoice(item, snapshot.workflows, [{ id: "codex" }])).toEqual({
+    stage: "implement",
+    agent: null,
+    willStart: false,
+    reason: "tracker-unavailable",
+  });
+  item.tickets = [];
+  expect(nextStageChoice(item, snapshot.workflows, [{ id: "codex" }])).toEqual({
+    stage: "implement",
+    agent: null,
+    willStart: false,
+    reason: "tracker-unavailable",
   });
 });
