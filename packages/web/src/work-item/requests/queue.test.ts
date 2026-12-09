@@ -4,6 +4,26 @@ import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 
+test("a stage without a skill offers its gate without a stint", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "clarify";
+  item.activeStint = null;
+  item.stints = [];
+  const workflow = builtInWorkflows.feature;
+  const workflows = {
+    ...builtInWorkflows,
+    feature: {
+      ...workflow,
+      stages: workflow.stages.map((stage, index) =>
+        index === 0 ? { ...stage, skill: null } : stage,
+      ),
+    },
+  };
+  expect(developerRequests(item, workflows).map(({ kind }) => kind)).toContain("close-stage");
+});
+
 test("a finished Review stint offers the shared approval banner", () => {
   const snapshot = recoverySnapshot(recoveryStint());
   const item = snapshot.workItems[0];

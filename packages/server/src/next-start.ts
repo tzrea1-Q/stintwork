@@ -97,6 +97,7 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !record(value.cause) ||
     !string(value.cause.stage) ||
     !string(value.cause.commit) ||
+    (value.cause.create !== undefined && value.cause.create !== true) ||
     (value.cause.reviewNote !== undefined && !string(value.cause.reviewNote)) ||
     (value.kind !== undefined && value.kind !== "fix") ||
     (value.kind === "fix" &&
@@ -122,6 +123,14 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
         value.settings[key] !== undefined &&
         !string(value.settings[key]),
     ) ||
+    (value.creationChoice !== undefined &&
+      (!record(value.creationChoice) ||
+        ["model", "reasoning_effort", "speed"].some(
+          (key) =>
+            record(value.creationChoice) &&
+            value.creationChoice[key] !== undefined &&
+            !string(value.creationChoice[key]),
+        ))) ||
     !safeId(value.startId) ||
     ![
       "close-pending",
@@ -163,4 +172,12 @@ export function writeStartIntent(root: string, intent: StartIntent): void {
   } finally {
     rmSync(temporary, { force: true });
   }
+}
+
+export function removeStartIntent(root: string, slug: string): void {
+  const path = pathFor(root, slug, false);
+  if (!path) return;
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error("Invalid intent file");
+  rmSync(path, { force: true });
 }

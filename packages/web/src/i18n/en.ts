@@ -270,6 +270,8 @@ export const en = {
       },
       title: "New work item",
       submit: "Create",
+      agent: "Agent",
+      start: (stage: string, agent: string) => `Create and start ${stage} with ${agent}`,
       close: "Close new work item",
       titleLabel: "Title",
       workflow: "Workflow",

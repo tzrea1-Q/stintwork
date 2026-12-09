@@ -38,6 +38,7 @@ export function ModelPicker({
   disabled = false,
   advertised = [],
   agentName,
+  deferCatalog = false,
 }: {
   agents: readonly AgentProfile[];
   value: Choice;
@@ -46,6 +47,7 @@ export function ModelPicker({
   disabled?: boolean;
   advertised?: Options;
   agentName?: string;
+  deferCatalog?: boolean;
 }) {
   const { t } = useLanguage();
   const labels = t.stints.modelPicker;
@@ -62,6 +64,7 @@ export function ModelPicker({
       agent: value.agent,
       advertisedLength: advertised.length,
       onView: setView,
+      defer: deferCatalog,
     });
   const list = useRef<HTMLDivElement>(null);
   const effortList = useRef<HTMLDivElement>(null);

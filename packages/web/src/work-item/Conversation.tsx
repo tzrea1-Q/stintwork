@@ -606,17 +606,22 @@ export function Conversation({
             ) : (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>
-                {state.showStageAction && state.stage && !item.activeStint && (
-                  <>
-                    <StageBriefPreview
-                      conversational
-                      item={item}
-                      agents={state.agents}
-                      workflows={state.workflows}
-                      githubReadOnly={state.githubReadOnly}
-                    />
-                  </>
-                )}
+                {state.showStageAction &&
+                  state.stage &&
+                  !item.activeStint &&
+                  !["close-pending", "ready", "starting", "uncertain"].includes(
+                    item.nextStart?.state ?? "",
+                  ) && (
+                    <>
+                      <StageBriefPreview
+                        conversational
+                        item={item}
+                        agents={state.agents}
+                        workflows={state.workflows}
+                        githubReadOnly={state.githubReadOnly}
+                      />
+                    </>
+                  )}
               </div>
             )}
           </div>

@@ -3,7 +3,14 @@ import type { PermissionLevel } from "./permission-levels.js";
 
 export type StartIntent = {
   workItem: string;
-  cause: { stage: string; commit: string; ticket?: number; resume?: true; reviewNote?: string };
+  cause: {
+    stage: string;
+    commit: string;
+    create?: true;
+    ticket?: number;
+    resume?: true;
+    reviewNote?: string;
+  };
   targetStage: string;
   kind?: "fix";
   findingIds?: string[];
@@ -16,6 +23,7 @@ export type StartIntent = {
     speed?: string;
     modelFallback?: string;
   };
+  creationChoice?: { model?: string; reasoning_effort?: string; speed?: string };
   startId: string;
   state:
     | "close-pending"

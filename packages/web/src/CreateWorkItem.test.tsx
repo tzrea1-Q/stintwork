@@ -10,6 +10,8 @@ import { CommandPalette } from "./CommandPalette";
 import { CreateWorkItem } from "./CreateWorkItem";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
 import { chooseOption } from "./select-test-helper";
+import { chooseAgent } from "./model-picker-test-helper";
+import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 
 const contents = {
   ".stintwork/roadmap.md": "## First\nId: first\nStatus: active\n",
@@ -37,6 +39,163 @@ function fetcher() {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+test("creates and starts the selected workflow's first stage with its default agent", async () => {
+  const fetch = fetcher();
+  const user = userEvent.setup();
+  const created = vi.fn();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={created} />);
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), "Team workflow");
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const submit = screen.getByRole("button", { name: "Create and start Design with Codex" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items");
+  expect(call).toBeDefined();
+  expect(JSON.parse((call as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+    start: { agent: "codex", startId: expect.stringMatching(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) },
+  });
+  expect(created).toHaveBeenCalledWith("server-preview");
+});
+
+test("sends the selected model, effort and speed with creation", async () => {
+  const options = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: "a",
+      options: [
+        { value: "a", name: "Alpha" },
+        { value: "b", name: "Beta" },
+      ],
+    },
+    {
+      id: "reasoning_effort",
+      name: "Effort",
+      currentValue: "low",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    },
+    {
+      id: "fast-mode",
+      name: "Speed",
+      currentValue: "off",
+      options: [
+        { value: "off", name: "Off" },
+        { value: "on", name: "On" },
+      ],
+    },
+  ];
+  const fetch = vi.fn(async (path: string) =>
+    response(
+      path === "/api/agents/models"
+        ? { agents: { codex: { options, effortsByModel: {}, probedAt: "2026-01-01" } } }
+        : path.endsWith("/preview")
+          ? { slug: "idea" }
+          : { slug: "idea" },
+      path === "/api/work-items" ? 201 : 200,
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const project = snapshot();
+  project.agents = [codexProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await user.click(screen.getByRole("button", { name: "Model" }));
+  await user.click(await screen.findByRole("option", { name: /Beta/ }));
+  await user.click(screen.getByRole("radio", { name: "High" }));
+  await user.click(screen.getByRole("radio", { name: "Fast" }));
+  await user.keyboard("{Escape}");
+  const submit = screen.getByRole("button", { name: /Create and start Clarify/ });
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items");
+  expect(
+    JSON.parse((call as unknown as [string, RequestInit])[1].body as string).start,
+  ).toMatchObject({ agent: "codex", model: "b", reasoning_effort: "high", speed: "on" });
+});
+
+test("workflow and agent choices name the first stage", async () => {
+  fetcher();
+  const project = snapshot();
+  project.agents = [codexProfile, claudeProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  expect(screen.getByRole("button", { name: /Create and start Clarify with/ })).toBeDisabled();
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), "Team workflow");
+  expect(screen.getByRole("button", { name: "Create and start Design with Codex" })).toBeDisabled();
+  await chooseAgent(user, within(screen.getByRole("dialog")), /Claude Code/);
+  expect(
+    screen.getByRole("button", { name: "Create and start Design with Claude Code" }),
+  ).toBeDisabled();
+});
+
+test.each([
+  ["Bug", "Create and start Diagnose with Codex"],
+  ["Quick", "Create and start Do with Codex"],
+])("%s uses the workflow's first stage", async (workflow, label) => {
+  fetcher();
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), workflow);
+  expect(screen.getByRole("button", { name: label })).toBeDisabled();
+});
+
+test("retries the same creation with the same startId and plain creation omits start", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, options: RequestInit) => {
+      if (path.endsWith("/preview")) return response({ slug: "idea" });
+      bodies.push(JSON.parse(options.body as string));
+      return bodies.length < 3
+        ? response({ reason: "Offline" }, 503)
+        : response({ slug: "idea" }, 201);
+    }),
+  );
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const start = screen.getByRole("button", { name: /Create and start Clarify/ });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  await screen.findByRole("alert");
+  await user.click(start);
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[0].start).toEqual(bodies[1].start);
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(bodies).toHaveLength(3));
+  expect(bodies[2]).not.toHaveProperty("start");
+});
+
+test("a first stage without a skill offers Create and sends an idempotent start request", async () => {
+  const project = snapshot();
+  project.workflows.feature = {
+    ...project.workflows.feature,
+    stages: project.workflows.feature.stages.map((stage, index) =>
+      index === 0 ? { ...stage, skill: null } : stage,
+    ),
+  };
+  const fetch = fetcher();
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const create = screen.getByRole("button", { name: "Create" });
+  await waitFor(() => expect(create).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "Model" })).not.toBeInTheDocument();
+  await user.click(create);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items") as unknown as [
+    string,
+    RequestInit,
+  ];
+  expect(JSON.parse(call[1].body as string)).toMatchObject({
+    start: { agent: expect.any(String), startId: expect.any(String) },
+  });
+});
 
 test.each([
   [

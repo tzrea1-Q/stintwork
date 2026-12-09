@@ -120,7 +120,7 @@ test("GitHub discovery, gates, ticket stints, freshness and recovery use read-on
       launchAgent: launch,
       handoffTimeoutMs: 1000,
     });
-    const app = server.app;
+    let app = server.app;
     const get = async () => (await app.request("/api/project")).json();
     const post = (url: string, body?: unknown) =>
       app.request(url, {
@@ -168,6 +168,17 @@ test("GitHub discovery, gates, ticket stints, freshness and recovery use read-on
     };
     let snapshot = await get();
     expect(snapshot.github.items.map((item: { number: number }) => item.number)).toEqual([10]);
+    expect(snapshot.workItems[0].stints).toHaveLength(0);
+    expect(snapshot.workItems[0].nextStart).toBeUndefined();
+    await server.stop();
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: launch,
+      handoffTimeoutMs: 1000,
+    });
+    app = server.app;
+    snapshot = await get();
+    expect(snapshot.workItems[0].stints).toHaveLength(0);
+    expect(snapshot.workItems[0].nextStart).toBeUndefined();
     snapshot = await detail();
     expect(snapshot.github.items[0].detail, JSON.stringify(snapshot.github)).toMatchObject({
       spec: "Spec body",

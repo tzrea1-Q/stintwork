@@ -14,6 +14,7 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "planning.create.start": [["Clarify", "Codex"]],
   "timeline.tasks": [[1, 3]],
   "timeline.diffStats": [[2, 1]],
   "timeline.readingFile": [["src/index.ts"]],

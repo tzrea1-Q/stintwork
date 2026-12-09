@@ -4,9 +4,10 @@ import { deriveWorkItemSlug, type ProjectSnapshot } from "@stintwork/core";
 import { FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { agentName } from "./agent-name";
 import { en } from "./i18n/en";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
-import { workflowName } from "./i18n/workflow-names";
+import { stageName, workflowName } from "./i18n/workflow-names";
 import { Button } from "./ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dialog";
 import { Input } from "./ui/Input";
@@ -14,6 +15,8 @@ import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { SelectField } from "./ui/SelectField";
 import { Textarea } from "./ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
+import { ModelPicker } from "./work-item/ModelPicker";
+import type { Choice } from "./work-item/useModelPreferences";
 
 function errorFieldFor(cause: unknown): "title" | "slug" | "form" {
   const reason = cause instanceof CoreTextError ? cause.reasonMessage : null;
@@ -39,7 +42,7 @@ export function CreateWorkItem({
   open?: boolean;
   onExitComplete?: () => void;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (slug?: string) => void;
 }) {
   const { t } = useLanguage();
   const titleRef = useRef<HTMLInputElement>(null);
@@ -48,6 +51,16 @@ export function CreateWorkItem({
   const [title, setTitle] = useState("");
   const [editedSlug, setEditedSlug] = useState<string | null>(null);
   const [workflow, setWorkflow] = useState(Object.keys(snapshot.workflows)[0] ?? "");
+  const definition = snapshot.workflows[workflow];
+  const firstStage = definition?.stages[0];
+  const [agentChoice, setAgentChoice] = useState<{ workflow: string; choice: Choice } | null>(null);
+  const choice =
+    agentChoice?.workflow === workflow
+      ? agentChoice.choice
+      : { agent: definition?.defaultAgent ?? "", permissionLevel: "ask" as const };
+  const { agent, model, reasoning_effort, speed } = choice;
+  const submission = useRef<{ input: string; id: string } | null>(null);
+  const pending = useRef(false);
   const [milestone, setMilestone] = useState("");
   const [intent, setIntent] = useState("");
   const [preview, setPreview] = useState<{ input: string; slug: string } | null>(null);
@@ -114,26 +127,38 @@ export function CreateWorkItem({
     };
   }, [input, validSlug, setError]);
 
-  async function create() {
-    if (saving || !slug) return;
+  async function create(start: boolean) {
+    if (pending.current || !slug) return;
+    pending.current = true;
     setSaving(true);
     setErrorField("form");
     setError("");
     try {
+      const identity = JSON.stringify([input, agent, model, reasoning_effort, speed]);
+      if (start && submission.current?.input !== identity)
+        submission.current = { input: identity, id: crypto.randomUUID() };
       const response = await fetch("/api/work-items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: input,
+        body: start
+          ? JSON.stringify({
+              ...JSON.parse(input),
+              start: { agent, model, reasoning_effort, speed, startId: submission.current?.id },
+            })
+          : input,
       });
       const result = await readResponseJson(response);
       if (!response.ok) throw new CoreTextError(result, en.planning.create.errors.save);
+      if (typeof result.slug !== "string" || !result.slug)
+        throw new Error(en.planning.create.errors.save);
       toast.success(t.actionToast.created);
-      onCreated();
+      onCreated(start ? result.slug : undefined);
     } catch (cause) {
       setErrorField(errorFieldFor(cause));
       toast.error(t.actionToast.failed);
       setError(cause instanceof Error ? cause : en.planning.create.errors.save);
       setSaving(false);
+      pending.current = false;
     }
   }
 
@@ -185,7 +210,7 @@ export function CreateWorkItem({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void create();
+            void create(true);
           }}
         >
           <fieldset disabled={saving} className="mt-5 grid min-w-0 gap-4">
@@ -230,6 +255,19 @@ export function CreateWorkItem({
               <p id={slugHintId} className="muted text-muted-foreground">
                 {t.slugInput.hint}
               </p>
+            )}
+            {firstStage?.skill && (
+              <div className="grid gap-1 text-sm">
+                {t.planning.create.agent}
+                <ModelPicker
+                  agents={snapshot.agents}
+                  agentName={agentName(agent, snapshot.agents)}
+                  value={choice}
+                  onChange={(choice) => setAgentChoice({ workflow, choice })}
+                  disabled={saving}
+                  deferCatalog
+                />
+              </div>
             )}
             <label htmlFor={`${selectId}-workflow`}>
               {t.planning.create.workflow}
@@ -305,8 +343,20 @@ export function CreateWorkItem({
             )}
             <footer className="sticky bottom-0 flex flex-wrap justify-end gap-3 border-t border-border bg-card py-4">
               <Button onClick={onClose}>{t.planning.create.cancel}</Button>
+              {firstStage?.skill && (
+                <Button type="button" disabled={!slug} onClick={() => void create(false)}>
+                  {t.planning.create.submit}
+                </Button>
+              )}
               <Button variant="primary" type="submit" disabled={!slug}>
-                {saving ? t.planning.create.saving : t.planning.create.submit}
+                {saving
+                  ? t.planning.create.saving
+                  : firstStage?.skill
+                    ? t.planning.create.start(
+                        stageName(definition, firstStage, t),
+                        agentName(agent, snapshot.agents),
+                      )
+                    : t.planning.create.submit}
               </Button>
             </footer>
           </fieldset>

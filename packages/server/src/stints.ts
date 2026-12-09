@@ -38,6 +38,7 @@ import {
   type StintProgress,
   type Stint,
   type Warning,
+  type WorkflowStage,
 } from "@stintwork/core";
 
 import { execFile, execFileSync } from "node:child_process";
@@ -104,10 +105,12 @@ import type { ReviewEvidenceReader } from "./review-evidence.js";
 import {
   readStartIntent,
   writeStartIntent,
+  removeStartIntent,
   transitionStartIntent,
   type StartIntent,
 } from "./next-start.js";
 import { nextStartSettings } from "./next-start-settings.js";
+import { InvalidCreationStart } from "./create-work-item.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { itemSequence, trackerUnavailable } from "./sequence-status.js";
 import { projectLocalApprovals } from "./approval-head.js";
@@ -528,6 +531,25 @@ export function addStintRoutes(
     projectLocalApprovals(snapshot, root, project);
     const item = snapshot.workItems.find((candidate) => candidate.slug === intent.workItem);
     if (!item || item.stage !== intent.targetStage || item.merged) return false;
+    if (intent.cause.create) {
+      const first = snapshot.workflows[item.workflow]?.stages[0];
+      const indexed = indexStints(project.files);
+      return (
+        !!first &&
+        first.id === item.stage &&
+        intent.cause.stage === first.id &&
+        !indexed.warnings.length &&
+        !indexed.stints.some(
+          (stint) =>
+            stint.workItem === item.slug &&
+            !(
+              intent.attempts.some(({ id }) => id === stint.id) &&
+              (stint.status === "preparation-failed" ||
+                (intent.state === "starting" && stint.id === intent.attempts.at(-1)?.id))
+            ),
+        )
+      );
+    }
     if (intent.kind === "fix") {
       const worktree = project.worktreePaths.get(item.slug);
       if (!worktree || intent.cause.stage !== item.stage || !intent.cause.reviewNote) return false;
@@ -833,9 +855,11 @@ export function addStintRoutes(
                       ? "agent-unavailable"
                       : "start-failed";
             intent = transitionStartIntent(intent, {
-              type: ["login-required", "agent-not-prepared", "agent-unavailable"].includes(code)
-                ? "blocked"
-                : "failed",
+              type:
+                !intent.cause.create &&
+                ["login-required", "agent-not-prepared", "agent-unavailable"].includes(code)
+                  ? "blocked"
+                  : "failed",
               code,
             });
           }
@@ -852,6 +876,51 @@ export function addStintRoutes(
       .finally(() => startingIntents.delete(reserved.workItem));
     startingIntents.set(reserved.workItem, task);
   }
+  function creationCommit(intent: StartIntent): string | undefined {
+    try {
+      const path = `.scratch/${intent.workItem}/workflow.yaml`;
+      const git = (...args: string[]) =>
+        execFileSync("git", args, {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      const candidates = git(
+        "log",
+        "--format=%H",
+        "--fixed-strings",
+        `--grep=Stintwork-Create-Start: ${intent.startId}`,
+        "HEAD",
+        "--",
+        path,
+      )
+        .split("\n")
+        .filter(Boolean);
+      return candidates.find((commit) => {
+        const parents = git("rev-list", "--parents", "-n", "1", commit).split(" ");
+        const message = git("show", "-s", "--format=%B", commit).split("\n");
+        const added = git(
+          "diff-tree",
+          "--no-commit-id",
+          "--diff-filter=A",
+          "--name-only",
+          "-r",
+          commit,
+          "--",
+          path,
+        );
+        return (
+          parents.length === 2 &&
+          parents[1] === intent.cause.commit &&
+          added === path &&
+          message[0] === `Create work item ${intent.workItem}` &&
+          message.includes(`Stintwork-Create-Start: ${intent.startId}`)
+        );
+      });
+    } catch {
+      return undefined;
+    }
+  }
   function recoverNextStarts() {
     for (const path of stintFiles.list(".stintwork/local/next-start/")) {
       if (!path.endsWith(".json")) continue;
@@ -859,6 +928,20 @@ export function addStintRoutes(
       try {
         let intent = readStartIntent(root, slug);
         const recordedState = intent?.state;
+        if (intent?.state === "close-pending" && intent.cause.create) {
+          const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+          let commit: string | undefined;
+          try {
+            commit = creationCommit(intent);
+            if (!commit || !approvalCurrent(intent)) removeStartIntent(root, slug);
+          } finally {
+            release();
+          }
+          if (!commit || !approvalCurrent(intent)) continue;
+          intent = { ...intent, cause: { ...intent.cause, commit } };
+          reserveAndDispatch(transitionStartIntent(intent, { type: "approved" }), "close-pending");
+          continue;
+        }
         if (intent?.state === "close-pending" && intent.kind === "fix") {
           if (!approvalCurrent(intent)) continue;
           reserveAndDispatch(transitionStartIntent(intent, { type: "approved" }), "close-pending");
@@ -4129,6 +4212,95 @@ export function addStintRoutes(
         questions.get(stintId)?.has(requestId) ?? false,
       recover,
       recoverNextStarts,
+      startCreation: ({
+        slug,
+        stage,
+        agent,
+        startId,
+        model,
+        reasoning_effort,
+        speed,
+      }: {
+        slug: string;
+        stage: WorkflowStage;
+        agent: string;
+        startId: string;
+        model?: string;
+        reasoning_effort?: string;
+        speed?: string;
+      }) => {
+        const selected = { model, reasoning_effort, speed };
+        const entry = catalog.entries[agent];
+        if (!registry.has(agent)) throw new InvalidCreationStart("Agent is not registered");
+        const project = readProjectFiles();
+        const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+        if (!stage.skill) return null;
+        const history = indexStints(project.files);
+        if (history.warnings.length) throw new Error("Stint history unavailable");
+        const settings = nextStartSettings(
+          [],
+          history.stints,
+          agent,
+          snapshot.permissionLevel ?? defaultPermissionLevel,
+          entry?.options,
+        );
+        for (const setting of ["model", "reasoning_effort", "speed"] as const) {
+          const value = selected[setting];
+          if (value === undefined) continue;
+          const selectedModel = model ?? settings.model;
+          const option =
+            setting === "reasoning_effort" && selectedModel
+              ? (entry?.effortsByModel[selectedModel] ??
+                (entry && settingOption(entry.options, setting)))
+              : entry && settingOption(entry.options, setting);
+          if (!option?.options.some((item) => item.value === value))
+            throw new InvalidCreationStart(`Invalid ${setting}`);
+        }
+        const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+        try {
+          if (readStartIntent(root, slug)) throw new Error("Start already pending");
+          const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+            cwd: root,
+            encoding: "utf8",
+          }).trim();
+          const intent: StartIntent = {
+            workItem: slug,
+            cause: { create: true, stage: stage.id, commit },
+            targetStage: stage.id,
+            agent,
+            startId,
+            creationChoice: { model, reasoning_effort, speed },
+            settings: {
+              ...settings,
+              ...(model ? { model, modelFallback: undefined } : {}),
+              ...(reasoning_effort ? { reasoning_effort } : {}),
+              ...(speed ? { speed } : {}),
+            },
+            state: "close-pending",
+            attempts: [],
+          };
+          writeStartIntent(root, intent);
+          return (createdCommit?: string) => {
+            if (!createdCommit) {
+              try {
+                removeStartIntent(root, slug);
+              } finally {
+                release();
+              }
+              return null;
+            }
+            release();
+            const ready = transitionStartIntent(
+              { ...intent, cause: { ...intent.cause, commit: createdCommit } },
+              { type: "approved" },
+            );
+            return reserveAndDispatch(ready, "close-pending");
+          };
+        } catch (error) {
+          release();
+          throw error;
+        }
+      },
     },
   );
 }

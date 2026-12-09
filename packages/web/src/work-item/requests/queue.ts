@@ -83,7 +83,7 @@ export function developerRequests(
         stage &&
         stage.gate !== "merge" &&
         gate.nextStage &&
-        (finishedTickets || closableStageStint)));
+        (finishedTickets || closableStageStint || (!active && stage.skill === null))));
   if (close)
     requests.push({
       kind: "close-stage",

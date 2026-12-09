@@ -8,7 +8,7 @@ import { withRepoLock } from "./index.js";
 
 export class WorkItemCreationRefusal extends CoreTextError {}
 
-type Creation = { slug: string; workflowText: string; roadmapText?: string };
+type Creation = { slug: string; workflowText: string; roadmapText?: string; startId?: string };
 
 function git(root: string, args: string[]) {
   return execFileSync("git", ["--literal-pathspecs", ...args], {
@@ -94,7 +94,14 @@ export function commitWorkItemCreation(root: string, prepare: () => Creation) {
       git(root, ["add", "--", ...paths]);
       await commitWithIdentity(
         async (args) => git(root, args),
-        ["--only", "-m", `Create work item ${creation.slug}`, "--", ...paths],
+        [
+          "--only",
+          "-m",
+          `Create work item ${creation.slug}`,
+          ...(creation.startId ? ["-m", `Stintwork-Create-Start: ${creation.startId}`] : []),
+          "--",
+          ...paths,
+        ],
       );
       return { slug: creation.slug, commit: git(root, ["rev-parse", "HEAD"]) };
     } catch (error) {

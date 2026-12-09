@@ -1694,7 +1694,6 @@ export function createProjectServer(
   );
   addWorkItemDiffRoute(app, root, readProjectFiles, () => snapshot);
   addRoadmapRoute(app, root, readProjectFiles, refresh, () => snapshot);
-  addWorkItemCreationRoutes(app, root, readProjectFiles, refresh);
   addWorkflowCustomisationRoutes(app, root, refresh);
   addSetupRoutes(app, root, files, agentRegistry, refresh, undefined, () => github);
   const stopStints = addStintRoutes(
@@ -1722,6 +1721,9 @@ export function createProjectServer(
       pendingStintDetails.add(number);
       drainStintDetails();
     },
+  );
+  addWorkItemCreationRoutes(app, root, readProjectFiles, refresh, (details) =>
+    stopStints.startCreation(details),
   );
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);

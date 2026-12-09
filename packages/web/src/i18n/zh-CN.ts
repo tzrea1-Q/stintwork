@@ -276,6 +276,8 @@ export const zhCN: Catalog = {
       },
       title: "新建工作项",
       submit: "创建",
+      agent: "Agent",
+      start: (stage: string, agent: string) => `创建并使用 ${agent} 开始${stage}`,
       close: "关闭新建工作项",
       titleLabel: "标题",
       workflow: "工作流",
