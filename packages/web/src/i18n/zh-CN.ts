@@ -900,6 +900,7 @@ export const zhCN: Catalog = {
     closeStage: {
       reviewEvidence: "审查证据",
       checksMissing: "检查尚未运行。",
+      checksInterrupted: "检查已取消或中断，请重新运行检查。",
       checksFailed: "检查未通过。",
       reviewStaleAfterReject: "拒绝此修改会使审查和检查证据过期；批准前需要重新收集证据。",
       groupCount: (count: number) => `${count} 个 Stint 修改了此文件`,

@@ -911,6 +911,7 @@ export const en = {
     closeStage: {
       reviewEvidence: "Review evidence",
       checksMissing: "Checks have not run.",
+      checksInterrupted: "Checks were cancelled or interrupted. Run checks again.",
       checksFailed: "A check failed.",
       reviewStaleAfterReject:
         "Rejecting this change will make the review and checks stale; collect fresh evidence before approval.",

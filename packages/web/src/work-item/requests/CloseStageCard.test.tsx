@@ -182,6 +182,58 @@ test("Review checks can be run from the evidence row", async () => {
   ).toBe(true);
 });
 
+test("interrupted checks explain recovery and can be run again", async () => {
+  const preview = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "checks",
+        ready: false,
+        label: { text: "Every configured check passing", code: "gate.checksPassing" },
+        action: { text: "Run checks", code: "gate.runChecks" },
+      },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response({ execution: {} }, 202))
+    .mockResolvedValueOnce(response(preview));
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [
+              {
+                name: "Tests",
+                command: "test",
+                status: "cancelled",
+                commit: "abc",
+                durationMs: 1,
+                outputExcerpt: "Checks interrupted by a project server restart.",
+              },
+            ],
+          },
+        } as DrawerState
+      }
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  expect(
+    await screen.findByText("Checks were cancelled or interrupted. Run checks again."),
+  ).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Run checks" }));
+  expect(fetcher).toHaveBeenCalledWith("/api/work-items/first/checks", { method: "POST" });
+});
+
 test("Review approval refusal names the failed condition and its reason", async () => {
   const ready = { blockers: [], proposals: [], unresolved: null, requirements: [] };
   const progress = {

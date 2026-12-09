@@ -631,6 +631,7 @@ export function Conversation({
                 {state.showStageAction &&
                   state.stage &&
                   !item.activeStint &&
+                  item.sequence?.state !== "paused" &&
                   !nextStartPreventsManualStart(item.nextStart, item.reviewRound) && (
                     <>
                       <StageBriefPreview

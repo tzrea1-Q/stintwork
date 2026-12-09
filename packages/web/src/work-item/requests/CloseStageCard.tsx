@@ -922,11 +922,13 @@ export function CloseStageCard({
                       <div className="pl-5">
                         {condition.id === "checks" && (
                           <p className="text-muted-foreground">
-                            {item.checks?.some((check) => check.status === "failed")
-                              ? labels.checksFailed
-                              : !item.checks?.length
-                                ? labels.checksMissing
-                                : renderCoreText(condition.action, condition.action.text, t)}
+                            {item.checks?.some((check) => check.status === "cancelled")
+                              ? labels.checksInterrupted
+                              : item.checks?.some((check) => check.status === "failed")
+                                ? labels.checksFailed
+                                : !item.checks?.length
+                                  ? labels.checksMissing
+                                  : renderCoreText(condition.action, condition.action.text, t)}
                           </p>
                         )}
                         {condition.id !== "checks" && (
