@@ -2,6 +2,12 @@
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { motionBoardSnapshot, moveMotionCard } from "./motion-board.fixture";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const mode of ["full", "reduced", "hidden"] as const) {
   test(`card content stays with its shell during ${mode} motion`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

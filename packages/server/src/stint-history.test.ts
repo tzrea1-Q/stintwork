@@ -41,6 +41,8 @@ import {
 } from "@stintwork/agents/testing";
 import {
   gateReadiness,
+  languageInstruction,
+  stageCloseInstruction,
   indexStints,
   summarizeStint,
   type ProjectSnapshot,
@@ -59,6 +61,8 @@ import * as checkModule from "./checks.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer, createNodeRepoFiles } from "./index.js";
 import { recoverInterruptedStints } from "./stint-history.js";
+import * as historyModule from "./stint-history.js";
+import { writeCloseProgress } from "./close-stage-progress.js";
 
 import { PassThrough, Writable } from "node:stream";
 import {
@@ -1134,7 +1138,9 @@ test.skipIf(!nativeProcessInspection).each(
         additionalDirectories: expect.arrayContaining([expect.any(String)]),
       });
       expect(resumed[2].params.modeId).toBe(agent === "claude" ? "acceptEdits" : "workspace-write");
-      expect(resumed[3].params.prompt).toEqual([{ type: "text", text: continuationInstruction }]);
+      expect(resumed[3].params.prompt).toEqual([
+        { type: "text", text: `${continuationInstruction}\n\n${languageInstruction()}` },
+      ]);
       expect(
         resumed.every(
           (call) =>
@@ -1162,7 +1168,7 @@ test.skipIf(!nativeProcessInspection).each(
         trace.filter(
           (call) =>
             call.method === "session/prompt" &&
-            call.params.prompt[0].text === continuationInstruction,
+            call.params.prompt[0].text === `${continuationInstruction}\n\n${languageInstruction()}`,
         ),
       ).toHaveLength(crashes);
       expect(
@@ -1284,6 +1290,397 @@ async function savedRecovery(phase: StintProgress["phase"]) {
   await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
   return { ...result, logged, started, entries, registered };
 }
+
+test.each(["success", "blocked", "shutdown", "work", "waiting", "saved", "gate"] as const)(
+  "startup cleanup retry is single flight and safe on %s",
+  async (scenario) => {
+    const phase = scenario === "work" || scenario === "waiting" ? scenario : "finalization";
+    const { root, project, logged, entries, started, registered, selected } =
+      await savedRecovery(phase);
+    const stage = scenario === "gate" ? "spec" : "clarify";
+    started.stint.stage = stage;
+    if (phase === "waiting") started.stint.conversational = true;
+    await writeFile(
+      join(root, ".scratch/first/workflow.yaml"),
+      `workflow: feature\nstage: ${stage}\n`,
+    );
+    await writeFile(
+      join(logged.worktree.path, ".scratch/first/workflow.yaml"),
+      `workflow: feature\nstage: ${stage}\n`,
+    );
+    const old = entries.find((entry) => entry.type === "recovery" && entry.kind === "attempt");
+    if (old?.type !== "recovery" || old.kind !== "attempt") throw new Error("Missing attempt");
+    const uid = process.getuid?.() as number;
+    Object.assign(old.attempt, {
+      pid: 20,
+      marker: "stintwork-old-attempt",
+      identity: `${uid}:adapter`,
+      processGroup: true,
+    });
+    Object.assign(old.attempt.owner, { pid: 10, identity: `${uid}:owner` });
+    if (scenario === "gate") {
+      await rm(join(root, ".scratch/first/spec.md"), { force: true });
+      await rm(join(logged.worktree.path, ".scratch/first/spec.md"), { force: true });
+    }
+    await writeFile(
+      logged.path,
+      `${entries
+        .filter((entry) => !(entry.type === "recovery" && entry.kind === "resume"))
+        .map((entry) => JSON.stringify(entry))
+        .join("\n")}\n`,
+    );
+    if (scenario === "saved")
+      writeCloseProgress(root, {
+        workItem: "first",
+        stage,
+        stintId: "saved-phase",
+        previewHashes: {},
+        decisions: {},
+        unresolvedConfirmed: false,
+        steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({
+          id: id as "handoff" | "checkpoint" | "memory" | "approval",
+          status: "pending",
+        })),
+        startedAt: started.at,
+        updatedAt: started.at,
+      });
+    const agentReady = permissionSignal();
+    const agentDone = permissionSignal<AgentStintResult>();
+    registered.verifyRecovery = vi.fn(async () => selected);
+    registered.launch = vi.fn(() => ({
+      ready: agentReady.promise,
+      done: agentDone.promise,
+      cancel: async () => {
+        agentReady.resolve();
+        agentDone.resolve({ stopReason: "cancelled" });
+      },
+    }));
+    let writer = true;
+    let retrying = false;
+    const entered = permissionSignal();
+    const release = permissionSignal();
+    vi.spyOn(systemProcesses, "read").mockImplementation(() => [
+      { pid: process.pid, group: process.pid, uid, identity: `${uid}:server`, command: "server" },
+      ...(writer
+        ? [{ pid: 21, group: 21, uid, identity: `${uid}:writer`, command: "writer" }]
+        : []),
+    ]);
+    vi.spyOn(systemProcesses, "exists").mockImplementation(
+      (pid) => pid === process.pid || (pid === 21 && writer),
+    );
+    vi.spyOn(systemProcesses, "workingDirectories").mockImplementation(
+      () => new Map([[21, logged.worktree.path]]),
+    );
+    const signal = vi.spyOn(systemProcesses, "signal").mockImplementation(() => {
+      throw new Error("Unexpected signal");
+    });
+    const server = project({
+      agentRegistry: createAgentRegistry([registered]),
+      recoveryProcessScan: {
+        attempts: 2,
+        wait: async () => {
+          if (retrying) {
+            entered.resolve();
+            await release.promise;
+            if (scenario !== "blocked") writer = false;
+          }
+        },
+      },
+    });
+    try {
+      await server.app.request("/api/health");
+      await expect
+        .poll(
+          async () =>
+            (await (await server.app.request("/api/work-items/first/close-stage")).json())
+              .recoveryCleanupReason,
+        )
+        .toContain("PID 21");
+      const blockedSnapshot: ProjectSnapshot = await (
+        await server.app.request("/api/project")
+      ).json();
+      expect(blockedSnapshot.workItems[0].hasCloseStageProgress).toBe(true);
+      expect(blockedSnapshot.workItems[0].recoveryCleanupBlocked).toBe(true);
+      if (scenario === "success") {
+        const path = "/api/stints/saved-phase/recovery/retry";
+        expect(
+          (
+            await server.app.request(path, {
+              method: "POST",
+              headers: { origin: "https://elsewhere.invalid", "content-type": "application/json" },
+              body: "{}",
+            })
+          ).status,
+        ).toBe(403);
+        expect((await server.app.request(path, { method: "POST", body: "{}" })).status).toBe(400);
+      }
+      if (scenario === "gate") {
+        const preview = await (
+          await server.app.request("/api/work-items/first/close-stage")
+        ).json();
+        expect(preview.blockers).toContain("gate-requirements-unmet");
+      }
+      retrying = true;
+      const post = () =>
+        server.app.request("/api/stints/saved-phase/recovery/retry", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      const first = post();
+      await entered.promise;
+      const concurrent = await post();
+      expect(concurrent.status).toBe(409);
+      expect(await concurrent.json()).toMatchObject({ code: "recovery-not-retryable" });
+      const stopping = scenario === "shutdown" ? server.stop() : undefined;
+      release.resolve();
+      const response = await first;
+      await stopping;
+      if (!["blocked", "shutdown"].includes(scenario)) {
+        expect(response.status).toBe(202);
+        if (phase === "finalization") await waitForEnding(root);
+        else await expect.poll(() => vi.mocked(registered.launch).mock.calls.length).toBe(1);
+        const snapshot = await (await server.app.request("/api/project")).json();
+        expect(snapshot.workItems[0].stage).toBe(stage);
+        expect(snapshot.workItems[0].recoveryCleanupBlocked).toBe(false);
+        expect(snapshot.workItems[0].stages[stage]?.approved).toBeFalsy();
+        expect(
+          snapshot.warnings.map((warning: { message: string }) => warning.message).join("\n"),
+        ).not.toContain("PID 21");
+        const history = await readFile(logged.path, "utf8");
+        if (phase === "finalization") expect(history.match(/"type":"ended"/g)).toHaveLength(1);
+        else expect(history).not.toContain('"type":"ended"');
+        expect(history.match(/"state":"resuming"/g)).toHaveLength(1);
+        if (phase === "finalization")
+          expect(indexStints(createNodeRepoFiles(root)).stints[0].checkpointCommit).toBeTruthy();
+        if (scenario === "saved") {
+          const close = await server.app.request("/api/work-items/first/close-stage", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ decisions: {}, previewHashes: {}, unresolvedConfirmed: false }),
+          });
+          expect(close.status).toBe(200);
+          expect((await close.json()).stage).toBe("spec");
+        }
+      } else {
+        expect(response.status).toBe(409);
+        if (scenario === "blocked")
+          expect(await response.json()).toMatchObject({
+            code: "cleanup-blocked",
+            cleanupReason: expect.stringContaining("PID 21"),
+          });
+        expect(await readFile(logged.path, "utf8")).not.toContain('"type":"ended"');
+      }
+      expect(signal).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      agentReady.resolve();
+      agentDone.resolve({ stopReason: "cancelled" });
+      await server.stop();
+      vi.restoreAllMocks();
+    }
+  },
+);
+
+test.each(["startup", "retry"] as const)(
+  "recovery append failure blocks without retry: %s",
+  async (when) => {
+    const { project, logged, entries } = await savedRecovery("finalization");
+    const old = entries.find((entry) => entry.type === "recovery" && entry.kind === "attempt");
+    if (old?.type !== "recovery" || old.kind !== "attempt") throw new Error("Missing attempt");
+    const uid = process.getuid?.() as number;
+    Object.assign(old.attempt, {
+      pid: 20,
+      marker: "stintwork-old-attempt",
+      identity: `${uid}:adapter`,
+      processGroup: true,
+    });
+    Object.assign(old.attempt.owner, { pid: 10, identity: `${uid}:owner` });
+    await writeFile(
+      logged.path,
+      `${entries
+        .filter((entry) => !(entry.type === "recovery" && entry.kind === "resume"))
+        .map((entry) => JSON.stringify(entry))
+        .join("\n")}\n`,
+    );
+    let writer = when === "retry";
+    vi.spyOn(systemProcesses, "read").mockImplementation(() => [
+      { pid: process.pid, group: process.pid, uid, identity: `${uid}:server`, command: "server" },
+      ...(writer
+        ? [{ pid: 21, group: 21, uid, identity: `${uid}:writer`, command: "writer" }]
+        : []),
+    ]);
+    vi.spyOn(systemProcesses, "exists").mockImplementation(
+      (pid) => pid === process.pid || (pid === 21 && writer),
+    );
+    vi.spyOn(systemProcesses, "workingDirectories").mockReturnValue(
+      new Map([[21, logged.worktree.path]]),
+    );
+    const signal = vi.spyOn(systemProcesses, "signal").mockImplementation(() => {
+      throw new Error("Unexpected signal");
+    });
+    vi.spyOn(historyModule, "appendStintLog").mockImplementation(() => {
+      throw new Error("Injected log failure");
+    });
+    const server = project({ recoveryProcessScan: { attempts: 1 } });
+    try {
+      await server.app.request("/api/health");
+      if (when === "retry") {
+        await expect
+          .poll(async () =>
+            (await (await server.app.request("/api/project")).json()).warnings
+              .map((w: { message: string }) => w.message)
+              .join("\n"),
+          )
+          .toContain("PID 21");
+        writer = false;
+        const response = await server.app.request("/api/stints/saved-phase/recovery/retry", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+        expect(response.status).toBe(409);
+      }
+      await expect
+        .poll(async () =>
+          (await (await server.app.request("/api/project")).json()).warnings
+            .map((w: { message: string }) => w.message)
+            .join("\n"),
+        )
+        .toContain("Injected log failure");
+      expect(
+        (
+          await server.app.request("/api/stints/saved-phase/recovery/retry", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          })
+        ).status,
+      ).toBe(409);
+      expect(await readFile(logged.path, "utf8")).not.toContain('"type":"ended"');
+      expect(signal).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+      vi.restoreAllMocks();
+    }
+  },
+);
+
+test("recovery restores applied and pending composer settings from the stint log", async () => {
+  const { root, project, registered, selected, logged, entries, started } =
+    await savedRecovery("work");
+  const cachePath = join(root, "models-test.json");
+  const model = {
+    id: "model",
+    name: "Model",
+    currentValue: "default",
+    options: [
+      { value: "default", name: "Default" },
+      { value: "model-b", name: "B" },
+    ],
+  };
+  await writeFile(cachePath, JSON.stringify({ codex: { options: [model], effortsByModel: {} } }));
+  for (const [kind, setting, value] of [
+    ["settings_requested", "permissionLevel", "autonomous"],
+    ["settings_applied", "permissionLevel", "autonomous"],
+    ["settings_requested", "model", "model-b"],
+    ["settings_applied", "model", "model-b"],
+    ["settings_requested", "reasoning_effort", "high"],
+  ])
+    entries.push({
+      type: "event",
+      at: started.at,
+      event: { type: "other", kind, update: { setting, value } },
+    });
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  registered.verifyRecovery = async () => selected;
+  let captured: Parameters<typeof registered.launch>[0] | undefined;
+  let finish!: (result: AgentStintResult) => void;
+  registered.launch = (options) => {
+    captured = options;
+    options.onEvent({
+      type: "other",
+      kind: "config_option_update",
+      update: { configOptions: [{ ...model, currentValue: "model-b" }] },
+    });
+    return {
+      ready: Promise.resolve(),
+      done: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      cancel: async () => finish({ stopReason: "cancelled" }),
+    };
+  };
+  const server = project({
+    agentRegistry: createAgentRegistry([registered]),
+    modelCatalogPath: cachePath,
+  });
+  await server.app.request("/api/health");
+  await expect.poll(() => captured).toBeDefined();
+  expect(captured).toMatchObject({
+    permissionLevel: "autonomous",
+    restoredSettings: { permissionLevel: "autonomous", model: "model-b" },
+    pendingSettings: { reasoning_effort: "high" },
+  });
+  const catalog = await (await server.app.request("/api/agents/models")).json();
+  expect(catalog.agents.codex.options[0].currentValue).toBe("default");
+  await server.stop();
+});
+
+test("recovery delivers edited queued replies and excludes withdrawals", async () => {
+  const { project, registered, selected, logged, entries, started } = await savedRecovery("work");
+  entries.push(
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "a", text: "Removed", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "b", text: "Original", delivery: "queued" },
+    },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "developer_message", id: "c", text: "Last", delivery: "queued" },
+    },
+    { type: "event", at: started.at, event: { type: "reply_edit", id: "b", text: "Edited" } },
+    {
+      type: "event",
+      at: started.at,
+      event: { type: "reply_delivery", id: "a", delivery: "withdrawn" },
+    },
+  );
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  registered.verifyRecovery = async () => selected;
+  let captured: Parameters<typeof registered.launch>[0] | undefined;
+  let finish!: (result: AgentStintResult) => void;
+  registered.launch = (options) => {
+    captured = options;
+    return {
+      ready: Promise.resolve(),
+      done: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      cancel: async () => finish({ stopReason: "cancelled" }),
+    };
+  };
+  const server = project({ agentRegistry: createAgentRegistry([registered]) });
+  await server.app.request("/api/health");
+  await expect.poll(() => captured).toBeDefined();
+  expect(await captured?.awaitDeveloper?.({ turn: 1, stopReason: "end_turn" })).toEqual({
+    kind: "reply",
+    id: "b",
+    text: "Edited",
+  });
+  expect(await captured?.awaitDeveloper?.({ turn: 2, stopReason: "end_turn" })).toEqual({
+    kind: "reply",
+    id: "c",
+    text: "Last",
+  });
+  await server.stop();
+});
 
 test.each(["handoff", "findings", "finalization"] as const)(
   "saved %s phase never reruns implementation and preserves Review identity",
@@ -1902,6 +2299,54 @@ test("multiple unfinished logs block their work item before any asynchronous wri
     (await server.app.request("/api/work-items/first/checks", { method: "POST" })).status,
   ).toBe(409);
   await server.stop();
+});
+
+test("conflicting recovery logs do not expose a cleanup retry", async () => {
+  const { root, project, logged, entries, started } = await savedRecovery("finalization");
+  started.stint.stage = "clarify";
+  const suspended = entries.findIndex(
+    (entry) => entry.type === "recovery" && entry.kind === "resume" && entry.state === "suspended",
+  );
+  if (suspended >= 0) entries.splice(suspended, 1);
+  await writeFile(
+    join(root, ".scratch/first/workflow.yaml"),
+    "workflow: feature\nstage: clarify\n",
+  );
+  await writeFile(
+    join(logged.worktree.path, ".scratch/first/workflow.yaml"),
+    "workflow: feature\nstage: clarify\n",
+  );
+  const copy = structuredClone(entries);
+  const other = copy.find((entry) => entry.type === "started");
+  if (other?.type !== "started") throw new Error("Missing start");
+  other.stint.id = "another-stint";
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  await writeFile(
+    join(root, ".stintwork/local/stints/another-stint.jsonl"),
+    `${copy.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+  );
+  const uid = process.getuid?.() as number;
+  const read = vi
+    .spyOn(systemProcesses, "read")
+    .mockReturnValue([
+      { pid: process.pid, group: process.pid, uid, identity: `${uid}:server`, command: "server" },
+    ]);
+  const signal = vi.spyOn(systemProcesses, "signal").mockImplementation(() => {
+    throw new Error("Unexpected signal");
+  });
+  const server = project();
+  const snapshot: ProjectSnapshot = await (await server.app.request("/api/project")).json();
+  expect(
+    snapshot.warnings.some((warning) => warning.message.includes("Multiple unfinished stints")),
+  ).toBe(true);
+  const preview = await (await server.app.request("/api/work-items/first/close-stage")).json();
+  expect(preview.cleanupReason).toBeUndefined();
+  expect(preview.blockers).toContain("agent-working");
+  // The one read records this server's reservation identity; no writer scan starts.
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(signal).not.toHaveBeenCalled();
+  await server.stop();
+  vi.restoreAllMocks();
 });
 
 test("invalid logged IDs fall back in the discovered file without following an invented log path", async () => {
@@ -3880,7 +4325,9 @@ test.each(
           return {};
         },
         async prompt({ prompt }) {
-          expect(prompt).toEqual([{ type: "text", text: continuationInstruction }]);
+          expect(prompt).toEqual([
+            { type: "text", text: `${continuationInstruction}\n\n${languageInstruction()}` },
+          ]);
           const answer = await client.requestPermission({
             sessionId: "fake-session",
             toolCall: {
@@ -4503,6 +4950,165 @@ test.each(["timeout", "turn", "stop", "shutdown"] as const)(
       expect(ended.events.filter((event) => event.type === "permission")).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["waiting", "work", "interrupt", "fallback"] as const)(
+  "conversational recovery accounts for replies after %s",
+  async (scenario) => {
+    const { project, root, registered, logged, entries, started, calls } = await savedRecovery(
+      scenario === "waiting" ? "waiting" : "work",
+    );
+    started.stint.conversational = true;
+    started.stint.brief.language = "zh-CN";
+    const phase = entries.find((entry) => entry.type === "recovery" && entry.kind === "phase");
+    if (phase?.type !== "recovery" || phase.kind !== "phase") throw new Error("Expected phase");
+    delete phase.progress.handoff;
+    if (scenario !== "waiting") phase.progress.reply = "flight";
+    const messages: StintLogEntry[] =
+      scenario === "waiting"
+        ? []
+        : [
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "flight",
+                text: "In flight",
+                delivery: "queued",
+              },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: { type: "reply_delivery", id: "flight", delivery: "delivered" },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "one",
+                text: "First queued",
+                delivery: "queued",
+              },
+            },
+            {
+              type: "event",
+              at: started.at,
+              event: {
+                type: "developer_message",
+                id: "two",
+                text: "Second queued",
+                delivery: "queued",
+              },
+            },
+          ];
+    entries.splice(entries.indexOf(phase), 0, ...messages);
+    if (scenario === "interrupt")
+      entries.push({
+        type: "recovery",
+        version: 1,
+        at: "2026-01-01T00:05:00Z",
+        kind: "interrupt_requested",
+      });
+    await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    if (scenario === "fallback")
+      registered.verifyRecovery = async () => {
+        throw new Error("Session unavailable");
+      };
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: logged.worktree.path,
+      encoding: "utf8",
+    }).trim();
+    const server = project({
+      agentRegistry: createAgentRegistry([registered]),
+      handoffTimeoutMs: 3000,
+    });
+    await server.app.request("/api/health");
+    expect(
+      (
+        await server.app.request("/api/project/language", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ language: "en" }),
+        })
+      ).status,
+    ).toBe(200);
+    const read = () => indexStints(createNodeRepoFiles(root)).stints[0];
+    if (scenario === "fallback") {
+      await expect.poll(() => read().status).toBe("interrupted");
+      expect(read().checkpointCommit).toBeTruthy();
+      expect(read().events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "developer_message",
+            id: "flight",
+            delivery: "uncertain",
+          }),
+          expect.objectContaining({
+            type: "developer_message",
+            id: "one",
+            delivery: "undelivered",
+          }),
+          expect.objectContaining({
+            type: "developer_message",
+            id: "two",
+            delivery: "undelivered",
+          }),
+        ]),
+      );
+    } else {
+      await expect.poll(() => read().waiting).toBe(true);
+      if (scenario === "waiting") {
+        expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
+        expect(
+          execFileSync("git", ["rev-parse", "HEAD"], {
+            cwd: logged.worktree.path,
+            encoding: "utf8",
+          }).trim(),
+        ).toBe(head);
+        const response = await server.app.request(`/api/stints/${started.stint.id}/replies`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "new", text: "Next answer" }),
+        });
+        expect(response.status).toBe(202);
+        await expect
+          .poll(
+            async () => (await calls()).filter((call) => call.method === "session/prompt").length,
+          )
+          .toBe(1);
+        const prompt = (await calls()).filter((call) => call.method === "session/prompt").at(-1);
+        expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
+      } else {
+        if (scenario === "interrupt")
+          await expect
+            .poll(
+              async () => (await calls()).filter((call) => call.method === "session/prompt").length,
+            )
+            .toBe(2);
+        const prompts = (await calls())
+          .filter((call) => call.method === "session/prompt")
+          .map((call) => call.params.prompt[0].text);
+        if (scenario === "interrupt") expect(prompts).toHaveLength(2);
+        expect(prompts.slice(-2)).toEqual([
+          `First queued\n\n${stageCloseInstruction}\n\n${languageInstruction("zh-CN")}`,
+          `Second queued\n\n${stageCloseInstruction}\n\n${languageInstruction("zh-CN")}`,
+        ]);
+        expect(prompts).not.toContain("In flight");
+        expect(read().events).toContainEqual(
+          expect.objectContaining({
+            type: "developer_message",
+            id: "flight",
+            delivery: "uncertain",
+          }),
+        );
+      }
+      expect(read().status).toBe("running");
+      expect(read().checkpointCommit).toBeNull();
     }
   },
 );

@@ -7,6 +7,7 @@ export type StintToolContent =
 
 export type StintToolFields = {
   title?: string;
+  command?: string;
   kind?: string;
   status?: "pending" | "in_progress" | "completed" | "failed";
   content?: StintToolContent[];
@@ -93,7 +94,7 @@ export function isRichStintEvent(value: Record<string, unknown>, update = false)
   if (value.type !== "tool_call" && !(update && value.type === "tool_call_update")) return false;
   return (
     typeof value.toolCallId === "string" &&
-    ["title", "kind", "output"].every(
+    ["title", "kind", "output", "command"].every(
       (key) => value[key] === undefined || typeof value[key] === "string",
     ) &&
     (value.status === undefined ||

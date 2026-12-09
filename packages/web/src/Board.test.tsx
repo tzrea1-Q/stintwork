@@ -140,7 +140,7 @@ test("empty stages expand by keyboard and collapse; populated stages stay column
   expect(populated).toHaveAttribute("data-layout", "single");
 });
 
-test("stage layout follows its width, viewport and detail panel", async () => {
+test("stage layout follows its width and viewport while the conversation is open", async () => {
   const snapshot = project();
   const item = snapshot.workItems.find((entry) => entry.column === "review");
   if (!item) throw new Error("Missing review item");
@@ -171,11 +171,11 @@ test("stage layout follows its width, viewport and detail panel", async () => {
   fireEvent.resize(window);
   expect(review).toHaveAttribute("data-layout", "grid");
   await userEvent.setup().click(within(review).getByRole("button", { name: /Open ready/ }));
-  expect(review).toHaveAttribute("data-layout", "single");
+  expect(review).toHaveAttribute("data-layout", "grid");
   vi.unstubAllGlobals();
 });
 
-test("hidden columns retain their layout and grid classes depend on the panel", async () => {
+test("hidden columns and their grid classes retain their layout during a conversation", async () => {
   let width = 540;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     () => ({ width }) as DOMRect,
@@ -196,9 +196,48 @@ test("hidden columns retain their layout and grid classes depend on the panel", 
   expect(review).toHaveAttribute("data-layout", "grid");
   width = 540;
   await userEvent.setup().click(within(review).getByRole("button", { name: /Open ready/ }));
-  expect(review).toHaveAttribute("data-layout", "single");
-  expect(review.querySelector(".stage-cards")).toBeNull();
+  expect(review).toHaveAttribute("data-layout", "grid");
+  expect(review.querySelector(".stage-cards")).toBe(list);
   vi.unstubAllGlobals();
+});
+
+test("conversation preserves Pipeline scroll positions and restores focus without scrolling", async () => {
+  const user = userEvent.setup();
+  const { container } = render(<Board snapshot={project()} />);
+  const pipeline = container.querySelector<HTMLElement>(".pipeline-main");
+  const strip = container.querySelector<HTMLElement>(".board-scroll");
+  const columns = [...container.querySelectorAll<HTMLElement>(".stage-column")];
+  if (!pipeline || !strip || columns.length < 2)
+    throw new Error("Missing Pipeline scroll containers");
+  const card = screen.getByRole("button", { name: /Open ready/ });
+  card.focus();
+  const focus = vi.spyOn(card, "focus");
+  strip.scrollLeft = 125;
+  strip.scrollTop = 65;
+  columns.forEach((column, index) => {
+    column.scrollTop = (index + 1) * 17;
+  });
+  await user.click(card);
+  expect(pipeline).toHaveAttribute("inert");
+  expect(pipeline).toHaveAttribute("aria-hidden", "true");
+  expect(pipeline).not.toHaveAttribute("hidden");
+  expect(pipeline).toHaveClass("invisible", "opacity-0", "absolute");
+  expect(container.querySelector(".board-scroll")).toBe(strip);
+  expect(strip.scrollLeft).toBe(125);
+  expect(strip.scrollTop).toBe(65);
+  columns.forEach((column, index) => {
+    expect(column.scrollTop).toBe((index + 1) * 17);
+  });
+  await user.click(screen.getByRole("button", { name: "Close work item" }));
+  await waitFor(() => expect(card).toHaveFocus());
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(pipeline).not.toHaveAttribute("inert");
+  expect(pipeline).not.toHaveAttribute("aria-hidden");
+  expect(strip.scrollLeft).toBe(125);
+  expect(strip.scrollTop).toBe(65);
+  columns.forEach((column, index) => {
+    expect(column.scrollTop).toBe((index + 1) * 17);
+  });
 });
 
 test("milestone filter counts resolved local tickets without a merge", async () => {
@@ -440,17 +479,17 @@ test("opens the drawer from a card and closes it with Esc", async () => {
   render(<Board snapshot={project()} />);
   const card = screen.getByRole("button", { name: "Open board: The live board" });
   await user.click(card);
-  const drawer = screen.getByRole("dialog", { name: "The live board" });
+  const drawer = screen.getByRole("main", { name: "The live board" });
   expect(drawer).toHaveFocus();
   expect(window.location.search).toBe("?view=pipeline&item=board");
   expect(window.history.state).toEqual({ preserved: true });
   expect(window.location.hash).toBe("#anchor");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("main", { name: "The live board" })).not.toBeInTheDocument();
   expect(window.location.search).toBe("?view=pipeline");
   expect(card).toHaveFocus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog", { name: "The live board" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "The live board" })).toBeInTheDocument();
 });
 
 test("clears the item URL before the drawer finishes exiting", async () => {
@@ -462,11 +501,10 @@ test("clears the item URL before the drawer finishes exiting", async () => {
       </LazyMotion>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Open board: The live board" }));
-    const drawer = screen.getByRole("dialog", { name: "The live board" });
+    const drawer = screen.getByRole("main", { name: "The live board" });
     fireEvent.click(within(drawer).getByRole("button", { name: "Close work item" }));
     expect(new URL(window.location.href).searchParams.has("item")).toBe(false);
-    expect(drawer).toBeInTheDocument();
-    await waitFor(() => expect(drawer).not.toBeInTheDocument(), { timeout: 2000 });
+    expect(drawer).not.toBeInTheDocument();
   } finally {
     MotionGlobalConfig.skipAnimations = true;
   }
@@ -545,6 +583,12 @@ test("renders tickets in dependency order with Blocked by", async () => {
     />,
   );
   await user.click(screen.getByRole("button", { name: "Open board: The live board" }));
+  await user.click(screen.getByRole("button", { name: "Work item details" }));
+  const back = screen.getByRole("button", { name: "Back to conversation" });
+  expect(back).toHaveFocus();
+  await user.click(back);
+  expect(screen.getByRole("button", { name: "Work item details" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Work item details" }));
   await user.click(screen.getByRole("tab", { name: "Tickets" }));
   const tickets = within(screen.getByRole("region", { name: "Tickets 3" }));
   const entries = tickets.getAllByRole("listitem");
@@ -570,8 +614,9 @@ test("renders tickets in dependency order with Blocked by", async () => {
 test("?item=<slug> opens the drawer on load", async () => {
   window.history.replaceState(null, "", "/?item=board");
   render(<Board snapshot={project()} />);
-  const drawer = screen.getByRole("dialog", { name: "The live board" });
+  const drawer = screen.getByRole("main", { name: "The live board" });
   expect(drawer).toBeVisible();
+  await userEvent.setup().click(within(drawer).getByRole("button", { name: "Work item details" }));
   await userEvent.setup().click(within(drawer).getByText("Agents by stage"));
   const rail = within(drawer).getByRole("list", { name: "Feature workflow stages" });
   expect(rail.querySelector('[aria-current="step"]')).toHaveTextContent("ImplementInferred");
@@ -591,7 +636,7 @@ test("command palette jumps to a work item", async () => {
   await user.type(search, "Next work item");
   await user.keyboard("{Enter}");
   expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
-  expect(screen.getByRole("dialog", { name: "Next work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Next work item" })).toBeInTheDocument();
   expect(window.location.search).toBe("?item=next");
   await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "Open next: Next work item" })).toHaveFocus();
@@ -638,8 +683,9 @@ test("renders GFM safely and copies repo-relative paths", async () => {
     />,
   );
   await user.click(screen.getByRole("button", { name: "Open board: The live board" }));
-  const drawer = screen.getByRole("dialog");
+  const drawer = screen.getByRole("main", { name: "The live board" });
   const content = within(drawer);
+  await user.click(content.getByRole("button", { name: "Work item details" }));
   await user.click(content.getByRole("tab", { name: "Spec" }));
   expect(content.getByRole("heading", { name: "Scope" })).toBeInTheDocument();
   expect(
@@ -652,7 +698,9 @@ test("renders GFM safely and copies repo-relative paths", async () => {
   expect(
     within(content.getByRole("table")).getByRole("cell", { name: "Ready" }),
   ).toBeInTheDocument();
-  expect(content.getByText("const ready = true;")).toHaveClass("language-ts");
+  expect(
+    content.getByRole("region", { name: "Code block" }).querySelector("code.language-ts"),
+  ).toHaveTextContent("const ready = true;");
   expect(content.getByText("pipeline").tagName).toBe("CODE");
   expect(content.getByRole("link", { name: "Docs" })).toHaveAttribute(
     "href",
@@ -706,11 +754,11 @@ test("keeps the drawer open when Esc dismisses a palette above it", async () => 
   const user = userEvent.setup();
   render(<Board snapshot={project()} />);
   await user.click(screen.getByRole("button", { name: "Open board: The live board" }));
-  const drawer = screen.getByRole("dialog", { name: "The live board" });
+  const drawer = screen.getByRole("main", { name: "The live board" });
   await user.keyboard("{Control>}k{/Control}");
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
-  expect(screen.getByRole("dialog", { name: "The live board" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "The live board" })).toBeInTheDocument();
   expect(drawer).toHaveFocus();
 });
 
@@ -726,8 +774,9 @@ test("refreshes the open drawer and returns focus to a card that changed stage",
       })}
     />,
   );
-  const drawer = screen.getByRole("dialog");
+  const drawer = screen.getByRole("main", { name: "The live board" });
   expect(drawer).toHaveFocus();
+  await user.click(within(drawer).getByRole("button", { name: "Work item details" }));
   await user.click(within(drawer).getByText("Agents by stage"));
   expect(
     within(drawer)
@@ -751,7 +800,7 @@ test("opens a shipped work item from the palette and reveals its card on return"
     "shipped",
   );
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog", { name: "Merged work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Merged work item" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "Open shipped: Merged work item" })).toHaveFocus();
   expect(
@@ -769,7 +818,8 @@ test("searches the palette by slug and supports its keyboard close button", asyn
     "bug-login",
   );
   await user.keyboard("{Enter}");
-  const drawer = screen.getByRole("dialog", { name: "Diagnose login" });
+  const drawer = screen.getByRole("main", { name: "Diagnose login" });
+  await user.click(within(drawer).getByRole("button", { name: "Work item details" }));
   await user.click(within(drawer).getByText("Agents by stage"));
   expect(
     Array.from(
@@ -789,14 +839,15 @@ test("shows an effort without inventing a stage or spec and handles Escape", asy
   render(<Board snapshot={project()} />);
   const card = screen.getByRole("button", { name: "Open effort: Effort" });
   await user.click(card);
-  const drawer = screen.getByRole("dialog", { name: "Effort" });
+  const drawer = screen.getByRole("main", { name: "Effort" });
+  await user.click(within(drawer).getByRole("button", { name: "Work item details" }));
   expect(drawer).toHaveTextContent("No stage declared for this work item.");
   await user.click(within(drawer).getByRole("tab", { name: "Spec" }));
   expect(drawer).toHaveTextContent("No spec yet.");
   await user.click(within(drawer).getByRole("tab", { name: "Tickets" }));
   expect(drawer).toHaveTextContent("No tickets yet.");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("main", { name: "Effort" })).not.toBeInTheDocument();
   expect(card).toHaveFocus();
 });
 
@@ -852,9 +903,9 @@ test("keeps the GitHub drawer open while its item is redacted", async () => {
   expect(screen.getByRole("dialog", { name: "Verifying GitHub account…" })).toBeVisible();
   expect(new URL(window.location.href).searchParams.get("item")).toBe("github-1");
   rerender(<Board snapshot={snapshot} />);
-  expect(screen.getByRole("dialog")).toHaveTextContent(snapshot.workItems[0].title);
+  expect(screen.getByRole("main", { name: snapshot.workItems[0].title })).toBeVisible();
   rerender(<Board snapshot={{ ...redacted, github: { ...redacted.github, verifying: false } }} />);
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("main", { name: snapshot.workItems[0].title })).not.toBeInTheDocument();
   expect(new URL(window.location.href).searchParams.has("item")).toBe(false);
 });
 
@@ -1070,7 +1121,7 @@ test.each([false, true])(
     ).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: /^Open next:/ }));
-    const start = screen.getAllByRole("button", { name: "Start stint" })[0];
+    const start = screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })[0];
     if (discoveryFailed) expect(start).toBeDisabled();
     else expect(start).toBeEnabled();
   },
@@ -1268,21 +1319,11 @@ test.each([true, false])("board shortcuts while detail is open (docked=%s)", asy
   const alpha = screen.getByRole("button", { name: "Open alpha: Alpha" });
   const beta = screen.getByRole("button", { name: "Open beta: Beta" });
   await user.click(alpha);
-  if (docked) {
-    await user.keyboard("c");
-    expect(screen.queryByRole("dialog", { name: /new work item/i })).not.toBeInTheDocument();
-    alpha.focus();
-    await user.keyboard("{ArrowDown}");
-    expect(beta).toHaveFocus();
-    await user.keyboard("c");
-    expect(screen.getByRole("dialog", { name: /new work item/i })).toBeInTheDocument();
-  } else {
-    fireEvent.keyDown(alpha, { key: "ArrowDown" });
-    fireEvent.keyDown(alpha, { key: "c" });
-    expect(beta).not.toHaveFocus();
-    expect(screen.queryByRole("dialog", { name: /new work item/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Alpha" })).toBeInTheDocument();
-  }
+  fireEvent.keyDown(alpha, { key: "ArrowDown" });
+  fireEvent.keyDown(alpha, { key: "c" });
+  expect(beta).not.toHaveFocus();
+  expect(screen.queryByRole("dialog", { name: /new work item/i })).not.toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Alpha" })).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
 
@@ -1295,9 +1336,9 @@ test("overview hides the pipeline wrapper and its docked detail", async () => {
   const user = userEvent.setup();
   const { container } = render(<Board snapshot={project()} />);
   await user.click(screen.getByRole("button", { name: "Open board: The live board" }));
-  expect(screen.getByRole("complementary", { name: "The live board" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "The live board" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /^Overview$/ }));
-  expect(screen.queryByRole("complementary", { name: "The live board" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("main", { name: "The live board" })).not.toBeInTheDocument();
   expect(container.querySelector(".pipeline-main")?.parentElement).not.toBeVisible();
   vi.unstubAllGlobals();
 });
@@ -1398,65 +1439,6 @@ test("column header includes waiting count", () => {
   ).toBeInTheDocument();
 });
 
-test("detail width persists and full screen collapses before closing", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: !query.includes("767"),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  localStorage.removeItem("stintwork.detailWidth");
-  const user = userEvent.setup();
-  const { unmount } = render(<Board snapshot={project()} />);
-  const card = screen.getByRole("button", { name: "Open board: The live board" });
-  await user.click(card);
-  let drawer = screen.getByRole("complementary", { name: /board/i });
-  expect(drawer).toHaveStyle({ width: "560px" });
-  fireEvent.keyDown(within(drawer).getByRole("separator"), { key: "ArrowLeft" });
-  expect(localStorage.getItem("stintwork.detailWidth")).toBe("576");
-  await user.click(within(drawer).getByRole("button", { name: "Expand to full screen" }));
-  expect(new URL(location.href).searchParams.get("detail")).toBe("full");
-  fireEvent.keyDown(within(drawer).getByRole("button", { name: "Collapse to panel" }), {
-    key: "Escape",
-  });
-  expect(new URL(location.href).searchParams.has("detail")).toBe(false);
-  expect(drawer).toHaveStyle({ width: "576px" });
-  fireEvent.keyDown(within(drawer).getByRole("button", { name: "Expand to full screen" }), {
-    key: "Escape",
-  });
-  expect(screen.queryByRole("complementary", { name: /board/i })).not.toBeInTheDocument();
-  expect(card).toHaveFocus();
-  await user.click(card);
-  drawer = screen.getByRole("complementary", { name: /board/i });
-  expect(drawer).toHaveStyle({ width: "576px" });
-  await user.click(within(drawer).getByRole("button", { name: "Expand to full screen" }));
-  await user.click(within(drawer).getByRole("button", { name: "Close work item" }));
-  expect(new URL(location.href).searchParams.has("detail")).toBe(false);
-  unmount();
-  localStorage.removeItem("stintwork.detailWidth");
-  vi.unstubAllGlobals();
-});
-
-test("blocked detail storage falls back to the default width", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: !query.includes("767"),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-    throw new Error("blocked");
-  });
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new Error("blocked");
-  });
-  render(<Board snapshot={project()} />);
-  fireEvent.click(screen.getByRole("button", { name: "Open board: The live board" }));
-  const drawer = screen.getByRole("complementary", { name: /board/i });
-  expect(drawer).toHaveStyle({ width: "560px" });
-  fireEvent.keyDown(within(drawer).getByRole("separator"), { key: "ArrowLeft" });
-  expect(drawer).toHaveStyle({ width: "576px" });
-  vi.unstubAllGlobals();
-});
-
 test("opening a work item in Jump to from Overview shows its Pipeline detail", async () => {
   window.history.replaceState({}, "", "/?view=overview");
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -1468,7 +1450,7 @@ test("opening a work item in Jump to from Overview shows its Pipeline detail", a
   render(<Board snapshot={project()} />);
   await user.click(screen.getByRole("button", { name: "Open command palette" }));
   await user.click(screen.getByRole("option", { name: /board The live board/ }));
-  expect(await screen.findByRole("complementary", { name: "The live board" })).toBeInTheDocument();
+  expect(await screen.findByRole("main", { name: "The live board" })).toBeInTheDocument();
   expect(window.location.search).toBe("?view=pipeline&item=board");
   vi.unstubAllGlobals();
 });
@@ -1488,8 +1470,11 @@ test("opening a Needs you work item from Overview closes the queue and shows its
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: /Needs you/ })).not.toBeInTheDocument(),
   );
-  expect(await screen.findByRole("complementary", { name: "First work item" })).toBeInTheDocument();
-  expect(window.location.search).toBe("?view=pipeline&item=first");
+  expect(await screen.findByRole("main", { name: "First work item" })).toBeInTheDocument();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("view")).toBe("pipeline");
+  expect(params.get("item")).toBe("first");
+  expect(params.get("request")).toBe(attentionSnapshot().attentionItems[0].id);
   vi.unstubAllGlobals();
 });
 
@@ -1567,7 +1552,7 @@ test("separates merged and shipped milestone items from work in flight", async (
   expect(within(lane).getByRole("article", { name: /^shipped:/ })).toBeInTheDocument();
   expect(within(lane).getByRole("article", { name: /^previous:/ })).toBeInTheDocument();
   await userEvent.setup().click(within(lane).getByRole("button", { name: "Mark as shipped" }));
-  expect(screen.getByRole("dialog", { name: "Previous work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "Previous work item" })).toBeInTheDocument();
 });
 
 test("card hides empty ticket and stint data and formats milestone ids", () => {
@@ -1714,7 +1699,7 @@ test("opening an item from Needs you selects its narrow stage and returns focus 
   await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const queue = screen.getByRole("dialog", { name: /Needs you/ });
   await user.click(within(queue).getByRole("button", { name: /First work item · first/ }));
-  const drawer = await screen.findByRole("dialog", { name: "First work item" });
+  const drawer = await screen.findByRole("main", { name: "First work item" });
   expect(new URL(location.href).searchParams.get("stage")).toBe("implement");
   await user.click(within(drawer).getByRole("button", { name: en.stints.closeWorkItem }));
   await waitFor(() => expect(screen.getByRole("button", { name: /Open first:/ })).toHaveFocus());

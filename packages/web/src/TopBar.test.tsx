@@ -481,3 +481,22 @@ test.each([
     expect(button).toHaveClass("border-border", "bg-card", "text-foreground", "rounded-full");
   }
 });
+
+test("project snapshots do not fan out close-stage preview requests", async () => {
+  const source = attentionSnapshot();
+  const item = source.workItems[0];
+  const items = Array.from({ length: 50 }, (_, index) => ({
+    ...item,
+    slug: `candidate-${index}`,
+    activeStint: null,
+    stints: [],
+  }));
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  const view = renderTopBar({ ...source, workItems: items });
+  await waitFor(() =>
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+      0,
+    ),
+  );
+  view.unmount();
+});

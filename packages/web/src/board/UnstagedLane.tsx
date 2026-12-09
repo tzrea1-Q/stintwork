@@ -39,6 +39,9 @@ export function UnstagedLane({
                   index={index}
                   agents={snapshot.agents}
                   selected={openSlug === item.slug}
+                  attentionItems={snapshot.attentionItems.filter(
+                    (entry) => entry.workItem === item.slug,
+                  )}
                   attentionCount={
                     snapshot.attentionItems.filter((entry) => entry.workItem === item.slug).length
                   }

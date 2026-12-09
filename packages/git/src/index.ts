@@ -4,6 +4,7 @@ export {
   scanRiskyPaths,
   committedRiskyPaths,
   branchRiskyPaths,
+  branchRiskyPathsAsync,
   type RiskyPath,
 } from "./risky-paths.js";
 export {
@@ -29,7 +30,14 @@ export {
   commitWorkflowCustomisation,
   WorkflowCustomisationRefusal,
 } from "./customise-workflow.js";
-export { listWorkItemWorktrees, workItemBaseCommit, workItemFilesDiverged } from "./worktrees.js";
+export {
+  listWorkItemWorktrees,
+  listWorkItemWorktreesAsync,
+  workItemBaseCommit,
+  workItemBaseCommitAsync,
+  workItemFilesDiverged,
+  workItemFilesDivergedAsync,
+} from "./worktrees.js";
 export { installWorktreeDependencies, worktreeGitDirectories } from "./worktree-readiness.js";
 export {
   defaultMainBranch,

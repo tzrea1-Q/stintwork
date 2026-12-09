@@ -17,6 +17,7 @@ export type GateRecord = {
   by: string;
   at: string;
   commit: string;
+  unresolvedConfirmed?: true;
   remote?: { version: 1 | 2 | 3; parentId: string; digest: string };
 };
 export type GateWorkItem = ProjectSnapshot["workItems"][number];
@@ -113,7 +114,15 @@ export function gateReadiness(
           : [],
       )
       .filter(Number.isFinite);
-    if (stageStint?.status !== "finished") reason = coreText({ code: "gate.stintUnfinished" });
+    if (
+      stageStint?.status !== "finished" &&
+      !(
+        stages[position].gate !== "evidence" &&
+        stageStint?.status === "stopped" &&
+        stageStint.checkpointCommit
+      )
+    )
+      reason = coreText({ code: "gate.stintUnfinished" });
     else if (
       evidenceAfter.some((at) => !stageStint.endedAt || Date.parse(stageStint.endedAt) <= at)
     )

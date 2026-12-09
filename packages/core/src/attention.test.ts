@@ -199,6 +199,9 @@ test.each([
   "- None.",
   "_None_",
   "`None`",
+  "n/a",
+  "无",
+  "产品问题均已澄清，Clarify 阶段仍待开发者批准。",
 ])("an empty or None handoff (%j) does not need the developer", (unresolved) => {
   expect(
     project([started, { ...ended, handoff: { ...handoff, unresolved } }]).attentionItems,

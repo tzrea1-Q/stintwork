@@ -3,10 +3,13 @@ import {
   coreText,
   coreTextFields,
   coreTextWire,
+  applyStintLogEntry,
+  deriveAttentionItems,
   type Health,
   indexProject,
   indexStints,
   planSetup,
+  summarizeStint,
   type Warning,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
@@ -22,14 +25,19 @@ import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 import { addBriefPreviewRoute } from "./brief-preview.js";
+import { readCloseProgress } from "./close-stage-progress.js";
+import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
+import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
   addStintHistoryRoute,
   recoverInterruptedStints,
   projectStintPermissions,
+  projectStintQuestions,
+  readStint,
 } from "./stint-history.js";
 import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availability.js";
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
@@ -69,10 +77,20 @@ export type { StintServerOptions } from "./stints.js";
 // Local safety actions must remain available without GitHub. Stop also cancels
 // preparation and recovery; permission answers include both denial and allowance.
 const localSafetyRoutes = [
+  /^\/api\/stints\/[^/]+\/interrupt$/,
   /^\/api\/stints\/[^/]+\/stop$/,
   /^\/api\/stints\/[^/]+\/permissions\/[^/]+$/,
+  /^\/api\/stints\/[^/]+\/questions\/[^/]+$/,
   /^\/api\/work-items\/[^/]+\/checks\/cancel$/,
 ];
+
+export function metadataRefreshDue(
+  changed: boolean | "unknown",
+  refsKnown: boolean,
+  elapsed: number,
+) {
+  return changed === true || ((!refsKnown || changed === "unknown") && elapsed >= 5_000);
+}
 
 export function createProjectServer(
   repoRoot: string,
@@ -95,7 +113,7 @@ export function createProjectServer(
 
   const root = resolve(repoRoot);
   const files = createNodeRepoFiles(root);
-  const readProjectFiles = createProjectFiles(root, files);
+  const readProjectFiles = createProjectFiles(root);
   const name = basename(root);
   const agentRegistry = options.agentRegistry ?? createAgentRegistry();
   const checks = createChecks(
@@ -109,6 +127,7 @@ export function createProjectServer(
   );
   const readReviewEvidence = createReviewEvidenceReader(root, checks);
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;
+  let hasQuestionBinding = (_stintId: string, _requestId: string) => false;
   let gateWriteActive = (_slug: string) => false;
   let watchedPaths = new Set<string>();
   let scannedScopes = new Set<string>();
@@ -357,16 +376,19 @@ export function createProjectServer(
     detailFailures.set(item.id, failure);
     updateGithubFreshness();
   }
+  let hasCleanupBlock = (_slug: string) => false;
   function readSnapshot(changedPaths?: readonly string[], redactGithub = false) {
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
     try {
-      branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 1000,
-      }).trim();
+      branch =
+        branchIdentity(root) ??
+        execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 1000,
+        }).trim();
     } catch (error) {
       branchWarning = { path: ".git", message: `Cannot read project branch: ${String(error)}` };
     }
@@ -407,25 +429,41 @@ export function createProjectServer(
     );
     snapshot.setup.checks = planSetup(project.files, github).checks;
     try {
-      snapshot.mainHead = execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 1000,
-      }).trim();
+      snapshot.mainHead =
+        headIdentity(root) ??
+        execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 1000,
+        }).trim();
     } catch {
       /* An unborn or unavailable HEAD cannot prefill a commit. */
     }
     projectGithubGates(snapshot, root, project, handoffApprovals);
     projectLocalApprovals(snapshot, root, project);
     readReviewEvidence(project, snapshot);
-    for (const item of snapshot.workItems) item.gateWriteActive = gateWriteActive(item.slug);
+    for (const item of snapshot.workItems) {
+      item.gateWriteActive = gateWriteActive(item.slug);
+      item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
+      try {
+        item.hasCloseStageProgress =
+          !!item.stage &&
+          (hasCleanupBlock(item.slug) || readCloseProgress(root, item.slug)?.stage === item.stage);
+      } catch {
+        // Keep damaged progress reachable so the close card can show its error and retry.
+        item.hasCloseStageProgress = !!item.stage;
+      }
+    }
     snapshot.attentionItems = snapshot.attentionItems.filter(
       (item) => item.kind !== "gate-ready" || !gateWriteActive(item.workItem),
     );
     for (const item of snapshot.workItems)
       if (item.activeStint)
-        item.activeStint = projectStintPermissions(item.activeStint, hasPermissionBinding);
+        item.activeStint = projectStintQuestions(
+          projectStintPermissions(item.activeStint, hasPermissionBinding),
+          hasQuestionBinding,
+        );
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
@@ -441,6 +479,16 @@ export function createProjectServer(
 
   const recoveryWarnings: Warning[] = [];
   let snapshot = readSnapshot();
+  function currentRefs() {
+    const refs = refIdentities(root, ["refs/heads/main", "refs/heads/master"]);
+    const head = headIdentity(root);
+    const branch = branchIdentity(root);
+    return head && branch
+      ? JSON.stringify([branch, head, refs.get("refs/heads/main"), refs.get("refs/heads/master")])
+      : undefined;
+  }
+  let observedRefs = currentRefs();
+  let lastMetadataRefresh = Date.now();
   let lastBroadcast = JSON.stringify(coreTextWire(snapshot));
   let watcher: FSWatcher | undefined;
   let watcherReady = false;
@@ -472,6 +520,8 @@ export function createProjectServer(
       : snapshot;
   }
   const changedPaths = new Set<string>();
+  const queuedRefreshPaths = new Set<string>();
+  let queuedRefresh: ReturnType<typeof setImmediate> | undefined;
   let starting: Promise<ServerType> | undefined;
   let stopping: Promise<void> | undefined;
   const lifetime = new AbortController();
@@ -742,9 +792,17 @@ export function createProjectServer(
   }
 
   function refresh(paths?: readonly string[], force = false) {
+    if (queuedRefresh) {
+      clearImmediate(queuedRefresh);
+      queuedRefresh = undefined;
+      if (paths) paths = [...new Set([...paths, ...queuedRefreshPaths])];
+      queuedRefreshPaths.clear();
+    }
     const previousTracker = snapshot.setup.tracker;
     const previousPaths = watchedPaths;
     snapshot = readSnapshot(paths);
+    observedRefs = currentRefs();
+    lastMetadataRefresh = Date.now();
     if (previousTracker !== snapshot.setup.tracker) {
       trackerGeneration++;
       clearGithub();
@@ -759,6 +817,10 @@ export function createProjectServer(
       if (!watchedPaths.has(path)) void watcher?.unwatch(path);
     }
     if (watcherWarning) snapshot.warnings.push(watcherWarning);
+    broadcastSnapshot(force);
+  }
+
+  function broadcastSnapshot(force = false) {
     const message = JSON.stringify(coreTextWire(publicSnapshot()));
     // Refreshes can be triggered by events that change nothing visible (new watches reporting
     // their files, metadata probes); clients only hear about snapshots that actually changed.
@@ -777,6 +839,70 @@ export function createProjectServer(
           if (client.readyState === WebSocket.OPEN && !initializingSockets.has(client))
             client.send(verifiedMessage);
       });
+  }
+
+  function updateStint(
+    workItem: string,
+    stint: NonNullable<(typeof snapshot.workItems)[number]["activeStint"]>,
+  ) {
+    const item = snapshot.workItems.find((candidate) => candidate.slug === workItem);
+    if (!item) return false;
+    if (stint.status === "running") {
+      if (
+        !item.activeStint ||
+        item.activeStint.id === stint.id ||
+        stint.startedAt > item.activeStint.startedAt
+      )
+        item.activeStint = stint;
+    } else if (item.activeStint?.id === stint.id) item.activeStint = null;
+    item.stints = [
+      summarizeStint(stint),
+      ...item.stints.filter((entry) => entry.id !== stint.id),
+    ].sort(
+      (first, second) =>
+        second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
+    );
+    snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
+      (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
+    );
+    return true;
+  }
+
+  function refreshChanged(paths: readonly string[]) {
+    const prefix = `${join(root, ".stintwork/local/stints")}${sep}`;
+    if (paths.length && paths.every((path) => path.startsWith(prefix) && path.endsWith(".jsonl"))) {
+      const stints = paths.map((path) => readStint(files, basename(path, ".jsonl")));
+      if (
+        stints.every(
+          (stint) => stint && snapshot.workItems.some((item) => item.slug === stint.workItem),
+        )
+      ) {
+        readProjectFiles.invalidate(paths);
+        for (const stint of stints)
+          if (stint)
+            updateStint(
+              stint.workItem,
+              projectStintQuestions(
+                projectStintPermissions(stint, hasPermissionBinding),
+                hasQuestionBinding,
+              ),
+            );
+        broadcastSnapshot();
+        return;
+      }
+    }
+    refresh(paths);
+  }
+
+  function scheduleRefresh(paths: readonly string[]) {
+    for (const path of paths) queuedRefreshPaths.add(path);
+    if (queuedRefresh) return;
+    queuedRefresh = setImmediate(() => {
+      queuedRefresh = undefined;
+      const pending = [...queuedRefreshPaths];
+      queuedRefreshPaths.clear();
+      if (!lifetime.signal.aborted) refreshChanged(pending);
+    });
   }
 
   const app = new Hono();
@@ -1082,7 +1208,13 @@ export function createProjectServer(
               stopStints.recover(
                 stint,
                 entries,
-                (warning) => recoveryWarnings.push(warning),
+                (warning) => {
+                  recoveryWarnings.push(warning);
+                  return () => {
+                    const index = recoveryWarnings.indexOf(warning);
+                    if (index >= 0) recoveryWarnings.splice(index, 1);
+                  };
+                },
                 valid,
                 path,
                 (signal) =>
@@ -1133,7 +1265,13 @@ export function createProjectServer(
               stopStints.recover(
                 stint,
                 entries,
-                (warning) => recoveryWarnings.push(warning),
+                (warning) => {
+                  recoveryWarnings.push(warning);
+                  return () => {
+                    const index = recoveryWarnings.indexOf(warning);
+                    if (index >= 0) recoveryWarnings.splice(index, 1);
+                  };
+                },
                 valid,
                 path,
               );
@@ -1154,6 +1292,8 @@ export function createProjectServer(
     return initialization;
   }
   app.use("/api/*", async (context, next) => {
+    if (context.req.method === "GET" && new URL(context.req.url).pathname === "/api/agents/models")
+      return next();
     try {
       const ready = initialize();
       if (
@@ -1185,7 +1325,7 @@ export function createProjectServer(
     await next();
   });
   app.use("/api/*", async (context, next) => {
-    if (context.req.method !== "POST" && context.req.method !== "DELETE") return next();
+    if (!["POST", "PATCH", "DELETE"].includes(context.req.method)) return next();
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin) return next();
     const path = new URL(context.req.url).pathname;
@@ -1518,8 +1658,14 @@ export function createProjectServer(
     },
     refresh,
   };
+  addProjectLanguageRoute(app, root);
   addBriefPreviewRoute(app, readProjectFiles, root, agentRegistry, refresh, githubBriefSource);
-  addStintHistoryRoute(app, files, (...args) => hasPermissionBinding(...args));
+  addStintHistoryRoute(
+    app,
+    files,
+    (...args) => hasPermissionBinding(...args),
+    (...args) => hasQuestionBinding(...args),
+  );
   addWorkItemDiffRoute(app, root, readProjectFiles, () => snapshot);
   addRoadmapRoute(app, root, readProjectFiles, refresh, () => snapshot);
   addWorkItemCreationRoutes(app, root, readProjectFiles, refresh);
@@ -1531,11 +1677,15 @@ export function createProjectServer(
     readProjectFiles,
     { ...options, agentRegistry },
     (message) => {
+      const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
+      const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
+      const stint = applyStintLogEntry(previous, message.entry);
+      if (stint && stint.id === message.stintId) updateStint(message.workItem, stint);
       for (const client of websocket.clients) {
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }
     },
-    refresh,
+    (paths) => refresh(watcherReady ? paths : undefined),
     checks.isActive,
     readReviewEvidence,
     (warning) => recoveryWarnings.push(warning),
@@ -1545,6 +1695,7 @@ export function createProjectServer(
       drainStintDetails();
     },
   );
+  hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);
   addHandoffAnswerRoute(
     app,
@@ -1582,6 +1733,7 @@ export function createProjectServer(
     () => githubBriefSource.discoveryFailed() || githubRateLimitCoolingDown(github),
   );
   hasPermissionBinding = stopStints.hasPermissionBinding;
+  hasQuestionBinding = stopStints.hasQuestionBinding;
   addCheckRoutes(app, checks, readProjectFiles, stopStints.isActive, () => snapshot);
   const live = upgradeWebSocket(() => ({}));
   app.get("/api/live", async (context, next) => {
@@ -1627,25 +1779,26 @@ export function createProjectServer(
           return;
         if (![...watchedPaths].some((scope) => path === scope || path.startsWith(`${scope}${sep}`)))
           return;
-        clearTimeout(debounce);
         changedPaths.add(path);
+        if (debounce) return;
         debounce = setTimeout(() => {
+          debounce = undefined;
           const paths = [...changedPaths];
           changedPaths.clear();
-          refresh(paths);
+          scheduleRefresh(paths);
           // A save can arrive as a truncate and a write that the OS reports as one event, so
           // the refresh above may have read a half-written file. Re-read once more shortly
           // after; refresh() only broadcasts if the snapshot actually changed.
           clearTimeout(settle);
           settle = setTimeout(() => {
-            if (!lifetime.signal.aborted) refresh(paths);
+            if (!lifetime.signal.aborted) scheduleRefresh(paths);
           }, 400);
         }, 150);
       });
       watcher.on("error", (error) => {
         if (lifetime.signal.aborted) return;
         watcherWarning = { path: "", message: `File watcher error: ${String(error)}` };
-        refresh([]);
+        refresh();
       });
       try {
         await once(watcher, "ready", { signal: lifetime.signal });
@@ -1662,15 +1815,32 @@ export function createProjectServer(
               watchedPaths.size !== scannedScopes.size ||
               [...watchedPaths].some((path) => !scannedScopes.has(path))
             )
-              paths.push(...watchedPaths);
+              paths.push(
+                ...[...watchedPaths].filter((path) => !scannedScopes.has(path)),
+                ...[...scannedScopes].filter((path) => !watchedPaths.has(path)),
+              );
             if (paths.length) {
               const scanned = scanWatchPaths();
               for (const path of scanned.paths) if (!discoveredPaths.has(path)) watcher?.add(path);
               directoryVersions = scanned.directories;
               discoveredPaths = scanned.paths;
               scannedScopes = new Set(watchedPaths);
-              refresh(paths);
-            } else if (readProjectFiles.metadataChanged()) refresh([]);
+              scheduleRefresh(paths);
+            } else {
+              const refs = currentRefs();
+              const metadata = readProjectFiles.metadataChanged();
+              const changed = metadata === true || (!!refs && refs !== observedRefs);
+              if (
+                metadataRefreshDue(
+                  changed ? true : metadata,
+                  !!refs,
+                  Date.now() - lastMetadataRefresh,
+                )
+              ) {
+                observedRefs = refs;
+                refresh();
+              }
+            }
           } catch {
             // A directory may disappear during the scan; retry on the next poll.
           }
@@ -1698,6 +1868,7 @@ export function createProjectServer(
       backgroundRetries.clear();
       clearTimeout(debounce);
       clearTimeout(settle);
+      if (queuedRefresh) clearImmediate(queuedRefresh);
       clearInterval(metadataPoll);
       clearInterval(viewerPoll);
       clearTimeout(backgroundTimer);

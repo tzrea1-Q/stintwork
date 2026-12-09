@@ -66,6 +66,9 @@ _Avoid_: Agent version (a version does not identify its source)
 One agent session on one stage of a work item, optionally on one ticket. It starts from a brief, stays open across the developer's replies, and ends with a handoff.
 _Avoid_: Run, session, job, task
 
+**Finish stint**:
+The developer's action to end a stint and collect its handoff.
+
 **Conversation**:
 A work item's stints shown in order as one exchange between the developer and its agents, with gate cards at stage boundaries and between stints within a stage.
 _Avoid_: Thread, chat, session
@@ -138,6 +141,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Agent | Agent |
 | Agent source (Installed / Bundled) | Agent 来源（已安装 / 内置） |
 | Stint | Stint |
+| Finish stint | 结束 Stint |
 | Brief | 简报 |
 | Handoff | 交接 |
 | Checkpoint | 检查点 |

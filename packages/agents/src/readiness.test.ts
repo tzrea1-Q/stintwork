@@ -334,7 +334,7 @@ test.each(["inspection", "budget"] as const)(
       });
     else waiting.signal.mockImplementation(() => {}); // Owned processes survive all signals.
     const stopping = waiting.stint.suspend?.().catch((error: unknown) => error);
-    if (fault === "budget") await vi.advanceTimersByTimeAsync(1000);
+    if (fault === "budget") await vi.advanceTimersByTimeAsync(5000);
     const error = await waiting.outcome;
     expect(error).toBeInstanceOf(ProcessOwnershipError);
     expect(await stopping).toBe(error);
@@ -379,3 +379,16 @@ test.each(["suspend", "Stop"] as const)(
     expect(waiting.prompt).toHaveBeenCalledTimes(count);
   },
 );
+
+test("readiness failure remains visible when cleanup also fails", async () => {
+  const waiting = waitingAgent("codex", "initialize", { prepared, platform: "linux" });
+  await waiting.entered;
+  vi.mocked(systemProcesses.read).mockImplementation(() => {
+    throw new Error("native inspection unavailable");
+  });
+  await vi.advanceTimersByTimeAsync(65_000);
+  const failure = await waiting.outcome;
+  expect(failure).toBeInstanceOf(ProcessOwnershipError);
+  expect(String(failure)).toMatch(/took longer than 60 seconds[\s\S]*Cannot inspect the adapter/);
+  expect(waiting.child.unref).toHaveBeenCalledOnce();
+});

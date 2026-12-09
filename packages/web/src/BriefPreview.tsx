@@ -8,16 +8,23 @@ import {
   briefAvailability,
   builtInWorkflows,
   defaultPermissionLevel,
-  isPermissionLevel,
   type PermissionLevel,
-  permissionLevels,
   permissionPolicy,
   readCoreTextWire,
+  stageAgent,
   type Ticket,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { Copy, FileText, LoaderCircle, Shield, User, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Copy, FileText, LoaderCircle, Bot, X } from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   CoreTextError,
   readResponseJson,
@@ -29,28 +36,110 @@ import { stageName as translatedStageName } from "./i18n/workflow-names";
 import { AgentAvatar } from "./ui/AgentAvatar";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
-import { Card } from "./ui/Card";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dialog";
 import { Disclosure } from "./ui/Disclosure";
-import { Empty } from "./ui/Empty";
 import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
-import { SelectField } from "./ui/SelectField";
-import { WarningCallout } from "./ui/WarningCallout";
+import { ModelPicker, PermissionMenu, recentModelChoice } from "./work-item/ModelPicker";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
+import { agentName } from "./agent-name";
+
+const PreviewContext = createContext<{
+  open: (ticket: number | null, conversational: boolean) => void;
+  starting: boolean;
+} | null>(null);
+
+export function BriefPreviewOwner({
+  item,
+  workflows,
+  children,
+}: {
+  item: BoardWorkItem;
+  workflows: WorkflowDefinitions;
+  children: ReactNode;
+}) {
+  const { t } = useLanguage();
+  const [target, setTarget] = useState<{
+    ticket: number | null;
+    conversational: boolean;
+    stageName: string;
+    stage: string | undefined;
+  } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const started = useRef(false);
+  const workflow = workflows[item.workflow];
+  const stage = workflow.stages.find(({ id }) => id === item.stage);
+  useEffect(() => {
+    if (!target || started.current) return;
+    const ticket =
+      target.ticket === null
+        ? undefined
+        : item.tickets.find((entry) => entry.number === target.ticket);
+    if (
+      target.stage !== item.stage ||
+      item.activeStint ||
+      (target.ticket !== null && (!ticket || briefAvailability(item, ticket, workflows) !== null))
+    )
+      setOpen(false);
+  }, [item, target, workflows]);
+  return (
+    <PreviewContext.Provider
+      value={{
+        starting,
+        open: (ticket, conversational) => {
+          started.current = false;
+          setTarget({
+            ticket,
+            stage: item.stage,
+            conversational,
+            stageName: stage ? translatedStageName(workflow, stage, t) : "",
+          });
+          setOpen(true);
+        },
+      }}
+    >
+      {children}
+      {target && (
+        <BriefPreviewSheet
+          conversational={target.conversational}
+          open={open}
+          onExitComplete={() => setTarget(null)}
+          onStartingChange={(value) => {
+            if (value) started.current = true;
+            setStarting(value);
+          }}
+          slug={item.slug}
+          title={item.title}
+          intent={item.intent}
+          ticketNumber={target.ticket}
+          github={!!item.github}
+          stageName={target.stageName}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </PreviewContext.Provider>
+  );
+}
+
+export function useBriefPreviewStarting() {
+  return useContext(PreviewContext)?.starting ?? false;
+}
 
 export function TicketBriefPreview({
   item,
   ticket,
   workflows,
   githubReadOnly,
+  conversational = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   ticket: Ticket;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
 }) {
   return (
     <StintBriefAction
@@ -59,6 +148,7 @@ export function TicketBriefPreview({
       ticket={ticket}
       githubReadOnly={githubReadOnly}
       workflows={workflows}
+      conversational={conversational}
     />
   );
 }
@@ -67,10 +157,14 @@ export function StageBriefPreview({
   item,
   workflows,
   githubReadOnly,
+  conversational = false,
+  agents = [],
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
+  agents?: AgentProfile[];
 }) {
   return (
     <StintBriefAction
@@ -78,6 +172,8 @@ export function StageBriefPreview({
       item={item}
       workflows={workflows}
       githubReadOnly={githubReadOnly}
+      conversational={conversational}
+      agents={agents}
     />
   );
 }
@@ -87,18 +183,24 @@ function StintBriefAction({
   ticket,
   workflows = builtInWorkflows,
   githubReadOnly = false,
+  conversational = false,
+  agents = [],
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
   ticket?: Ticket;
   workflows?: WorkflowDefinitions;
+  conversational?: boolean;
+  agents?: AgentProfile[];
 }) {
   const { t } = useLanguage();
+  const owner = useContext(PreviewContext);
   const workflow = workflows[item.workflow];
   const stage = workflow.stages.find(({ id }) => id === item.stage);
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const stageAction = useRef<HTMLButtonElement>(null);
   const reasonId = useId();
   const availability = briefAvailability(item, ticket, workflows);
   const reason = githubReadOnly
@@ -110,23 +212,51 @@ function StintBriefAction({
         : translateCoreText(availability, t);
 
   useEffect(() => {
+    if (ticket) return;
+    const id = `start-stage:${item.slug}`;
+    const focus = () => queueMicrotask(() => stageAction.current?.focus());
+    if (new URL(window.location.href).searchParams.get("request") === id) focus();
+    const open = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === id) focus();
+    };
+    window.addEventListener("stintwork:request", open);
+    return () => window.removeEventListener("stintwork:request", open);
+  }, [item.slug, ticket]);
+
+  useEffect(() => {
     if (reason && !starting) setOpen(false);
   }, [reason, starting]);
 
   return (
     <div className="brief-action mb-4 flex flex-wrap items-center gap-3 text-sm">
       <Button
+        ref={stageAction}
         disabled={reason !== null}
         aria-describedby={reason ? reasonId : undefined}
         onClick={() => {
-          setMounted(true);
-          setOpen(true);
+          if (owner) owner.open(ticket?.number ?? null, conversational);
+          else {
+            setMounted(true);
+            setOpen(true);
+          }
         }}
       >
         {item.stints.some((stint) => stint.recovery?.state === "fallback")
           ? t.stints.startNewStint
-          : t.stints.startStint}
+          : !ticket && stage
+            ? t.conversation.startStage(translatedStageName(workflow, stage, t))
+            : t.stints.startStint}
       </Button>
+      {!ticket && stage && !reason && (
+        <p
+          className="basis-full text-xs text-muted-foreground"
+          data-truncate
+          title={`${agentName(stageAgent(item, stage.id, agents, workflows), agents)} · ${t.conversation.stageOutput[stage.column]}`}
+        >
+          {agentName(stageAgent(item, stage.id, agents, workflows), agents)} ·{" "}
+          {t.conversation.stageOutput[stage.column]}
+        </p>
+      )}
       {reason && (
         <p id={reasonId} className="muted text-muted-foreground" data-truncate title={reason}>
           {reason}
@@ -134,10 +264,13 @@ function StintBriefAction({
       )}
       {mounted && (
         <BriefPreviewSheet
+          conversational={conversational}
           open={open && (!reason || starting)}
           onExitComplete={() => setMounted(false)}
           onStartingChange={setStarting}
           slug={item.slug}
+          title={item.title}
+          intent={item.intent}
           ticketNumber={ticket?.number ?? null}
           github={!!item.github}
           stageName={stage ? translatedStageName(workflow, stage, t) : ""}
@@ -151,19 +284,25 @@ function StintBriefAction({
 }
 
 function BriefPreviewSheet({
+  conversational,
   open,
   onExitComplete,
   slug,
+  title,
+  intent,
   ticketNumber,
   github,
   stageName,
   onClose,
   onStartingChange,
 }: {
+  conversational: boolean;
   open: boolean;
   onExitComplete: () => void;
   onStartingChange: (starting: boolean) => void;
   slug: string;
+  title: string;
+  intent?: string;
   ticketNumber: number | null;
   github: boolean;
   stageName: string;
@@ -173,10 +312,14 @@ function BriefPreviewSheet({
   const closeButton = useRef<HTMLButtonElement>(null);
   const [closeTip, setCloseTip] = useState(false);
   const agentAvailabilityId = useId();
-  const selectId = useId();
   const [brief, setBrief] = useState<Brief | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [agent, setAgent] = useState("");
+  const [modelChoice, setModelChoice] = useState<{
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+  }>({});
   const [permissionLevel, setPermissionLevel] = useState<PermissionLevel>(defaultPermissionLevel);
   const [projectDefault, setProjectDefault] = useState<PermissionLevel>(defaultPermissionLevel);
   const [savingDefault, setSavingDefault] = useState(false);
@@ -203,6 +346,65 @@ function BriefPreviewSheet({
     : t.stints.agentNotRegistered;
   const policy = selectedAgent ? permissionPolicy(selectedAgent, permissionLevel) : null;
   const warnings = policy?.warnings ?? brief?.warnings ?? [];
+  const selection = preparation ?? selectedAgent?.availability?.selection;
+  const prepCopy = t.stints.preparation;
+  const state = selectedAgent?.availability?.available
+    ? "ready"
+    : selectedAgent?.availability?.kind === "login-required"
+      ? "login-required"
+      : startError
+        ? "preparation-failed"
+        : (selectedAgent?.availability?.kind ?? "not-prepared");
+  const phase = preparation?.phase === "ready" && state !== "ready" ? "smoke" : preparation?.phase;
+  const activePreparation = starting && !cancelled && state !== "ready";
+
+  const helper = !brief
+    ? t.stints.readingAgents
+    : !agents.length
+      ? t.stints.noAgents
+      : (unavailable ??
+        (state === "not-prepared" && !starting ? t.stints.notPreparedExplanation : ""));
+  const selectionDetails = selectedAgent && selection && (
+    <>
+      {selection.source !== "pending" && (
+        <Badge variant="secondary">
+          {prepCopy.source}: {prepCopy[selection.source]}
+        </Badge>
+      )}
+      <p className="font-medium">
+        {selectedAgent.displayName}
+        {selection.executable?.version && ` ${selection.executable.version}`}
+        {selection.adapterVersion && ` · ${prepCopy.adapter} ${selection.adapterVersion}`}
+      </p>
+      {!selection.executable?.version && (
+        <p className="text-muted-foreground">
+          {prepCopy.version}: {prepCopy.unchecked}
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        {selection.reason === "native"
+          ? prepCopy.reasons.native(selectedAgent.displayName)
+          : prepCopy.reasons[selection.reason]}
+      </p>
+      {selectedAgent.id !== "antigravity" &&
+        selection.reason !== "native" &&
+        selection.source !== "pending" && (
+          <p className="text-muted-foreground">
+            {selection.source === "bundled"
+              ? selection.downloadBytes
+                ? prepCopy.bundledNotice(Math.round(selection.downloadBytes / 1_000_000))
+                : prepCopy.bundledSizePending
+              : prepCopy.installedNotice}
+          </p>
+        )}
+      {selection.executable?.path && (
+        <Disclosure label={prepCopy.details}>
+          <span className="text-muted-foreground">{prepCopy.executable}</span>
+          <CodeBlock>{selection.executable.path}</CodeBlock>
+        </Disclosure>
+      )}
+    </>
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -231,7 +433,9 @@ function BriefPreviewSheet({
         if (!request.signal.aborted) {
           setBrief(preview);
           setAgents(registry.agents);
-          setAgent(preview.agent ?? registry.agents[0]?.id ?? "");
+          const initialAgent = preview.agent ?? registry.agents[0]?.id ?? "";
+          setAgent(initialAgent);
+          setModelChoice(recentModelChoice(initialAgent));
           setPermissionLevel(preview.permissionLevel ?? defaultPermissionLevel);
           setProjectDefault(preview.permissionLevel ?? defaultPermissionLevel);
         }
@@ -308,7 +512,14 @@ function BriefPreviewSheet({
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         signal: startRequest.current.signal,
-        body: JSON.stringify({ workItem: slug, ticket: ticketNumber, agent, permissionLevel }),
+        body: JSON.stringify({
+          workItem: slug,
+          ticket: ticketNumber,
+          agent,
+          permissionLevel,
+          ...modelChoice,
+          ...(conversational ? { conversational: true } : {}),
+        }),
       });
       if (!response.ok) {
         const failure: { reason?: string } = await readResponseJson(response);
@@ -377,7 +588,7 @@ function BriefPreviewSheet({
     >
       <DialogContent
         onExitComplete={onExitComplete}
-        className="brief-preview-sheet flex h-[calc(100dvh-32px)] w-3xl flex-col p-0"
+        className="brief-preview-sheet flex h-[calc(100dvh-64px)] max-h-[calc(100dvh-64px)] w-3xl max-w-[calc(100vw-64px)] flex-col p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           closeButton.current?.focus();
@@ -406,260 +617,206 @@ function BriefPreviewSheet({
             </TooltipProvider>
           </div>
           <DialogDescription className="mt-3 break-words text-muted-foreground">
-            {slug} · {stageName}
+            {title} · {stageName}
             {ticketNumber !== null && ` · ${t.stints.briefTicket(ticketNumber, github)}`}
           </DialogDescription>
         </header>
-        <div className="brief-preview-content min-h-0 flex-1 overflow-auto overscroll-contain space-y-5 p-4 text-sm leading-relaxed [overflow-wrap:anywhere] sm:p-6 [&>section+section]:mt-6 [&_h3]:mb-2 [&_h3]:font-medium [&_dt]:mt-2 [&_dt]:font-medium [&_dd]:whitespace-pre-wrap [&_pre]:mt-2">
-          <section
-            aria-label={t.stints.agent}
-            className="brief-agent flex flex-wrap items-center gap-x-3"
-          >
-            <PropertyList className="[&_h3]:m-0 [&_[role=group]]:items-center [&_dd]:flex-none [&_dd]:w-auto">
-              <PropertyRow
-                icon={User}
-                label={<h3>{t.stints.agent}</h3>}
-                value={
-                  <label htmlFor={`${selectId}-agent`}>
-                    <span className="sr-only">{t.stints.agent}</span>
-                    <SelectField
-                      id={`${selectId}-agent`}
-                      aria-label={t.stints.agent}
-                      value={agent}
-                      onValueChange={(value) => {
-                        setAgent(value);
-                        setPreparation(null);
-                        setStartError("");
-                        setCancelled(false);
-                      }}
-                      aria-describedby={agentAvailabilityId}
-                      disabled={!agents.length || starting}
-                      options={[
-                        ...(agent && !selectedAgent
-                          ? [
-                              {
-                                value: agent,
-                                disabled: true,
-                                label: `${agent} — ${t.stints.notRegistered}`,
-                              },
-                            ]
-                          : []),
-                        ...agents.map((candidate) => {
-                          const availability = agentUnavailable(candidate);
-                          const reason =
-                            availability === null ? null : translateCoreText(availability, t);
-                          return {
-                            value: candidate.id,
-                            disabled: !!reason,
-                            label: `${candidate.displayName}${candidate.experimental ? ` (${t.stints.experimental})` : ""}${reason ? ` — ${reason}` : ""}`,
-                          };
-                        }),
-                      ]}
-                    />
-                  </label>
-                }
-              />
-            </PropertyList>
-            {selectedAgent &&
-              (() => {
-                const selection = preparation ?? selectedAgent.availability?.selection;
-                const copy = t.stints.preparation;
-                const state = selectedAgent.availability?.available
-                  ? "ready"
-                  : selectedAgent.availability?.kind === "login-required"
-                    ? "login-required"
-                    : startError
-                      ? "preparation-failed"
-                      : (selectedAgent.availability?.kind ?? "not-prepared");
-                const phase =
-                  preparation?.phase === "ready" && state !== "ready"
-                    ? "smoke"
-                    : preparation?.phase;
-                const activePreparation = starting && !cancelled && state !== "ready";
-                return (
-                  <div className="mt-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {selectedAgent.experimental && (
-                        <Badge variant="secondary">{t.stints.experimental}</Badge>
-                      )}
-                      {selection && selection.source !== "pending" && (
-                        <Badge variant="secondary">
-                          {copy.source}: {copy[selection.source]}
-                        </Badge>
-                      )}
-                      <Badge
-                        variant={
-                          cancelled
-                            ? "secondary"
-                            : state === "ready"
-                              ? "success"
-                              : state === "preparation-failed"
-                                ? "danger"
-                                : "warning"
-                        }
-                      >
-                        {cancelled
-                          ? copy.cancelledState
-                          : activePreparation
-                            ? preparation?.phase === "confirm"
-                              ? copy.awaitingConfirmation
-                              : copy.preparing
-                            : copy.states[state]}
-                      </Badge>
-                    </div>
-                    {selection && (
-                      <>
-                        <p className="font-medium">
-                          {selectedAgent.displayName}
-                          {selection.executable?.version && ` ${selection.executable.version}`}
-                          {selection.adapterVersion &&
-                            ` · ${copy.adapter} ${selection.adapterVersion}`}
-                        </p>
-                        {!selection.executable?.version && (
-                          <p className="text-muted-foreground">
-                            {copy.version}: {copy.unchecked}
-                          </p>
-                        )}
-                        <p className="text-muted-foreground">
-                          {selection.reason === "native"
-                            ? copy.reasons.native(selectedAgent.displayName)
-                            : copy.reasons[selection.reason]}
-                        </p>
-                        {selectedAgent.id !== "antigravity" &&
-                          selection.reason !== "native" &&
-                          selection.source !== "pending" && (
-                            <p className="text-muted-foreground">
-                              {selection.source === "bundled"
-                                ? selection.downloadBytes
-                                  ? copy.bundledNotice(
-                                      Math.round(selection.downloadBytes / 1_000_000),
-                                    )
-                                  : copy.bundledSizePending
-                                : copy.installedNotice}
-                            </p>
-                          )}
-                        {selection.executable?.path && (
-                          <Disclosure label={copy.details}>
-                            <span className="text-muted-foreground">{copy.executable}</span>
-                            <CodeBlock>{selection.executable.path}</CodeBlock>
-                          </Disclosure>
-                        )}
-                      </>
-                    )}
-                    {(activePreparation || cancelled) && (
-                      <div role="status">
-                        {cancelled
-                          ? copy.cancelled
-                          : phase
-                            ? copy.phases[phase]
-                            : copy.phases.smoke}
-                        {activePreparation &&
-                          phase &&
-                          phase !== "selected" &&
-                          phase !== "confirm" && (
-                            <div
-                              role="progressbar"
-                              aria-label={copy.progress}
-                              aria-valuetext={copy.phases[phase]}
-                              className="mt-2 inline-flex text-muted-foreground"
-                            >
-                              <LoaderCircle
-                                aria-hidden="true"
-                                className="size-icon-sm motion-safe:animate-spin"
-                              />
-                            </div>
-                          )}
-                      </div>
-                    )}
-                    {startError && (
-                      <p role="alert" className="warning text-attention-foreground">
-                        {startError}
-                      </p>
-                    )}
-                    {!unavailable && !startError && selectedAgent.availability?.reason && (
-                      <p>{translateCoreText(selectedAgent.availability.reason, t)}</p>
-                    )}
-                    {selectedAgent.availability?.kind === "login-required" && (
-                      <p>
-                        {copy.loginHint}{" "}
-                        <code>
-                          {selectedAgent.capabilities.authenticationRequired.loginCommand}
-                        </code>
-                      </p>
-                    )}
-                  </div>
-                );
-              })()}
-            <p id={agentAvailabilityId} className="muted w-full text-muted-foreground">
-              {brief
-                ? agents.length
-                  ? (unavailable ?? t.stints.chooseAgent)
-                  : t.stints.noAgents
-                : t.stints.readingAgents}
-            </p>
-            <WarningCallout
-              warnings={warnings.map((warning) => ({ message: translateCoreText(warning, t) }))}
-            />
-          </section>
-          <section>
-            <PropertyList>
-              <PropertyRow
-                icon={Shield}
-                label={<h3>{t.stints.permissionLevel}</h3>}
-                value={
-                  <label htmlFor={`${selectId}-permissionLevel`}>
-                    <span className="sr-only">{t.stints.permissionLevel}</span>
-                    <SelectField
-                      id={`${selectId}-permissionLevel`}
-                      aria-label={t.stints.permissionLevel}
-                      value={permissionLevel}
-                      disabled={!brief || starting || savingDefault}
-                      onValueChange={(value) => {
-                        if (isPermissionLevel(value)) setPermissionLevel(value);
-                      }}
-                      options={permissionLevels.map((level) => ({
-                        value: level,
-                        label: t.stints.permissionLevels[level],
-                      }))}
-                    />
-                  </label>
-                }
-              />
-            </PropertyList>
-            <p className="muted text-muted-foreground">
-              {t.stints.projectDefault} {t.stints.permissionLevels[projectDefault]}
-            </p>
-            <Button
-              disabled={!brief || starting || savingDefault || permissionLevel === projectDefault}
-              onClick={async () => {
-                setSavingDefault(true);
-                setDefaultError("");
-                try {
-                  const response = await fetch("/api/project/permission-level", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ permissionLevel }),
-                  });
-                  if (!response.ok) {
-                    const body = await readResponseJson(response);
-                    throw new CoreTextError(body, t.stints.saveDefaultFailed);
-                  }
-                  setProjectDefault(permissionLevel);
-                } catch (error) {
-                  setDefaultError(error instanceof Error ? error : String(error));
-                } finally {
-                  setSavingDefault(false);
-                }
-              }}
-            >
-              {t.stints.useProjectDefault}
-            </Button>
-            {defaultError && (
-              <p role="alert" className="warning text-attention-foreground">
-                {defaultError}
+        <div className="brief-preview-content min-h-0 flex-1 overflow-auto overscroll-contain space-y-6 p-4 text-sm leading-relaxed [overflow-wrap:anywhere] sm:p-6 [&_section>h3]:mb-4 [&_h3]:font-medium [&_.brief-handoff_dt]:mt-4 [&_dt]:font-medium [&_dd]:whitespace-pre-wrap [&_pre]:mt-2">
+          {brief && (
+            <section>
+              <p>
+                {t.stints.stageSummary(
+                  stageName,
+                  brief.skill?.replace(/^\//, "").replaceAll("-", " ") ?? "",
+                )}
               </p>
+              {intent && <p className="mt-4 whitespace-pre-wrap">{intent}</p>}
+            </section>
+          )}
+          <section className="space-y-4">
+            <div className="grid grid-cols-1 gap-4">
+              <section aria-label={t.stints.modelPicker.model} className="brief-agent min-w-0">
+                <PropertyList className="[&_h3]:m-0 [&_dt]:mt-0 [&_[role=group]]:items-center [&_[role=group]]:py-0">
+                  <PropertyRow
+                    icon={Bot}
+                    label={<h3>{t.stints.modelPicker.model}</h3>}
+                    value={
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <ModelPicker
+                          agents={agents}
+                          value={{ agent, permissionLevel, ...modelChoice }}
+                          disabled={!agents.length || starting}
+                          onChange={(choice) => {
+                            setAgent(choice.agent);
+                            setPermissionLevel(choice.permissionLevel);
+                            setModelChoice({
+                              model: choice.model,
+                              reasoning_effort: choice.reasoning_effort,
+                              speed: choice.speed,
+                            });
+                            setPreparation(null);
+                            setStartError("");
+                            setCancelled(false);
+                          }}
+                        />
+                        {permissionLevel !== projectDefault && (
+                          <PermissionMenu value={permissionLevel} onChange={setPermissionLevel} />
+                        )}
+                        {selectedAgent && (
+                          <Badge
+                            className="shrink-0 whitespace-nowrap"
+                            variant={
+                              cancelled
+                                ? "secondary"
+                                : state === "ready"
+                                  ? "success"
+                                  : state === "preparation-failed"
+                                    ? "danger"
+                                    : "warning"
+                            }
+                          >
+                            {cancelled
+                              ? prepCopy.cancelledState
+                              : activePreparation
+                                ? preparation?.phase === "confirm"
+                                  ? prepCopy.awaitingConfirmation
+                                  : prepCopy.preparing
+                                : prepCopy.states[state]}
+                          </Badge>
+                        )}
+                        {selectedAgent?.experimental && (
+                          <Badge variant="secondary">{t.stints.experimental}</Badge>
+                        )}
+                      </div>
+                    }
+                  />
+                </PropertyList>
+              </section>
+              {(permissionLevel !== projectDefault || defaultError) && (
+                <section>
+                  {permissionLevel !== projectDefault && (
+                    <>
+                      <p className="muted text-muted-foreground">
+                        {t.stints.projectDefault} {t.stints.permissionLevels[projectDefault]}
+                      </p>
+                      <Button
+                        disabled={
+                          !brief || starting || savingDefault || permissionLevel === projectDefault
+                        }
+                        onClick={async () => {
+                          setSavingDefault(true);
+                          setDefaultError("");
+                          try {
+                            const response = await fetch("/api/project/permission-level", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ permissionLevel }),
+                            });
+                            if (!response.ok) {
+                              const body = await readResponseJson(response);
+                              throw new CoreTextError(body, t.stints.saveDefaultFailed);
+                            }
+                            setProjectDefault(permissionLevel);
+                          } catch (error) {
+                            setDefaultError(error instanceof Error ? error : String(error));
+                          } finally {
+                            setSavingDefault(false);
+                          }
+                        }}
+                      >
+                        {t.stints.useProjectDefault}
+                      </Button>
+                    </>
+                  )}
+                  {defaultError && (
+                    <p role="alert" className="warning text-attention-foreground">
+                      {defaultError}
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
+            {selection && !starting && !preparation ? (
+              <Disclosure
+                className="[&_summary]:py-0 [&_summary]:text-muted-foreground"
+                label={<span id={agentAvailabilityId}>{helper || prepCopy.details}</span>}
+              >
+                <div className="mt-4 space-y-4">{selectionDetails}</div>
+              </Disclosure>
+            ) : (
+              <>
+                <p id={agentAvailabilityId} className="text-muted-foreground empty:hidden">
+                  {helper}
+                </p>
+                {selectionDetails && <div className="space-y-4">{selectionDetails}</div>}
+              </>
             )}
+            {selectedAgent &&
+              (activePreparation ||
+                cancelled ||
+                startError ||
+                (!unavailable && selectedAgent.availability?.reason) ||
+                selectedAgent.availability?.kind === "login-required") && (
+                <div className="space-y-4">
+                  {(activePreparation || cancelled) && (
+                    <div role="status" className="inline-flex items-center gap-2">
+                      {activePreparation &&
+                        phase &&
+                        phase !== "selected" &&
+                        phase !== "confirm" && (
+                          <div
+                            role="progressbar"
+                            aria-label={prepCopy.progress}
+                            aria-valuetext={prepCopy.phases[phase]}
+                            className="inline-flex items-center text-muted-foreground"
+                          >
+                            <LoaderCircle
+                              aria-hidden="true"
+                              className="size-icon-sm motion-safe:animate-spin"
+                            />
+                          </div>
+                        )}
+                      <span data-preparation-label>
+                        {cancelled
+                          ? prepCopy.cancelled
+                          : phase
+                            ? prepCopy.phases[phase]
+                            : prepCopy.phases.smoke}
+                      </span>
+                    </div>
+                  )}
+                  {startError && (
+                    <p role="alert" className="warning text-attention-foreground">
+                      {startError}
+                    </p>
+                  )}
+                  {!unavailable && !startError && selectedAgent.availability?.reason && (
+                    <p>{translateCoreText(selectedAgent.availability.reason, t)}</p>
+                  )}
+                  {selectedAgent.availability?.kind === "login-required" && (
+                    <p>
+                      {prepCopy.loginHint}{" "}
+                      <code>{selectedAgent.capabilities.authenticationRequired.loginCommand}</code>
+                    </p>
+                  )}
+                </div>
+              )}
           </section>
+          {warnings.length > 0 && (
+            <section
+              role="alert"
+              aria-label={t.warningCallout.title(warnings.length)}
+              className="rounded-md border border-attention/30 bg-attention-soft p-3 text-attention-foreground"
+            >
+              <ul className="space-y-2">
+                {warnings.map((warning) => (
+                  <li key={warning.code} className="whitespace-pre-wrap">
+                    <p>{translateCoreText(warning, t)}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {error ? (
             <p role="alert" className="warning text-attention-foreground">
               {error}
@@ -671,13 +828,11 @@ function BriefPreviewSheet({
           ) : (
             <>
               <section>
-                <h3>{t.stints.skill}</h3>
-                <code>{brief.skill ? brief.prompt.split("\n")[0] : t.stints.noSkill}</code>
-              </section>
-              <Card className="p-4">
-                <section>
-                  <h3>{t.stints.readFirst}</h3>
-                  <ul>
+                <Disclosure
+                  className="[&_summary]:py-0 [&_summary_h3]:m-0"
+                  label={<h3>{t.stints.readsFiles(brief.pointers.length)}</h3>}
+                >
+                  <ul className="mt-4">
                     {brief.pointers.map(({ path, reason }) => (
                       <li key={path}>
                         <Item size="sm">
@@ -694,16 +849,18 @@ function BriefPreviewSheet({
                       </li>
                     ))}
                   </ul>
-                </section>
-              </Card>
+                </Disclosure>
+              </section>
               {brief.checkpointCommit && (
                 <section>
                   <h3>{t.stints.checkpointCommit}</h3>
                   <code>{brief.checkpointCommit}</code>
                 </section>
               )}
-              <Card>
-                <section className="p-4">
+              {!brief.lastHandoff && !brief.changedPaths.length ? (
+                <p className="text-muted-foreground">{t.stints.firstHandoff}</p>
+              ) : (
+                <section>
                   <h3>
                     {t.stints.lastHandoff}
                     {brief.lastHandoff &&
@@ -730,10 +887,10 @@ function BriefPreviewSheet({
                       </dl>
                     </blockquote>
                   ) : (
-                    <Empty>{t.stints.firstHandoff}</Empty>
+                    <p className="text-muted-foreground">{t.stints.noHandoffRecorded}</p>
                   )}
                 </section>
-              </Card>
+              )}
               {(brief.developerNotes ?? []).length > 0 && (
                 <section>
                   <h3>{t.stints.developerNotes}</h3>
@@ -752,8 +909,8 @@ function BriefPreviewSheet({
                   ))}
                 </section>
               )}
-              <Card>
-                <section className="p-4 min-w-0">
+              {(brief.lastHandoff || brief.changedPaths.length > 0) && (
+                <section className="min-w-0">
                   <h3>{t.stints.changedPaths}</h3>
                   {brief.changedPaths.length ? (
                     <section
@@ -777,11 +934,13 @@ function BriefPreviewSheet({
                   )}
                   <p className="muted text-muted-foreground">{t.stints.filesWin}</p>
                 </section>
-              </Card>
-              <Card>
-                <section className="p-4 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3>{t.stints.fullPrompt}</h3>
+              )}
+              <section className="min-w-0">
+                <Disclosure
+                  className="[&_summary]:py-0 [&_summary_h3]:m-0"
+                  label={<h3>{t.stints.fullPrompt}</h3>}
+                >
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
                     <Button onClick={copy}>
                       <Copy aria-hidden="true" /> {t.stints.copyPrompt}
                     </Button>
@@ -789,11 +948,11 @@ function BriefPreviewSheet({
                   <span role="status" className="copy-status text-xs">
                     {copyStatus}
                   </span>
-                  <CodeBlock className="brief-prompt max-h-64 overflow-auto rounded-xl bg-muted p-3">
+                  <CodeBlock className="brief-prompt whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                     {brief.prompt}
                   </CodeBlock>
-                </section>
-              </Card>
+                </Disclosure>
+              </section>
             </>
           )}
         </div>

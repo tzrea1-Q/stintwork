@@ -98,6 +98,8 @@ export function addStintPermissionRoute(app: Hono) {
         409,
       );
     const optionId = body.optionId;
+    if (permission.request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+      return context.json({ code: "plan-revision-required" }, 400);
     if (!permission.request.options.some((option) => option.optionId === optionId))
       return context.json(
         coreTextWire({ reason: coreText({ code: "permission.chooseOption" }) }),
@@ -118,6 +120,34 @@ export function addStintPermissionRoute(app: Hono) {
   return {
     has(stintId: string, requestId: string, attemptId?: string) {
       return pending.has(key(stintId, requestId, attemptId));
+    },
+    async answerPlan(
+      stintId: string,
+      requestId: string,
+      attemptId: string | undefined,
+      action: "implement" | "revise",
+      beforeAnswer?: () => void,
+    ) {
+      const permission = pending.get(key(stintId, requestId, attemptId));
+      if (permission?.request.toolCall.kind !== "switch_mode")
+        return { code: "permission-not-pending" as const };
+      if (permission.answering) return { code: "permission-answering" as const };
+      const optionId = action === "implement" ? "implement_plan" : "revise_plan";
+      const option = permission.request.options.find(
+        (item) =>
+          item.optionId === optionId &&
+          item.kind === (action === "implement" ? "allow_once" : "reject_once"),
+      );
+      if (!option) return { code: "plan-option-unavailable" as const };
+      beforeAnswer?.();
+      permission.answering = true;
+      permission.answer({ outcome: { outcome: "selected", optionId } });
+      try {
+        await permission.completion;
+      } catch {
+        return { code: "permission-delivery-failed" as const };
+      }
+      return { optionId };
     },
     wait(stintId: string, request: PermissionRequest): Promise<PermissionResponse> {
       if (closed || endedStints.has(stintId))

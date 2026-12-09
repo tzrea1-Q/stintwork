@@ -7,6 +7,7 @@ import {
   compileBrief,
   createMemoryRepoFiles,
   indexProject,
+  stageCloseInstruction,
   stageAgent,
 } from "./index.js";
 
@@ -165,6 +166,7 @@ test("GitHub briefs preserve paths supplied in handoffs, notes, changes and work
   });
   expect(brief.prompt.match(/\.scratch\/notes\/x\.md/g)).toHaveLength(5);
   expect(brief.prompt).toContain("/tmp/.scratch/project");
+  expect(brief.prompt).toContain(stageCloseInstruction);
   expect(brief.pointers.map((pointer) => pointer.path)).not.toContain(specPath);
   expect(brief.pointers.map((pointer) => pointer.path)).not.toContain(ticketPath);
 });
@@ -310,7 +312,9 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n- Keep the project checks green." +
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +
       `\n- Commit referencing the ticket (${ticketPath}); do not push.` +
-      "\n- Record only checks actually run, with their results.",
+      "\n- Record only checks actually run, with their results." +
+      `\n\n${stageCloseInstruction}` +
+      "\n\nWrite to the developer in English. Code, identifiers, commit messages and repository documents follow project conventions.",
   );
   expect(brief.lastHandoff).toBeNull();
   expect(brief.changedPaths).toEqual([]);
@@ -534,4 +538,27 @@ test("implementation tickets must be unblocked and unresolved; skill stages can 
   expect(
     briefAvailability({ type: "effort", stage: undefined }, ticket)?.text ?? null,
   ).not.toBeNull();
+});
+
+test("question stages request structured choices without preselecting", () => {
+  const clarify = builtInWorkflows.feature.stages[0];
+  expect(clarify.questions).toBe(true);
+  const local = compileBrief({ ...input(), stage: clarify });
+  const github = compileBrief({
+    ...input(),
+    stage: clarify,
+    github: {
+      repository: "owner/repo",
+      repositoryId: "R_1",
+      parent: { number: 7, url: "https://github.com/owner/repo/issues/7", id: "I_7" },
+      blockers: [],
+      fetchedAt: "2026-12-02T00:00:00Z",
+    },
+  });
+  for (const brief of [local, github]) {
+    expect(brief.questions).toBe(true);
+    expect(brief.prompt).toContain("use your structured question tool");
+    expect(brief.prompt).toContain("mark one as recommended; do not preselect an answer");
+  }
+  expect(compileBrief(input()).questions).toBeUndefined();
 });

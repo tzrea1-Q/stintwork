@@ -10,6 +10,15 @@ import { createFakeAgentLauncher } from "./testing.js";
 const text =
   "## Where I stopped\nWritten **code**.\n## Unresolved\nTests.\n## Suggested next\nCheck it.";
 const handoff = { stoppedAt: "Written **code**.", unresolved: "Tests.", nextStep: "Check it." };
+
+test("English machine headings parse both older English and new Chinese handoff content", () => {
+  expect(parseHandoff(text)).toEqual(handoff);
+  expect(
+    parseHandoff(
+      "## Where I stopped\n完成代码。\n## Unresolved\n需确认范围。\n## Suggested next\n检查结果。",
+    ),
+  ).toEqual({ stoppedAt: "完成代码。", unresolved: "需确认范围。", nextStep: "检查结果。" });
+});
 const fixtures: string[] = [];
 async function fixture() {
   const cwd = await mkdtemp(join(tmpdir(), "stintwork-handoff-"));
@@ -53,11 +62,14 @@ test("a handoff turn with a preamble message and a tool call still yields the ha
   expect((await stint.done).handoff).toEqual(handoff);
 });
 
+test("accepts an empty unresolved section", () => {
+  expect(parseHandoff(text.replace("Tests.", ""))?.unresolved).toBe("");
+});
+
 test.each([
   "",
   "Plain handoff",
   text.replace("## Unresolved", "## Unknown"),
-  text.replace("Tests.", ""),
   `${text}\n## Extra\nMore`,
   `${text}\n## Unresolved\nAgain`,
 ])("missing or malformed handoffs become no handoff (%s)", (invalid) => {
@@ -364,4 +376,40 @@ test("a pending handoff permission is cancelled and logged before the handoff ti
   const completed = structuredClone(events);
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(events).toEqual(completed);
+});
+
+test("cancelling a work question still permits a handoff question", async () => {
+  let startWork: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    startWork = resolve;
+  });
+  let count = 0;
+  const stint = createFakeAgentLauncher(
+    [{ type: "question", mode: "form", expected: { action: "cancel" } }],
+    [
+      {
+        type: "question",
+        mode: "form",
+        expected: { action: "accept", content: { choice: "one" } },
+      },
+      { type: "message", text },
+    ],
+  )({
+    agent: "codex",
+    cwd: await fixture(),
+    prompt: "Work",
+    handoffTimeoutMs: 1000,
+    onEvent: () => {},
+    onQuestion: async () => {
+      if (++count === 1) {
+        startWork();
+        return new Promise(() => {});
+      }
+      return { action: "accept", content: { choice: "one" } };
+    },
+  });
+  await waiting;
+  await stint.cancel();
+  expect(await stint.done).toEqual({ stopReason: "cancelled", handoff });
+  expect(count).toBe(2);
 });

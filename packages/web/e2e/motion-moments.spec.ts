@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { additionalRequests, conversationAttentionItems } from "../src/work-item/requests/queue";
 import { richSnapshot } from "./rich.fixture";
 import { sampleFrames, waitForRest } from "./support/frames";
+
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
 
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 const identity = (transform: string) =>
@@ -60,6 +67,7 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".work-item-drawer")).toHaveCount(0);
     if (width < 768) await page.locator(`#stage-tab-${snapshot.workItems[3].column}`).click();
     await page.locator('[data-work-item="rich-implement"]').click();
+    await drawer.getByRole("button", { name: "Work item details" }).click();
     await drawer.getByRole("tab", { name: "Tickets" }).click();
     const ticket = snapshot.workItems[3].tickets[0];
     const checkSelector = `[data-ticket-check=${JSON.stringify(ticket.path)}]`;
@@ -84,7 +92,9 @@ for (const width of [1440, 390]) {
     socket?.send(JSON.stringify(snapshot));
     await expect(page.locator("#needs-you-trigger")).toHaveAttribute(
       "aria-label",
-      new RegExp(`^Needs you ${snapshot.attentionItems.length}(?:\\D|$)`),
+      new RegExp(
+        `^Needs you ${conversationAttentionItems(snapshot).length + additionalRequests(snapshot).length}(?:\\D|$)`,
+      ),
     );
     expect((await badgeFrames).some((f) => scaleX(f.transform) > 1.01)).toBe(true);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -103,7 +113,9 @@ for (const width of [1440, 390]) {
     socket?.send(JSON.stringify(snapshot));
     await expect(page.locator("#needs-you-trigger")).toHaveAttribute(
       "aria-label",
-      new RegExp(`^Needs you ${snapshot.attentionItems.length}(?:\\D|$)`),
+      new RegExp(
+        `^Needs you ${conversationAttentionItems(snapshot).length + additionalRequests(snapshot).length}(?:\\D|$)`,
+      ),
     );
     expect((await sampleFrames(page, badge, 500)).every((f) => identity(f.transform))).toBe(true);
   });

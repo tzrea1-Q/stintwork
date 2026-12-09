@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Stint } from "./stints.js";
+import type { Stint, StintSummary } from "./stints.js";
 
 export type DeveloperNote = { id: string; at: string; text: string; source?: "review" };
 
@@ -9,7 +9,24 @@ export function hasUnresolvedHandoff(unresolved: string): boolean {
     .replace(/^[-*+]\s+/, "")
     .replace(/[*_`]/g, "")
     .trim();
-  return text.length > 0 && !/^none[.!]?$/i.test(text);
+  return (
+    text.length > 0 &&
+    !/^(?:none|n\/a|无|产品问题均已澄清，Clarify 阶段仍待开发者批准)[.!。]?$/i.test(text)
+  );
+}
+
+export function stageUnresolvedHandoff(
+  item: { stints: readonly StintSummary[] },
+  stageId: string,
+): string | undefined {
+  const latest = item.stints
+    .filter((stint) => stint.stage === stageId && stint.endedAt !== null)
+    .reduce<StintSummary | undefined>(
+      (a, b) => (!a || (b.endedAt ?? "") > (a.endedAt ?? "") ? b : a),
+      undefined,
+    );
+  const unresolved = latest?.handoff?.unresolved;
+  return unresolved && hasUnresolvedHandoff(unresolved) ? unresolved : undefined;
 }
 
 export function pendingDeveloperNotes(

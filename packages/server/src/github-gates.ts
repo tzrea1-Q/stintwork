@@ -9,6 +9,7 @@ import {
   githubTicketsDependencyReady,
   orderTickets,
   gateReadiness,
+  stageUnresolvedHandoff,
   evidenceStale,
   workflowGate,
   readWorkflow,
@@ -304,6 +305,7 @@ export function addGithubGateRoutes(
             409,
           );
         if (action === "approve" && current !== stage.id) return refuse("gate.notCurrentStage");
+        let unresolved: string | undefined;
         if (action === "approve") {
           const snapshot = getSnapshot();
           const workItem = snapshot.workItems.find((entry) => entry.slug === slug);
@@ -318,6 +320,12 @@ export function addGithubGateRoutes(
               409,
             );
           }
+          unresolved = stageUnresolvedHandoff(workItem, stage.id);
+          if (unresolved && (!("confirmUnresolved" in body) || body.confirmUnresolved !== true))
+            return context.json(
+              { reason: unresolved, reasonCode: "unresolved-confirmation-required", unresolved },
+              409,
+            );
         }
         const labels = new Map(
           ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"].map(
@@ -463,6 +471,7 @@ export function addGithubGateRoutes(
           by,
           at: new Date().toISOString(),
           commit,
+          ...(unresolved ? { unresolvedConfirmed: true as const } : {}),
           remote: { version: 3 as const, parentId: item.id, digest: observed },
         };
         const workflowCommit = await saveGithubWorkflow(

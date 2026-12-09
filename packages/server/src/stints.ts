@@ -5,7 +5,13 @@ import {
   CoreTextError,
   coreText,
   foldStintLog,
+  reconstructReplies,
+  indexStints,
   pendingStintPermissions,
+  pendingStintQuestions,
+  gateReadiness,
+  stageUnresolvedHandoff,
+  questionsFromSchema,
   agentUnavailable,
   type BriefHandoff,
   type ReviewFindings,
@@ -15,6 +21,9 @@ import {
   coreTextFields,
   type CoreText,
   isPermissionLevel,
+  stintSettings,
+  stintConfigOptions,
+  settingOption,
   type PermissionLevel,
   type AgentPreparationProgress,
   type AgentSelection,
@@ -26,7 +35,9 @@ import {
   type Warning,
 } from "@stintwork/core";
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,23 +74,36 @@ import { prepareStintBrief, type GithubBriefSource } from "./brief-preview.js";
 import { saveGithubWorkflow } from "./workflow-writes.js";
 
 import { addStintPermissionRoute } from "./stint-permissions.js";
+import { questionContent } from "./question-answers.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import {
   activeStintIds,
   appendStintLog,
+  readStint,
   verifyStintWorktree,
   reserveStintWorkItem,
 } from "./stint-history.js";
+import { createNodeRepoFiles } from "./repo-files.js";
+import { languageInstruction } from "@stintwork/core";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
 import { assertWorkflowUnchanged } from "./workflow-writes.js";
 import { addGateRoutes } from "./gates.js";
-import { addMemoryProposalRoutes } from "./memory-proposals.js";
+import { addMemoryProposalRoutes, createMemoryProposalReader } from "./memory-proposals.js";
 import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { addShipRoutes } from "./ship.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
+import { closeStageProposals } from "./close-stage-proposals.js";
+import {
+  discardCloseProgress,
+  readCloseProgress,
+  writeCloseProgress,
+  type CloseProgress,
+  type CloseStepId,
+} from "./close-stage-progress.js";
+import { createModelCatalog } from "./model-catalog.js";
 
 export type StintServerOptions = {
   launchAgent?: AgentLauncher;
@@ -88,6 +112,7 @@ export type StintServerOptions = {
   recoverySetupTimeoutMs?: number;
   recoveryProcessScan?: Parameters<typeof stopStintProcesses>[5];
   prepareAgent?: (options: AgentPreparationOptions) => Promise<PreparedAgent>;
+  modelCatalogPath?: string;
 };
 
 type ActiveStint = {
@@ -104,11 +129,27 @@ type ActiveStint = {
   ending?: boolean;
   suspending?: boolean;
   interrupting?: boolean;
+  turnInterrupt?: Promise<boolean>;
+  interruptIds?: Map<string, Promise<boolean>>;
+  turnWorking?: boolean;
+  recordInterrupt?: (kind: "requested" | "failed" | "landed") => void;
   suspend?: () => Promise<void> | undefined;
   recoveryBlocked?: boolean;
+  cleanupReason?: string;
+  startupCleanupBlocked?: boolean;
+  retryRecovery?: () => Promise<void>;
+  recoveryRetrying?: boolean;
+  retryCleanup?: () => Promise<void>;
   ownsRecoveryReservation?: boolean;
   confirmSource?: () => void;
   recordStop?: () => void;
+  conversational?: boolean;
+  finishing?: boolean;
+  queue?: { id: string; text: string }[];
+  accepted?: Map<string, string>;
+  waiter?: (action: { kind: "reply"; id: string; text: string } | { kind: "finish" }) => void;
+  appendConversation?: (event: Stint["events"][number]) => void;
+  recordReply?: (id: string) => void;
 };
 
 function prepareLogs(root: string, name = "stints") {
@@ -130,7 +171,7 @@ export function addStintRoutes(
   readProjectFiles: ProjectFilesReader,
   options: StintServerOptions,
   broadcast: (message: StintLiveMessage) => void,
-  refresh: () => void,
+  refresh: (paths?: readonly string[]) => void,
   isChecking: (slug: string) => boolean = () => false,
   readReviewEvidence?: ReviewEvidenceReader,
   warn: (warning: Warning) => void = () => {},
@@ -138,6 +179,205 @@ export function addStintRoutes(
   refreshGithubDetail?: (number: number) => Promise<unknown>,
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
+  const catalog = createModelCatalog(options.modelCatalogPath);
+  let backfilled = false;
+  const modelLoads = new Map<string, Promise<{ status: number; body: Record<string, unknown> }>>();
+  const quietModelLoads = new Map<
+    string,
+    { controller: AbortController; done: Promise<unknown> }
+  >();
+  app.get("/api/agents/models", (context) => {
+    if (!backfilled && [...registry.keys()].some((id) => !catalog.entries[id])) {
+      backfilled = true;
+      const loadedAgents = new Set(Object.keys(catalog.entries));
+      for (const stint of [...indexStints(createNodeRepoFiles(root)).stints].sort((a, b) =>
+        b.startedAt.localeCompare(a.startedAt),
+      )) {
+        if (loadedAgents.has(stint.agent)) continue;
+        let first = true;
+        for (const event of stint.events) {
+          if (event.type === "other" && event.kind === "config_option_update") {
+            catalog.record(stint.agent, event, true, first);
+            first = false;
+          }
+        }
+        if (catalog.entries[stint.agent]) loadedAgents.add(stint.agent);
+      }
+    }
+    return context.json({ agents: catalog.entries });
+  });
+  app.post("/api/agents/:id/models", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      ("confirm" in body && typeof body.confirm !== "boolean") ||
+      ("quiet" in body && typeof body.quiet !== "boolean")
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const id = context.req.param("id");
+    const agent = registry.get(id);
+    if (!agent) return context.json({ code: "agent-not-found" }, 404);
+    if (!("confirm" in body && body.confirm === true)) {
+      const pending = modelLoads.get(`${id}:true`);
+      if (pending) {
+        const result = await pending;
+        return context.json(result.body, result.status === 200 ? 200 : 409);
+      }
+    }
+    if ("confirm" in body && body.confirm === true) {
+      const pending = modelLoads.get(`${id}:false`);
+      if (pending) {
+        const result = await pending;
+        if (result.status === 200) return context.json(result.body, 200);
+      }
+    }
+    const loadKey = `${id}:${"confirm" in body && body.confirm === true}`;
+    let loading = modelLoads.get(loadKey);
+    if (!loading) {
+      const controller = new AbortController();
+      loading = (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+          () => controller.abort(),
+          60_000,
+        );
+        let handle: AgentStint | undefined;
+        let cancellation: Promise<void> | undefined;
+        const stop = () => {
+          if (handle) cancellation ??= handle.cancel().catch(() => {});
+        };
+        let first = true;
+        let modelRead = false;
+        let preparation: ReturnType<NonNullable<typeof agent.prepare>> | undefined;
+        const aborted = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+            once: true,
+          });
+        });
+        try {
+          preparation = agent.prepare?.({
+            cwd: root,
+            signal: controller.signal,
+            beforePrepare: async (event) => {
+              if (!("confirm" in body && body.confirm === true))
+                throw Object.assign(new Error("download required"), { download: event });
+              clearTimeout(timer);
+              timer = undefined;
+            },
+            onProgress: (event) => {
+              if (event.phase === "smoke" && !timer)
+                timer = setTimeout(() => controller.abort(), 60_000);
+            },
+            onConfigOptions: (configOptions) => {
+              catalog.record(
+                id,
+                {
+                  type: "other",
+                  kind: "config_option_update",
+                  update: { configOptions },
+                },
+                true,
+                first,
+              );
+              first = false;
+              modelRead ||= !!settingOption(
+                stintConfigOptions([
+                  { type: "other", kind: "config_option_update", update: { configOptions } },
+                ]),
+                "model",
+              );
+            },
+            onModelOptionsProbe: (model, configOptions) =>
+              catalog.record(id, {
+                type: "other",
+                kind: "model_options_probe",
+                update: { model, configOptions },
+              }),
+          });
+          const selected = await Promise.race([preparation, aborted]);
+          if (!timer) timer = setTimeout(() => controller.abort(), 60_000);
+          first = true;
+          controller.signal.throwIfAborted();
+          handle = agent.launch({
+            agent: id,
+            cwd: root,
+            prompt: "",
+            checkAvailability: true,
+            probeModelOptions: true,
+            ...(selected && "adapterEntry" in selected
+              ? { preparedAgent: selected }
+              : selected?.executable?.path
+                ? { nativeExecutable: selected.executable.path }
+                : {}),
+            onEvent: (event) => {
+              catalog.record(id, event, true, first);
+              if (event.type === "other" && event.kind === "config_option_update") {
+                first = false;
+                modelRead ||= !!settingOption(stintConfigOptions([event]), "model");
+              }
+            },
+          });
+          controller.signal.addEventListener("abort", stop, { once: true });
+          try {
+            await Promise.race([handle.done, aborted]);
+            controller.signal.throwIfAborted();
+          } finally {
+            controller.signal.removeEventListener("abort", stop);
+          }
+          return { status: 200, body: { catalog: catalog.entries[id] ?? null } };
+        } catch (error) {
+          if (controller.signal.aborted && modelRead)
+            return { status: 200, body: { catalog: catalog.entries[id] } };
+          if (error && typeof error === "object" && "download" in error)
+            return { status: 409, body: { code: "download-required", download: error.download } };
+          if (error instanceof AgentAuthenticationError)
+            return { status: 409, body: { code: "login-required" } };
+          if (
+            error instanceof CoreTextError &&
+            ["agent.grokMissing", "agent.antigravityMissing"].includes(error.coreText.code ?? "")
+          )
+            return { status: 409, body: { code: "missing-cli", reason: error.message } };
+          return {
+            status: 409,
+            body: {
+              code: controller.signal.aborted ? "timeout" : "load-failed",
+              reason: errorText(error).text,
+            },
+          };
+        } finally {
+          clearTimeout(timer);
+          stop();
+          await cancellation;
+          if (handle && controller.signal.aborted)
+            await handle.done.catch((error) => {
+              if (error instanceof ProcessOwnershipError) throw error;
+            });
+          if (controller.signal.aborted)
+            await preparation?.catch((error) => {
+              if (error instanceof ProcessOwnershipError) throw error;
+            });
+        }
+      })();
+      modelLoads.set(loadKey, loading);
+      if ("quiet" in body && body.quiet === true)
+        quietModelLoads.set(id, { controller, done: loading });
+      const forget = () => {
+        if (modelLoads.get(loadKey) === loading) modelLoads.delete(loadKey);
+        if (quietModelLoads.get(id)?.controller === controller) quietModelLoads.delete(id);
+      };
+      void loading.then(forget, forget);
+    }
+    const result = await loading;
+    return context.json(result.body, result.status === 200 ? 200 : 409);
+  });
   const handoffTimeoutMs = options.handoffTimeoutMs ?? 90_000;
   if (!Number.isFinite(handoffTimeoutMs) || handoffTimeoutMs < 0)
     throw new Error("Handoff timeout must be a non-negative number of milliseconds.");
@@ -145,6 +385,354 @@ export function addStintRoutes(
   if (!Number.isFinite(recoverySetupTimeoutMs) || recoverySetupTimeoutMs < 0)
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
   const active = new Map<string, ActiveStint>();
+  const stintFiles = createNodeRepoFiles(root);
+  app.get("/api/work-items/:slug/close-stage", (context) => {
+    const slug = context.req.param("slug");
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    if (!item) return context.json({ code: "work-item-not-found" }, 404);
+    let progress: CloseProgress | undefined;
+    try {
+      progress = readCloseProgress(root, slug);
+      if (progress && progress.stage !== item.stage) {
+        discardCloseProgress(root, slug);
+        progress = undefined;
+      }
+    } catch (error) {
+      return context.json({ code: "close-progress-unavailable", reason: String(error) }, 503);
+    }
+    const stages = snapshot.workflows[item.workflow].stages;
+    const position = stages.findIndex((stage) => stage.id === item.stage);
+    const stage = stages[position];
+    const stint = indexStints(project.files).stints.find(
+      (entry) =>
+        entry.workItem === slug &&
+        entry.stage === item.stage &&
+        entry.ticket === null &&
+        entry.status !== "preparation-failed",
+    );
+    const blockers: string[] = [];
+    if (!stage || !stages[position + 1] || stage.gate === "evidence" || stage.gate === "merge")
+      blockers.push("not-manual-gate");
+    if (!stint) blockers.push("no-stage-stint");
+    else if (stint.status === "running") {
+      const state = active.get(slug);
+      if (pendingStintPermissions(stint).length) blockers.push("permission-pending");
+      if (pendingStintQuestions(stint).length) blockers.push("question-pending");
+      if (
+        stint.events.some(
+          (event) => event.type === "developer_message" && event.delivery === "queued",
+        )
+      )
+        blockers.push("reply-queued");
+      if (
+        (!state?.waiter || state.finishing || state.ending) &&
+        (!state?.cleanupReason || state.retryRecovery)
+      )
+        blockers.push("agent-working");
+    } else if (stint.status !== "finished" && stint.status !== "stopped")
+      blockers.push("stint-not-ended");
+    else {
+      if (!stint.checkpointCommit) blockers.push("checkpoint-missing");
+      if (!stint.handoff) blockers.push("handoff-missing");
+    }
+    const requirements = gateReadiness(item, snapshot.workflows).conditions;
+    if (requirements.some((condition) => condition.id !== "memory" && !condition.ready))
+      blockers.push("gate-requirements-unmet");
+    if (item.merged) blockers.push("work-item-shipped");
+    const worktree = project.worktreePaths.get(slug);
+    if (!worktree) blockers.push("worktree-unavailable");
+    try {
+      const proposals = stint && worktree ? closeStageProposals(worktree, stint.baseCommit) : [];
+      return context.json({
+        stage: item.stage,
+        nextStage: stages[position + 1]?.id ?? null,
+        blockers,
+        proposals,
+        unresolved: item.stage ? (stageUnresolvedHandoff(item, item.stage) ?? null) : null,
+        canClose: blockers.length === 0,
+        ...(active.get(slug)?.cleanupReason && !active.get(slug)?.retryRecovery
+          ? { cleanupReason: active.get(slug)?.cleanupReason }
+          : {}),
+        ...(active.get(slug)?.retryRecovery
+          ? { recoveryCleanupReason: active.get(slug)?.cleanupReason }
+          : {}),
+        requirements,
+        ...(progress ? { progress } : {}),
+      });
+    } catch (error) {
+      return context.json({ code: "preview-failed", error: String(error) }, 409);
+    }
+  });
+  const closingStages = new Set<string>();
+  const readCloseProposals = createMemoryProposalReader(root);
+  app.post("/api/work-items/:slug/close-stage", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-close-request" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    const record = (value: unknown): value is Record<string, unknown> =>
+      !!value && typeof value === "object" && !Array.isArray(value);
+    if (
+      !record(body) ||
+      !record(body.decisions) ||
+      !record(body.previewHashes) ||
+      typeof body.unresolvedConfirmed !== "boolean" ||
+      (body.confirmedUnresolved !== undefined && typeof body.confirmedUnresolved !== "string") ||
+      Object.values(body.decisions).some((value) => value !== "accept" && value !== "reject") ||
+      Object.values(body.previewHashes).some(
+        (value) => typeof value !== "string" || !/^[a-f\d]{64}$/.test(value),
+      )
+    )
+      return context.json({ code: "invalid-close-request" }, 400);
+    const slug = context.req.param("slug");
+    if (closingStages.has(slug)) return context.json({ code: "close-in-progress" }, 409);
+    closingStages.add(slug);
+    const request = (path: string, data?: unknown) =>
+      app.request(
+        new URL(path, context.req.url),
+        data === undefined
+          ? undefined
+          : {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(data),
+            },
+      );
+    let progress: CloseProgress | undefined;
+    let currentStep: CloseStepId = "handoff";
+    const save = () => {
+      if (!progress) throw new Error("Missing close progress");
+      progress.updatedAt = new Date().toISOString();
+      writeCloseProgress(root, progress);
+    };
+    const mark = (id: CloseStepId, status: "pending" | "done" | "failed", error?: string) => {
+      if (!progress) throw new Error("Missing close progress");
+      const step = progress.steps.find((entry) => entry.id === id);
+      if (!step) throw new Error("Missing close step");
+      step.status = status;
+      if (error) step.error = error;
+      else delete step.error;
+      currentStep = id;
+      save();
+    };
+    const fail = (id: CloseStepId, code: string, extra: Record<string, unknown> = {}) => {
+      mark(id, "failed", code);
+      return context.json({ code, progress, ...extra }, 409);
+    };
+    try {
+      let project = readProjectFiles();
+      let snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      let item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return context.json({ code: "work-item-not-found" }, 404);
+      progress = readCloseProgress(root, slug);
+      if (progress && item.stage !== progress.stage) {
+        const steps = progress.steps.map((step) => ({ id: step.id, status: "done" as const }));
+        discardCloseProgress(root, slug);
+        return context.json({ steps, stage: item.stage });
+      }
+      const previewResponse = await request(
+        `/api/work-items/${encodeURIComponent(slug)}/close-stage`,
+      );
+      if (!previewResponse.ok) return previewResponse;
+      const preview = (await previewResponse.json()) as {
+        stage: string;
+        nextStage: string;
+        blockers: string[];
+      };
+      const stints = indexStints(project.files).stints;
+      let stint = progress
+        ? stints.find(
+            (entry) =>
+              entry.id === progress?.stintId &&
+              entry.workItem === slug &&
+              entry.stage === progress?.stage,
+          )
+        : stints.find(
+            (entry) =>
+              entry.workItem === slug &&
+              entry.stage === preview.stage &&
+              entry.ticket === null &&
+              entry.status !== "preparation-failed",
+          );
+      if (!stint) return context.json({ code: "no-stage-stint" }, 409);
+      const inFinish =
+        stint.status === "running" && (stint.finishing || active.get(slug)?.finishing);
+      const blocker =
+        ["permission-pending", "question-pending", "reply-queued", "agent-working"].find(
+          (code) => preview.blockers.includes(code) && !(code === "agent-working" && inFinish),
+        ) ??
+        preview.blockers.find(
+          (code) =>
+            !["agent-working", "stint-not-ended", "checkpoint-missing", "handoff-missing"].includes(
+              code,
+            ),
+        );
+      if (blocker) return context.json({ code: blocker, ...(progress ? { progress } : {}) }, 409);
+      if (!["running", "finished", "stopped", "failed"].includes(stint.status))
+        return context.json({ code: "stint-not-ended", ...(progress ? { progress } : {}) }, 409);
+      const now = new Date().toISOString();
+      progress ??= {
+        workItem: slug,
+        stage: preview.stage,
+        stintId: stint.id,
+        previewHashes: {},
+        decisions: {},
+        unresolvedConfirmed: false,
+        steps: (["handoff", "checkpoint", "memory", "approval"] as const).map((id) => ({
+          id,
+          status: "pending",
+        })),
+        startedAt: now,
+        updatedAt: now,
+      };
+      progress.previewHashes = { ...progress.previewHashes, ...body.previewHashes } as Record<
+        string,
+        string
+      >;
+      progress.decisions = { ...progress.decisions, ...body.decisions } as Record<
+        string,
+        "accept" | "reject"
+      >;
+      save();
+      refresh();
+      mark("handoff", "pending");
+      mark("checkpoint", "pending");
+      if (stint.status === "running") {
+        const running = active.get(slug);
+        const completion = running?.completion;
+        if (!completion) return fail("handoff", inFinish ? "finish-in-progress" : "agent-working");
+        if (running?.cleanupReason) {
+          try {
+            if (!running.retryCleanup)
+              return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
+            await running.retryCleanup();
+          } catch (error) {
+            running.cleanupReason = errorText(error).text;
+            return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
+          }
+        }
+        if (!inFinish) {
+          const finished = await request(`/api/stints/${encodeURIComponent(stint.id)}/finish`, {});
+          if (!finished.ok) return fail("handoff", "finish-failed");
+        }
+        await completion;
+        if (running?.cleanupReason)
+          return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
+        project = readProjectFiles();
+        stint = indexStints(project.files).stints.find((entry) => entry.id === progress?.stintId);
+      }
+      if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
+      mark("handoff", "done");
+      if (!stint.checkpointCommit)
+        return fail("checkpoint", "no-checkpoint", {
+          reason:
+            "The stint ended without a checkpoint. Use the available end-without-approving or recovery actions.",
+        });
+      mark("checkpoint", "done");
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return fail("approval", "work-item-not-found");
+      const unresolved = stageUnresolvedHandoff(item, progress.stage);
+      progress.unresolvedConfirmed = !!unresolved && body.confirmedUnresolved === unresolved;
+      save();
+      if (unresolved && !progress.unresolvedConfirmed)
+        return context.json({ code: "unresolved-unconfirmed", unresolved, progress }, 409);
+      const worktree = project.worktreePaths.get(slug);
+      if (!worktree) return fail("memory", "worktree-unavailable");
+      mark("memory", "pending");
+      const proposals = closeStageProposals(worktree, stint.baseCommit, stint.checkpointCommit);
+      if (
+        proposals.some(
+          ({ path, hash }) =>
+            !Object.hasOwn(progress?.previewHashes ?? {}, path) ||
+            progress?.previewHashes[path] !== hash,
+        )
+      )
+        return fail("memory", "proposals-changed", { proposals });
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      readCloseProposals(project.files, snapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item || item.memoryProposalError) return fail("memory", "proposals-unavailable");
+      for (const proposal of proposals) {
+        const id = `memory-proposal:${JSON.stringify([stint.id, proposal.path])}`;
+        if (
+          item.reviewDecisions?.some(
+            (entry) =>
+              entry.kind === "memory-proposal" && entry.id === id && entry.status !== "open",
+          )
+        )
+          continue;
+        const decision = progress.decisions[proposal.path] === "reject" ? "rejected" : "accepted";
+        save();
+        const result = await request(
+          `/api/work-items/${encodeURIComponent(slug)}/memory-proposals/decision`,
+          { id, status: decision },
+        );
+        if (!result.ok) return fail("memory", "memory-failed");
+        save();
+      }
+      mark("memory", "done");
+      mark("approval", "pending");
+      project = readProjectFiles();
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return fail("approval", "work-item-not-found");
+      if (item.stage !== progress.stage || item.stages[progress.stage]?.approved) {
+        mark("approval", "done");
+        return context.json({ steps: progress.steps, stage: item.stage });
+      }
+      const githubNumber = /^github-(\d+)$/.exec(slug)?.[1];
+      const gatePath = githubNumber
+        ? `/api/github/items/${githubNumber}/gates/approve`
+        : `/api/work-items/${encodeURIComponent(slug)}/gates/${encodeURIComponent(progress.stage)}/approve`;
+      const gateBody = githubNumber
+        ? {
+            stage: progress.stage,
+            reviewedDigest: item.github?.reviewDigest,
+            reviewedHead: (
+              await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+                cwd: worktree,
+                encoding: "utf8",
+              })
+            ).stdout.trim(),
+            confirmUnresolved: progress.unresolvedConfirmed,
+          }
+        : { confirmUnresolved: progress.unresolvedConfirmed };
+      const approved = await request(gatePath, gateBody);
+      if (!approved.ok) return fail("approval", "approval-failed");
+      const result = (await approved.json()) as { stage: string; approval?: string };
+      if (result.approval === "stale") return fail("approval", "approval-stale");
+      if (githubNumber && result.approval !== "current")
+        return fail("approval", "approval-unverified");
+      mark("approval", "done");
+      return context.json({
+        steps: progress.steps,
+        stage: githubNumber ? preview.nextStage : result.stage,
+      });
+    } catch (error) {
+      if (progress) {
+        try {
+          return fail(currentStep, "close-failed", { reason: String(error) });
+        } catch {
+          /* The progress write itself failed. */
+        }
+      }
+      return context.json(
+        { code: "close-failed", reason: String(error), ...(progress ? { progress } : {}) },
+        409,
+      );
+    } finally {
+      closingStages.delete(slug);
+      if (progress) refresh();
+    }
+  });
+
   const confirmedSources = new Set<string>();
   const workflowWrites = new Set<string>();
   const addWrite = workflowWrites.add.bind(workflowWrites);
@@ -201,6 +789,95 @@ export function addStintRoutes(
     githubSource?.getSnapshot,
   );
   const permissions = addStintPermissionRoute(app);
+  type QuestionResponse =
+    | { action: "accept"; content: Record<string, string | number | boolean | string[]> }
+    | { action: "decline" | "cancel" };
+  const questions = new Map<
+    string,
+    Map<
+      string,
+      {
+        resolve: (response: QuestionResponse) => void;
+        schema: Record<string, unknown>;
+        response?: QuestionResponse;
+        completion: Promise<void>;
+        complete: () => void;
+        fail: (error: unknown) => void;
+      }
+    >
+  >();
+  function clearQuestions(stintId?: string) {
+    for (const [id, pending] of questions) {
+      if (stintId !== undefined && stintId !== id) continue;
+      for (const item of pending.values())
+        if (!item.response) {
+          item.response = { action: "cancel" };
+          item.resolve(item.response);
+        }
+    }
+  }
+  app.post("/api/stints/:stintId/questions/:requestId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const stintId = context.req.param("stintId");
+    const requestId = context.req.param("requestId");
+    if (
+      ("stintId" in body && body.stintId !== stintId) ||
+      ("requestId" in body && body.requestId !== requestId)
+    )
+      return context.json({ code: "invalid-question-answer" }, 400);
+    const item = questions.get(stintId)?.get(requestId);
+    if (!item) {
+      const stint = readStint(stintFiles, stintId);
+      const recorded = [...(stint?.events ?? [])]
+        .reverse()
+        .find((entry) => entry.type === "question_answer" && entry.requestId === requestId);
+      if (recorded?.type === "question_answer")
+        return recorded.outcome === "expired"
+          ? context.json({ code: "question-expired" }, 409)
+          : context.json({ requestId, outcome: recorded.outcome, answers: recorded.answers });
+      return context.json(
+        {
+          code: stint?.events.some(
+            (entry) => entry.type === "question_request" && entry.requestId === requestId,
+          )
+            ? "question-expired"
+            : "question-not-pending",
+        },
+        409,
+      );
+    }
+    if (item.response?.action === "cancel")
+      return context.json({ code: "question-not-pending" }, 409);
+    if (!item.response) {
+      const data = body as Record<string, unknown>;
+      if (data.decline === true) item.response = { action: "decline" };
+      else {
+        const content = questionContent(item.schema, data.answers);
+        if (!content) return context.json({ code: "invalid-question-answer" }, 400);
+        item.response = { action: "accept", content };
+      }
+      item.resolve(item.response);
+    }
+    try {
+      await item.completion;
+    } catch {
+      return context.json({ code: "question-delivery-failed" }, 503);
+    }
+    return context.json({
+      requestId,
+      outcome: item.response.action,
+      answers: item.response.action === "accept" ? item.response.content : {},
+    });
+  });
   addMarkShippedRoute(
     app,
     root,
@@ -265,10 +942,19 @@ export function addStintRoutes(
     function recordRecovery(data: StintRecoveryData) {
       append({ type: "recovery", version: 1, at: new Date().toISOString(), ...data });
     }
+    state.appendConversation = (event) => {
+      append({ type: "event", at: new Date().toISOString(), event });
+    };
     state.recordStop = () => {
       if (state.stopRecorded) return;
       recordRecovery({ kind: "stop_requested" });
       state.stopRecorded = true;
+    };
+    state.recordInterrupt = (kind) => {
+      if (kind === "landed") append({ type: "interrupted", at: new Date().toISOString() });
+      else
+        recordRecovery({ kind: kind === "requested" ? "interrupt_requested" : "interrupt_failed" });
+      refresh();
     };
     if (state.stopRequested) state.recordStop();
     if (selected && !recovery) {
@@ -360,6 +1046,12 @@ export function addStintRoutes(
       } = {},
     ) {
       state.ending = true;
+      for (const reply of state.queue?.splice(0) ?? [])
+        state.appendConversation?.({
+          type: "reply_delivery",
+          id: reply.id,
+          delivery: "undelivered",
+        });
       clearSetupTimer();
       details.handoff ??= savedProgress.handoff;
       details.handoffError ??= savedProgress.handoffError
@@ -397,6 +1089,7 @@ export function addStintRoutes(
         !closing &&
         !workStarted &&
         (!state.startReady || !!attempt);
+      clearQuestions(id);
       permissions.clear(id);
       let checkpointCommit: string | undefined;
       let checkpointWarnings: CheckpointWarning[] = [];
@@ -497,6 +1190,10 @@ export function addStintRoutes(
     let fallback = recovery?.state === "fallback";
     let setupError: unknown;
     let savedProgress: StintProgress = recovery?.progress ?? { phase: "work" };
+    state.recordReply = (reply) => {
+      if (!attempt) throw new Error("Agent reply has no recorded process attempt.");
+      recordRecovery({ kind: "phase", attemptId: attempt.id, progress: { phase: "work", reply } });
+    };
     let sessionId = recovery?.sessionId;
     state.suspend = async () => {
       if (
@@ -604,6 +1301,27 @@ export function addStintRoutes(
     function blockOwnership(error: unknown) {
       clearSetupTimer();
       state.recoveryBlocked = true;
+      if (savedProgress.phase === "finalization") state.cleanupReason = errorText(error).text;
+      if (
+        error instanceof ProcessOwnershipError &&
+        error.retryCleanup &&
+        attempt &&
+        savedProgress.phase === "finalization"
+      ) {
+        const verify = error.retryCleanup;
+        const pendingAttempt = attempt;
+        state.retryCleanup = async () => {
+          await verify();
+          recordRecovery({ kind: "cleanup", attemptId: pendingAttempt.id });
+          cleanedAttemptId = pendingAttempt.id;
+          state.recoveryBlocked = false;
+          state.cleanupReason = undefined;
+          state.retryCleanup = undefined;
+          const { status, ...details } = completionOutcome(savedProgress.stopReason);
+          await end(status, { stopReason: savedProgress.stopReason, ...details });
+        };
+      }
+      clearQuestions(id);
       permissions.clear(id);
       rejectSetup(error instanceof Error ? error : new Error(String(error)));
       warn({
@@ -691,6 +1409,11 @@ export function addStintRoutes(
           },
         });
       if (recovery) verifyRecoveryWorktree(started.stint);
+      const restored = stintSettings(
+        readStint(stintFiles, id)?.events ?? [],
+        recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
+      );
+      let firstConfigAdvertisement = !recovery;
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
         cwd: worktree.path,
@@ -701,6 +1424,7 @@ export function addStintRoutes(
             : {}),
         ...(additionalDirectories ? { additionalDirectories } : {}),
         prompt: recovery ? "" : brief.prompt,
+        languageInstruction: languageInstruction(brief.language),
         ...(recovery?.sessionId
           ? {
               resume: {
@@ -710,8 +1434,31 @@ export function addStintRoutes(
               },
             }
           : {}),
-        permissionLevel: recovery?.launch?.permissionLevel ?? brief.permissionLevel,
+        permissionLevel: isPermissionLevel(restored.applied.permissionLevel)
+          ? restored.applied.permissionLevel
+          : "edit-freely",
+        pendingSettings: restored.pending,
+        restoredSettings: restored.applied,
+        questions: brief.questions,
         handoffTimeoutMs,
+        waitForReplies: !!state.conversational,
+        awaitDeveloper: () =>
+          new Promise((resolve) => {
+            const reply = state.queue?.[0];
+            if (reply) {
+              state.recordReply?.(reply.id);
+              state.queue?.shift();
+              state.appendConversation?.({
+                type: "reply_delivery",
+                id: reply.id,
+                delivery: "delivered",
+              });
+              resolve({ kind: "reply", ...reply });
+            } else {
+              state.waiter = resolve;
+              state.appendConversation?.({ type: "conversation_state", state: "waiting" });
+            }
+          }),
         onProcess: (processAttempt) => {
           if (state.ending || state.suspending) return;
           recordRecovery({ kind: "attempt", attempt: processAttempt });
@@ -738,9 +1485,16 @@ export function addStintRoutes(
         onPhase: (phase, result) => {
           if (state.ending || state.suspending || (state.stopRequested && phase === "work")) return;
           if (!attempt) throw new Error("Agent phase has no recorded process attempt.");
+          if (phase === "work") state.turnWorking = true;
+          else if (phase === "waiting") state.turnWorking = false;
+          if (phase === "waiting" && state.turnInterrupt) {
+            state.recordInterrupt?.("landed");
+            state.turnInterrupt = undefined;
+          }
           const output = collectedOutput(result);
           const progress = {
             phase,
+            ...(typeof result.reply === "string" ? { reply: result.reply } : {}),
             ...(result.stopReason && savedProgress.stopReason === undefined
               ? { stopReason: result.stopReason }
               : {}),
@@ -755,12 +1509,19 @@ export function addStintRoutes(
               : {}),
           };
           recordRecovery({ kind: "phase", attemptId: attempt.id, progress });
+          if (state.conversational && phase === "work")
+            state.appendConversation?.({ type: "conversation_state", state: "working" });
+          if (state.conversational && phase === "waiting")
+            state.appendConversation?.({ type: "conversation_state", state: "waiting" });
           if (phase === "work") workStarted = true;
-          savedProgress = { ...savedProgress, ...progress };
+          savedProgress = { ...savedProgress, ...progress, reply: progress.reply };
         },
         ...(evidence ? { afterTurnRequests: [handoffRequest, findingsRequest] } : {}),
         onEvent: (event) => {
           if (state.ending || state.suspending) return;
+          catalog.record(agentId, event, true, firstConfigAdvertisement);
+          if (event.type === "other" && event.kind === "config_option_update")
+            firstConfigAdvertisement = false;
           append({ type: "event", at: new Date().toISOString(), event });
           if (event.type === "permission_request" && event.logicalRequestId)
             reconciling.delete(event.logicalRequestId);
@@ -769,12 +1530,88 @@ export function addStintRoutes(
             if (saved) reconciling.delete(saved.logicalRequestId ?? saved.requestId);
           }
           if (!reconciling.size) reconciled();
+        },
+        onQuestion: async (request, { forwarded }) => {
           if (
-            event.type === "permission_request" ||
-            event.type === "permission" ||
-            event.type === "permission_delivery"
+            closing ||
+            state.ending ||
+            state.suspending ||
+            request.mode !== "form" ||
+            !("requestedSchema" in request) ||
+            !request.requestedSchema ||
+            typeof request.requestedSchema !== "object" ||
+            Array.isArray(request.requestedSchema)
           )
-            refresh();
+            return { action: "cancel" as const };
+          const requestId = randomUUID();
+          const schema = request.requestedSchema as Record<string, unknown>;
+          const pending = questions.get(id) ?? new Map();
+          questions.set(id, pending);
+          let resolveAnswer: (response: QuestionResponse) => void = () => {};
+          let complete: () => void = () => {};
+          let fail: (error: unknown) => void = () => {};
+          const completion = new Promise<void>((resolve, reject) => {
+            complete = resolve;
+            fail = reject;
+          });
+          void completion.catch(() => {});
+          const answer = new Promise<QuestionResponse>((resolve) => {
+            resolveAnswer = resolve;
+          });
+          const item = { resolve: resolveAnswer, schema, completion, complete, fail };
+          pending.set(requestId, item);
+          try {
+            append({
+              type: "event",
+              at: new Date().toISOString(),
+              event: {
+                type: "question_request",
+                requestId,
+                message: request.message,
+                questions: questionsFromSchema(schema),
+                schema,
+              },
+            });
+          } catch (error) {
+            pending.delete(requestId);
+            if (!pending.size && questions.get(id) === pending) questions.delete(id);
+            throw error;
+          }
+          const setupWait = !!recovery && !setupFinished;
+          if (setupWait && liveWaits++ === 0) {
+            clearTimeout(setupTimer);
+            remainingSetupMs -= Date.now() - setupStarted;
+          }
+          let response: Awaited<typeof answer>;
+          try {
+            response = await answer;
+          } finally {
+            if (setupWait && --liveWaits === 0) armSetupTimer();
+          }
+          void (async () => {
+            try {
+              if (response.action !== "cancel") await forwarded;
+              if (!state.suspending) {
+                append({
+                  type: "event",
+                  at: new Date().toISOString(),
+                  event: {
+                    type: "question_answer",
+                    requestId,
+                    answers: response.action === "accept" ? response.content : {},
+                    outcome: response.action,
+                  },
+                });
+              }
+              complete();
+            } catch (error) {
+              fail(error);
+            } finally {
+              pending.delete(requestId);
+              if (!pending.size && questions.get(id) === pending) questions.delete(id);
+            }
+          })();
+          return response;
         },
         onPermission: (request) =>
           closing
@@ -899,6 +1736,349 @@ export function addStintRoutes(
     }
   }
 
+  app.post("/api/stints/:stintId/recovery/retry", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-recovery-retry" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return context.json({ code: "invalid-recovery-retry" }, 400);
+    const state = [...active.values()].find((entry) => entry.id === context.req.param("stintId"));
+    if (!state?.retryRecovery || state.recoveryRetrying || closing)
+      return context.json({ code: "recovery-not-retryable" }, 409);
+    state.recoveryRetrying = true;
+    try {
+      await state.retryRecovery();
+      if (state.recoveryBlocked || closing)
+        return context.json({ code: "cleanup-blocked", cleanupReason: state.cleanupReason }, 409);
+      return context.json({ status: "recovering" }, 202);
+    } finally {
+      state.recoveryRetrying = false;
+    }
+  });
+
+  app.post("/api/stints/:stintId/settings", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("setting" in body) ||
+      !("value" in body) ||
+      typeof body.value !== "string" ||
+      !body.value.trim() ||
+      body.value.length > 200 ||
+      (body.setting !== "permissionLevel" &&
+        body.setting !== "model" &&
+        body.setting !== "reasoning_effort" &&
+        body.setting !== "speed")
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const id = context.req.param("stintId");
+    const stint = readStint(stintFiles, id);
+    const state = [...active.values()].find((entry) => entry.id === id);
+    if (
+      !stint ||
+      !state?.handle?.queueSetting ||
+      !state.appendConversation ||
+      state.ending ||
+      state.finishing ||
+      state.suspending ||
+      state.recoveryBlocked
+    )
+      return context.json({ code: "ended" }, 409);
+    if (body.setting === "permissionLevel" && !isPermissionLevel(body.value))
+      return context.json({ code: "invalid-settings" }, 400);
+    if (
+      body.setting !== "permissionLevel" &&
+      !settingOption(stintConfigOptions(stint.events), body.setting)
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    state.appendConversation({
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: body.setting, value: body.value },
+    });
+    state.handle.queueSetting(body.setting, body.value);
+    refresh();
+    return context.json({ stintId: id }, 202);
+  });
+  app.on(["PATCH", "DELETE"], "/api/stints/:stintId/replies/:replyId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    let text: string | undefined;
+    if (context.req.method === "PATCH") {
+      if (
+        context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !==
+        "application/json"
+      )
+        return context.json({ code: "invalid-reply" }, 400);
+      const body: unknown = await context.req.json().catch(() => null);
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("text" in body) ||
+        typeof body.text !== "string" ||
+        !body.text.trim() ||
+        body.text.length > 100_000
+      )
+        return context.json({ code: "invalid-reply" }, 400);
+      text = body.text;
+    }
+    const id = context.req.param("stintId");
+    const replyId = context.req.param("replyId");
+    const state = [...active.values()].find((entry) => entry.id === id);
+    const index = state?.queue?.findIndex((reply) => reply.id === replyId) ?? -1;
+    if (
+      index < 0 ||
+      !state?.queue ||
+      !state.appendConversation ||
+      state.ending ||
+      state.suspending ||
+      state.stopRequested
+    )
+      return context.json({ code: "reply-delivered" }, 409);
+    if (text !== undefined) {
+      state.appendConversation({ type: "reply_edit", id: replyId, text });
+      state.queue[index] = { id: replyId, text };
+      state.accepted?.set(replyId, text);
+    } else {
+      state.appendConversation({ type: "reply_delivery", id: replyId, delivery: "withdrawn" });
+      state.queue.splice(index, 1);
+    }
+    refresh();
+    return context.json({ stintId: id }, 202);
+  });
+  for (const action of ["replies", "finish"] as const)
+    app.post(`/api/stints/:stintId/${action}`, async (context) => {
+      const origin = context.req.header("origin");
+      if (origin && origin !== new URL(context.req.url).origin)
+        return context.json({ code: "origin-mismatch" }, 403);
+      const id = context.req.param("stintId");
+      const stint = readStint(stintFiles, id);
+      const state = [...active.values()].find((entry) => entry.id === id);
+      let reply: { id: string; text: string } | undefined;
+      if (action === "replies") {
+        if (
+          context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !==
+          "application/json"
+        )
+          return context.json({ code: "invalid-reply" }, 400);
+        const body: unknown = await context.req.json().catch(() => null);
+        if (
+          !body ||
+          typeof body !== "object" ||
+          !("id" in body) ||
+          typeof body.id !== "string" ||
+          !body.id.trim() ||
+          body.id.length > 200 ||
+          !("text" in body) ||
+          typeof body.text !== "string" ||
+          !body.text.trim() ||
+          body.text.length > 100_000
+        )
+          return context.json({ code: "invalid-reply" }, 400);
+        reply = { id: body.id, text: body.text };
+        const accepted = state?.accepted?.get(reply.id);
+        if (accepted !== undefined)
+          return accepted === reply.text
+            ? context.json({ stintId: id }, 202)
+            : context.json({ code: "duplicate-id" }, 409);
+        const previous = stint?.events.find(
+          (event) => event.type === "developer_message" && event.id === reply?.id,
+        );
+        if (previous?.type === "developer_message")
+          return previous.text === reply.text
+            ? context.json({ stintId: id }, 202)
+            : context.json({ code: "duplicate-id" }, 409);
+      }
+      if (
+        action === "finish" &&
+        (state?.finishing ||
+          stint?.events.some(
+            (event) => event.type === "conversation_state" && event.state === "finishing",
+          ))
+      )
+        return context.json({ stintId: id }, 202);
+      if (
+        !state ||
+        !stint ||
+        !state.conversational ||
+        !state.appendConversation ||
+        state.ending ||
+        state.stopRequested ||
+        state.suspending
+      )
+        return context.json({ code: "ended" }, 409);
+      if (state.finishing) return context.json({ code: "finishing" }, 409);
+      if (reply) {
+        state.appendConversation?.({ type: "developer_message", ...reply, delivery: "queued" });
+        state.accepted ??= new Map();
+        state.accepted.set(reply.id, reply.text);
+        state.queue ??= [];
+        state.queue.push(reply);
+        if (state.waiter) {
+          const waiter = state.waiter;
+          state.recordReply?.(reply.id);
+          state.waiter = undefined;
+          state.queue.shift();
+          state.appendConversation?.({
+            type: "reply_delivery",
+            id: reply.id,
+            delivery: "delivered",
+          });
+          waiter({ kind: "reply", ...reply });
+        }
+      } else {
+        if (state.queue?.length) return context.json({ code: "replies-queued" }, 409);
+        if (pendingStintPermissions(stint).length)
+          return context.json({ code: "permission-pending" }, 409);
+        if (!state.waiter) return context.json({ code: "agent-working" }, 409);
+        const waiter = state.waiter;
+        state.appendConversation?.({ type: "conversation_state", state: "finishing" });
+        state.finishing = true;
+        state.waiter = undefined;
+        waiter({ kind: "finish" });
+      }
+      return context.json({ stintId: id }, 202);
+    });
+  app.post("/api/stints/:stintId/plans/:requestId", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-plan-answer" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      !("action" in body) ||
+      (body.action !== "implement" && body.action !== "revise")
+    )
+      return context.json({ code: "invalid-plan-answer" }, 400);
+    const id = context.req.param("stintId");
+    const state = [...active.values()].find((candidate) => candidate.id === id);
+    if (!state || state.ending || state.stopRequested || state.suspending)
+      return context.json({ code: "ended" }, 409);
+    if (state.finishing) return context.json({ code: "finishing" }, 409);
+    if (
+      body.action === "revise" &&
+      (!("text" in body) ||
+        typeof body.text !== "string" ||
+        !body.text.trim() ||
+        body.text.length > 100_000 ||
+        !state.appendConversation)
+    )
+      return context.json({ code: "invalid-plan-revision" }, 400);
+    const attemptId =
+      "attemptId" in body && typeof body.attemptId === "string" ? body.attemptId : undefined;
+    const reply =
+      body.action === "revise" && "text" in body && typeof body.text === "string"
+        ? { id: randomUUID(), text: body.text }
+        : undefined;
+    const result = await permissions.answerPlan(
+      id,
+      context.req.param("requestId"),
+      attemptId,
+      body.action,
+      reply
+        ? () => {
+            state.appendConversation?.({
+              type: "developer_message",
+              ...reply,
+              priority: "plan-revision",
+              delivery: "queued",
+            });
+            state.accepted ??= new Map();
+            state.accepted.set(reply.id, reply.text);
+            state.queue ??= [];
+            state.queue.unshift(reply);
+          }
+        : undefined,
+    );
+    if ("code" in result) {
+      if (reply && result.code === "permission-delivery-failed") {
+        state.queue = state.queue?.filter((item) => item.id !== reply.id);
+        state.appendConversation?.({
+          type: "reply_delivery",
+          id: reply.id,
+          delivery: "undelivered",
+        });
+      }
+      return context.json(result, 409);
+    }
+    if (reply) {
+      if (state.waiter && state.queue?.[0]?.id === reply.id) {
+        const waiter = state.waiter;
+        state.recordReply?.(reply.id);
+        state.waiter = undefined;
+        state.queue.shift();
+        state.appendConversation?.({ type: "reply_delivery", id: reply.id, delivery: "delivered" });
+        waiter({ kind: "reply", ...reply });
+      }
+    }
+    return context.json({ requestId: context.req.param("requestId"), optionId: result.optionId });
+  });
+  app.post("/api/stints/:stintId/interrupt", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    const id = context.req.param("stintId");
+    const state = [...active.values()].find((entry) => entry.id === id);
+    const requestId = context.req.header("idempotency-key");
+    if (requestId !== undefined && (!requestId.trim() || requestId.length > 200))
+      return context.json({ code: "invalid-interrupt-id" }, 400);
+    if (
+      !state?.conversational ||
+      !state.handle?.interruptTurn ||
+      !state.recordInterrupt ||
+      state.ending ||
+      state.suspending ||
+      state.stopRequested ||
+      state.finishing
+    )
+      return context.json({ code: "interrupt-unavailable" }, 409);
+    const previous = requestId ? state.interruptIds?.get(requestId) : undefined;
+    if (state.waiter && !state.turnInterrupt && !previous)
+      return context.json({ stintId: id }, 202);
+    if (!state.turnWorking && !state.turnInterrupt && !previous)
+      return context.json({ code: "interrupt-unavailable" }, 409);
+    if (!state.turnInterrupt && !previous) {
+      state.recordInterrupt("requested");
+      state.turnInterrupt = state.handle.interruptTurn();
+    }
+    const pending = previous ?? state.turnInterrupt;
+    if (!pending) return context.json({ code: "interrupt-unavailable" }, 409);
+    if (requestId) {
+      state.interruptIds ??= new Map();
+      state.interruptIds.set(requestId, pending);
+    }
+    try {
+      await pending;
+      return context.json({ stintId: id }, 202);
+    } catch {
+      if (requestId) state.interruptIds?.delete(requestId);
+      if (state.turnInterrupt === pending) {
+        state.recordInterrupt("failed");
+        state.turnInterrupt = undefined;
+      }
+      return context.json({ code: "interrupt-failed" }, 502);
+    }
+  });
   app.post("/api/stints/:stintId/confirm-agent", (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -934,6 +2114,7 @@ export function addStintRoutes(
     if (!state.stopRequested) {
       state.recordStop?.();
       state.stopRequested = true;
+      clearQuestions(id);
       permissions.clear(id, false);
       state.setupCancellation?.abort();
       await state.handle?.cancel();
@@ -966,7 +2147,15 @@ export function addStintRoutes(
         body.ticket !== null &&
         (!Number.isSafeInteger(body.ticket) || (body.ticket as number) <= 0)) ||
       ("agent" in body && typeof body.agent !== "string") ||
-      ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel))
+      ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel)) ||
+      (["model", "reasoning_effort", "speed"] as const).some(
+        (setting) =>
+          setting in body &&
+          (typeof (body as Record<string, unknown>)[setting] !== "string" ||
+            !(body as Record<string, string>)[setting].trim() ||
+            (body as Record<string, string>)[setting].length > 200),
+      ) ||
+      ("conversational" in body && typeof body.conversational !== "boolean")
     ) {
       return context.json(
         coreTextWire({
@@ -1005,6 +2194,7 @@ export function addStintRoutes(
         "permissionLevel" in body ? (body.permissionLevel as PermissionLevel) : undefined,
         githubSource,
       );
+      await yieldImmediate();
       refresh();
       if ("reason" in result)
         return context.json(
@@ -1021,6 +2211,11 @@ export function addStintRoutes(
           }),
           400,
         );
+      const quietLoad = quietModelLoads.get(agentId);
+      if (quietLoad) {
+        quietLoad.controller.abort();
+        await quietLoad.done;
+      }
       await refreshAgentAvailability(agent, true);
       const unavailable = agentUnavailable(agent);
       if (unavailable) return context.json(coreTextWire({ reason: unavailable }), 409);
@@ -1043,7 +2238,11 @@ export function addStintRoutes(
           coreTextWire({ reason: coreText({ code: "stint.stageChanged" }) }),
           409,
         );
-      const state: ActiveStint = { id: randomUUID(), setupCancellation: new AbortController() };
+      const state: ActiveStint = {
+        id: randomUUID(),
+        setupCancellation: new AbortController(),
+        conversational: "conversational" in body && body.conversational === true,
+      };
       try {
         state.releaseOwnership = reserveStintWorkItem(
           prepareLogs(root, "stint-owners").directory,
@@ -1055,7 +2254,9 @@ export function addStintRoutes(
       const streaming = context.req.header("accept") === "application/x-ndjson";
       const cancelSetup = () => {
         if (state.stopRequested || state.ending || state.suspending || state.startReady) return;
-        state.setupCancellation?.abort(new Error("Start connection closed during preparation."));
+        state.setupCancellation?.abort(
+          new CoreTextError({ code: "agent.preparationConnectionClosed" }),
+        );
       };
       const requestSignal = context.req.raw.signal;
       requestSignal.addEventListener("abort", cancelSetup, { once: true });
@@ -1070,10 +2271,11 @@ export function addStintRoutes(
       const initialAgent = agent;
       let preparationRecorded = false;
       let logCreated = false;
-      function recordPreparationFailure(preparationError: unknown) {
-        const reason = state.stopRequested
-          ? coreText({ code: "agent.preparationCancelled" })
-          : errorText(preparationError);
+      async function recordPreparationFailure(preparationError: unknown) {
+        const reason =
+          state.stopRequested && !(preparationError instanceof ProcessOwnershipError)
+            ? coreText({ code: "agent.preparationCancelled" })
+            : errorText(preparationError);
         const path = join(prepareLogs(root).directory, `${state.id}.jsonl`);
         const at = new Date().toISOString();
         const started: StintLogEntry = {
@@ -1085,11 +2287,14 @@ export function addStintRoutes(
             stage: initialStage.id,
             ticket: ticket?.number ?? null,
             agent: initialAgent.id,
+            // Preparation runs in the project root before a work-item worktree exists.
             worktree: { path: root, branch: `stintwork/${workItem.slug}` },
-            baseCommit: execFileSync("git", ["rev-parse", "HEAD"], {
-              cwd: root,
-              encoding: "utf8",
-            }).trim(),
+            baseCommit: (
+              await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+                cwd: root,
+                encoding: "utf8",
+              })
+            ).stdout.trim(),
             brief: { ...initialBrief, agent: initialAgent.id },
           },
         };
@@ -1105,7 +2310,7 @@ export function addStintRoutes(
           [started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n") + "\n",
           { flag: "wx" },
         );
-        refresh();
+        refresh([path]);
         preparationRecorded = true;
       }
       const runStart = async () => {
@@ -1128,9 +2333,29 @@ export function addStintRoutes(
                 : agent.prepare;
           if (prepareAgent) {
             try {
+              let firstPreparationOptions = true;
               selected = await prepareAgent({
                 cwd: root,
                 signal: state.setupCancellation?.signal,
+                onConfigOptions: (configOptions) => {
+                  catalog.record(
+                    agent.id,
+                    {
+                      type: "other",
+                      kind: "config_option_update",
+                      update: { configOptions },
+                    },
+                    true,
+                    firstPreparationOptions,
+                  );
+                  firstPreparationOptions = false;
+                },
+                onModelOptionsProbe: (model, configOptions) =>
+                  catalog.record(agent.id, {
+                    type: "other",
+                    kind: "model_options_probe",
+                    update: { model, configOptions },
+                  }),
                 onProgress: (event) => {
                   progress(event);
                   agent.availability = {
@@ -1191,10 +2416,11 @@ export function addStintRoutes(
               progress({ ...selected, phase: "ready" });
             } catch (error) {
               const auth =
-                error instanceof AgentAuthenticationError ||
-                (error instanceof Error &&
-                  (("code" in error && error.code === -32000) ||
-                    /authentication required/i.test(error.message)))
+                !(error instanceof ProcessOwnershipError) &&
+                (error instanceof AgentAuthenticationError ||
+                  (error instanceof Error &&
+                    (("code" in error && error.code === -32000) ||
+                      /authentication required/i.test(error.message))))
                   ? new AgentAuthenticationError(agent)
                   : undefined;
               agent.availability = {
@@ -1218,11 +2444,11 @@ export function addStintRoutes(
             ? state.setupCancellation.signal.reason
             : undefined;
           if (preparationError) {
-            recordPreparationFailure(preparationError);
+            await recordPreparationFailure(preparationError);
             throw preparationError;
           }
           if (selected?.source === "pending")
-            throw new Error("Agent source must be selected before launch.");
+            throw new CoreTextError({ code: "agent.preparationSourceRequired" });
           state.setupCancellation?.signal.throwIfAborted();
           if (workItem.github) {
             const verified = await prepareStintBrief(
@@ -1239,6 +2465,8 @@ export function addStintRoutes(
             if (verified.reason) throw new CoreTextError(verified.reason);
           }
           state.setupCancellation?.signal.throwIfAborted();
+          await yieldImmediate();
+          state.setupCancellation?.signal.throwIfAborted();
           const project = readProjectFiles();
           const discoveryFailure = project.warnings.find(({ path }) => path === ".git");
           if (discoveryFailure) throw new Error(discoveryFailure.message);
@@ -1247,12 +2475,19 @@ export function addStintRoutes(
           const worktree = await ensureWorktree(root, workItem.slug);
           worktree.path = realpathSync(worktree.path);
           if (closing) throw new CoreTextError({ code: "server.stopping" });
+          try {
+            await readProjectFiles.seed?.(workItem.slug);
+            await readReviewEvidence?.seed?.(workItem.slug);
+          } catch {
+            // The normal refresh reports discovery or evidence errors if seeding fails.
+          }
+          // Once a worktree exists, commit inherited agents before observing cancellation.
           const workflowPath = `.scratch/${workItem.slug}/workflow.yaml`;
           const workflowIndex =
             !workItem.github &&
             (firstWorktree ||
               !workItem.stints.some((entry) => entry.status !== "preparation-failed"))
-              ? assertWorkflowUnchanged(worktree.path, workflowPath)
+              ? await assertWorkflowUnchanged(worktree.path, workflowPath)
               : "";
           const workflowFile = join(worktree.path, workflowPath);
           let inheritedAgents = false;
@@ -1283,7 +2518,7 @@ export function addStintRoutes(
           } catch (error) {
             if (inheritedBytes) {
               try {
-                assertWorkflowUnchanged(worktree.path, workflowPath, {
+                await assertWorkflowUnchanged(worktree.path, workflowPath, {
                   indexEntry: workflowIndex,
                   bytes: inheritedBytes,
                 });
@@ -1295,7 +2530,15 @@ export function addStintRoutes(
             throw error;
           }
           const { stage } = prepared;
-          let brief = { ...prepared.brief, agent: agent.id };
+          let brief = {
+            ...prepared.brief,
+            language: initialBrief.language,
+            prompt: prepared.brief.prompt.replace(
+              languageInstruction(prepared.brief.language),
+              languageInstruction(initialBrief.language),
+            ),
+            agent: agent.id,
+          };
           const id = state.id as string;
           const logs = prepareLogs(root);
           const setupMessages: CoreText[] = [];
@@ -1320,7 +2563,7 @@ export function addStintRoutes(
                   typeof prepared.workItem.stages[stage.id]?.agent !== "string"))
             ) {
               recheckingWorkflow = true;
-              assertWorkflowUnchanged(
+              await assertWorkflowUnchanged(
                 worktree.path,
                 workflowPath,
                 inheritedBytes ? { indexEntry: workflowIndex, bytes: inheritedBytes } : undefined,
@@ -1346,10 +2589,22 @@ export function addStintRoutes(
             setupError = error;
           }
           state.setupCancellation?.signal.throwIfAborted();
-          const baseCommit = execFileSync("git", ["rev-parse", "HEAD"], {
-            cwd: worktree.path,
-            encoding: "utf8",
-          }).trim();
+          const baseCommit = (
+            await promisify(execFile)("git", ["rev-parse", "HEAD"], {
+              cwd: worktree.path,
+              encoding: "utf8",
+            })
+          ).stdout.trim();
+          state.setupCancellation?.signal.throwIfAborted();
+          try {
+            await readProjectFiles.seed?.(workItem.slug);
+            state.setupCancellation?.signal.throwIfAborted();
+            await readReviewEvidence?.seed?.(workItem.slug);
+          } catch {
+            state.setupCancellation?.signal.throwIfAborted();
+            // Fall back to the normal synchronous discovery and evidence reads.
+          }
+          state.setupCancellation?.signal.throwIfAborted();
           if (stage.gate === "evidence" && !setupFailed) {
             const review = await prepareStintBrief(
               readProjectFiles,
@@ -1362,7 +2617,15 @@ export function addStintRoutes(
               githubSource,
             );
             if (review.reason) throw new CoreTextError(review.reason);
-            brief = { ...review.brief, agent: agent.id };
+            brief = {
+              ...review.brief,
+              language: initialBrief.language,
+              prompt: review.brief.prompt.replace(
+                languageInstruction(review.brief.language),
+                languageInstruction(initialBrief.language),
+              ),
+              agent: agent.id,
+            };
           }
           state.setupCancellation?.signal.throwIfAborted();
           const path = join(logs.directory, `${id}.jsonl`);
@@ -1378,12 +2641,13 @@ export function addStintRoutes(
               worktree,
               baseCommit,
               brief,
+              conversational: state.conversational,
             },
           };
           writeFileSync(path, `${JSON.stringify(coreTextWire(started))}\n`, { flag: "wx" });
           logCreated = true;
           activeStintIds.add(id);
-          const sequence = 1;
+          let sequence = 1;
           broadcast(
             coreTextWire({
               type: "stint",
@@ -1393,7 +2657,25 @@ export function addStintRoutes(
               entry: started,
             }) as StintLiveMessage,
           );
-          refresh();
+          for (const setting of ["model", "reasoning_effort", "speed"] as const) {
+            const value = (body as Record<string, unknown>)[setting];
+            if (typeof value !== "string") continue;
+            const entry: StintLogEntry = {
+              type: "event",
+              at: new Date().toISOString(),
+              event: { type: "other", kind: "settings_requested", update: { setting, value } },
+            };
+            appendStintLog(path, entry);
+            broadcast({
+              type: "stint",
+              stintId: id,
+              workItem: workItem.slug,
+              sequence: ++sequence,
+              entry,
+            });
+          }
+          await yieldImmediate();
+          refresh([path, workflowFile]);
           const reason = await runStint(
             started,
             state,
@@ -1442,7 +2724,7 @@ export function addStintRoutes(
         } catch (error) {
           if (!preparationRecorded && !logCreated) {
             try {
-              recordPreparationFailure(error);
+              await recordPreparationFailure(error);
             } catch (recordError) {
               console.error("Could not record preparation failure:", recordError);
             }
@@ -1452,9 +2734,10 @@ export function addStintRoutes(
           active.delete(workItem.slug);
           return context.json(
             coreTextWire({
-              reason: state.stopRequested
-                ? coreText({ code: "agent.preparationCancelled" })
-                : errorText(error),
+              reason:
+                state.stopRequested && !(error instanceof ProcessOwnershipError)
+                  ? coreText({ code: "agent.preparationCancelled" })
+                  : errorText(error),
             }),
             503,
           );
@@ -1507,7 +2790,7 @@ export function addStintRoutes(
   function recover(
     stint: Stint,
     entries: StintLogEntry[],
-    warn: (warning: Warning) => void,
+    warn: (warning: Warning) => unknown,
     valid: boolean,
     path: string,
     waitForDetail?: (signal: AbortSignal) => Promise<void>,
@@ -1522,7 +2805,13 @@ export function addStintRoutes(
       });
     if (active.has(stint.workItem)) {
       const previous = active.get(stint.workItem);
-      if (previous) previous.recoveryBlocked = true;
+      if (previous) {
+        previous.recoveryBlocked = true;
+        previous.cleanupReason = undefined;
+        previous.startupCleanupBlocked = false;
+        previous.retryCleanup = undefined;
+        previous.retryRecovery = undefined;
+      }
       warning(
         "Multiple unfinished stints name this work item. Resolve the conflicting logs before restarting Stintwork.",
       );
@@ -1530,7 +2819,11 @@ export function addStintRoutes(
     }
     // Every candidate, including fallback/blocked logs, reserves before asynchronous work.
     const setupCancellation = new AbortController();
-    const state: ActiveStint = { id: stint.id, setupCancellation };
+    const state: ActiveStint = {
+      id: stint.id,
+      setupCancellation,
+      conversational: stint.conversational,
+    };
     state.suspend = () => {
       if (
         state.stopRequested ||
@@ -1621,12 +2914,23 @@ export function addStintRoutes(
         sessionAttemptId = entry.attemptId;
       }
       if (entry.kind === "phase") {
-        const phase = ["work", "handoff", "findings", "finalization"].indexOf(entry.progress.phase);
+        const phase = ["work", "waiting", "handoff", "findings", "finalization"].indexOf(
+          entry.progress.phase,
+        );
+        if (entry.progress.phase === "work" && previousPhase === 1) previousPhase = 0;
         if (entry.attemptId !== attemptId || phase < previousPhase)
           reason = "Ambiguous recovery phase history.";
         previousPhase = phase;
       }
     }
+    if (
+      !stint.conversational &&
+      entries.some(
+        (entry) =>
+          entry.type === "recovery" && entry.kind === "phase" && entry.progress.phase === "waiting",
+      )
+    )
+      reason = "Legacy conversational stint recovery lacks launch metadata.";
     if (starts !== 1) reason = "Ambiguous stint start history.";
     if (path !== `.stintwork/local/stints/${stint.id}.jsonl`)
       reason = "The stint ID does not match its log filename.";
@@ -1660,116 +2964,184 @@ export function addStintRoutes(
         : waitForDetail?.(setupCancellation.signal);
     activeStintIds.add(stint.id);
     state.ownsRecoveryReservation = true;
-    state.preparation = Promise.resolve()
-      .then(async () => {
-        if (state.recoveryBlocked || state.suspending) return;
-        try {
-          // Completed suspension proves cleanup of every preceding attempt, even if later
-          // startup or invalid session metadata prevents resume. Later attempts need their own proof.
-          const uncleanedAttempts = entries.filter(
-            (entry, index): entry is Extract<StintLogEntry, { kind: "attempt" }> =>
-              index > cleanedThrough &&
-              !cleanedAttempts.has(index) &&
-              entry.type === "recovery" &&
-              entry.kind === "attempt",
+    let clearCleanupWarning: (() => void) | undefined;
+    const continueRecovery = async (checked?: () => void) => {
+      if (state.recoveryBlocked || state.suspending || closing) {
+        checked?.();
+        return;
+      }
+      // Completed suspension proves cleanup of every preceding attempt, even if later
+      // startup or invalid session metadata prevents resume. Later attempts need their own proof.
+      const uncleanedAttempts = entries.filter(
+        (entry, index): entry is Extract<StintLogEntry, { kind: "attempt" }> =>
+          index > cleanedThrough &&
+          !cleanedAttempts.has(index) &&
+          entry.type === "recovery" &&
+          entry.kind === "attempt",
+      );
+      try {
+        for (const entry of uncleanedAttempts)
+          await stopStintProcesses(
+            entry.attempt,
+            false,
+            undefined,
+            undefined,
+            stint.worktree.path,
+            options.recoveryProcessScan,
           );
-          for (const entry of uncleanedAttempts)
-            await stopStintProcesses(
-              entry.attempt,
-              false,
-              undefined,
-              undefined,
-              stint.worktree.path,
-              options.recoveryProcessScan,
-            );
-          // Old attempts can be proven absent without being eligible to resume implementation.
-          // Preserve a saved genuine ending: it only needs its existing finalization.
-          if (
-            recovery.progress?.phase !== "finalization" &&
-            uncleanedAttempts.some(
-              ({ attempt }) =>
-                !attempt.identity ||
-                !attempt.owner.identity ||
-                !attempt.processGroup ||
-                attempt.marker === null,
-            )
-          ) {
-            reason ??=
-              "Missing process ownership metadata in the recorded attempt; restart recovery uses a checkpoint and a new stint.";
-            // Persist fallback intent before cleanup proof can make a later startup skip this branch.
-            appendRecovery({
-              type: "recovery",
-              version: 1,
-              at: new Date().toISOString(),
-              kind: "resume",
-              state: "fallback",
-              reason,
-            });
-          }
-          // Make startup cleanup durable too, before another attempt can start or the server can crash.
-          if (uncleanedAttempts.length)
-            appendRecovery({
-              type: "recovery",
-              version: 1,
-              at: new Date().toISOString(),
-              kind: "resume",
-              state: "suspended",
-            });
-        } catch (error) {
-          state.recoveryBlocked = true;
-          warning(errorText(error).text);
-          refresh();
-          return;
-        }
-        await detailReady;
-        if (state.suspending) return;
-        if (
-          !state.stopRequested &&
-          !recovery.stopRequestedAt &&
-          recovery.progress?.phase !== "finalization" &&
-          !reason &&
-          recovery.state !== "fallback"
-        ) {
-          try {
-            verifyRecoveryWorktree(stint);
-          } catch (error) {
-            reason = errorText(error).text;
-          }
-        }
-        const entry: StintLogEntry = {
+      } catch (error) {
+        if (closing || state.suspending || state.recoveryBlocked) return;
+        state.recoveryBlocked = true;
+        state.cleanupReason = errorText(error).text;
+        state.startupCleanupBlocked = stint.ticket === null;
+        clearCleanupWarning?.();
+        const clear = warning(state.cleanupReason);
+        clearCleanupWarning = typeof clear === "function" ? (clear as () => void) : undefined;
+        state.retryRecovery = async () => {
+          if (closing) throw new Error("Server is stopping.");
+          state.recoveryBlocked = false;
+          await new Promise<void>((resolve) => {
+            state.preparation = startRecovery(resolve);
+          });
+        };
+        refresh();
+        checked?.();
+        return;
+      }
+      if (closing || state.suspending || state.recoveryBlocked) {
+        checked?.();
+        return;
+      }
+      clearCleanupWarning?.();
+      clearCleanupWarning = undefined;
+      state.cleanupReason = undefined;
+      state.startupCleanupBlocked = false;
+      state.retryRecovery = undefined;
+      // Old attempts can be proven absent without being eligible to resume implementation.
+      // Preserve a saved genuine ending: it only needs its existing finalization.
+      if (
+        recovery.progress?.phase !== "finalization" &&
+        uncleanedAttempts.some(
+          ({ attempt }) =>
+            !attempt.identity ||
+            !attempt.owner.identity ||
+            !attempt.processGroup ||
+            attempt.marker === null,
+        )
+      ) {
+        reason ??=
+          "Missing process ownership metadata in the recorded attempt; restart recovery uses a checkpoint and a new stint.";
+        // Persist fallback intent before cleanup proof can make a later startup skip this branch.
+        appendRecovery({
           type: "recovery",
           version: 1,
           at: new Date().toISOString(),
           kind: "resume",
-          state: recovery.state === "fallback" ? "fallback" : "resuming",
-          ...(recovery.reason ? { reason: recovery.reason } : {}),
-        };
-        ensureLocalIgnore(root);
-        appendRecovery(entry);
-        refresh();
-        const project = resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot);
-        const workItem = project.workItems.find((item) => item.slug === stint.workItem);
-        const evidence =
-          !!workItem &&
-          project.workflows[workItem.workflow]?.stages.find((stage) => stage.id === stint.stage)
-            ?.gate === "evidence";
-        await runStint(started, state, agent, evidence, recoverySequence, {
-          recovery,
-          savedPermissions: pendingStintPermissions({
-            ...stint,
-            recovery: { ...recovery, state: "resuming" },
-          }),
-          fallbackReason: reason,
-          logPath: join(root, path),
+          state: "fallback",
+          reason,
         });
-      })
-      .catch((error: unknown) => {
-        console.error("Could not recover stint:", stint.id, error);
-        warning(
-          `Could not recover stint: ${String(error)}. Repair the log storage and restart Stintwork.`,
-        );
-        refresh();
+      }
+      // Make startup cleanup durable too, before another attempt can start or the server can crash.
+      if (uncleanedAttempts.length)
+        appendRecovery({
+          type: "recovery",
+          version: 1,
+          at: new Date().toISOString(),
+          kind: "resume",
+          state: "suspended",
+        });
+      checked?.();
+      await detailReady;
+      if (closing || state.suspending) return;
+      if (
+        !state.stopRequested &&
+        !recovery.stopRequestedAt &&
+        recovery.progress?.phase !== "finalization" &&
+        !reason &&
+        recovery.state !== "fallback"
+      ) {
+        try {
+          verifyRecoveryWorktree(stint);
+        } catch (error) {
+          reason = errorText(error).text;
+        }
+      }
+      const replies = reconstructReplies(entries, recovery.progress);
+      state.queue = replies.queued;
+      state.accepted = new Map(
+        stint.events
+          .filter((event) => event.type === "developer_message")
+          .map((event) => [event.id, event.text]),
+      );
+      for (const id of replies.uncertain)
+        appendRecovery({
+          type: "event",
+          at: new Date().toISOString(),
+          event: { type: "reply_delivery", id, delivery: "uncertain" },
+        });
+      if (recovery.interruptRequestedAt && recovery.progress && recovery.attempt) {
+        appendRecovery({ type: "interrupted", at: new Date().toISOString() });
+        appendRecovery({
+          type: "recovery",
+          version: 1,
+          at: new Date().toISOString(),
+          kind: "phase",
+          attemptId: recovery.attempt.id,
+          progress: { phase: "waiting" },
+        });
+        appendRecovery({
+          type: "event",
+          at: new Date().toISOString(),
+          event: { type: "conversation_state", state: "waiting" },
+        });
+        recovery.progress = { ...recovery.progress, phase: "waiting", reply: undefined };
+        recovery.interruptRequestedAt = undefined;
+      }
+      const entry: StintLogEntry = {
+        type: "recovery",
+        version: 1,
+        at: new Date().toISOString(),
+        kind: "resume",
+        state: recovery.state === "fallback" ? "fallback" : "resuming",
+        ...(recovery.reason ? { reason: recovery.reason } : {}),
+      };
+      ensureLocalIgnore(root);
+      appendRecovery(entry);
+      refresh();
+      const project = resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot);
+      const workItem = project.workItems.find((item) => item.slug === stint.workItem);
+      const evidence =
+        !!workItem &&
+        project.workflows[workItem.workflow]?.stages.find((stage) => stage.id === stint.stage)
+          ?.gate === "evidence";
+      await runStint(started, state, agent, evidence, recoverySequence, {
+        recovery,
+        savedPermissions: pendingStintPermissions({
+          ...stint,
+          recovery: { ...recovery, state: "resuming" },
+        }),
+        fallbackReason: reason,
+        logPath: join(root, path),
       });
+    };
+    const startRecovery = (checked?: () => void) =>
+      Promise.resolve()
+        .then(() => continueRecovery(checked))
+        .catch((error: unknown) => {
+          // Shutdown must still cancel an agent that recovery already started.
+          if (!state.handle) state.recoveryBlocked = true;
+          state.retryRecovery = undefined;
+          state.startupCleanupBlocked = false;
+          state.cleanupReason = undefined;
+          console.error("Could not recover stint:", stint.id, error);
+          warning(
+            `Could not recover stint: ${String(error)}. Repair the log storage and restart Stintwork.`,
+          );
+          refresh();
+        })
+        // Every early return, including shutdown, must release a waiting retry request.
+        .finally(() => checked?.());
+    state.preparation = startRecovery();
   }
   return Object.assign(
     async () => {
@@ -1778,7 +3150,10 @@ export function addStintRoutes(
         [...active.values()].map(async (state) => {
           const suspension = state.suspend?.();
           // Close bindings only after the launcher has synchronously disabled permission logging.
-          if (state.suspending) permissions.clear(state.id);
+          if (state.suspending) {
+            clearQuestions(state.id);
+            permissions.clear(state.id);
+          }
           state.setupCancellation?.abort();
           await suspension;
           if (!state.suspending && !state.recoveryBlocked) await state.handle?.cancel();
@@ -1790,12 +3165,16 @@ export function addStintRoutes(
             activeStintIds.delete(state.id);
         }),
       );
+      clearQuestions();
       permissions.clear();
     },
     {
       isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
+      hasCleanupBlock: (slug: string) => !!active.get(slug)?.startupCleanupBlocked,
       workflowWrites,
       hasPermissionBinding: permissions.has,
+      hasQuestionBinding: (stintId: string, requestId: string) =>
+        questions.get(stintId)?.has(requestId) ?? false,
       recover,
     },
   );

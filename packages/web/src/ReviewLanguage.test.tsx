@@ -393,6 +393,7 @@ test.each([
     </LanguageProvider>,
   );
   expect(screen.getByText(proposal.details)).toBeInTheDocument();
+  expect(screen.getByText("记忆提议")).toBeVisible();
   expect(screen.getByRole("region", { name: "GLOSSARY.md 的差异" }).textContent).toBe(
     proposal.diff,
   );

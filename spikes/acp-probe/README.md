@@ -28,7 +28,7 @@ The probe records `agy --version` and starts `agy acp` without extra flags. It
 uses existing authentication and records authentication errors and advertised
 methods; it never authenticates or logs in. No adapter prefix is supported.
 
-All five scenarios record capabilities, session settings, command and permission
+The original five scenarios record capabilities, session settings, command and permission
 observations, cancellation and process cleanup. Resume counts updates received
 during `session/load` and, when also advertised, `session/resume` in separate
 new processes, then tests recall. Ask mode uses the advertised default until an
@@ -110,7 +110,35 @@ own repository. All session working directories are absolute fixture paths.
 | `commands` | Wait up to five seconds for command discovery; try `/probe-skill`, then `$probe-skill` in a new session only for Codex if needed. Success means the reply contains `PROBE-SKILL-OK`. |
 | `permission` | Stintwork Ask-mode permission requests, full tool/options shape, allow-once creating a file, and reject-once leaving it absent in a second session. No permission request means rejection is unproven (`unsupported`), unless the reject run creates the file (`fail`). |
 | `cancel` | Send the SDK cancellation notification eight seconds after prompting for `sleep 60`; measure prompt-resolution latency and require `cancelled`. Early completion fails the check. |
+| `questions` | Advertise form elicitation, request a structured question, accept its first choices, and record requests, completions and whether one reached the client. |
 | `resume` | Remember HERON, kill the original process, initialize another, load/resume the same session, and check the new reply. Session-list-only capability is logged but cannot prove resume support. |
+
+Run the structured-question variants from the repository root:
+
+```sh
+node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant default
+node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant plan
+node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant plan-edit
+node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant plan-then-default
+node spikes/acp-probe/probe.mjs --agent claude --scenario questions --question-variant default
+```
+
+`default` is implicit and leaves the new session's advertised mode unchanged, even if
+`PROBE_MODE` is set. Claude's default run asks it to use AskUserQuestion. The Codex
+`plan` variant selects an advertised Plan mode or mode config option; if neither is
+advertised it reports `unsupported` without prompting. `plan-edit` selects
+`collaboration_mode=plan` and asks for a fixture file edit without a question.
+`plan-then-default` asks the structured question in Plan, requests a switch to
+`collaboration_mode=default` in the same session, and then asks for the edit;
+it records the switch response or error and still runs the edit prompt if the switch
+is rejected. Both record the edit reply, permission requests and file existence;
+file absence is an observation rather than a probe failure. They require an advertised
+`collaboration_mode` Plan option and report `unsupported` without it. The scenario records the
+variant, raw new-session modes and config options, selected mode, every incoming
+request method, full form request and response (`connections[].elicitations`), completion notification, update kinds,
+and prompt stop reason. A completed prompt without an elicitation is `unsupported`,
+not proof that the agent cannot ask questions in other modes. URL elicitations are
+recorded and declined. Answers are automatic probe data, not user decisions.
 
 The permission scenario defaults to `--permission-mode ask`: it calls the same
 `permissionPolicy` in `packages/core/src/permission-levels.ts` as the agent launcher

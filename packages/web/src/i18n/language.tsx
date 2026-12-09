@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type CoreText, isCoreTextMessage, readCoreTextWire } from "@stintwork/core";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { type Catalog, en } from "./en";
 import { zhCN } from "./zh-CN";
 
 export type Language = "en" | "zh-CN";
 export const languageStorageKey = "stintwork.language";
 
-function detectLanguage(): Language {
+function storedLanguage(): Language | null {
   try {
     const stored = localStorage.getItem(languageStorageKey);
     if (stored === "en" || stored === "zh-CN") return stored;
   } catch {}
+  return null;
+}
+
+function detectLanguage(): Language {
   return navigator.languages.some((language) => language.split("-")[0].toLowerCase() === "zh")
     ? "zh-CN"
     : "en";
+}
+
+function saveProjectLanguage(language: Language) {
+  void fetch("/api/project/language", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ language }),
+  }).catch(() => {});
 }
 
 const LanguageContext = createContext<{
@@ -24,15 +36,54 @@ const LanguageContext = createContext<{
   setLanguage: (language: Language) => void;
 }>({ t: en, language: "en", setLanguage: () => {} });
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, updateLanguage] = useState(detectLanguage);
+export function LanguageProvider({
+  children,
+  syncProject = false,
+}: {
+  children: ReactNode;
+  syncProject?: boolean;
+}) {
+  const [stored] = useState(storedLanguage);
+  const [language, updateLanguage] = useState(() => stored ?? detectLanguage());
+  const changed = useRef(false);
+
+  useEffect(() => {
+    if (!syncProject) return;
+    let mounted = true;
+    void fetch("/api/project/language")
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null)
+      .then((value: unknown) => {
+        if (!mounted || changed.current) return;
+        const preference =
+          value &&
+          typeof value === "object" &&
+          "language" in value &&
+          (value.language === "en" || value.language === "zh-CN")
+            ? value.language
+            : null;
+        if (stored) {
+          if (stored !== preference) saveProjectLanguage(stored);
+        } else if (preference) {
+          updateLanguage(preference);
+          try {
+            localStorage.setItem(languageStorageKey, preference);
+          } catch {}
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [stored, syncProject]);
 
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
 
   function setLanguage(choice: Language) {
+    changed.current = true;
     updateLanguage(choice);
+    if (syncProject) saveProjectLanguage(choice);
     try {
       localStorage.setItem(languageStorageKey, choice);
     } catch {}

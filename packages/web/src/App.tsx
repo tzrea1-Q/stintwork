@@ -5,7 +5,7 @@ import { useProjectSnapshot } from "./useProjectSnapshot";
 
 export function App() {
   return (
-    <LanguageProvider>
+    <LanguageProvider syncProject>
       <Project />
     </LanguageProvider>
   );

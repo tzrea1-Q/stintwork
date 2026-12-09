@@ -21,9 +21,15 @@ test.each([
   "%s keeps slow recovery visible with Stop, blocked Start and unchanged content",
   async (language, label) => {
     localStorage.setItem(languageStorageKey, language);
+    let finishStop!: (response: Response) => void;
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => new Promise(() => {})),
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            finishStop = resolve;
+          }),
+      ),
     );
     const item = recoverySnapshot().workItems[0];
     const card = render(
@@ -42,15 +48,22 @@ test.each([
     const recovery = document.querySelector(".stint-recovery");
     expect(recovery?.querySelector('[data-slot="card-header"]')).toHaveTextContent(label);
     expect(
-      screen.getByRole("button", { name: language === "en" ? "Start stint" : "开始 Stint" }),
+      screen.getByRole("button", {
+        name: language === "en" ? /^Start(?: .+)? stint$/ : /^开始.* Stint$/,
+      }),
     ).toBeDisabled();
-    const stop = screen.getByRole("button", {
-      name: language === "en" ? "Stop stint" : "停止 Stint",
-    });
-    stop.focus();
-    await userEvent.setup().keyboard("{Enter}");
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: language === "en" ? "More actions" : "更多操作" }),
+    );
+    const end = language === "en" ? "End stint without approving" : "结束 Stint，暂不批准";
+    await user.click(screen.getByRole("menuitem", { name: end }));
+    const stop = within(screen.getByRole("alertdialog")).getByRole("button", { name: end });
+    await user.click(stop);
     expect(fetch).toHaveBeenCalledWith("/api/stints/recovery-stint/stop", { method: "POST" });
     expect(stop).toBeDisabled();
+    finishStop(new Response("{}", { status: 202 }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(screen.getByRole("log")).toHaveTextContent("Agent content 原文");
     const details = screen.getAllByText(language === "en" ? "Recovery details" : "恢复详情")[0];
     await userEvent.setup().click(details);

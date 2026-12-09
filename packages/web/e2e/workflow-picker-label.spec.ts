@@ -4,6 +4,12 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { richSnapshot } from "./rich.fixture";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
   test(`workflow label stays single during dismissal in ${language}`, async ({ page }) => {

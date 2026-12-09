@@ -3,10 +3,16 @@ import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { motionBoardSnapshot, moveMotionCard } from "./motion-board.fixture";
 import { longTaskBudgetMs, sampleElementFrames, sampleFrames } from "./support/frames";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 test.use({ contextOptions: { reducedMotion: "no-preference", colorScheme: "light" } });
 
 for (const initialView of ["pipeline", "overview"] as const) {
-  test(`revealing Pipeline from ${initialView} does not animate cards, while opening the panel still does`, async ({
+  test(`revealing Pipeline from ${initialView} does not animate cards, while opening the conversation preserves the board`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -34,14 +40,12 @@ for (const initialView of ["pipeline", "overview"] as const) {
           expect(card[key]).toBe(frames[0][index][key]);
       });
     }
-    const reflow = sampleElementFrames(page, ".stage-column .work-item", 600);
-    await page.locator('[data-work-item="motion-0"]').click();
-    const reflowFrames = await reflow;
-    expect(
-      reflowFrames.some((frame) =>
-        frame.some((card) => Math.hypot(card.translateX, card.translateY) > 1),
-      ),
-    ).toBe(true);
+    const card = page.locator('[data-work-item="motion-0"]');
+    await card.click();
+    await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
+    await expect(page.locator(".pipeline-main")).toBeHidden();
+    await page.getByRole("button", { name: "Close work item" }).click();
+    await expect(card).toBeVisible();
   });
 }
 

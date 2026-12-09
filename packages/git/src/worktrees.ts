@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CoreTextError } from "@stintwork/core";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -10,18 +11,30 @@ function git(root: string, args: string[]) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 1000,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
   });
 }
+const execute = promisify(execFile);
+async function gitAsync(root: string, args: string[]) {
+  return (
+    await execute("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 1000,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    })
+  ).stdout;
+}
 
-export function listWorkItemWorktrees(repoRoot: string) {
+function parseWorktrees(repoRoot: string, commonDirectory: string, records: string) {
   const root = realpathSync(repoRoot);
   const parent = join(dirname(root), `${basename(root)}-worktrees`);
-  const commonDir = resolve(root, git(root, ["rev-parse", "--git-common-dir"]).trim());
+  const commonDir = resolve(root, commonDirectory.trim());
   const registryPath = join(commonDir, "worktrees");
   if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new CoreTextError({ code: "git.worktreeSymlink" });
   const worktrees = new Map<string, { path: string; branch: string }>();
-  for (const record of git(root, ["worktree", "list", "--porcelain", "-z"]).split("\0\0")) {
+  for (const record of records.split("\0\0")) {
     const fields = record.split("\0");
     const path = fields.find((field) => field.startsWith("worktree "))?.slice(9);
     const branch = fields.find((field) => field.startsWith("branch refs/heads/"))?.slice(18);
@@ -42,6 +55,64 @@ export function listWorkItemWorktrees(repoRoot: string) {
       (path) => join(commonDir, path),
     ),
   };
+}
+
+export function listWorkItemWorktrees(repoRoot: string) {
+  return parseWorktrees(
+    repoRoot,
+    git(repoRoot, ["rev-parse", "--git-common-dir"]),
+    git(repoRoot, ["worktree", "list", "--porcelain", "-z"]),
+  );
+}
+
+export async function listWorkItemWorktreesAsync(repoRoot: string) {
+  const common = await gitAsync(repoRoot, ["rev-parse", "--git-common-dir"]);
+  const records = await gitAsync(repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+  return parseWorktrees(repoRoot, common, records);
+}
+
+export async function workItemBaseCommitAsync(root: string, slug: string): Promise<string> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug))
+    throw new CoreTextError({ code: "git.invalidSlug" });
+  const branch = `stintwork/${slug}`;
+  let base: string;
+  try {
+    base = (await gitAsync(root, ["config", "--get", `branch.${branch}.stintwork-base`])).trim();
+  } catch (error) {
+    if ((error as { code?: number }).code !== 1) throw error;
+    base =
+      (await gitAsync(root, ["reflog", "show", "--format=%H %gs", `refs/heads/${branch}`]))
+        .trim()
+        .split("\n")
+        .reverse()
+        .find((entry) => /^[a-f\d]+ branch: Created from /i.test(entry))
+        ?.split(" ")[0] ?? "";
+  }
+  if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(base))
+    throw new Error("Cannot determine the worktree's creation base commit.");
+  return base;
+}
+
+export async function workItemFilesDivergedAsync(
+  root: string,
+  slug: string,
+  base: string,
+): Promise<boolean> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug))
+    throw new CoreTextError({ code: "git.invalidSlug" });
+  if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(base))
+    throw new CoreTextError({ code: "git.invalidBase" });
+  const scope = `.scratch/${slug}/`;
+  try {
+    await gitAsync(root, ["--literal-pathspecs", "diff", "--quiet", base, "--", scope]);
+  } catch (error) {
+    if ((error as { code?: number }).code !== 1) throw error;
+    return true;
+  }
+  return (
+    (await gitAsync(root, ["--literal-pathspecs", "ls-files", "--others", "-z", "--", scope])) !==
+    ""
+  );
 }
 
 /** New worktrees retain their creation base in Git config; older ones use the branch reflog. */

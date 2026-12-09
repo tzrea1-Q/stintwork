@@ -27,7 +27,7 @@ test("Overview opens a work item in Pipeline with keyboard and restores view on 
   const button = within(next).getByRole("button", { name: "Open" });
   button.focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog", { name: "One" })).toBeVisible();
+  expect(screen.getByRole("main", { name: "One" })).toBeVisible();
   expect(window.location.search).toContain("view=pipeline");
   expect(window.location.search).toContain("item=one");
 });

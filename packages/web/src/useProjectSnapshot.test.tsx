@@ -774,7 +774,7 @@ test("stint messages share the snapshot connection, merge chunks and finish with
   send(3, { type: "event", at, event: { type: "message_delta", id: "1", text: "world" } });
   send(2, { type: "event", at, event: { type: "message_delta", id: "1", text: "Stale text" } });
   expect(result.current.snapshot?.workItems[0].activeStint?.events).toEqual([
-    { type: "message", id: "1", text: "Hello world" },
+    { type: "message", id: "1", text: "Hello world", at },
   ]);
   const permission = {
     type: "permission" as const,
@@ -786,7 +786,7 @@ test("stint messages share the snapshot connection, merge chunks and finish with
   };
   send(4, { type: "event", at, event: permission });
   expect(result.current.snapshot?.workItems[0].activeStint?.events).toEqual([
-    { type: "message", id: "1", text: "Hello world" },
+    { type: "message", id: "1", text: "Hello world", at },
     permission,
   ]);
   expect(result.current.connection).toBe("live");

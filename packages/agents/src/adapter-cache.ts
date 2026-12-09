@@ -67,6 +67,8 @@ export type AgentPreparationOptions = {
   stallTimeoutMs?: number;
   onProgress?: (event: AgentPreparationEvent) => void;
   beforePrepare?: (event: AgentPreparationEvent, signal: AbortSignal) => Promise<void>;
+  onConfigOptions?: (options: unknown[]) => void;
+  onModelOptionsProbe?: (model: string, options: unknown[]) => void;
 };
 
 export class InstalledAgentInitializationError extends Error {}

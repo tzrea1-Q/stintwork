@@ -204,6 +204,41 @@ test("real fake-ACP handshake failure selects bundled with a visible reason", as
   expect(await calls()).toHaveLength(2);
 });
 
+test("the installed start handshake forwards advertised options", async () => {
+  const { options } = await fixture();
+  const seen: unknown[][] = [];
+  const probed: string[] = [];
+  await prepareAgentForStint(
+    {
+      ...options,
+      onConfigOptions: (items) => seen.push(items),
+      onModelOptionsProbe: (model) => probed.push(model),
+    },
+    (request) => {
+      expect(request.probeModelOptions).toBe(true);
+      expect(request.probeModelOptionsTimeoutMs).toBe(3000);
+      request.onEvent({
+        type: "other",
+        kind: "config_option_update",
+        update: {
+          configOptions: [
+            { id: "model", name: "Model", currentValue: "a", options: [{ name: "A", value: "a" }] },
+          ],
+        },
+      });
+      request.onEvent({
+        type: "other",
+        kind: "model_options_probe",
+        update: { model: "a", configOptions: [] },
+      });
+      return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+    },
+  );
+  expect(seen).toHaveLength(1);
+  expect(seen[0][0]).toMatchObject({ id: "model" });
+  expect(probed).toEqual(["a"]);
+});
+
 test.each(["claude", "codex"] as const)(
   "%s: installed initialize rejection prepares bundled once with handshake failed reason",
   async (agent) => {

@@ -30,9 +30,9 @@ test.each(["Escape", "outside"])(
         </SheetContent>
       </Sheet>,
     );
-    const start = screen.getByRole("button", { name: "Start stint" });
+    const start = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
     await user.click(start);
-    await screen.findByRole("heading", { name: "Read first" });
+    await screen.findByRole("heading", { name: `Reads ${brief.pointers.length} files` });
     await user.tab({ shift: true });
     expect(screen.getByRole("button", { name: "Start" })).toHaveFocus();
     await user.tab();
@@ -72,8 +72,9 @@ test.each([
     </LanguageProvider>,
   );
   expect(screen.getByText(reason)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "开始 Stint" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^开始.* Stint$/ })).toBeDisabled();
   localStorage.removeItem(languageStorageKey);
+  localStorage.removeItem("stintwork.modelPicker");
 });
 const agents = [codexProfile];
 
@@ -90,7 +91,7 @@ test.each(["close", "unmount"])("%s cancels a pending preparation request", asyn
   );
   const user = userEvent.setup();
   const view = render(<TicketBriefPreview item={item} ticket={ticket} />);
-  await user.click(screen.getByRole("button", { name: en.stints.startStint }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await screen.findByRole("heading", { name: en.stints.fullPrompt });
   await user.click(screen.getByRole("button", { name: en.stints.start }));
   expect(signal?.aborted).toBe(false);
@@ -122,8 +123,8 @@ afterEach(() => {
 });
 
 test.each([
-  ["en", "Start stint", "Read first", "Start", "Codex’s sandbox"],
-  ["zh-CN", "开始 Stint", "先阅读", "开始", "Codex 的沙盒"],
+  ["en", "Start stint", `Reads ${brief.pointers.length} files`, "Start", "Codex’s sandbox"],
+  ["zh-CN", "开始 Stint", `读取 ${brief.pointers.length} 个文件`, "开始", "Codex 的沙盒"],
 ])(
   "%s brief announces a start refusal once, separately from the safety warning",
   async (language, open, ready, start, warning) => {
@@ -167,7 +168,7 @@ test("Chinese brief translates the Codex permission warning, not the agent promp
       <TicketBriefPreview item={item} ticket={ticket} />
     </LanguageProvider>,
   );
-  await userEvent.setup().click(screen.getByRole("button", { name: "开始 Stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^开始.* Stint$/ }));
   expect(
     await screen.findByText(
       "Codex 的沙盒可以不经问询执行命令。Stintwork 只能控制 Codex 发出的请求；命令和工作树外的访问可能不会产生请求。",
@@ -189,7 +190,7 @@ test("Chinese brief translates pointer reasons, preserving paths, decision title
       <TicketBriefPreview item={item} ticket={ticket} />
     </LanguageProvider>,
   );
-  await userEvent.setup().click(screen.getByRole("button", { name: "开始 Stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^开始.* Stint$/ }));
   expect((await screen.findByText(/项目约定与 Agent 指令/)).closest("li")).toHaveTextContent(
     "AGENTS.md",
   );
@@ -221,7 +222,7 @@ test("resume preview shows the checkpoint alongside the handoff and changed spec
   });
   vi.stubGlobal("fetch", previewFetch(resumed));
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Start stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Checkpoint commit" });
   expect(sheet.getByText("0123456789abcdef", { selector: "code" })).toBeInTheDocument();
@@ -243,48 +244,34 @@ test("opens the drawer's brief sheet, shows every section and copies the exact p
   const fetch = previewFetch();
   vi.stubGlobal("fetch", fetch);
   render(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const preview = within(screen.getByRole("dialog", { name: "Brief preview" }));
-  await preview.findByRole("heading", { name: "Read first" });
-  for (const heading of [
-    "Agent",
-    "Skill",
-    "Read first",
-    "Last handoff",
-    "Changed since the last handoff",
-    "Full prompt",
-  ]) {
+  await preview.findByRole("heading", { name: `Reads ${brief.pointers.length} files` });
+  for (const heading of ["Model", `Reads ${brief.pointers.length} files`, "Full prompt"]) {
     expect(preview.getByRole("heading", { name: heading })).toBeInTheDocument();
   }
+  expect(preview.getByText("First stint: no earlier handoff.")).toHaveClass(
+    "text-muted-foreground",
+  );
+  expect(preview.queryByRole("heading", { name: "Last handoff" })).not.toBeInTheDocument();
   expect(
-    preview
-      .getByText("None — start from the project conventions and work item scope.")
-      .closest("[data-slot=empty]"),
-  ).toBeInTheDocument();
+    preview.queryByRole("heading", { name: "Changed since the last handoff" }),
+  ).not.toBeInTheDocument();
   expect(
     preview.getByText(
       (_text, element) => element?.tagName === "PRE" && element.textContent === brief.prompt,
     ),
-  ).toHaveClass("overflow-auto");
+  ).toHaveClass("whitespace-pre-wrap");
   for (const pointer of brief.pointers) {
     expect(preview.getByText(pointer.path, { selector: "li code" })).toBeInTheDocument();
     expect(
       preview.getByText(pointer.path, { selector: "li code" }).closest("li"),
     ).toHaveTextContent(pointer.reason.text);
   }
-  expect(preview.getByText(`/implement ${ticketPath}`, { selector: "code" })).toBeInTheDocument();
-  expect(
-    preview.getByText("None — start from the project conventions and work item scope."),
-  ).toBeInTheDocument();
-  expect(preview.getByText("None.")).toBeInTheDocument();
-  expect(
-    preview.getByText("Where the handoff and the files disagree, the files win.", {
-      selector: "p",
-    }),
-  ).toBeInTheDocument();
-  expect(preview.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Codex");
-  await user.click(preview.getByRole("combobox", { name: "Agent" }));
-  expect(screen.getByRole("option", { name: "Codex" })).not.toHaveAttribute(
+
+  expect(preview.getByRole("button", { name: "Model" })).toHaveTextContent("Codex");
+  await user.click(preview.getByRole("button", { name: "Model" }));
+  expect(screen.getByRole("button", { name: "Codex" })).not.toHaveAttribute(
     "aria-disabled",
     "true",
   );
@@ -305,7 +292,7 @@ test("opens the drawer's brief sheet, shows every section and copies the exact p
     "/api/agents",
     expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),
   );
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(5);
 });
 
 test("blocked and resolved implementation tickets show disabled reasons, and Ship cannot start", () => {
@@ -314,17 +301,17 @@ test("blocked and resolved implementation tickets show disabled reasons, and Shi
   const { rerender } = render(
     <TicketBriefPreview item={item} ticket={{ ...ticket, blocked: true, blockedBy: [1] }} />,
   );
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Start stint" })).toHaveAccessibleDescription(
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveAccessibleDescription(
     "Blocked by ticket 01.",
   );
   rerender(<TicketBriefPreview item={item} ticket={{ ...ticket, resolved: true }} />);
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Start stint" })).toHaveAccessibleDescription(
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveAccessibleDescription(
     "This ticket is resolved.",
   );
   rerender(<WorkItemDrawer item={{ ...item, stage: "ship" }} onClose={vi.fn()} />);
-  for (const action of screen.getAllByRole("button", { name: "Start stint" })) {
+  for (const action of screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })) {
     expect(action).toBeDisabled();
     expect(action).toHaveAccessibleDescription("This stage has no stint skill.");
   }
@@ -336,9 +323,9 @@ test("Escape closes only the preview and returns focus to Start stint", async ()
   vi.stubGlobal("fetch", previewFetch());
   const closeDrawer = vi.fn();
   render(<WorkItemDrawer item={item} onClose={closeDrawer} />);
-  const start = screen.getByRole("button", { name: "Start stint" });
+  const start = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
   await user.click(start);
-  await screen.findByRole("heading", { name: "Read first" });
+  await screen.findByRole("heading", { name: `Reads ${brief.pointers.length} files` });
   expect(screen.getByRole("button", { name: "Close brief preview" })).toHaveFocus();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
@@ -359,7 +346,7 @@ test("load failures display the server reason without enabling Start", async () 
       ),
   );
   render(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(
     await within(screen.getByRole("dialog", { name: "Brief preview" })).findByRole("alert"),
   ).toHaveTextContent("Blocked by ticket 01.");
@@ -372,7 +359,7 @@ test("closing during loading cancels the preview request, and a live resolved ti
   const fetch = vi.fn().mockImplementation(() => new Promise(() => {}));
   vi.stubGlobal("fetch", fetch);
   const { rerender } = render(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(
     within(screen.getByRole("dialog", { name: "Brief preview" })).getByRole("status"),
   ).toHaveTextContent("Reading the brief…");
@@ -380,7 +367,7 @@ test("closing during loading cancels the preview request, and a live resolved ti
   expect(fetch.mock.calls[2][1].signal).toBe(signal);
   fireEvent.click(screen.getByRole("button", { name: "Close brief preview" }));
   expect(signal.aborted).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   rerender(
     <WorkItemDrawer
       item={{ ...item, tickets: [{ ...ticket, resolved: true }] }}
@@ -390,9 +377,9 @@ test("closing during loading cancels the preview request, and a live resolved ti
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Tickets" }));
   expect(screen.getByText("Resolved")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Start stint" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Start(?: .+)? stint$/ })).not.toBeInTheDocument();
   rerender(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
 });
 
@@ -401,7 +388,7 @@ test("clipboard failure keeps the full prompt available for manual copying", asy
   vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Clipboard denied"));
   vi.stubGlobal("fetch", previewFetch());
   render(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await user.click(await screen.findByRole("button", { name: "Copy prompt" }));
   await waitFor(() =>
     expect(
@@ -431,7 +418,7 @@ test("future handoff and changed-path inputs render as structured brief sections
   });
   vi.stubGlobal("fetch", previewFetch(resumed));
   render(<WorkItemDrawer item={item} onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(
     await screen.findByRole("heading", { name: "Last handoff (stint-001, Codex)" }),
   ).toBeInTheDocument();
@@ -486,7 +473,7 @@ test.each(["en", "zh-CN"] as const)(
         <TicketBriefPreview item={item} ticket={ticket} />
       </LanguageProvider>,
     );
-    await user.click(screen.getByRole("button", { name: t.stints.startStint }));
+    await user.click(screen.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }));
     await screen.findByRole("heading", { name: t.stints.fullPrompt });
     await user.click(screen.getByRole("button", { name: t.stints.start }));
     const progress = {
@@ -517,7 +504,9 @@ test.each(["en", "zh-CN"] as const)(
       }),
     );
     expect(
-      screen.getByText(t.stints.preparation.phases.installing, { exact: true }),
+      screen
+        .getByText(t.stints.preparation.phases.installing, { exact: true })
+        .closest('[role="status"]'),
     ).toHaveAttribute("role", "status");
     const indicator = screen.getByRole("progressbar", { name: t.stints.preparation.progress });
     expect(indicator).not.toHaveAttribute("aria-valuenow");
@@ -541,7 +530,9 @@ test.each(["en", "zh-CN"] as const)(
     });
     expect(await screen.findByText("Offline fixture failure")).toHaveAttribute("role", "alert");
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("button", { name: t.stints.startStint })).toHaveFocus();
+    expect(
+      screen.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }),
+    ).toHaveFocus();
   },
 );
 
@@ -571,7 +562,7 @@ test.each([
   );
   const user = userEvent.setup();
   render(<TicketBriefPreview item={item} ticket={ticket} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(await screen.findByText(en.stints.preparation.states[state])).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
   if (state === "login-required")
@@ -599,7 +590,7 @@ test("closing an explicit start cancels it; cancellation is available during ver
     }),
   );
   render(<TicketBriefPreview item={item} ticket={ticket} />);
-  const trigger = screen.getByRole("button", { name: "Start stint" });
+  const trigger = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
   await user.click(trigger);
   await screen.findByRole("heading", { name: "Full prompt" });
   await user.click(screen.getByRole("button", { name: "Start" }));
@@ -648,7 +639,7 @@ test("a new preparation clears cached readiness, keeps phase metadata and resets
     }),
   );
   render(<TicketBriefPreview item={item} ticket={ticket} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   expect(
     await screen.findByText(en.stints.preparation.states.ready, { exact: true }),
   ).toBeInTheDocument();
@@ -740,8 +731,11 @@ test.each([en, zhCN])(
         <TicketBriefPreview item={item} ticket={ticket} />
       </LanguageProvider>,
     );
-    await user.click(screen.getByRole("button", { name: t.stints.startStint }));
-    expect(await screen.findByText(t.stints.preparation.reasons.unverified)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }));
+    const helper = await screen.findByText(t.stints.notPreparedExplanation);
+    expect(screen.queryByText(t.stints.chooseAgent)).not.toBeInTheDocument();
+    await user.click(helper);
+    expect(screen.getByText(t.stints.preparation.reasons.unverified)).toBeVisible();
     expect(
       screen.queryByText(`${t.stints.preparation.source}: ${t.stints.preparation.bundled}`),
     ).not.toBeInTheDocument();
@@ -773,7 +767,7 @@ test("retry retains the bundled selection version, size and executable until res
     }),
   );
   render(<TicketBriefPreview item={item} ticket={ticket} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   await user.click(await screen.findByRole("button", { name: "Start" }));
   await send({
     type: "preparation",
@@ -803,8 +797,8 @@ test("retry retains the bundled selection version, size and executable until res
 });
 
 test.each([
-  ["en", "Start stint", "Agent", "Experimental"],
-  ["zh-CN", "开始 Stint", "Agent", "实验性"],
+  ["en", "Start stint", "Model", "Experimental"],
+  ["zh-CN", "开始 Stint", "模型", "实验性"],
 ])(
   "%s brief marks experimental agents in the selector and readiness",
   async (language, start, agentLabel, label) => {
@@ -840,10 +834,12 @@ test.each([
       </LanguageProvider>,
     );
     await user.click(screen.getByRole("button", { name: start }));
-    const picker = await screen.findByRole("combobox", { name: agentLabel });
+    const picker = await screen.findByRole("button", { name: agentLabel });
     await user.click(picker);
-    await user.click(screen.getByRole("option", { name: `Grok Build (${label})` }));
-    expect(picker).toHaveTextContent(`Grok Build (${label})`);
+    await user.click(screen.getByRole("button", { name: "Grok Build" }));
+    expect(picker).not.toHaveTextContent("Grok Build");
+    await user.click(screen.getByRole("option", { name: /Default model|默认模型/ }));
+    expect(picker).toHaveTextContent("Grok Build");
     expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -852,9 +848,9 @@ test.each([
           : "使用你已安装的 Grok Build 和登录状态。",
       ),
     ).toBeInTheDocument();
-    await user.click(picker);
-    await user.click(screen.getByRole("option", { name: `Antigravity CLI (${label})` }));
-    expect(picker).toHaveTextContent(`Antigravity CLI (${label})`);
+    await user.click(screen.getByRole("button", { name: "Antigravity CLI" }));
+    await user.click(screen.getByRole("option", { name: /Default model|默认模型/ }));
+    expect(picker).toHaveTextContent("Antigravity CLI");
     expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -871,11 +867,73 @@ test("Cancel closes the brief without starting and warning uses a callout", asyn
   vi.stubGlobal("fetch", fetch);
   const user = userEvent.setup();
   render(<TicketBriefPreview item={item} ticket={ticket} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const dialog = await screen.findByRole("dialog", { name: "Brief preview" });
   const callout = await within(dialog).findByRole("alert", { name: /warning/i });
   expect(callout).toHaveTextContent(/sandbox/i);
   await user.click(within(dialog).getByRole("button", { name: /^Cancel$/ }));
   expect(screen.queryByRole("dialog", { name: "Brief preview" })).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => url === "/api/stints")).toBe(false);
+});
+
+test("long brief starts collapsed and expands without truncating content", async () => {
+  const user = userEvent.setup();
+  const longText = "long-content-".repeat(100);
+  vi.stubGlobal("fetch", previewFetch({ ...brief, prompt: longText }));
+  render(<TicketBriefPreview item={item} ticket={ticket} />);
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
+  const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
+  const prompt = (await sheet.findByRole("heading", { name: "Full prompt" })).closest("details");
+  expect(prompt).not.toHaveAttribute("open");
+  const summary = prompt?.querySelector("summary");
+  expect(summary).toBeTruthy();
+  if (summary) await user.click(summary);
+  expect(prompt).toHaveAttribute("open");
+  expect(within(prompt as HTMLElement).getByText(longText)).toHaveClass("whitespace-pre-wrap");
+  const reads = sheet
+    .getByRole("heading", { name: `Reads ${brief.pointers.length} files` })
+    .closest("details");
+  expect(reads).not.toHaveAttribute("open");
+});
+
+test.each([en, zhCN])(
+  "settings keep readiness beside the agent and show one helper ($language)",
+  async (t) => {
+    localStorage.setItem(languageStorageKey, t === en ? "en" : "zh-CN");
+    vi.stubGlobal("fetch", previewFetch());
+    const user = userEvent.setup();
+    render(
+      <LanguageProvider>
+        <TicketBriefPreview item={item} ticket={ticket} />
+      </LanguageProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ }));
+    const sheet = within(screen.getByRole("dialog", { name: t.stints.briefPreview }));
+    const helper = await sheet.findByText(t.stints.notPreparedExplanation);
+    const agent = sheet.getByRole("button", { name: t.stints.modelPicker.model });
+    const badge = sheet.getByText(t.stints.preparation.states["not-prepared"], { exact: true });
+    expect(agent.parentElement).toContainElement(badge);
+    await user.click(agent);
+    expect(screen.getByRole("button", { name: t.conversation.settingsPermission })).toBeVisible();
+    expect(agent.closest(".grid")).not.toContainElement(helper);
+    expect(sheet.queryByText(t.stints.chooseAgent)).not.toBeInTheDocument();
+  },
+);
+
+test("a changed brief retains the handoff and changes sections even without a handoff", async () => {
+  vi.stubGlobal("fetch", previewFetch({ ...brief, lastHandoff: null, changedPaths: [specPath] }));
+  render(<TicketBriefPreview item={item} ticket={ticket} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
+  const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
+  expect(await sheet.findByRole("heading", { name: "Last handoff" })).toBeInTheDocument();
+  expect(
+    sheet.getByRole("heading", { name: "Changed since the last handoff" }),
+  ).toBeInTheDocument();
+  const changes = sheet
+    .getByRole("heading", { name: "Changed since the last handoff" })
+    .closest("section");
+  expect(
+    within(changes as HTMLElement).getByText(specPath, { selector: "code" }),
+  ).toBeInTheDocument();
+  expect(sheet.queryByText(en.stints.firstHandoff)).not.toBeInTheDocument();
 });
