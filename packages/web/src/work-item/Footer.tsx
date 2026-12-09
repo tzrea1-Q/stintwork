@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { RequestArea } from "./requests/RequestArea";
 import { developerRequests } from "./requests/queue";
 import type { DrawerState } from "./useDrawerState";
+import { nextStartPreventsManualStart } from "./next-start";
 export function Footer({
   state,
   conversation = false,
@@ -52,36 +53,36 @@ export function Footer({
     (!starting || item.hasCloseStageProgress) &&
     (!!item.activeStint || requestsPending);
   const stageAction =
-    showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint);
+    showStageAction &&
+    !nextStartPreventsManualStart(item.nextStart) &&
+    !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
     return gateAction.confirmationDialog;
   const secondaryActions = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
-      {showStageAction &&
-        item.sequence?.state !== "paused" &&
-        !(conversation && item.stints.length === 0 && !item.activeStint) && (
-          <section
-            aria-label={t.stints.stageStintSection}
-            className={
-              startPrimary && !requestsPending
-                ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
-                : "contents [&_.brief-action]:mb-0"
-            }
-          >
-            <h3 className="sr-only">
-              {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
-            </h3>
-            <StageBriefPreview
-              conversational={conversation}
-              item={item}
-              agents={state.agents}
-              workflows={workflows}
-              githubReadOnly={githubReadOnly}
-            />
-          </section>
-        )}
+      {stageAction && item.sequence?.state !== "paused" && (
+        <section
+          aria-label={t.stints.stageStintSection}
+          className={
+            startPrimary && !requestsPending
+              ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
+              : "contents [&_.brief-action]:mb-0"
+          }
+        >
+          <h3 className="sr-only">
+            {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
+          </h3>
+          <StageBriefPreview
+            conversational={conversation}
+            item={item}
+            agents={state.agents}
+            workflows={workflows}
+            githubReadOnly={githubReadOnly}
+          />
+        </section>
+      )}
       {nextTicket && item.sequence?.state !== "paused" && (
         <div
           className={
@@ -138,7 +139,7 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col lg:max-h-[60%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-y-auto lg:max-h-[60%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >

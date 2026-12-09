@@ -192,3 +192,44 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   }
 }
+
+test("login-required banner fits a Chinese mobile drawer", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubLanguagePreference(page, "zh-CN");
+  const { snapshot, active } = largeRequestFixture();
+  const item = snapshot.workItems[0];
+  const finished = {
+    ...active,
+    stage: "clarify",
+    ticket: null,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+  };
+  item.workflow = "feature";
+  item.stage = "spec";
+  item.column = "spec";
+  item.activeStint = null;
+  item.stints = [summarizeStint(finished)];
+  item.nextStart = {
+    workItem: item.slug,
+    cause: { stage: "clarify", commit: "abc" },
+    targetStage: "spec",
+    agent: "codex",
+    settings: { permissionLevel: "ask" },
+    startId: "start",
+    attempts: [{ id: "next" }],
+    state: "blocked",
+    lastFailure: { code: "login-required" },
+  };
+  snapshot.agents = [{ ...codexProfile, displayName: "Codex" }];
+  snapshot.attentionItems = [];
+  await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+  await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+  await page.route("**/api/stints/*", (route) => route.fulfill({ json: { stint: finished } }));
+  await page.goto(`/?view=pipeline&item=${item.slug}`);
+  await page.evaluate(() => document.fonts.ready);
+  await expect(page.getByText(zhCN.conversation.nextStart.login, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: zhCN.conversation.nextStart.copy })).toBeVisible();
+  await assertLayout(page);
+  await page.screenshot({ path: info.outputPath("login-required-zh-mobile.png") });
+});

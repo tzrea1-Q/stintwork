@@ -43,6 +43,7 @@ import {
 import { formatDuration } from "./timeline/duration";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
+import { nextStartPreventsManualStart } from "./next-start";
 
 export function conversationSegments(stints: StintSummary[], active: Stint | null) {
   const byId = new Map(stints.map((stint) => [stint.id, stint]));
@@ -609,9 +610,7 @@ export function Conversation({
                 {state.showStageAction &&
                   state.stage &&
                   !item.activeStint &&
-                  !["close-pending", "ready", "starting", "uncertain"].includes(
-                    item.nextStart?.state ?? "",
-                  ) && (
+                  !nextStartPreventsManualStart(item.nextStart) && (
                     <>
                       <StageBriefPreview
                         conversational

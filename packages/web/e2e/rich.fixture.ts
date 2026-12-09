@@ -118,9 +118,10 @@ export function richSnapshotWithEveryKind(): ProjectSnapshot {
     {
       id: "handoff-1",
       kind: "handoff-unresolved",
-      workItem: a2.slug,
+      // a2's ticket stints are in its close-stage card (M23 ticket 01); keep this one separate.
+      workItem: a0.slug,
       ticket: 2,
-      stintId: a2.stints[0]?.id ?? "s",
+      stintId: a0.stints[0]?.id ?? "s",
       agent,
       title: "Unresolved handoff",
       details: "**Which export format?** The agent stopped before choosing CSV or JSON.",

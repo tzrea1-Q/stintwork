@@ -100,5 +100,12 @@ export async function assertLayout(
   page: Page,
   options?: Parameters<typeof collectLayoutIssues>[0],
 ) {
-  deepStrictEqual(await page.evaluate(collectLayoutIssues, options), []);
+  // Motion layout animations move elements with transforms for a few frames; measure once settled.
+  let issues: string[] = [];
+  for (let attempt = 0; attempt < 20; attempt++) {
+    issues = await page.evaluate(collectLayoutIssues, options);
+    if (!issues.length) return;
+    await page.waitForTimeout(100);
+  }
+  deepStrictEqual(issues, []);
 }

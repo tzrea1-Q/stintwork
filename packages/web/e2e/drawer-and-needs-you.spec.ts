@@ -597,7 +597,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.locator("#needs-you-trigger").click();
       const sheet = page.locator(".needs-you-queue");
       const items = sheet.locator("[data-attention-kind]");
-      await expect(items).toHaveCount(8);
+      await expect(items).toHaveCount(9);
       const priority = [
         "permission",
         "reply",

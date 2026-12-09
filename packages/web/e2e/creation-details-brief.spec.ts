@@ -62,7 +62,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(folder).toHaveAttribute("aria-invalid", "true");
         await expect(folder).toHaveAccessibleDescription(t.slugInput.hint);
         await folder.fill("fix-login");
-        await expect(create.getByRole("button", { name: t.planning.create.submit })).toBeEnabled();
+        await expect(create.getByRole("button", { name: t.planning.create.submit, exact: true })).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("creation.png") });
         await page.keyboard.press("Escape");

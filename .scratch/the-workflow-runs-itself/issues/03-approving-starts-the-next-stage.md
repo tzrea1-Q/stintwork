@@ -40,3 +40,9 @@ Until 05 adds ticket selection, entering an implementation stage with tickets re
 - Typecheck, lint (14 warnings) and format pass.
 - Not yet tried: an approval that starts a real agent. Ticket 10's walkthrough covers it.
 
+
+2026-12-09 — Claude: Follow-up after a full browser-suite run.
+- The footer no longer offers a manual stage start while a next-start intent is `close-pending`, `ready`, `starting` or `uncertain`. A shared helper keeps it consistent with the empty conversation. The height-capped footer now scrolls.
+- `next-start.spec.ts` failed intermittently at 390–1440 px because `assertLayout` measured the drawer while Motion's `layout="position"` transform was still moving the footer. `assertLayout` now re-measures for up to two seconds until the layout settles; a real overflow still fails. A zh-CN 390 px login-required case was added.
+- Two specs had drifted from earlier tickets. `creation-details-brief` now selects "Create" exactly, since ticket 04 added "Create and start…". In the Needs-you fixture, the handoff item moved off a2: since ticket 01, a2's ticket stints belong in its close-stage card, which also adds one queue item.
+- Full browser suite before these fixes: 1,193 passed, 18 failed. After them, the affected specs pass, and `appearance` and `motion-board` pass on rerun.
