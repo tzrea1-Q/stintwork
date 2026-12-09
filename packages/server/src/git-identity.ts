@@ -15,8 +15,6 @@ function identityReader(directory: string): ((ref?: string) => string | undefine
       "GIT_REPLACE_REF_BASE",
       "GIT_NAMESPACE",
       "GIT_CONFIG",
-      "GIT_CONFIG_GLOBAL",
-      "GIT_CONFIG_SYSTEM",
       "GIT_CONFIG_COUNT",
       "GIT_CONFIG_PARAMETERS",
     ].some((name) => process.env[name])

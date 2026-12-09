@@ -3,7 +3,6 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { composeWorkItemFiles, type RepoFiles, type Warning } from "@stintwork/core";
 import {
@@ -16,6 +15,12 @@ import {
 } from "@stintwork/git";
 import { createNodeRepoFiles, projectPaths } from "./repo-files.js";
 import { headIdentity } from "./git-identity.js";
+import {
+  attributesPath,
+  configEnvironment,
+  configInputs,
+  inputIdentity,
+} from "./git-config-inputs.js";
 
 function within(path: string, scope: string) {
   return path === scope || path.startsWith(`${scope}${sep}`);
@@ -72,20 +77,11 @@ function scopedIndex(path: string, hashLength: number): Map<string, string> | un
 function divergenceEnvironment(
   root: string,
   effectiveConfig: string | undefined,
+  configPaths: readonly string[],
+  attributes: string | undefined,
 ): { key: string; index: Map<string, string> } | undefined {
   if (effectiveConfig === undefined) return;
-  if (
-    [
-      "GIT_INDEX_FILE",
-      "GIT_CONFIG_GLOBAL",
-      "GIT_CONFIG_SYSTEM",
-      "XDG_CONFIG_HOME",
-      "GIT_EXTERNAL_DIFF",
-      "GIT_DIFF_OPTS",
-      "GIT_ATTR_NOSYSTEM",
-      "GIT_CONFIG_NOSYSTEM",
-    ].some((name) => process.env[name])
-  )
+  if (["GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS"].some((name) => process.env[name]))
     return;
   const head = headIdentity(root);
   if (!head) return;
@@ -101,39 +97,14 @@ function divergenceEnvironment(
       : gitdir;
     const index = scopedIndex(join(gitdir, "index"), head.length / 2);
     if (!index) return;
-    const configs = [
-      join(common, "config"),
-      join(gitdir, "config.worktree"),
-      join(homedir(), ".gitconfig"),
-      join(homedir(), ".config/git/config"),
-      "/etc/gitconfig",
-    ];
-    for (const file of configs) {
-      const entry = lstatSync(file, { throwIfNoEntry: false });
-      if (entry?.isSymbolicLink()) return;
-      if (
-        entry &&
-        /attributesfile|\[(?:include|filter|diff)(?:\s|\])/i.test(readFileSync(file, "utf8"))
-      )
-        return;
-    }
-    const paths: string[] = [];
-    function visit(path: string) {
-      const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      if (entry?.isSymbolicLink()) throw new Error("Cannot cache symlinked Git inputs");
-      paths.push(
-        `${path}:${entry ? `${entry.ino}:${entry.mtimeNs}:${entry.ctimeNs}:${entry.size}:${entry.mode}` : "missing"}`,
-      );
-    }
-    for (const path of [
-      ...configs.filter((path) => path !== join(common, "config")),
+    const paths = inputIdentity([
+      ...configPaths.filter((path) => path !== join(common, "config")),
       join(common, "info/attributes"),
       join(root, ".gitattributes"),
       join(root, ".scratch/.gitattributes"),
-      join(homedir(), ".config/git/attributes"),
-      "/etc/gitattributes",
-    ])
-      visit(path);
+      attributesPath(attributes, root),
+      ...(process.env.GIT_ATTR_NOSYSTEM ? [] : ["/etc/gitattributes"]),
+    ]);
     return { key: JSON.stringify([effectiveConfig, paths]), index };
   } catch {
     return;
@@ -177,12 +148,7 @@ function worktreeExists(path: string) {
 
 function gitMetadataVersion(discovery: ReturnType<typeof listWorkItemWorktrees>) {
   const roots = [discovery.registryPath, ...discovery.gitPaths];
-  const paths = [
-    ...roots,
-    join(homedir(), ".gitconfig"),
-    join(homedir(), ".config/git/config"),
-    "/etc/gitconfig",
-  ];
+  const paths = [...roots];
   for (const root of roots) {
     if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
     for (const name of readdirSync(root).sort()) {
@@ -223,36 +189,79 @@ export function createProjectFiles(
   const divergenceEnvironments = new Map<string, string>();
   const baseVersions = new Map<string, string>();
   let effectiveConfig: string | undefined;
+  let configPaths: string[] = [];
+  let configVersion: string | undefined;
+  let configEnv: string | undefined;
+  let attributes: string | undefined;
+  const getEnvironment = () =>
+    divergenceEnvironment(
+      root,
+      configVersion === undefined ? undefined : effectiveConfig,
+      configPaths,
+      attributes,
+    );
   function metadataChanged() {
     if (!discovery) return false;
     try {
       if (
-        [
-          "GIT_CONFIG",
-          "GIT_CONFIG_GLOBAL",
-          "GIT_CONFIG_SYSTEM",
-          "GIT_CONFIG_COUNT",
-          "GIT_CONFIG_PARAMETERS",
-          "XDG_CONFIG_HOME",
-        ].some((name) => process.env[name])
+        [...discovery.worktrees.values()].some(({ path }) => !worktreeExists(path)) ||
+        gitMetadataVersion(discovery) !== metadataVersion ||
+        (configEnv !== undefined && configEnv !== configEnvironment())
       )
         return true;
-      for (const file of [
-        join(dirname(discovery.registryPath), "config"),
-        join(homedir(), ".gitconfig"),
-        join(homedir(), ".config/git/config"),
-        "/etc/gitconfig",
-      ]) {
-        const entry = lstatSync(file, { throwIfNoEntry: false });
-        if (entry?.isSymbolicLink()) return true;
-        if (entry && /\[include/i.test(readFileSync(file, "utf8"))) return true;
-      }
-      return (
-        [...discovery.worktrees.values()].some(({ path }) => !worktreeExists(path)) ||
-        gitMetadataVersion(discovery) !== metadataVersion
-      );
+      if (configVersion === undefined) return "unknown" as const;
+      return inputIdentity(configPaths) !== configVersion;
     } catch {
-      return true;
+      return "unknown" as const;
+    }
+  }
+  type ConfigSnapshot = {
+    parsed: ReturnType<typeof configInputs>;
+    version: string;
+    env: string;
+  };
+  function* configRead(head: string): Generator<void, ConfigSnapshot | undefined, string> {
+    const knownPaths = configPaths;
+    const before = inputIdentity(knownPaths);
+    const env = configEnvironment();
+    const output = yield;
+    const parsed = configInputs(output, root, head);
+    if (env !== configEnvironment()) return;
+    if (JSON.stringify(parsed.paths) === JSON.stringify(knownPaths))
+      return { parsed, version: before, env };
+    const version = inputIdentity(parsed.paths);
+    const confirmed = yield;
+    if (
+      confirmed !== output ||
+      env !== configEnvironment() ||
+      inputIdentity(parsed.paths) !== version
+    )
+      return;
+    return { parsed, version, env };
+  }
+  const configArgs = ["config", "--null", "--list", "--show-origin"];
+  function readConfig(head: string): ConfigSnapshot | undefined {
+    try {
+      const steps = configRead(head);
+      let step = steps.next();
+      while (!step.done)
+        step = steps.next(execFileSync("git", configArgs, { cwd: root, encoding: "utf8" }));
+      return step.value;
+    } catch {
+      return;
+    }
+  }
+  async function readConfigAsync(head: string): Promise<ConfigSnapshot | undefined> {
+    try {
+      const steps = configRead(head);
+      let step = steps.next();
+      while (!step.done)
+        step = steps.next(
+          (await promisify(execFile)("git", configArgs, { cwd: root, encoding: "utf8" })).stdout,
+        );
+      return step.value;
+    } catch {
+      return;
     }
   }
   async function seed(slug: string) {
@@ -260,27 +269,17 @@ export function createProjectFiles(
     const next = await listWorkItemWorktreesAsync(root);
     const before = gitMetadataVersion(next);
     if (initial !== undefined && initial !== before) return;
-    let output: string | undefined;
-    try {
-      output = (
-        await promisify(execFile)("git", ["config", "--null", "--list"], {
-          cwd: root,
-          encoding: "utf8",
-        })
-      ).stdout;
-    } catch {
-      return;
-    }
-    if (gitMetadataVersion(next) !== before) return;
-    applyDiscovery(next, output, before);
+    const config = await readConfigAsync(join(dirname(next.registryPath), "HEAD"));
+    if (!config || gitMetadataVersion(next) !== before) return;
+    applyDiscovery(next, config, before);
     const worktree = next.worktrees.get(slug);
-    const environment = divergenceEnvironment(root, effectiveConfig);
+    const environment = getEnvironment();
     if (!worktree || !environment) return;
     const base = await workItemBaseCommitAsync(root, slug);
     const key = divergenceIdentity(root, slug, base, environment);
     if (!key) return;
     const differs = await workItemFilesDivergedAsync(root, slug, base);
-    const after = divergenceEnvironment(root, effectiveConfig);
+    const after = getEnvironment();
     if (gitMetadataVersion(next) !== before || divergenceIdentity(root, slug, base, after) !== key)
       return;
     bases.set(slug, base);
@@ -301,22 +300,19 @@ export function createProjectFiles(
   }
   function applyDiscovery(
     next: ReturnType<typeof listWorkItemWorktrees>,
-    output: string | undefined,
+    snapshot: ConfigSnapshot | undefined,
     version: string,
   ) {
     const previous = discovery;
     discovery = next;
     let config: Map<string, string> | undefined;
-    try {
-      if (output === undefined) throw new Error("Git config unavailable");
-      const entries = output
-        .split("\0")
-        .filter(Boolean)
-        .map((entry): [string, string] => {
-          const at = entry.indexOf("\n");
-          return [at < 0 ? entry : entry.slice(0, at), at < 0 ? "" : entry.slice(at + 1)];
-        });
+    if (snapshot) {
+      const { entries, paths } = snapshot.parsed;
+      configPaths = paths;
+      configVersion = snapshot.version;
+      configEnv = snapshot.env;
       config = new Map(entries);
+      attributes = config.get("core.attributesfile");
       effectiveConfig = createHash("sha256")
         .update(
           JSON.stringify(
@@ -324,9 +320,10 @@ export function createProjectFiles(
           ),
         )
         .digest("hex");
-    } catch {
+    } else {
       effectiveConfig = undefined;
-      /* Fall back to full invalidation when effective config is unavailable. */
+      configVersion = undefined;
+      configEnv = undefined;
     }
     for (const [slug, worktree] of discovery.worktrees) {
       const configured = config?.get(`branch.stintwork/${slug}.stintwork-base`);
@@ -371,16 +368,8 @@ export function createProjectFiles(
       try {
         const before = discovery ? gitMetadataVersion(discovery) : undefined;
         const next = listWorkItemWorktrees(root);
-        let output: string | undefined;
-        try {
-          output = execFileSync("git", ["config", "--null", "--list"], {
-            cwd: root,
-            encoding: "utf8",
-          });
-        } catch {
-          /* Unavailable config invalidates divergence caches. */
-        }
-        applyDiscovery(next, output, before ?? gitMetadataVersion(next));
+        const config = readConfig(join(dirname(next.registryPath), "HEAD"));
+        applyDiscovery(next, config, before ?? gitMetadataVersion(next));
       } catch (error) {
         bases.clear();
         divergence.clear();
@@ -397,7 +386,7 @@ export function createProjectFiles(
     const overlays = new Map<string, RepoFiles>();
     const worktreePaths = new Map<string, string>();
     const watchPaths = projectPaths.map((path) => join(root, path));
-    const environment = divergenceEnvironment(root, effectiveConfig);
+    const environment = getEnvironment();
     if (discovery) {
       for (const [slug, worktree] of discovery.worktrees) {
         let port = overlayCaches.get(worktree.path);
@@ -445,7 +434,7 @@ export function createProjectFiles(
                 }
               : null,
           );
-          const settledEnvironment = key ? divergenceEnvironment(root, effectiveConfig) : undefined;
+          const settledEnvironment = key ? getEnvironment() : undefined;
           const settledKey = divergenceIdentity(root, slug, base, settledEnvironment);
           if (settledKey) {
             divergenceKeys.set(slug, settledKey);
@@ -490,6 +479,6 @@ export function createProjectFiles(
 export type ProjectFilesReader = ((
   changedPaths?: readonly string[],
 ) => ReturnType<ReturnType<typeof createProjectFiles>>) & {
-  metadataChanged(): boolean;
+  metadataChanged(): boolean | "unknown";
   seed?(slug: string): Promise<void>;
 };

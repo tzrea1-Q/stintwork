@@ -16,7 +16,7 @@ import { createCheckpoint, ensureWorktree, listWorkItemWorktrees } from "@stintw
 import { afterEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { liveUpdateLimitMs, nextSnapshot } from "../test/snapshots.js";
-import { createProjectServer } from "./index.js";
+import { createProjectServer, metadataRefreshDue } from "./index.js";
 import { projectLocalApprovals } from "./approval-head.js";
 import { createChecks } from "./checks.js";
 import { createReviewEvidenceReader } from "./review-evidence.js";
@@ -837,4 +837,221 @@ test("failed discovery does not reuse a worktree whose parent became a symlink",
   expect(value.warnings).toEqual([
     expect.objectContaining({ message: expect.stringContaining("must not be a symlink") }),
   ]);
+});
+
+test.each(["xdg", "global", "symlink", "include", "includeIf", "filter"])(
+  "caches Git metadata with %s configuration and notices input edits",
+  async (kind) => {
+    const home = await mkdtemp(join(tmpdir(), "stintwork-git-home-"));
+    const previous = { ...process.env };
+    try {
+      process.env.HOME = home;
+      const config = join(home, "config");
+      const included = join(home, "included");
+      if (kind === "xdg") {
+        process.env.XDG_CONFIG_HOME = join(home, "xdg");
+        await write(home, "xdg/git/config", "[user]\n name = Initial\n");
+      } else if (kind === "global") {
+        process.env.GIT_CONFIG_GLOBAL = config;
+        await writeFile(config, "[user]\n name = Initial\n");
+      } else if (kind === "symlink") {
+        await writeFile(config, "[user]\n name = Initial\n");
+        await symlink(config, join(home, ".gitconfig"));
+      } else {
+        await writeFile(
+          join(home, ".gitconfig"),
+          kind === "filter"
+            ? '[filter "lfs"]\n clean = cat\n'
+            : `[${kind === "include" ? "include" : 'includeIf "onbranch:main"'}]\n path = included\n`,
+        );
+      }
+      const { root } = await fixture([], true);
+      const read = createProjectFiles(root);
+      read();
+      await read.seed("first");
+      expect(
+        await traceGit(root, () => {
+          expect(read.metadataChanged()).toBe(false);
+          read([]);
+        }),
+      ).toEqual([]);
+      const target =
+        kind === "xdg"
+          ? join(home, "xdg/git/config")
+          : kind === "global" || kind === "symlink"
+            ? config
+            : kind === "filter"
+              ? join(home, ".gitconfig")
+              : included;
+      await writeFile(target, "[user]\n name = Changed\n");
+      expect(read.metadataChanged()).toBe(true);
+      read([]);
+      expect(read.metadataChanged()).toBe(false);
+      expect(
+        await traceGit(root, () => {
+          read([]);
+        }),
+      ).toEqual([]);
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key];
+      Object.assign(process.env, previous);
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test("unknown metadata or refs use a five-second backstop while known changes refresh immediately", () => {
+  expect(metadataRefreshDue("unknown", true, 4999)).toBe(false);
+  expect(metadataRefreshDue("unknown", true, 5000)).toBe(true);
+  expect(metadataRefreshDue(false, false, 4999)).toBe(false);
+  expect(metadataRefreshDue(false, false, 5000)).toBe(true);
+  expect(metadataRefreshDue(true, false, 0)).toBe(true);
+  expect(metadataRefreshDue(false, true, 10000)).toBe(false);
+});
+
+test("configuration environment changes and onbranch includes invalidate discovery", async () => {
+  const home = await mkdtemp(join(tmpdir(), "stintwork-git-home-"));
+  const previousHome = process.env.HOME;
+  const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    process.env.HOME = home;
+    process.env.GIT_CONFIG_GLOBAL = join(home, "config");
+    await writeFile(
+      process.env.GIT_CONFIG_GLOBAL,
+      '[includeIf "onbranch:other"]\n path = missing\n',
+    );
+    const { root } = await fixture([], true);
+    const read = createProjectFiles(root);
+    read();
+    expect(read.metadataChanged()).toBe(false);
+    await writeFile(join(home, "missing"), "[user]\n name = Included\n");
+    expect(read.metadataChanged()).toBe(true);
+    read([]);
+    expect(read.metadataChanged()).toBe(false);
+    execFileSync("git", ["switch", "--quiet", "-c", "other"], { cwd: root });
+    expect(read.metadataChanged()).toBe(true);
+    read([]);
+    expect(read.metadataChanged()).toBe(false);
+    process.env.GIT_CONFIG_GLOBAL = join(home, "different");
+    expect(read.metadataChanged()).toBe(true);
+    read([]);
+    expect(read.metadataChanged()).toBe(false);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("an indeterminate config identity remains unknown and a read retries discovery", async () => {
+  const home = await mkdtemp(join(tmpdir(), "stintwork-git-home-"));
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  const previousHome = process.env.HOME;
+  const config = join(home, "config");
+  try {
+    process.env.HOME = home;
+    process.env.GIT_CONFIG_GLOBAL = config;
+    await writeFile(config, "[user]\n name = Tests\n");
+    const { root } = await fixture([], true);
+    const read = createProjectFiles(root);
+    read();
+    await rm(config);
+    await symlink("config", config);
+    expect(read.metadataChanged()).toBe("unknown");
+    expect(read([]).warnings).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("Cannot discover worktrees") }),
+    ]);
+    expect(read.metadataChanged()).toBe("unknown");
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("changing one worktree base keeps other divergence caches", async () => {
+  const home = await mkdtemp(join(tmpdir(), "stintwork-git-home-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const { root } = await fixture([], true);
+    await ensureWorktree(root, "inactive");
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        "New base",
+      ],
+      { cwd: root },
+    );
+    const read = createProjectFiles(root);
+    read();
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    execFileSync("git", ["config", "branch.stintwork/first.stintwork-base", head], { cwd: root });
+    const calls = await traceGit(root, () => {
+      read([]);
+    });
+    expect(
+      calls.filter(
+        ({ argv }) =>
+          (argv.includes("diff") || argv.includes("ls-files")) &&
+          argv.includes(".scratch/inactive/"),
+      ),
+    ).toEqual([]);
+    expect(
+      calls.some(({ argv }) => argv.includes("diff") && argv.includes(".scratch/first/")),
+    ).toBe(true);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("known config inputs need only one Git config read for discovery and seed", async () => {
+  const home = await mkdtemp(join(tmpdir(), "stintwork-git-home-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const { root, project } = await fixture([], true);
+    await project.stop();
+    const read = createProjectFiles(root);
+    read();
+    execFileSync("git", ["config", "user.name", "Updated"], { cwd: root });
+    const refresh = await traceGit(root, () => {
+      read([]);
+    });
+    expect(
+      refresh.filter(({ argv }) => argv.includes("config") && argv.includes("--list")),
+    ).toHaveLength(1);
+    await rm(join(root, "git-trace.jsonl"), { force: true });
+    const seeded = await traceGit(root, () => read.seed("first"));
+    expect(
+      seeded.filter(({ argv }) => argv.includes("config") && argv.includes("--list")),
+    ).toHaveLength(1);
+    execFileSync("git", ["config", "include.path", "missing-include"], { cwd: root });
+    await rm(join(root, "git-trace.jsonl"), { force: true });
+    const changedInputs = await traceGit(root, () => {
+      read([]);
+    });
+    expect(
+      changedInputs.filter(({ argv }) => argv.includes("config") && argv.includes("--list")),
+    ).toHaveLength(2);
+    expect(read.metadataChanged()).toBe(false);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  }
 });

@@ -84,6 +84,14 @@ const localSafetyRoutes = [
   /^\/api\/work-items\/[^/]+\/checks\/cancel$/,
 ];
 
+export function metadataRefreshDue(
+  changed: boolean | "unknown",
+  refsKnown: boolean,
+  elapsed: number,
+) {
+  return changed === true || ((!refsKnown || changed === "unknown") && elapsed >= 5_000);
+}
+
 export function createProjectServer(
   repoRoot: string,
   webRoot = fileURLToPath(new URL("../../web/dist/", import.meta.url)),
@@ -480,6 +488,7 @@ export function createProjectServer(
       : undefined;
   }
   let observedRefs = currentRefs();
+  let lastMetadataRefresh = Date.now();
   let lastBroadcast = JSON.stringify(coreTextWire(snapshot));
   let watcher: FSWatcher | undefined;
   let watcherReady = false;
@@ -793,6 +802,7 @@ export function createProjectServer(
     const previousPaths = watchedPaths;
     snapshot = readSnapshot(paths);
     observedRefs = currentRefs();
+    lastMetadataRefresh = Date.now();
     if (previousTracker !== snapshot.setup.tracker) {
       trackerGeneration++;
       clearGithub();
@@ -1818,7 +1828,15 @@ export function createProjectServer(
               scheduleRefresh(paths);
             } else {
               const refs = currentRefs();
-              if (!refs || refs !== observedRefs || readProjectFiles.metadataChanged()) {
+              const metadata = readProjectFiles.metadataChanged();
+              const changed = metadata === true || (!!refs && refs !== observedRefs);
+              if (
+                metadataRefreshDue(
+                  changed ? true : metadata,
+                  !!refs,
+                  Date.now() - lastMetadataRefresh,
+                )
+              ) {
                 observedRefs = refs;
                 refresh();
               }

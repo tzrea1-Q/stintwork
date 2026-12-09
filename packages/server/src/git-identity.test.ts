@@ -34,6 +34,17 @@ test("identities follow loose, packed, detached and ambiguous refs", () => {
     expect(branchIdentity(root)).toBeUndefined();
     git("checkout", "--quiet", "--detach");
     expect(branchIdentity(root)).toBe("HEAD");
+    for (const name of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]) {
+      vi.stubEnv(name, "/unrelated");
+      expect(headIdentity(root)).toBe(head);
+      vi.unstubAllEnvs();
+    }
+    for (const name of ["GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"]) {
+      vi.stubEnv(name, "1");
+      expect(headIdentity(root)).toBeUndefined();
+      expect(refIdentity(root, "refs/heads/main")).toBeUndefined();
+      vi.unstubAllEnvs();
+    }
     vi.stubEnv("GIT_DIR", "/unrelated");
     expect(headIdentity(root)).toBeUndefined();
     expect(refIdentity(root, "refs/heads/main")).toBeUndefined();
