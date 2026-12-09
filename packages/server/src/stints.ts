@@ -1063,6 +1063,173 @@ export function addStintRoutes(
       return undefined;
     }
   }
+  function ticketSelectionStarted(id: string) {
+    const log = stintFiles.read(`.stintwork/local/stints/${id}.jsonl`);
+    if (log === undefined) throw new Error("Cannot read ticket stint history");
+    return log
+      .split("\n")
+      .filter(Boolean)
+      .some((line) => {
+        const entry: unknown = JSON.parse(line);
+        if (!isStintLogEntry(entry)) throw new Error("Invalid ticket stint history");
+        return (
+          entry.type === "event" &&
+          entry.event.type === "other" &&
+          entry.event.kind === "sequence_selection_started"
+        );
+      });
+  }
+  async function continueTicketSequence(workItem: string) {
+    await startingIntents.get(workItem);
+    if (closing || active.has(workItem)) return;
+    const project = readProjectFiles();
+    const indexed = indexStints(project.files);
+    if (indexed.warnings.length) return;
+    const history = indexed.stints.filter((entry) => entry.workItem === workItem);
+    const previous = history[0];
+    if (
+      previous?.status !== "finished" ||
+      previous.ticket === null ||
+      !previous.checkpointCommit ||
+      !previous.handoff ||
+      !previous.events.some(
+        (event) => event.type === "other" && event.kind === "sequence_unattended_finish",
+      ) ||
+      ticketSelectionStarted(previous.id)
+    )
+      return;
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    snapshot.warnings.push(...project.warnings);
+    const item = snapshot.workItems.find((entry) => entry.slug === workItem);
+    if (!item || item.merged || item.stage !== previous.stage) return;
+    const worktree = project.worktreePaths.get(workItem);
+    if (
+      !worktree ||
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() !==
+        previous.checkpointCommit
+    )
+      return;
+    const prior = readStartIntent(root, workItem);
+    if (
+      prior &&
+      (!["started", "superseded"].includes(prior.state) ||
+        (prior.cause.stage === previous.stage &&
+          prior.cause.ticket === previous.ticket &&
+          prior.cause.commit === previous.checkpointCommit))
+    )
+      return;
+    const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, workItem);
+    let selection: ReturnType<typeof selectNextTicket>;
+    try {
+      const current = readStartIntent(root, workItem);
+      const stint = readStint(stintFiles, previous.id);
+      if (
+        active.has(workItem) ||
+        startingIntents.has(workItem) ||
+        (current?.startId ?? null) !== (prior?.startId ?? null) ||
+        (current?.state ?? null) !== (prior?.state ?? null) ||
+        !stint ||
+        ticketSelectionStarted(previous.id)
+      )
+        return;
+      const log = join(root, `.stintwork/local/stints/${previous.id}.jsonl`);
+      appendStintLog(log, {
+        type: "event",
+        at: new Date().toISOString(),
+        event: { type: "other", kind: "sequence_selection_started", update: {} },
+      });
+      selection =
+        trackerUnavailable(item, snapshot, true) ||
+        !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
+          ? { kind: "tracker-unavailable" }
+          : selectNextTicket(item.tickets);
+      appendStintLog(log, {
+        type: "event",
+        at: new Date().toISOString(),
+        event: { type: "other", kind: "sequence_selection_evaluated", update: { selection } },
+      });
+    } finally {
+      release();
+    }
+    refresh();
+    if (selection.kind !== "ready") return;
+    const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+    if (!agent) return;
+    const intent: StartIntent = {
+      workItem,
+      cause: { stage: item.stage, ticket: previous.ticket, commit: previous.checkpointCommit },
+      targetStage: item.stage,
+      ticket: selection.ticket,
+      agent,
+      settings: nextStartSettings(
+        history,
+        indexed.stints,
+        agent,
+        snapshot.permissionLevel ?? defaultPermissionLevel,
+        catalog.entries[agent]?.options,
+      ),
+      startId: randomUUID(),
+      state: "ready",
+      attempts: [],
+    };
+    reserveAndDispatch(intent, intent.state, prior ?? null);
+  }
+  function recoverUnrecordedReReview(fix: Stint, history: Stint[]) {
+    if (
+      !checks ||
+      active.has(fix.workItem) ||
+      fix.kind !== "fix" ||
+      fix.status !== "finished" ||
+      !fix.error?.startsWith("re-review-unrecorded:") ||
+      !fix.checkpointCommit ||
+      !fix.handoff ||
+      hasUnresolvedHandoff(fix.handoff.unresolved)
+    )
+      return;
+    const previous = readStartIntent(root, fix.workItem);
+    if (previous?.state !== "started" || previous.stintId !== fix.id) return;
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    const item = snapshot.workItems.find((entry) => entry.slug === fix.workItem);
+    if (
+      !item ||
+      item.stage !== fix.stage ||
+      gateStints(item, snapshot.workflows).at(-1)?.id !== fix.id
+    )
+      return;
+    const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+    const intent: StartIntent = {
+      workItem: fix.workItem,
+      cause: { stage: item.stage, commit: fix.checkpointCommit, reReview: { fixStintId: fix.id } },
+      targetStage: item.stage,
+      agent,
+      settings: nextStartSettings(
+        history.filter((entry) => entry.workItem === fix.workItem),
+        history,
+        agent,
+        snapshot.permissionLevel ?? defaultPermissionLevel,
+        catalog.entries[agent]?.options,
+      ),
+      startId: randomUUID(),
+      state: "close-pending",
+      attempts: [],
+    };
+    if (!approvalCurrent(intent)) return;
+    const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, fix.workItem);
+    try {
+      const current = readStartIntent(root, fix.workItem);
+      if (
+        current?.startId !== previous.startId ||
+        current.state !== previous.state ||
+        active.has(fix.workItem)
+      )
+        return;
+      writeStartIntent(root, intent);
+    } finally {
+      release();
+    }
+    startReReview(intent);
+  }
   function recoverNextStarts() {
     for (const path of stintFiles.list(".stintwork/local/next-start/")) {
       if (!path.endsWith(".json")) continue;
@@ -1146,6 +1313,28 @@ export function addStintRoutes(
         reserveAndDispatch(intent, recordedState);
       } catch (error) {
         warn({ path, message: `Cannot reconcile start intent: ${String(error)}` });
+      }
+    }
+    const indexed = indexStints(readProjectFiles().files);
+    if (!indexed.warnings.length) {
+      for (const workItem of new Set(indexed.stints.map((stint) => stint.workItem))) {
+        const latest = indexed.stints.find((stint) => stint.workItem === workItem);
+        if (latest) {
+          try {
+            recoverUnrecordedReReview(latest, indexed.stints);
+          } catch (error) {
+            warn({
+              path: ".stintwork/local/stints/",
+              message: `Cannot reconcile re-review: ${String(error)}`,
+            });
+          }
+        }
+        void continueTicketSequence(workItem).catch((error) =>
+          warn({
+            path: ".stintwork/local/stints/",
+            message: `Cannot reconcile ticket sequence: ${String(error)}`,
+          }),
+        );
       }
     }
     refresh();
@@ -2281,47 +2470,9 @@ export function addStintRoutes(
           checkpointCommit &&
           details.handoff
         ) {
-          const checkpoint = checkpointCommit;
-          void (async () => {
-            await startingIntents.get(workItem);
-            if (closing || active.has(workItem)) return;
-            const project = readProjectFiles();
-            const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
-            snapshot.warnings.push(...project.warnings);
-            const item = snapshot.workItems.find((entry) => entry.slug === workItem);
-            if (
-              !item ||
-              item.stage !== started.stint.stage ||
-              trackerUnavailable(item, snapshot, true)
-            )
-              return;
-            const selection = selectNextTicket(item.tickets);
-            if (selection.kind !== "ready") return;
-            const history = indexStints(project.files).stints;
-            if (history.some((entry) => entry.workItem === workItem && entry.status === "running"))
-              return;
-            const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
-            if (!agent) return;
-            const previousIntent = readStartIntent(root, workItem);
-            const intent: StartIntent = {
-              workItem,
-              cause: { stage: item.stage, ticket, commit: checkpoint },
-              targetStage: item.stage,
-              ticket: selection.ticket,
-              agent,
-              settings: nextStartSettings(
-                history.filter((entry) => entry.workItem === workItem),
-                history,
-                agent,
-                snapshot.permissionLevel ?? defaultPermissionLevel,
-                catalog.entries[agent]?.options,
-              ),
-              startId: randomUUID(),
-              state: "ready",
-              attempts: [],
-            };
-            reserveAndDispatch(intent, intent.state, previousIntent ?? null);
-          })().catch((error) => console.error("Could not continue ticket sequence:", error));
+          void continueTicketSequence(started.stint.workItem).catch((error) =>
+            console.error("Could not continue ticket sequence:", error),
+          );
         }
         const githubNumber = /^github-(\d+)$/.exec(workItem)?.[1];
         if (

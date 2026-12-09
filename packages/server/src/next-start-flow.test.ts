@@ -329,6 +329,23 @@ test.each([
           agentRegistry: createAgentRegistry([agent]),
         });
         const restarted = server;
+        if (scenario === "recover-ready") {
+          await restarted.start();
+          await expect
+            .poll(
+              async () =>
+                JSON.parse(
+                  await readFile(join(root, ".stintwork/local/next-start/first.json"), "utf8"),
+                ).state,
+              { timeout: 10000 },
+            )
+            .toBe("started");
+          expect(
+            (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
+              name.endsWith(".jsonl"),
+            ),
+          ).toHaveLength(2);
+        }
         await restarted.app.request("/api/project");
         await expect
           .poll(

@@ -20,9 +20,10 @@ import {
   type Stint,
   type WorkItemChecks,
 } from "@stintwork/core";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 import { writeStartIntent } from "./next-start.js";
+import * as nextStart from "./next-start.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
 const endpoint = "/api/work-items/first";
@@ -139,11 +140,100 @@ async function fixture(
   return { root, project, restart };
 }
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const { parent, project } of fixtures.splice(0)) {
     await project.stop();
     await rm(parent, { recursive: true, force: true });
   }
 });
+
+test.each(["fix-dispatch", "re-review-write"] as const)(
+  "restart without a client reconciles %s after Review completion",
+  async (boundary) => {
+    const { project, restart, root } = await fixture(
+      [findingReply, "No findings"],
+      [],
+      false,
+      false,
+      boundary === "fix-dispatch" ? [{ type: "hang" }] : [],
+    );
+    const original = nextStart.writeStartIntent;
+    let failed = false;
+    const spy = vi.spyOn(nextStart, "writeStartIntent").mockImplementation((path, intent) => {
+      if (
+        !failed &&
+        (boundary === "fix-dispatch"
+          ? intent.kind === "fix" && intent.state === "starting"
+          : !!intent.cause.reReview && intent.state === "close-pending")
+      ) {
+        failed = true;
+        throw new Error("injected intent write failure");
+      }
+      return original(path, intent);
+    });
+    const response = await post(project, "/api/stints", {
+      workItem: "first",
+      conversational: true,
+    });
+    expect(response.status).toBe(201);
+    await expect.poll(() => failed, { timeout: 20000 }).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          const snapshot = await item(project);
+          return boundary === "fix-dispatch"
+            ? snapshot.stints.some((entry) => entry.kind !== "fix" && entry.status === "finished")
+            : snapshot.stints.some((entry) => entry.kind === "fix" && entry.status === "finished");
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    spy.mockRestore();
+    const server = await restart();
+    await server.start();
+    const intentPath = join(root, ".stintwork/local/next-start/first.json");
+    await expect
+      .poll(
+        async () => {
+          const intent = JSON.parse(await readFile(intentPath, "utf8"));
+          return boundary === "fix-dispatch"
+            ? intent.kind === "fix" && intent.state === "started"
+            : !!intent.cause.reReview && intent.state === "started";
+        },
+        { timeout: 20000 },
+      )
+      .toBe(true);
+    const snapshot = await item(server);
+    expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
+    if (boundary === "re-review-write") {
+      await expect
+        .poll(
+          async () =>
+            (await item(server)).stints.filter(
+              (entry) => entry.kind !== "fix" && entry.status === "finished",
+            ).length,
+          { timeout: 10000 },
+        )
+        .toBe(2);
+      expect(
+        (await readdir(join(root, ".stintwork/local/checks"))).filter((name) =>
+          name.endsWith(".jsonl"),
+        ),
+      ).toHaveLength(1);
+    }
+    const again = await restart();
+    await again.start();
+    expect((await item(again)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
+    if (boundary === "re-review-write") {
+      expect((await item(again)).stints.filter((entry) => entry.kind !== "fix")).toHaveLength(2);
+      expect(
+        (await readdir(join(root, ".stintwork/local/checks"))).filter((name) =>
+          name.endsWith(".jsonl"),
+        ),
+      ).toHaveLength(1);
+    }
+  },
+);
 
 test("an initial Review with findings starts one automatic fix with the implementation agent", async () => {
   const { project } = await fixture(
