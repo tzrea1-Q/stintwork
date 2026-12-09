@@ -152,9 +152,7 @@ test("the drawer lists every stint in snapshot order with agent, ticket, status,
       expect(rows[index].querySelectorAll("time")[1].getAttribute("dateTime")).toBe(
         recorded.endedAt,
       );
-      expect(rows[index]).toHaveTextContent(
-        `Checkpoint commit: ${recorded.checkpointCommit?.slice(0, 7)}`,
-      );
+      expect(rows[index]).toHaveTextContent(`Checkpoint ${recorded.checkpointCommit?.slice(0, 7)}`);
     } else expect(rows[index]).toHaveTextContent("No checkpoint recorded.");
   }
 });
@@ -295,9 +293,7 @@ test("an open replay refreshes its stream, status and checkpoint when the snapsh
   expect(screen.getByRole("list", { name: "Stint history" })).toHaveTextContent(
     "Codex · Ticket 01 · interrupted",
   );
-  expect(screen.getByRole("article", { name: "Handoff" })).toHaveTextContent(
-    "Checkpoint commit: checkpo",
-  );
+  expect(screen.getByRole("article", { name: "Handoff" })).toHaveTextContent("Checkpoint checkpo");
   expect(screen.getByRole("status", { name: "Stint" })).toHaveTextContent("Stint interrupted");
 });
 

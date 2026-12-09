@@ -3,20 +3,42 @@
 import { builtInWorkflows } from "@stintwork/core";
 import { Maximize2, Minimize2, MoreHorizontal, X } from "lucide-react";
 import { m } from "motion/react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { stageName, workflowName } from "../i18n/workflow-names";
+import { MarkShipped } from "../MarkShipped";
 import { recoveryStatus } from "../StintRecovery";
 import { Button } from "../ui/Button";
+import { useReducedMotionSafe } from "../ui/motion";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogTitle,
+} from "../ui/AlertDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import { SheetTitle } from "../ui/Sheet";
 import { StatusChip } from "../ui/StatusChip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import type { DrawerState } from "./useDrawerState";
-export function Header({ state }: { state: DrawerState }) {
+export function Header({
+  state,
+  onDetails,
+  detailsButton,
+  onInspect,
+}: {
+  state: DrawerState;
+  onDetails?: () => void;
+  detailsButton?: RefObject<HTMLButtonElement>;
+  onInspect?: () => void;
+}) {
   const {
     item,
     milestone,
@@ -40,49 +62,116 @@ export function Header({ state }: { state: DrawerState }) {
     branch,
     blocked,
   } = state;
+  const reducedMotion = useReducedMotionSafe();
+  const previousStage = useRef(stage?.id);
+  const previousItem = useRef(item.slug);
+  const [stageChanged, setStageChanged] = useState(false);
+  useEffect(() => {
+    if (previousItem.current !== item.slug) {
+      previousItem.current = item.slug;
+      previousStage.current = stage?.id;
+      setStageChanged(false);
+      return;
+    }
+    if (previousStage.current === stage?.id) return;
+    previousStage.current = stage?.id;
+    setStageChanged(true);
+    const timer = setTimeout(() => setStageChanged(false), 2000);
+    return () => clearTimeout(timer);
+  }, [item.slug, stage?.id]);
+  const reviewPending = useRef(false);
+  const inspectPending = useRef(false);
+  const shippedPending = useRef(false);
+  const [shippedOpen, setShippedOpen] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState(false);
+  const endPending = useRef(false);
+  const canMarkShipped =
+    state.localTracker &&
+    !item.github &&
+    !item.worktreePath &&
+    !item.merged &&
+    item.activeStint?.status !== "running" &&
+    !item.stints.some((stint) => stint.status === "running");
+  const canCustomise = !!onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow);
+  const showReview = !!onDetails && !!item.activeStint && !!item.worktreePath;
   return (
     <m.header
       layout="position"
-      className="drawer-header relative max-h-[35%] shrink-0 overflow-y-auto px-4 py-4 sm:px-7"
+      className={
+        onDetails
+          ? "drawer-header shrink-0 border-b border-border px-4 py-1 sm:px-7"
+          : "drawer-header relative max-h-[35%] shrink-0 overflow-y-auto px-4 py-4 sm:px-7"
+      }
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <code
-          className="min-w-0 truncate font-mono text-[length:var(--detail-small-text)] text-muted-foreground"
-          data-truncate
-          title={item.slug}
-        >
-          {item.slug}
-        </code>
-        {(item.activeStint?.status === "running" ||
-          attentionCount > 0 ||
-          blocked ||
-          (!item.merged && item.stints[0]?.status === "stopped")) && (
-          <StatusChip
-            status={
-              item.activeStint?.status === "running"
-                ? "running"
-                : attentionCount
-                  ? "attention"
-                  : blocked
-                    ? "blocked"
-                    : item.merged
-                      ? "success"
-                      : "stopped"
-            }
+      <div className={"flex min-w-0 items-center gap-2"}>
+        {onDetails ? (
+          <h2
+            className="min-w-0 flex-1 truncate text-base font-semibold"
+            data-truncate
+            title={item.title}
           >
-            {item.activeStint?.status === "running"
-              ? (recoveryStatus(item.activeStint, t) ?? t.card.running)
-              : attentionCount
-                ? t.card.needsYou(attentionCount)
-                : blocked
-                  ? t.card.blocked
-                  : item.merged
-                    ? t.card.shipped
-                    : t.stints.statuses.stopped}
-          </StatusChip>
+            {item.title}
+          </h2>
+        ) : (
+          <code
+            className="min-w-0 truncate font-mono text-[length:var(--detail-small-text)] text-muted-foreground"
+            data-truncate
+            title={item.slug}
+          >
+            {item.slug}
+          </code>
         )}
-        <span className="flex-1" />
-        {onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow) && (
+        {!onDetails &&
+          (item.activeStint?.status === "running" ||
+            attentionCount > 0 ||
+            blocked ||
+            (!item.merged && item.stints[0]?.status === "stopped")) && (
+            <StatusChip
+              status={
+                item.activeStint?.status === "running"
+                  ? "running"
+                  : attentionCount
+                    ? "attention"
+                    : blocked
+                      ? "blocked"
+                      : item.merged
+                        ? "success"
+                        : "stopped"
+              }
+            >
+              {item.activeStint?.status === "running"
+                ? (recoveryStatus(item.activeStint, t) ?? t.card.running)
+                : attentionCount
+                  ? t.card.needsYou(attentionCount)
+                  : blocked
+                    ? t.card.blocked
+                    : item.merged
+                      ? t.card.shipped
+                      : t.stints.statuses.stopped}
+            </StatusChip>
+          )}
+        {!onDetails && <span className="flex-1" />}
+        {onDetails && stage && (
+          <span
+            className={`max-w-24 shrink-0 truncate rounded-full px-2 py-1 text-xs text-muted-foreground ${reducedMotion ? "" : "transition-colors"} ${stageChanged ? "bg-primary/20" : "bg-muted"}`}
+            data-truncate
+            title={stageName(workflow, stage, t)}
+          >
+            {stageName(workflow, stage, t)}
+          </span>
+        )}
+        {onDetails && (
+          <Button ref={detailsButton} size="sm" variant="secondary" onClick={onDetails}>
+            {t.conversation.details}
+          </Button>
+        )}
+        {(onInspect ||
+          canCustomise ||
+          showReview ||
+          canMarkShipped ||
+          item.activeStint?.status === "running") && (
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -102,21 +191,98 @@ export function Header({ state }: { state: DrawerState }) {
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
+                if (inspectPending.current) {
+                  inspectPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  onInspect?.();
+                }
+                if (shippedPending.current) {
+                  shippedPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  setShippedOpen(true);
+                }
+                if (endPending.current) {
+                  endPending.current = false;
+                  event.preventDefault();
+                  setEndOpen(true);
+                }
+                if (reviewPending.current) {
+                  reviewPending.current = false;
+                  event.preventDefault();
+                  moreButton.current?.focus();
+                  state.setReviewOpen(true);
+                }
                 if (customisePending.current) {
                   customisePending.current = false;
                   event.preventDefault();
                   moreButton.current?.focus();
-                  onCustomiseWorkflow(item.workflow);
+                  onCustomiseWorkflow?.(item.workflow);
                 }
               }}
             >
-              <DropdownMenuItem
-                onSelect={() => {
-                  customisePending.current = true;
-                }}
-              >
-                {t.planning.palette.customise(workflowName(workflow, t))}
-              </DropdownMenuItem>
+              {onInspect && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    inspectPending.current = true;
+                  }}
+                >
+                  {t.conversation.inspect}
+                </DropdownMenuItem>
+              )}
+              {onDetails && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="max-w-64 break-words whitespace-normal text-xs text-muted-foreground">
+                    {[
+                      item.type === "effort" ? t.card.effort : workflowName(workflow, t),
+                      milestone?.name ?? item.milestone ?? t.stints.noMilestone,
+                      stage ? stageName(workflow, stage, t) : null,
+                      branch,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {item.activeStint?.status === "running" && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    endPending.current = true;
+                  }}
+                >
+                  {t.conversation.endWithoutApproving}
+                </DropdownMenuItem>
+              )}
+              {canMarkShipped && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    shippedPending.current = true;
+                  }}
+                >
+                  {t.markShipped.mark}
+                </DropdownMenuItem>
+              )}
+              {showReview && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    reviewPending.current = true;
+                  }}
+                >
+                  {t.stints.openReview}
+                </DropdownMenuItem>
+              )}
+              {canCustomise && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    customisePending.current = true;
+                  }}
+                >
+                  {t.planning.palette.customise(workflowName(workflow, t))}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -148,7 +314,7 @@ export function Header({ state }: { state: DrawerState }) {
             <Button
               variant="ghost"
               size="icon"
-              className="size-10 shrink-0"
+              className={onDetails ? "size-8 shrink-0" : "size-10 shrink-0"}
               ref={closeButton}
               aria-label={t.stints.closeWorkItem}
               onClick={close}
@@ -160,6 +326,62 @@ export function Header({ state }: { state: DrawerState }) {
         </Tooltip>
       </div>
 
+      <MarkShipped
+        slug={item.slug}
+        head={state.mainHead}
+        open={shippedOpen}
+        onOpenChange={setShippedOpen}
+        returnFocus={moreButton}
+      />
+      <AlertDialog
+        open={endOpen}
+        onOpenChange={(open) => {
+          if (!ending) setEndOpen(open);
+        }}
+      >
+        <AlertDialogContent
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            moreButton.current?.focus();
+          }}
+        >
+          <AlertDialogTitle className="mb-3 text-lg font-medium">
+            {t.conversation.endWithoutApproving}
+          </AlertDialogTitle>
+          <p className="mb-4">{t.conversation.endWithoutApprovingDescription}</p>
+          {endError && <p role="alert">{t.conversation.actionFailed}</p>}
+          <div className="flex gap-2">
+            <AlertDialogCancel asChild>
+              <Button disabled={ending}>{t.stints.cancel}</Button>
+            </AlertDialogCancel>
+            <Button
+              variant="danger"
+              disabled={ending}
+              onClick={() => {
+                if (ending || !item.activeStint) return;
+                setEnding(true);
+                setEndError(false);
+                void fetch(`/api/stints/${encodeURIComponent(item.activeStint.id)}/stop`, {
+                  method: "POST",
+                })
+                  .then((response) => {
+                    if (!response.ok) throw new Error();
+                    toast.success(t.actionToast.stintStopped);
+                    setEndOpen(false);
+                  })
+                  .catch(() => {
+                    toast.error(t.actionToast.failed);
+                    setEndError(true);
+                  })
+                  .finally(() => setEnding(false));
+              }}
+            >
+              {t.conversation.endWithoutApproving}
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
       {refreshing && (
         <p role="status" className="px-4 text-sm text-muted-foreground sm:px-7">
           {t.board.githubStatus.pending}
@@ -173,47 +395,49 @@ export function Header({ state }: { state: DrawerState }) {
           </Button>
         </div>
       )}
-      <div className="drawer-identity my-3 min-w-0">
-        {docked ? (
-          <h2
-            className="truncate text-lg font-semibold leading-tight tracking-[var(--detail-heading-tracking)]"
-            data-truncate
-            title={item.title}
-          >
-            {item.title}
-          </h2>
-        ) : (
-          <SheetTitle
-            className="truncate text-lg font-semibold leading-tight tracking-[var(--detail-heading-tracking)]"
-            data-truncate
-            title={item.title}
-          >
-            {item.title}
-          </SheetTitle>
-        )}
-        <div className="mb-3 mt-2 flex min-w-0 items-center gap-2">
-          <p
-            className="min-w-0 flex-1 truncate text-[length:var(--detail-small-text)] text-muted-foreground"
-            data-truncate
-            title={`${workflowName(workflow, t)} · ${milestone?.name ?? item.milestone ?? t.stints.noMilestone}${stage ? ` · ${stageName(workflow, stage, t)}` : ""}`}
-          >
-            {workflowName(workflow, t)} ·{" "}
-            {milestone?.name ?? item.milestone ?? t.stints.noMilestone}
-            {stage && <> · {stageName(workflow, stage, t)}</>}
-          </p>
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          {branch && (
-            <code
-              className="min-w-0 truncate rounded-full bg-card px-2 py-1 font-mono text-[length:var(--detail-tiny-text)]"
+      {!onDetails && (
+        <div className="drawer-identity my-3 min-w-0">
+          {docked ? (
+            <h2
+              className="truncate text-lg font-semibold leading-tight tracking-[var(--detail-heading-tracking)]"
               data-truncate
-              title={branch}
+              title={item.title}
             >
-              {branch}
-            </code>
+              {item.title}
+            </h2>
+          ) : (
+            <SheetTitle
+              className="truncate text-lg font-semibold leading-tight tracking-[var(--detail-heading-tracking)]"
+              data-truncate
+              title={item.title}
+            >
+              {item.title}
+            </SheetTitle>
           )}
+          <div className="mb-3 mt-2 flex min-w-0 items-center gap-2">
+            <p
+              className="min-w-0 flex-1 truncate text-[length:var(--detail-small-text)] text-muted-foreground"
+              data-truncate
+              title={`${workflowName(workflow, t)} · ${milestone?.name ?? item.milestone ?? t.stints.noMilestone}${stage ? ` · ${stageName(workflow, stage, t)}` : ""}`}
+            >
+              {workflowName(workflow, t)} ·{" "}
+              {milestone?.name ?? item.milestone ?? t.stints.noMilestone}
+              {stage && <> · {stageName(workflow, stage, t)}</>}
+            </p>
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
+            {branch && (
+              <code
+                className="min-w-0 truncate rounded-full bg-card px-2 py-1 font-mono text-[length:var(--detail-tiny-text)]"
+                data-truncate
+                title={branch}
+              >
+                {branch}
+              </code>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </m.header>
   );
 }

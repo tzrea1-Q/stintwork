@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CoreTextError } from "@stintwork/core";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 
 export type RiskyPath = {
   path: string;
@@ -144,4 +145,79 @@ export function branchRiskyPaths(root: string, slug: string) {
   const head = git(root, ["rev-parse", "--verify", `refs/heads/stintwork/${slug}^{commit}`]).trim();
   const base = git(root, ["merge-base", main, head]).trim();
   return scanRiskyPaths(root, base, head);
+}
+
+export async function branchRiskyPathsAsync(root: string, slug: string): Promise<RiskyPath[]> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug))
+    throw new CoreTextError({ code: "git.invalidSlug" });
+  const run = async (args: string[]) =>
+    (
+      await promisify(execFile)("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: 10_000,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      })
+    ).stdout;
+  let main = "HEAD";
+  for (const candidate of ["main", "master"]) {
+    try {
+      await run(["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`]);
+      main = `refs/heads/${candidate}`;
+      break;
+    } catch (error) {
+      if ((error as { code?: number }).code !== 1) throw error;
+    }
+  }
+  const head = (
+    await run(["rev-parse", "--verify", `refs/heads/stintwork/${slug}^{commit}`])
+  ).trim();
+  const base = (await run(["merge-base", main, head])).trim();
+  const fields = (
+    await run([
+      "diff",
+      "--raw",
+      "--no-abbrev",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--diff-filter=AMT",
+      "-z",
+      commitRef(base),
+      commitRef(head),
+      "--",
+    ])
+  ).split("\0");
+  const paths: { path: string; blob: string }[] = [];
+  for (let index = 0; index < fields.length - 1; index += 2) {
+    const metadata = /^:\d+ \d+ [a-f0-9]+ ([a-f0-9]+) [AMT]$/.exec(fields[index]);
+    if (!metadata) throw new CoreTextError({ code: "git.riskyMetadata" });
+    paths.push({ path: fields[index + 1], blob: metadata[1] });
+  }
+  const sizes = paths.length
+    ? await new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          "git",
+          ["cat-file", "--batch-check=%(objectsize)"],
+          {
+            cwd: root,
+            encoding: "utf8",
+            maxBuffer: 16 * 1024 * 1024,
+            timeout: 10_000,
+            env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+          },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        );
+        child.stdin?.on("error", reject);
+        child.stdin?.end(`${paths.map(({ blob }) => blob).join("\n")}\n`);
+      })
+    : "";
+  const sizeLines = sizes.trim().split("\n");
+  return paths.flatMap(({ path, blob }, index) => {
+    const size = Number(sizeLines[index]);
+    if (!Number.isFinite(size)) throw new CoreTextError({ code: "git.riskySize" });
+    const reasons = riskyPathReasons(path, size);
+    return reasons.length ? [{ path, reasons, blob }] : [];
+  });
 }

@@ -2,6 +2,7 @@
 import {
   CoreTextError,
   coreText,
+  stageCloseInstruction,
   permissionPaths,
   permissionPolicy,
   type PermissionLevel,
@@ -12,6 +13,9 @@ import {
   type StintPhase,
   type StintProcessAttempt,
   type StintProgress,
+  type StintSetting,
+  settingOption,
+  type StintSettings,
 } from "@stintwork/core";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -19,7 +23,12 @@ import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
-import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+} from "@agentclientprotocol/sdk";
 
 import { toAcpReadable } from "./stdio.js";
 import { normalizeStintUpdate } from "./stint-events.js";
@@ -82,10 +91,14 @@ export type AgentStintOptions = {
   nativeExecutable?: string;
   env?: NodeJS.ProcessEnv;
   permissionLevel?: PermissionLevel;
+  pendingSettings?: StintSettings;
+  restoredSettings?: StintSettings;
+  questions?: boolean;
   agent: string;
   cwd: string;
   additionalDirectories?: string[];
   prompt: string;
+  languageInstruction?: string;
   resume?: {
     sessionId: string;
     progress: StintProgress;
@@ -104,10 +117,28 @@ export type AgentStintOptions = {
       forwarded: Promise<void>;
     },
   ) => Promise<RequestPermissionResponse>;
+  onQuestion?: (
+    request: CreateElicitationRequest,
+    context: { forwarded: Promise<void> },
+  ) => Promise<
+    | {
+        action: "accept";
+        content: NonNullable<Extract<CreateElicitationResponse, { action: "accept" }>["content"]>;
+      }
+    | { action: "decline" }
+    | { action: "cancel" }
+  >;
   handoffTimeoutMs?: number;
   afterTurnTimeoutMs?: number;
   afterTurnRequests?: readonly AfterTurnRequest[];
   checkAvailability?: boolean;
+  probeModelOptions?: boolean;
+  probeModelOptionsTimeoutMs?: number;
+  waitForReplies?: boolean;
+  awaitDeveloper?: (context: {
+    turn: number;
+    stopReason: string;
+  }) => Promise<{ kind: "reply"; id: string; text: string } | { kind: "finish" }>;
 };
 export type AgentStintResult = {
   stopReason: string;
@@ -121,7 +152,9 @@ export type AgentStintResult = {
 export type AgentStint = {
   ready?: Promise<void>;
   done: Promise<AgentStintResult>;
+  queueSetting?: (setting: StintSetting, value: string) => void;
   cancel: () => Promise<void>;
+  interruptTurn?: () => Promise<boolean>;
   suspend?: () => Promise<void>;
 };
 export type AgentLauncher = (options: AgentStintOptions) => AgentStint;
@@ -131,8 +164,7 @@ export type AdapterLauncher = (
   nativeExecutable?: string,
 ) => ChildProcessWithoutNullStreams;
 
-export const continuationInstruction =
-  "Continue the interrupted turn in this session from the current worktree. Read current project files where needed; they remain authoritative. Do not restart the stage skill or repeat completed work.";
+export const continuationInstruction = `Continue the interrupted turn in this session from the current worktree. Read current project files where needed; they remain authoritative. Do not restart the stage skill or repeat completed work.\n\n${stageCloseInstruction}`;
 
 const agentReadyTimeoutMs = 60_000;
 
@@ -151,6 +183,7 @@ export function createAgentLauncher(
     cwd,
     additionalDirectories = [],
     prompt,
+    languageInstruction,
     resume,
     onEvent: emitEvent,
     onProcess,
@@ -158,11 +191,19 @@ export function createAgentLauncher(
     onSession,
     onPhase,
     onPermission,
+    onQuestion,
     handoffTimeoutMs,
     afterTurnTimeoutMs = handoffTimeoutMs,
     afterTurnRequests = [handoffRequest],
     checkAvailability = false,
+    probeModelOptions = false,
+    probeModelOptionsTimeoutMs,
+    awaitDeveloper,
+    waitForReplies = true,
     permissionLevel = "edit-freely",
+    pendingSettings = {},
+    restoredSettings = {},
+    questions = false,
   }) => {
     let resolveReady: () => void = () => {};
     let rejectReady: (error: unknown) => void = () => {};
@@ -172,7 +213,9 @@ export function createAgentLauncher(
     });
     void ready.catch(() => {});
     const attemptId = randomUUID();
+    let probingModels = false;
     const onEvent = (event: StintLogEvent) => {
+      if (probingModels && event.type === "other" && event.kind === "config_option_update") return;
       if (!resume) return emitEvent(event);
       emitEvent({
         ...event,
@@ -210,6 +253,19 @@ export function createAgentLauncher(
     let permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
       cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
     });
+    let cancelQuestions: () => void = () => {};
+    let questionsAborted = false;
+    let questionsCancelled: Promise<{ action: "cancel" }>;
+    function resetQuestionsCancellation() {
+      questionsAborted = false;
+      questionsCancelled = new Promise((resolveQuestion) => {
+        cancelQuestions = () => {
+          questionsAborted = true;
+          resolveQuestion({ action: "cancel" });
+        };
+      });
+    }
+    resetQuestionsCancellation();
     let rejectFailure: (error: Error) => void = () => {};
     const failure = new Promise<never>((_resolve, reject) => {
       rejectFailure = reject;
@@ -221,9 +277,31 @@ export function createAgentLauncher(
     const afterTurnCancellation = new AbortController();
     let afterTurnMessages: string[] | undefined;
     let workTurn: Promise<{ stopReason: string }> | undefined;
+    let workActive = false;
+    let turnInterrupt: Promise<boolean> | undefined;
+    async function awaitWorkTurn() {
+      const result = await Promise.race([workTurn as Promise<{ stopReason: string }>, failure]);
+      const interruptRequested = !!turnInterrupt;
+      const interrupted = turnInterrupt ? await turnInterrupt.catch(() => false) : false;
+      workActive = false;
+      turnInterrupt = undefined;
+      if (interruptRequested)
+        permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
+          cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
+        });
+      return interrupted ? { ...result, stopReason: "end_turn", interrupted: true } : result;
+    }
+    let waitingForDeveloper = false;
+    let planRevisionRequested = false;
+    let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
 
-    const policy = permissionPolicy(profile, permissionLevel);
+    let policy = permissionPolicy(profile, permissionLevel);
+    const queuedSettings: StintSettings = { ...pendingSettings };
+    let configOptions: NonNullable<
+      import("@agentclientprotocol/sdk").NewSessionResponse["configOptions"]
+    > = [];
+    let availableModes: string[] = [];
 
     async function safePath(path: string, directories = [cwd, ...additionalDirectories]) {
       if (!isAbsolute(path)) throw new CoreTextError({ code: "agent.absolutePaths" });
@@ -273,6 +351,7 @@ export function createAgentLauncher(
       );
       const fail = (error: Error) => {
         if (!settled) {
+          cancelQuestions();
           forwarding.close(error);
           rejectFailure(error);
         }
@@ -298,6 +377,7 @@ export function createAgentLauncher(
             if (settled || suspended || loading) return;
             try {
               const kind = update.sessionUpdate;
+              if (kind === "config_option_update") configOptions = update.configOptions;
               if (
                 (kind === "agent_message_chunk" || kind === "agent_thought_chunk") &&
                 update.content.type === "text"
@@ -317,7 +397,31 @@ export function createAgentLauncher(
               fail(error instanceof Error ? error : new Error(String(error)));
             }
           },
+          async createElicitation(request) {
+            if (checkAvailability) return { action: "cancel" };
+            if (request.mode !== "form") return { action: "decline" };
+            if (settled || suspended || questionsAborted) return { action: "cancel" };
+            chunk = undefined;
+            const receipt = forwarding.prepare();
+            void receipt.forwarded.catch(() => {});
+            try {
+              const answer = onQuestion
+                ? onQuestion(request, { forwarded: receipt.forwarded })
+                : questionsCancelled;
+              const response = await Promise.race([answer, questionsCancelled]);
+              if (response.action === "cancel")
+                receipt.failed(new CoreTextError({ code: "agent.permissionCancelled" }));
+              else receipt.respond(response);
+              return response;
+            } catch (error) {
+              const failure = error instanceof Error ? error : new Error(String(error));
+              receipt.failed(failure);
+              fail(failure);
+              throw failure;
+            }
+          },
           async requestPermission(request) {
+            if (checkAvailability) return { outcome: { outcome: "cancelled" as const } };
             writersMayHaveStarted = true;
             if (settled || suspended) throw new CoreTextError({ code: "agent.stintEnded" });
             chunk = undefined;
@@ -462,6 +566,8 @@ export function createAgentLauncher(
                 const selected = request.options.find((option) => option.optionId === optionId);
                 if (!selected) throw new CoreTextError({ code: "agent.permissionOption" });
                 event.decision = { outcome: "selected", optionId, kind: selected.kind };
+                if (request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+                  planRevisionRequested = true;
               } else {
                 event.decision = { outcome: "cancelled" };
                 receipt.failed(new CoreTextError({ code: "agent.permissionCancelled" }));
@@ -521,6 +627,16 @@ export function createAgentLauncher(
         fail,
       );
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let operationError: unknown;
+      function withOriginalError(error: unknown) {
+        if (operationError === undefined) return error;
+        const message = `${operationError instanceof Error ? operationError.message : String(operationError)}\n${error instanceof Error ? error.message : String(error)}`;
+        if (error instanceof Error) {
+          error.message = message;
+          return error;
+        }
+        return new Error(message);
+      }
       try {
         if (child.pid) {
           const identity = preparedAgent ? processIdentity(child.pid) : undefined;
@@ -545,6 +661,7 @@ export function createAgentLauncher(
             clientCapabilities: {
               fs: { readTextFile: true, writeTextFile: true },
               terminal: false,
+              elicitation: { form: {} },
             },
             clientInfo: { name: "stintwork", version: "0.0.0" },
           });
@@ -567,18 +684,92 @@ export function createAgentLauncher(
           const opened = resume
             ? await acp.loadSession({ ...directories, sessionId: resume.sessionId })
             : await acp.newSession(directories);
+          configOptions = opened.configOptions ?? [];
+          availableModes = opened.modes?.availableModes.map(({ id }) => id) ?? [];
+          if (configOptions.length)
+            onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
           if (cancelled || settled) throw new CoreTextError({ code: "agent.stintCancelled" });
           acpId = resume ? resume.sessionId : (opened as { sessionId: string }).sessionId;
           // Synchronous persistence is part of opening the session, before even mode setup.
           onSession?.(acpId);
           if (policy.mode !== null) {
-            if (!opened.modes?.availableModes.some(({ id }) => id === policy.mode))
-              throw new Error(
-                `${profile.displayName} does not offer the required ${policy.mode} mode.`,
-              );
-            await acp.setSessionMode({
-              sessionId: acpId,
-              modeId: policy.mode,
+            // permissionPolicy keeps Codex autonomous in workspace-write; Stintwork approves requests.
+            const mode = policy.mode;
+            const option =
+              configOptions.find((entry) => entry.category === "mode" && entry.type === "select") ??
+              configOptions.find((entry) => entry.id === "mode" && entry.type === "select");
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            if (option && choices.some((item) => item.value === mode)) {
+              const response = await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: option.id,
+                value: mode,
+              });
+              configOptions = response.configOptions;
+              onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+            } else if (availableModes.includes(mode)) {
+              await acp.setSessionMode({ sessionId: acpId, modeId: mode });
+            } else {
+              throw new Error(`${profile.displayName} does not offer the required ${mode} mode.`);
+            }
+          }
+          for (const setting of ["model", "reasoning_effort", "speed"] as const) {
+            const value = (!resume && pendingSettings[setting]) || restoredSettings[setting];
+            const option = settingOption(configOptions, setting);
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            if (value && option && choices.some((item) => item.value === value)) {
+              const response = await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: option.id,
+                value,
+              });
+              configOptions = response.configOptions;
+              onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+              if (!resume && pendingSettings[setting] === value) {
+                onEvent({ type: "other", kind: "settings_applied", update: { setting, value } });
+                delete queuedSettings[setting];
+              }
+            } else if (value) {
+              onEvent({
+                type: "other",
+                kind: "settings_unavailable",
+                update: {
+                  setting,
+                  value,
+                  currentValue: option?.currentValue ?? "",
+                  valueName: choices.find((item) => item.value === value)?.name ?? "",
+                  currentName:
+                    choices.find((item) => item.value === option?.currentValue)?.name ?? "",
+                },
+              });
+              if (!resume && pendingSettings[setting] === value) delete queuedSettings[setting];
+            }
+          }
+          if (questions && profile.id === "codex") {
+            const option = opened.configOptions?.find(
+              (item) => item.id === "collaboration_mode" && item.type === "select",
+            );
+            const choices =
+              option?.type === "select"
+                ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                : [];
+            const plan = choices.some((item) => item.value === "plan");
+            if (plan)
+              await acp.setSessionConfigOption({
+                sessionId: acpId,
+                configId: "collaboration_mode",
+                value: "plan",
+              });
+            onEvent({
+              type: "collaboration",
+              mode: plan ? "plan" : "default",
+              reason: plan ? "question stage" : "plan collaboration mode not advertised",
             });
           }
           if (cancelled || settled) throw new CoreTextError({ code: "agent.stintCancelled" });
@@ -603,7 +794,48 @@ export function createAgentLauncher(
         loading = false;
         if (cancelled) return { stopReason: "cancelled" };
         resolveReady();
-        if (checkAvailability) return { stopReason: "end_turn" };
+        if (checkAvailability) {
+          if (probeModelOptions && acpId) {
+            probingModels = true;
+            let probeTimer: ReturnType<typeof setTimeout> | undefined;
+            const timedOut = new Promise<null>((resolve) => {
+              if (probeModelOptionsTimeoutMs !== undefined)
+                probeTimer = setTimeout(() => resolve(null), probeModelOptionsTimeoutMs);
+            });
+            const model = settingOption(configOptions, "model");
+            const choices =
+              model?.type === "select"
+                ? model.options.flatMap((entry) => ("options" in entry ? entry.options : [entry]))
+                : [];
+            for (const choice of choices) {
+              if (!model) break;
+              if (cancelled || settled) break;
+              try {
+                const changed = await Promise.race([
+                  acp.setSessionConfigOption({
+                    sessionId: acpId,
+                    configId: model.id,
+                    value: choice.value,
+                  }),
+                  timedOut,
+                  failure,
+                ]);
+                if (!changed) break;
+                configOptions = changed.configOptions;
+                onEvent({
+                  type: "other",
+                  kind: "model_options_probe",
+                  update: { model: choice.value, configOptions },
+                });
+              } catch {
+                break;
+              }
+            }
+            clearTimeout(probeTimer);
+            probingModels = false;
+          }
+          return { stopReason: "end_turn" };
+        }
         const saved = resume?.progress;
         const completed: Partial<AgentStintResult> = saved
           ? {
@@ -618,22 +850,141 @@ export function createAgentLauncher(
                 : {}),
             }
           : {};
-        let result = { stopReason: saved?.stopReason ?? "end_turn", ...completed };
-        if (!saved || saved.phase === "work") {
-          onPhase?.("work", {});
-          workTurn = acp.prompt({
-            sessionId: acpId as string,
-            prompt: [{ type: "text", text: resume ? continuationInstruction : prompt }],
-          });
-          result = { ...result, ...(await Promise.race([workTurn, failure])) };
-          if (!suspended) retirePermissions();
-          restoringManualPermission = false;
+        let result: AgentStintResult = {
+          stopReason: saved?.stopReason ?? "end_turn",
+          ...completed,
+        };
+        if (!saved || saved.phase === "work" || saved.phase === "waiting") {
+          if (saved?.phase !== "waiting") {
+            onPhase?.("work", resume?.progress.reply ? { reply: resume.progress.reply } : {});
+            workActive = true;
+            workTurn = acp.prompt({
+              sessionId: acpId as string,
+              prompt: [
+                {
+                  type: "text",
+                  text: resume
+                    ? [continuationInstruction, languageInstruction].filter(Boolean).join("\n\n")
+                    : prompt,
+                },
+              ],
+            });
+            result = { ...result, ...(await awaitWorkTurn()) };
+            if (!suspended) retirePermissions();
+            restoringManualPermission = false;
+          }
+          let turn = 1;
+          let resumedWaiting = saved?.phase === "waiting" && !waitForReplies;
+          while (
+            awaitDeveloper &&
+            ((waitForReplies && result.stopReason === "end_turn") ||
+              planRevisionRequested ||
+              resumedWaiting) &&
+            !cancelled &&
+            !suspended
+          ) {
+            planRevisionRequested = false;
+            resumedWaiting = false;
+            onPhase?.("waiting", result);
+            waitingForDeveloper = true;
+            const action = await Promise.race([
+              awaitDeveloper({ turn, stopReason: result.stopReason }),
+              new Promise<{ kind: "finish" }>((resolve) => {
+                stopWaiting = () => resolve({ kind: "finish" });
+              }),
+              failure,
+            ]);
+            waitingForDeveloper = false;
+            stopWaiting = undefined;
+            if (cancelled) result = { ...result, stopReason: "cancelled" };
+            if (action.kind === "finish") break;
+            for (const setting of [
+              "permissionLevel",
+              "model",
+              "reasoning_effort",
+              "speed",
+            ] as const) {
+              const value = queuedSettings[setting];
+              if (!value) continue;
+              const desired =
+                setting === "permissionLevel"
+                  ? permissionPolicy(profile, value as PermissionLevel).mode
+                  : value;
+              const option =
+                setting === "permissionLevel"
+                  ? (configOptions.find(
+                      (entry) => entry.category === "mode" && entry.type === "select",
+                    ) ??
+                    configOptions.find((entry) => entry.id === "mode" && entry.type === "select"))
+                  : settingOption(configOptions, setting);
+              const configId = option?.id ?? (setting === "permissionLevel" ? "mode" : setting);
+              const choices =
+                option?.type === "select"
+                  ? option.options.flatMap((item) => ("options" in item ? item.options : [item]))
+                  : [];
+              let applied = false;
+              if (desired && option && choices.some((item) => item.value === desired)) {
+                const response = await acp.setSessionConfigOption({
+                  sessionId: acpId as string,
+                  configId,
+                  value: desired,
+                });
+                configOptions = response.configOptions;
+                onEvent({ type: "other", kind: "config_option_update", update: { configOptions } });
+                applied = true;
+              } else if (
+                setting === "permissionLevel" &&
+                desired &&
+                availableModes.includes(desired)
+              ) {
+                await acp.setSessionMode({ sessionId: acpId as string, modeId: desired });
+                applied = true;
+              }
+              if (setting === "permissionLevel")
+                policy = permissionPolicy(profile, value as PermissionLevel);
+              onEvent(
+                applied || setting === "permissionLevel"
+                  ? { type: "other", kind: "settings_applied", update: { setting, value } }
+                  : {
+                      type: "other",
+                      kind: "settings_unavailable",
+                      update: {
+                        setting,
+                        value,
+                        currentValue: option?.currentValue ?? "",
+                        valueName: choices.find((item) => item.value === value)?.name ?? "",
+                        currentName:
+                          choices.find((item) => item.value === option?.currentValue)?.name ?? "",
+                      },
+                    },
+              );
+              if (queuedSettings[setting] === value) delete queuedSettings[setting];
+            }
+            onPhase?.("work", { reply: action.id });
+            chunk = undefined;
+            workActive = true;
+            workTurn = acp.prompt({
+              sessionId: acpId as string,
+              prompt: [
+                {
+                  type: "text",
+                  text: [action.text, stageCloseInstruction, languageInstruction]
+                    .filter(Boolean)
+                    .join("\n\n"),
+                },
+              ],
+            });
+            result = { ...result, interrupted: false, ...(await awaitWorkTurn()) };
+            if (!suspended) retirePermissions();
+            turn++;
+          }
         }
         if (suspended) return { stopReason: "cancelled" };
         if (afterTurnTimeoutMs === undefined) {
           onPhase?.("finalization", result);
           return result;
         }
+        resetQuestionsCancellation();
         permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
           cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
         });
@@ -671,16 +1022,20 @@ export function createAgentLauncher(
               afterTurnMessages = [];
               await acp.prompt({
                 sessionId: acpId as string,
-                prompt: [{ type: "text", text }],
+                prompt: [
+                  { type: "text", text: [text, languageInstruction].filter(Boolean).join("\n\n") },
+                ],
               });
               return joinAfterTurnMessages(afterTurnMessages);
             },
             async cancel() {
               cancelPermission();
+              cancelQuestions();
               await Promise.race([
                 acp.cancel({ sessionId: acpId as string }).catch(() => {}),
                 new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
               ]);
+              resetQuestionsCancellation();
               permissionCancelled = new Promise<RequestPermissionResponse>((resolvePermission) => {
                 cancelPermission = () => resolvePermission({ outcome: { outcome: "cancelled" } });
               });
@@ -690,6 +1045,7 @@ export function createAgentLauncher(
         onPhase?.("finalization", { ...result, ...afterTurnResults });
         return { ...result, ...afterTurnResults };
       } catch (error) {
+        operationError = error;
         if (cancelled) return { stopReason: "cancelled" };
         const message = error instanceof Error ? error.message : String(error);
         if (
@@ -720,6 +1076,7 @@ export function createAgentLauncher(
       } finally {
         clearTimeout(timer);
         settled = true;
+        cancelQuestions();
         forwarding.close(new CoreTextError({ code: "agent.permissionForwardingEnded" }));
         const exited = new Promise<void>((resolveExit) => {
           if (!child?.pid || child.exitCode !== null || child.signalCode !== null) resolveExit();
@@ -741,7 +1098,7 @@ export function createAgentLauncher(
           // Ownership failure still blocks checkpointing, but must not keep the CLI alive.
           child.unref();
           // biome-ignore lint/correctness/noUnsafeFinally: Preserve cleanup uncertainty instead of allowing a successful ending or checkpoint.
-          throw error;
+          throw withOriginalError(error);
         } finally {
           child.stdin.destroy();
           child.stdout.destroy();
@@ -749,21 +1106,25 @@ export function createAgentLauncher(
         }
         await exited;
         await Promise.allSettled(writes);
-        if (processAttempt?.processGroup && !processAttempt.identity)
-          await stopStintProcesses(
-            processAttempt,
-            true,
-            undefined,
-            writersMayHaveStarted ? undefined : exited,
-          );
-        if (processAttempt) {
-          if (processAttempt.processGroup) onCleanup?.(processAttempt.id);
-          else if (preparedAgent || suspended) {
-            // biome-ignore lint/correctness/noUnsafeFinally: Cleanup uncertainty must override success/cancellation to prevent an unsafe checkpoint.
-            throw new ProcessOwnershipError(
-              `Verified process-tree cleanup is unavailable for this attempt on ${platform}. Only Linux and macOS with recorded process-group ownership are supported. The adapter exited, but its tools may still be writing. Verify and stop the old tools before restarting Stintwork. No checkpoint or completed suspension was recorded.`,
+        try {
+          if (processAttempt?.processGroup && !processAttempt.identity)
+            await stopStintProcesses(
+              processAttempt,
+              true,
+              undefined,
+              writersMayHaveStarted ? undefined : exited,
             );
+          if (processAttempt) {
+            if (processAttempt.processGroup) onCleanup?.(processAttempt.id);
+            else if (preparedAgent || suspended)
+              // biome-ignore lint/correctness/noUnsafeFinally: Missing ownership proof must block cleanup and preserve the earlier failure.
+              throw new ProcessOwnershipError(
+                `Verified process-tree cleanup is unavailable for this attempt on ${platform}. Only Linux and macOS with recorded process-group ownership are supported. The adapter exited, but its tools may still be writing. Verify and stop the old tools before restarting Stintwork. No checkpoint or completed suspension was recorded.`,
+              );
           }
+        } catch (error) {
+          // biome-ignore lint/correctness/noUnsafeFinally: Cleanup must block checkpointing while retaining the original failure.
+          throw withOriginalError(error);
         }
       }
     })();
@@ -774,25 +1135,59 @@ export function createAgentLauncher(
     return {
       ready,
       done,
+      queueSetting(setting, value) {
+        queuedSettings[setting] = value;
+      },
+      interruptTurn() {
+        if (turnInterrupt) return turnInterrupt;
+        if (
+          !awaitDeveloper ||
+          !workActive ||
+          !workTurn ||
+          !connection ||
+          !acpId ||
+          cancelled ||
+          suspended
+        )
+          return Promise.resolve(false);
+        const turn = workTurn;
+        const acp = connection;
+        const sessionId = acpId;
+        turnInterrupt = (async () => {
+          try {
+            await acp.cancel({ sessionId });
+            cancelPermission();
+            return (await turn).stopReason === "cancelled";
+          } catch (error) {
+            turnInterrupt = undefined;
+            throw error;
+          }
+        })();
+        return turnInterrupt;
+      },
       async suspend() {
         suspended = true;
         cancelled = true;
         afterTurnCancellation.abort(new CoreTextError({ code: "agent.stintCancelled" }));
         cancelPermission();
+        cancelQuestions();
         rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
         await done;
       },
       async cancel() {
         cancelled = true;
         cancelPermission();
-        if (connection && acpId) {
+        cancelQuestions();
+        const wasWaiting = waitingForDeveloper;
+        stopWaiting?.();
+        if (!wasWaiting && connection && acpId) {
           await Promise.race([
             connection.cancel({ sessionId: acpId }).catch(() => {}),
             new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
           ]);
         }
         let acknowledged = false;
-        if (workTurn)
+        if (workTurn && !waitingForDeveloper)
           await Promise.race([
             workTurn.then(
               () => {
@@ -802,7 +1197,8 @@ export function createAgentLauncher(
             ),
             new Promise<void>((resolveCancel) => setTimeout(resolveCancel, 100)),
           ]);
-        if (!acknowledged) rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
+        if (!acknowledged && !wasWaiting)
+          rejectFailure(new CoreTextError({ code: "agent.stintCancelled" }));
       },
     };
   };

@@ -1,0 +1,23 @@
+# 08 — Review unresolved handoff items and approve Clarify inline
+
+Status: resolved
+Blocked by: 07
+
+## What to build
+
+Place the gate below Clarify’s stint so the developer can read its output, settle pending conditions and approve without leaving the conversation. [Spec, story 9 and gate decision](../spec.md#implementation-decisions)
+
+## Acceptance criteria
+
+- [x] Show the handoff, gate output, outstanding conditions and the action needed for each. A missing handoff or pending memory proposal blocks approval. Deciding the last proposal inline updates the gate using the existing readiness rules.
+- [x] List the handoff’s Unresolved items above the approval action. If any remain, require the developer to confirm they have read them and that none needs an answer in this stage. Cancelling leaves the gate and Needs you unchanged. When none remain, approval proceeds without this confirmation.
+- [x] Enforce the confirmation through the existing gate write, including other entry points to that action. Persist it with the approval when required. Record who approved, when and at which commit in the work item’s workflow record. Display the approval between stages. Every Needs you item cleared by approval stays readable in the conversation after refresh.
+- [x] Through public project-server actions verify an unconfirmed attempt cannot clear unresolved items, a confirmed approval advances Clarify to Spec, and the history still contains the original questions. Starting Spec is a separate developer action. Exercise the gate with and without unresolved items at 1440, 1024, 768 and 390 px in English and Simplified Chinese.
+
+**Codex, 2026-11-30:** No implementation was completed. The local and GitHub gate routes and the shared UI approval entry points all require coordinated changes; the conversation gate, confirmation, approval history and requested tests remain outstanding. Upstream files adapted: none. Baseline checks: web Vitest suite passed (104 files, 1062 tests); typecheck passed; lint passed with 14 existing warnings and 8 infos; format:check failed on `packages/web/e2e/conversation-memory.spec.ts:77`. Playwright and listening server tests were not run because this sandbox cannot launch browsers or bind ports. The coordinator must implement and verify the ticket, run the server tests and Playwright matrix and visual audit, and resolve the existing format failure.
+
+**Codex, 2026-11-30:** Implemented the conversation gate, inline proposal navigation and unresolved confirmation, shared confirmation for the other approval actions, and approval dividers retaining handoff history. Both local and GitHub gate writes reject unconfirmed unresolved items and persist `unresolvedConfirmed` on confirmed approvals. Added core, public server action, web unit and mocked Playwright coverage. Design adaptations: the pure helper returns the latest ended stint's unresolved text directly (or undefined); server refusals also include `reason` so the existing response parser preserves the reason code; server action coverage uses `gate-output.test.ts` and `github-gates.test.ts` fixtures. Added a Radix AlertDialog UI wrapper because none existed. Upstream files adapted: none.
+
+Checks: `node_modules/.bin/vitest run --configLoader runner packages/web` passed (104 files, 1067 tests); `node_modules/.bin/vitest run --configLoader runner packages/core/src/developer-notes.test.ts packages/server/src/gate-output.test.ts packages/server/src/github-gates.test.ts` passed (3 files, 85 tests); `pnpm --config.verify-deps-before-run=false typecheck`, `lint`, and `format:check` passed (lint reports the existing 14 warnings and 8 infos); `git diff --check` passed. The in-process public server action tests did run. Playwright and browser visual audit were not run: this sandbox cannot launch browsers or bind browser-server ports. Coordinator: run `packages/web/e2e/conversation-gate.spec.ts` at all requested widths and languages and perform the visual audit, including proposal navigation and refresh history. Status unchanged; no commit.
+
+**Coordinator, 2026-11-30:** Verified. The gate and server tests pass (4 files, 103 tests). The web unit suite passes (104 files, 1,067 tests). Typecheck, lint and format pass. The browser spec passes at 1440, 1024, 768 and 390 px in en and zh-CN (16/16) after one fix: its mocked approval also moves the item's column, so the snapshot stays valid. Visual audit covered the gate card with and without unresolved items, the footer's confirmation dialog, and the approval divider after refresh. The dialog title now uses the same heading style as the other dialogs.

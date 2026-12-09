@@ -7,23 +7,21 @@ import { en } from "../src/i18n/en";
 import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
+import { longPath, prepareDrawerFixture, wideCode } from "./drawer.fixture";
 import { richClock, richSnapshotWithEveryKind } from "./rich.fixture";
 import { expectNoFocusRing } from "./support/focus-ring";
 
-const longPath = `/worktrees/${"long-directory-工程/".repeat(14)}example.ts`;
-const wideCode = `const longExample = "${"unbroken-code-原文".repeat(100)}";`;
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
 
 async function openFixture(page: Page, language: "en" | "zh-CN") {
   const response = await page.request.get("/api/project");
   expect(response.ok()).toBe(true);
   const snapshot: ProjectSnapshot = await response.json();
-  const item = snapshot.workItems.find((entry) => entry.slug === "long-title");
-  if (!item?.spec || !item.tickets[0]) throw new Error("The shared long-title fixture is required");
-  item.worktreePath = longPath;
-  item.spec.text += `\n\n${"Long specification with developer content 原文.\n\n".repeat(30)}\n\n\`\`\`ts\n${wideCode}\n\`\`\``;
-  item.tickets[0].title = "A long ticket name 工单标题 ".repeat(12);
-  item.tickets[0].path = longPath;
-  item.tickets[0].body += `\n\n${"Ticket details 原文.\n\n".repeat(20)}\n\n\`\`\`ts\n${wideCode}\n\`\`\``;
+  const item = prepareDrawerFixture(snapshot);
   await page.addInitScript(
     (choice) => localStorage.setItem("stintwork.language", choice),
     language,
@@ -74,6 +72,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const panel = page.locator(".work-item-drawer");
     await expect(panel).toBeVisible();
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await panel.getByRole("button", { name: t.conversation.details }).click();
     const tab = panel.getByRole("tab", { name: t.detailTabs.spec, exact: true });
     const bounds = await tab.boundingBox();
     if (!bounds) throw new Error("Missing Spec tab bounds");
@@ -104,23 +103,15 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.keyboard.press("Enter");
         const sheet = page.locator(".work-item-drawer");
         const close = sheet.getByRole("button", { name: t.stints.closeWorkItem });
-        if (width >= 1024) {
-          await expect(page.getByRole("complementary", { name: item.title })).toBeVisible();
-          await expect(page.locator(".pipeline-main")).toBeVisible();
-          const boardBox = await page.locator(".pipeline-main").boundingBox();
-          const panelBox = await sheet.boundingBox();
-          expect(
-            boardBox && panelBox && boardBox.x + boardBox.width <= panelBox.x + 1,
-          ).toBeTruthy();
-          await assertLayout(page, { region: ".work-item-drawer" });
-        } else {
-          await expect(page.getByRole("dialog", { name: item.title })).toBeVisible();
-        }
+        await expect(page.getByRole("main", { name: item.title })).toBeVisible();
+        await expect(page.locator(".pipeline-main")).toBeHidden();
+        await assertLayout(page, { region: ".work-item-drawer" });
 
         await expect(close).toBeFocused();
         await expect(
           sheet.locator(".drawer-footer .footer-primary button, .drawer-footer button.bg-primary"),
         ).toHaveCount(1);
+        await sheet.getByRole("button", { name: t.conversation.details }).click();
         const conditionRows = sheet.locator(".handoff-card li:has(> div > strong)");
         expect(await conditionRows.count()).toBeGreaterThan(0);
         for (const row of await conditionRows.all()) {
@@ -261,6 +252,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await page.reload();
         await trigger.click();
+        await sheet.getByRole("button", { name: t.conversation.details }).click();
         await sheet.locator("summary", { hasText: t.drawerIdentity.agentsByStage }).click();
         const picker = sheet.locator(".stage-rail").getByRole("combobox").first();
         await expect(picker).toBeEnabled();
@@ -281,6 +273,7 @@ for (const language of ["en", "zh-CN"] as const) {
         snapshot.attentionItems = [];
         await page.reload();
         await trigger.click();
+        await sheet.getByRole("button", { name: t.conversation.details }).click();
         await sheet.getByRole("tab", { name: t.detailTabs.spec }).click();
         await expect(sheet.getByText(t.stints.noSpec, { exact: true })).toBeVisible();
         await sheet.getByRole("tab", { name: t.detailTabs.tickets }).click();
@@ -514,8 +507,13 @@ for (const language of ["en", "zh-CN"] as const) {
         const drawerPermission = drawer.getByRole("button", {
           name: t.needsYou.pendingPermissions,
         });
-        if (width >= 1024) await expect(drawerPermission).toHaveCount(0);
-        else await expect(drawerPermission).toBeVisible();
+        await expect(drawerPermission).toHaveCount(0);
+        await expect(page.getByRole("button", { name: t.needsYou.pendingPermissions })).toHaveCount(
+          0,
+        );
+        await expect(
+          page.getByRole("button", { name: new RegExp(`^${t.topBar.needsYou}`) }),
+        ).toBeVisible();
         await expect(drawerClose).toBeFocused();
         await captureSheet(page, testInfo, ".work-item-drawer", "needs-you-navigation-drawer");
         await drawerClose.click();
@@ -581,45 +579,6 @@ for (const language of ["en", "zh-CN"] as const) {
   }
 }
 
-test("detail resizing persists and full screen fills the board area", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await openFixture(page, "en");
-  await page.goto("/?view=pipeline");
-  await page.locator('.board-scroll [data-work-item="long-title"]').click();
-  const drawer = page.locator(".work-item-drawer");
-  await expect(drawer).toHaveCSS("width", "560px");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const handle = drawer.getByRole("separator", { name: en.stints.resizeDetail });
-  const bounds = await handle.boundingBox();
-  if (!bounds) throw new Error("Resize handle is not visible");
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width / 2 - 200, bounds.y + bounds.height / 2);
-  await page.mouse.up();
-  await expect(drawer).toHaveCSS("width", "760px");
-  await handle.focus();
-  await page.keyboard.press("End");
-  await expect(drawer).toHaveCSS("width", "864px");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.reload();
-  await expect(drawer).toHaveCSS("width", "864px");
-  await drawer.getByRole("button", { name: en.stints.expandDetail }).click();
-  await expect(page.locator(".pipeline-main")).toBeHidden();
-  const fullBounds = await drawer.boundingBox();
-  const topBarBounds = await page.locator(".top-bar").boundingBox();
-  if (!fullBounds || !topBarBounds) throw new Error("Expected detail and top bar bounds");
-  expect(fullBounds.width).toBe(1440);
-  const gateBounds = await drawer.locator(".handoff-card").first().boundingBox();
-  if (!gateBounds) throw new Error("Expected gate");
-  expect(gateBounds.width).toBeLessThanOrEqual(1000);
-  expect(fullBounds.y).toBe(topBarBounds.y + topBarBounds.height);
-  expect(fullBounds.y + fullBounds.height).toBe(900);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.setViewportSize({ width: 390, height: 900 });
-  await expect(drawer.getByRole("button", { name: en.stints.collapseDetail })).toHaveCount(0);
-  await expect(drawer.getByRole("button", { name: en.stints.expandDetail })).toHaveCount(0);
-});
-
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 390]) {
     test(`Needs you all seven kinds ${width}px ${language}`, async ({ page }, testInfo) => {
@@ -638,13 +597,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.locator("#needs-you-trigger").click();
       const sheet = page.locator(".needs-you-queue");
       const items = sheet.locator("[data-attention-kind]");
-      await expect(items).toHaveCount(snapshot.attentionItems.length);
+      await expect(items).toHaveCount(8);
       const priority = [
         "permission",
-        "login-required",
-        "gate-ready",
-        "handoff-unresolved",
+        "reply",
+        "close-stage",
         "memory-proposal",
+        "gate-ready",
+        "login-required",
+        "handoff-unresolved",
         "checkpoint-warning",
         "approval-stale",
       ];
@@ -652,7 +613,17 @@ for (const language of ["en", "zh-CN"] as const) {
         elements.map((element) => element.getAttribute("data-attention-kind")),
       );
       expect(kinds.length).toBeGreaterThanOrEqual(7);
-      expect([...new Set(kinds)]).toEqual(priority);
+      expect(new Set(kinds)).toEqual(
+        new Set([
+          "permission",
+          "close-stage",
+          "gate-ready",
+          "login-required",
+          "handoff-unresolved",
+          "checkpoint-warning",
+          "approval-stale",
+        ]),
+      );
       expect(kinds.map((kind) => priority.indexOf(kind ?? ""))).toEqual(
         kinds.map((kind) => priority.indexOf(kind ?? "")).sort((a, b) => a - b),
       );
@@ -710,9 +681,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto("/?view=pipeline");
       await page.locator('[data-work-item="rich-clarify"]').click();
       const drawer = page.locator(".work-item-drawer");
+      await drawer.getByRole("button", { name: t.conversation.details }).click();
       await drawer.getByRole("tab", { name: t.detailTabs.stints }).click();
       await expect(
-        drawer.getByRole("button", { name: t.stints.openStint("12345678") }),
+        drawer.getByRole("button", {
+          name: t.stints.openStint("12345678-1234-1234-1234-123456789abc"),
+        }),
       ).toBeVisible();
       const visibleText = await drawer.innerText();
       expect(visibleText).not.toMatch(/\b[0-9a-f]{40}\b/i);

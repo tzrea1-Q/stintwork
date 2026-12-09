@@ -727,3 +727,36 @@ test("a reused permission ID requires its current attempt even after suspension"
   expect((await answer).status).toBe(200);
   permissions.clear();
 });
+
+test("permission snapshots update while the agent waits without a full-project refresh", async () => {
+  const { project } = await fixture(
+    createFakeAgentLauncher([{ ...permission, expectedOptionId: "allow_once" }, { type: "hang" }]),
+  );
+  const stint = await start(project);
+  const requestId = await pending(project, stint.id);
+  const get = async (): Promise<ProjectSnapshot> =>
+    (await project.app.request("/api/project")).json();
+  await expect
+    .poll(async () =>
+      (await get()).attentionItems.some(
+        (item) => item.kind === "permission" && item.requestId === requestId,
+      ),
+    )
+    .toBe(true);
+  const request = (await get()).attentionItems.find(
+    (item) => item.kind === "permission" && item.requestId === requestId,
+  );
+  if (request?.kind !== "permission") throw new Error("Missing permission");
+  const response = await post(project.app, `/api/stints/${stint.id}/permissions/${requestId}`, {
+    optionId: "allow_once",
+    attemptId: request.attemptId,
+  });
+  expect(response.status).toBe(200);
+  await expect
+    .poll(async () =>
+      (await get()).attentionItems.some(
+        (item) => item.kind === "permission" && item.requestId === requestId,
+      ),
+    )
+    .toBe(false);
+});

@@ -55,6 +55,7 @@ export type GithubBriefSource = {
   detailSucceeded?: (github: GithubDiscovery, number: number) => void;
 };
 
+import { readProjectLanguage } from "./project-language.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function addBriefPreviewRoute(
@@ -358,6 +359,7 @@ export async function prepareStintBrief(
     return { reason: errorText(error, true), status: 409 as const };
   }
   const brief = compileBrief({
+    language: readProjectLanguage(root) ?? "en",
     files,
     workItem,
     stage,

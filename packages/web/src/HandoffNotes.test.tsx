@@ -54,8 +54,8 @@ test.each(["note", "dismiss"])(
     vi.stubGlobal("fetch", fetch);
     const snapshot = handoffSnapshot();
     const { rerender } = render(<Board snapshot={snapshot} />);
-    await user.click(screen.getByRole("button", { name: "Needs you 1" }));
-    const queue = within(screen.getByRole("dialog", { name: "Needs you 1" }));
+    await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+    const queue = within(screen.getByRole("dialog", { name: /^Needs you/ }));
     expect(queue.getByRole("heading", { name: "Unresolved handoff" })).toBeInTheDocument();
     expect(queue.getByText("format", { selector: "strong" })).toBeInTheDocument();
     expect(queue.getByText(/Ticket 01 · Stint/)).toHaveTextContent("stint");
@@ -76,25 +76,25 @@ test.each(["note", "dismiss"])(
     expect(await queue.findByText("Handoff answered.")).toBeInTheDocument();
     expect(queue.getByRole("textbox", { name: "Developer note" })).toBeDisabled();
     rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
-    expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Unresolved handoff" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Developer note" })).not.toBeInTheDocument();
   },
 );
 
 test("cancel keeps the handoff; confirming records its resolution and returns focus", async () => {
   const user = userEvent.setup();
-  const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+  const fetch = vi.fn(async (_url: string, _options?: RequestInit) => new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   const snapshot = handoffSnapshot();
   const { rerender } = render(<Board snapshot={snapshot} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const trigger = screen.getByRole("button", { name: "Mark resolved" });
   await user.click(trigger);
   await user.keyboard("{Escape}");
   expect(trigger).toHaveFocus();
   expect(screen.getByRole("heading", { name: "Unresolved handoff" })).toBeInTheDocument();
   expect(screen.getByText(/Test Agent · Ticket 01 · Stint/)).toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   await user.click(trigger);
   await user.click(
     within(screen.getByRole("dialog", { name: "Confirm resolution" })).getByRole("button", {
@@ -102,7 +102,7 @@ test("cancel keeps the handoff; confirming records its resolution and returns fo
     }),
   );
   expect(trigger).toHaveFocus();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   await user.click(trigger);
   await user.click(
     within(screen.getByRole("dialog", { name: "Confirm resolution" })).getByRole("button", {
@@ -115,20 +115,22 @@ test("cancel keeps the handoff; confirming records its resolution and returns fo
   );
   expect(await screen.findByText("Handoff answered.")).toHaveFocus();
   rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
-  expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Unresolved handoff" })).not.toBeInTheDocument();
 });
 
 test("failed handoff answers keep the note editable and allow retry without claiming it was saved", async () => {
   const user = userEvent.setup();
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ reason: "Could not persist the answer." }), { status: 503 }),
-    )
-    .mockResolvedValueOnce(new Response("{}"));
+  let attempts = 0;
+  const fetch = vi.fn(async (url: string) =>
+    String(url).includes("/close-stage")
+      ? new Response("{}")
+      : ++attempts === 1
+        ? new Response(JSON.stringify({ reason: "Could not persist the answer." }), { status: 503 })
+        : new Response("{}"),
+  );
   vi.stubGlobal("fetch", fetch);
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const textarea = screen.getByRole("textbox", { name: "Developer note" });
   await user.type(textarea, "Use CSV.");
   await user.click(screen.getByRole("button", { name: "Save developer note" }));
@@ -146,14 +148,15 @@ test("a failed resolution closes the confirmation, exposes the error and allows 
   const user = userEvent.setup();
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ reason: "Could not persist the resolution." }), {
-        status: 503,
-      }),
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ reason: "Could not persist the resolution." }), {
+          status: 503,
+        }),
     ),
   );
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const trigger = screen.getByRole("button", { name: "Mark resolved" });
   await user.click(trigger);
   await user.click(
@@ -168,14 +171,14 @@ test("a failed resolution closes the confirmation, exposes the error and allows 
 
 test("whitespace-only notes cannot be submitted, while dismiss stays available", async () => {
   const user = userEvent.setup();
-  const fetch = vi.fn();
+  const fetch = vi.fn(async (_url: string, _options?: RequestInit) => new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   render(<Board snapshot={handoffSnapshot()} />);
-  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   await user.type(screen.getByRole("textbox", { name: "Developer note" }), "   ");
   expect(screen.getByRole("button", { name: "Save developer note" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
 });
 
 test.each([true, false])(
@@ -208,7 +211,7 @@ test.each([true, false])(
         <StageBriefPreview item={item} />
       ),
     );
-    await user.click(screen.getByRole("button", { name: "Start stint" }));
+    await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
     const heading = await sheet.findByRole("heading", { name: "Developer notes" });
     const section = within(heading.parentElement as HTMLElement);

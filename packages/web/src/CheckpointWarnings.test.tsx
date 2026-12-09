@@ -120,8 +120,8 @@ test("committed risky paths remain in Needs you after a clean follow-up until ac
   item.stints.unshift({ ...item.stints[0], id: "follow-up", checkpointWarnings: undefined });
   project.attentionItems = deriveAttentionItems(project);
   render(<Board snapshot={project} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Needs you 1" }));
-  const queue = within(screen.getByRole("dialog", { name: "Needs you 1" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Needs you/ }));
+  const queue = within(screen.getByRole("dialog", { name: /^Needs you/ }));
   expect(queue.getByText(".env.fixture", { selector: "code" })).toBeInTheDocument();
   expect(queue.getByText(/Already committed on the branch/)).toBeInTheDocument();
   item.reviewDecisions = [
@@ -172,8 +172,8 @@ test("Needs you raises a checkpoint attention item with paths and remediation", 
     warnings,
   });
   render(<Board snapshot={project} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Needs you 1" }));
-  const queue = screen.getByRole("dialog", { name: "Needs you 1" });
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Needs you/ }));
+  const queue = screen.getByRole("dialog", { name: /^Needs you/ });
   const region = within(queue).getByRole("region", { name: "Checkpoint warnings" });
   expect(region.querySelector("[data-slot=card]")).toBeNull();
   expect(

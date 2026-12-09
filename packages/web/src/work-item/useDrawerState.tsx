@@ -6,6 +6,7 @@ import {
   builtInWorkflows,
   gateReadiness,
   type Milestone,
+  type PermissionLevel,
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -39,7 +40,11 @@ export function useDrawerState({
   onOpenNeedsYou,
   full = false,
   onFullChange,
+  conversation = false,
+  projectPermissionLevel,
 }: {
+  conversation?: boolean;
+  projectPermissionLevel?: PermissionLevel;
   full?: boolean;
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
@@ -169,7 +174,7 @@ export function useDrawerState({
     return () => media.removeEventListener("change", update);
   }, []);
   useEffect(() => {
-    if (!docked) return;
+    if (!docked || conversation) return;
     if (skipInitialFocus.current) {
       skipInitialFocus.current = false;
       return;
@@ -191,7 +196,7 @@ export function useDrawerState({
       )
         opener.current.focus();
     };
-  }, [docked]);
+  }, [docked, conversation]);
   useLayoutEffect(() => {
     if (!isPresent && !docked && sheetPanel.current) {
       sheetPanel.current.setAttribute("data-exiting", "true");
@@ -213,7 +218,7 @@ export function useDrawerState({
   }, [reviewOpen]);
   const [shipPaused, setShipPaused] = useState(false);
   useEffect(() => {
-    if (!docked) return;
+    if (!docked || conversation) return;
     const handleEscape = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -230,7 +235,7 @@ export function useDrawerState({
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [docked, close, onFullChange, full, reviewOpen]);
+  }, [docked, conversation, close, onFullChange, full, reviewOpen]);
   const activeProfile = agents.find((agent) => agent.id === item.activeStint?.agent);
   const workflow = workflows[item.workflow];
   const stage = workflow.stages.find(({ id }) => id === item.stage);
@@ -401,6 +406,7 @@ export function useDrawerState({
     shipPaused,
     setShipPaused,
     activeProfile,
+    projectPermissionLevel,
     workflow,
     stage,
     branch,

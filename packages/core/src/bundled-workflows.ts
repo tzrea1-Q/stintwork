@@ -35,6 +35,7 @@ stages:
     column: clarify
     skill: /grill-with-docs
     gate: manual
+    questions: true
   - id: spec
     name: Spec
     column: spec

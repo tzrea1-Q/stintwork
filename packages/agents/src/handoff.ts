@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BriefHandoff } from "@stintwork/core";
+import { stageCloseInstruction, type BriefHandoff } from "@stintwork/core";
 import type { AfterTurnRequest } from "./after-turn.js";
 
 export type AgentHandoff = Pick<BriefHandoff, "stoppedAt" | "unresolved" | "nextStep">;
 
-export const handoffPrompt = `The stint's work turn has ended. Give a handoff for the next stint, including any uncommitted state. Do not continue implementation. Reply with exactly these three Markdown sections, in this order, and no surrounding text:
+export const handoffPrompt = `${stageCloseInstruction}
+
+The stint's work turn has ended. Give a handoff for the next stint, including any uncommitted state. Do not continue implementation. Keep the following headings in English exactly; write their content in the developer's language. Reply with exactly these three Markdown sections, in this order, and no surrounding text:
 ## Where I stopped
 ## Unresolved
 ## Suggested next
-Write a nonempty account under each heading; use "None" when nothing is unresolved.`;
+Unresolved means questions the developer must answer before the next stage starts. Leave it empty when there are none; status notes such as awaiting approval do not belong there. Write a nonempty account under the other headings.`;
 
 export const handoffRequest: AfterTurnRequest = {
   name: "Handoff",
@@ -40,5 +42,5 @@ export function parseHandoff(text: string): AgentHandoff | null {
   )
     return null;
   const [stoppedAt, unresolved, nextStep] = sections.map(({ lines }) => lines.join("\n").trim());
-  return stoppedAt && unresolved && nextStep ? { stoppedAt, unresolved, nextStep } : null;
+  return stoppedAt && nextStep ? { stoppedAt, unresolved, nextStep } : null;
 }

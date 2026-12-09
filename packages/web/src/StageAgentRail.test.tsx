@@ -262,17 +262,18 @@ test("the brief preview defaults to the persisted stage agent and starts that ag
   );
   const user = userEvent.setup();
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await waitFor(() =>
-    expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code"),
+    expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent("Claude Code"),
   );
-  expect(sheet.getByRole("combobox", { name: "Agent" })).toHaveTextContent("Claude Code");
-  await user.click(sheet.getByRole("combobox", { name: "Agent" }));
-  expect(screen.getByRole("option", { name: /Grok Build.*grok login/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expect(sheet.getByRole("button", { name: "Model" })).toHaveTextContent("Claude Code");
+  await user.click(sheet.getByRole("button", { name: "Model" }));
+  const unavailable = screen.getByRole("button", { name: "Grok Build" });
+  expect(unavailable).toHaveClass("opacity-40");
+  await user.hover(unavailable);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("grok login");
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await user.click(sheet.getByRole("button", { name: "Start" }));
   expect(fetch).toHaveBeenLastCalledWith("/api/stints", {
@@ -306,7 +307,7 @@ test("an unavailable default cannot start a stint and explains how to log in", a
     ),
   );
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Start stint" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await sheet.findByRole("heading", { name: "Full prompt" });
   expect(sheet.getByRole("button", { name: "Start" })).toBeDisabled();
@@ -433,7 +434,7 @@ test("a starting ticket preview stays mounted when its active stint arrives", as
   );
   const user = userEvent.setup();
   const view = render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  await user.click(screen.getByRole("button", { name: "Start stint" }));
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
   const preview = within(screen.getByRole("dialog", { name: "Brief preview" }));
   await waitFor(() => expect(preview.getByRole("button", { name: "Start" })).toBeEnabled());
   await user.click(preview.getByRole("button", { name: "Start" }));

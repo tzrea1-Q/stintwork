@@ -296,10 +296,13 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 ### M22 · Conversation surface · L
 
 - Build the T3-style layout. Open a work item as its conversation, with stints as segments and messages to the running agent.
-- Show permission requests inline and provide a right panel for spec, tickets and diff.
-- Organise each stint segment: the agent's messages carry the story, its thoughts, commands and file edits fold into collapsible steps between them, and the handoff closes the segment. The M21 exit stint showed that a flat list of every update is hard to follow.
+- Show permission requests inline and provide a right panel for spec, tickets and the work item's committed diff.
+- Composer Stop interrupts the current turn and leaves the stint open. One stage-close card collects the handoff, checkpoint, memory decisions and gate approval; it confirms Unresolved items without dismissing them silently.
+- Organise each stint segment: the agent's messages and permission requests stay visible; consecutive thoughts, commands and reported edits fold into expandable steps as they happen, and the handoff closes the segment.
 
-**Exit test:** one stage is completed entirely inside the conversation.
+**Exit test:** complete a feature's Clarify stage in one stint inside the conversation, including replies, permission requests, memory-proposal decisions, the handoff and the developer's approval. Starting Spec automatically belongs to M23.
+
+Accepted by the maintainer on 2026-12-08. The evidence is in [conversation-surface 09](../.scratch/conversation-surface/issues/09-verify-the-one-stint-clarify-exit.md).
 
 ### M23 · The workflow runs itself · L
 
@@ -311,6 +314,7 @@ Recorded 2026-11-29 in `docs/research/2026-11-29-v03-interaction-baseline.md`: 5
 ### M24 · Sidebar and Pipeline overview · M
 
 - Group sidebar work items by stage, show Needs you as badges, keep Pipeline as an overview and retire the old drawer.
+- Open file changes and Markdown previews in a right-hand side panel, as the reference does, instead of inline in the conversation. Proposed files in the close card and changed files in steps open there, with the diff and a rendered preview.
 - A start window: when no project is open (first launch, or the last project is missing), the desktop app shows recent projects and **Open Project…** instead of going straight to the system folder chooser, and cancelling the chooser no longer quits. The sidebar offers the same project switch. This replaces the first-launch behaviour of [ADR 0027](adr/0027-the-desktop-app-owns-the-project-server.md) and needs a decision record that supersedes that part.
 
 **Exit test:** the browser suite passes in `en` and `zh-CN` and both colour schemes; the maintainer accepts the walk-through.

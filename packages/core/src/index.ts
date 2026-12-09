@@ -100,6 +100,7 @@ export {
 } from "./attention.js";
 export {
   hasUnresolvedHandoff,
+  stageUnresolvedHandoff,
   pendingDeveloperNotes,
   type DeveloperNote,
 } from "./developer-notes.js";
@@ -188,6 +189,7 @@ export {
   isStintLogEntry,
   isCheckpointWarnings,
   mergeStintEvent,
+  reconstructReplies,
   summarizeStint,
   type Stint,
   type StintEvent,
@@ -218,3 +220,15 @@ export * from "./pull-requests.js";
 
 export { pendingStintPermissions } from "./stint-permissions.js";
 export { approvalReopenState } from "./gates.js";
+
+export { languageInstruction, stageCloseInstruction, type Language } from "./brief.js";
+export {
+  stintSettings,
+  stintConfigOptions,
+  settingOption,
+  type StintSetting,
+  type StintSettings,
+} from "./stint-settings.js";
+export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
+export { questionContent } from "./question-answers.js";
+export { pendingStintQuestions } from "./stint-questions.js";

@@ -7,6 +7,12 @@ import { dialogSnapshot, gate } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { richClock, richSnapshot } from "./rich.fixture";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
   test(`balanced empty and busy stages 1440px ${language}`, async ({ page }) => {
@@ -144,6 +150,7 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await page.goto("/?view=pipeline&item=rich-implement");
           const panel = page.locator(".work-item-drawer");
+          await panel.getByRole("button", { name: t.conversation.details }).click();
           const gateTitle = t.stints.gate(language === "en" ? "Implement" : "实现");
           const gate = panel.getByRole("region", { name: gateTitle });
           await expect(gate).toBeVisible();
@@ -185,7 +192,7 @@ for (const language of ["en", "zh-CN"] as const) {
           if (url.hostname !== "127.0.0.1") {
             externalRequests.push(url.href);
             await route.abort();
-          } else await route.continue();
+          } else await route.fallback();
         });
         const response = await page.request.get("/api/project");
         expect(response.ok()).toBe(true);

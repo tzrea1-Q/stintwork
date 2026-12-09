@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtInWorkflows, type ProjectSnapshot } from "@stintwork/core";
 import { ChevronRight, FolderOpen, ShieldAlert } from "lucide-react";
-import { AnimatePresence, LayoutGroup, MotionConfig, MotionGlobalConfig, m } from "motion/react";
+import { LayoutGroup, MotionConfig, MotionGlobalConfig, m } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BoardToolbar } from "./board/BoardToolbar";
 import { ShippedLane } from "./board/ShippedLane";
@@ -147,7 +147,7 @@ export function Board({
       ).find((element) => element.dataset.workItem === previousItem.current);
       const lane = card?.closest("details");
       if (lane) lane.open = true;
-      (card ?? document.getElementById("command-palette-trigger"))?.focus();
+      (card ?? document.getElementById("command-palette-trigger"))?.focus({ preventScroll: true });
     }
     if (!verifyingItem) previousItem.current = openItem?.slug ?? null;
   }, [openItem, openSlug, verifyingItem]);
@@ -162,10 +162,7 @@ export function Board({
         return;
       }
       if (
-        (openItem &&
-          (typeof window.matchMedia !== "function" ||
-            !window.matchMedia("(min-width: 1024px)").matches ||
-            (event.target instanceof Element && event.target.closest(".work-item-drawer")))) ||
+        openItem ||
         (verifyingItem && verifyingOpen) ||
         paletteOpen ||
         needsYouOpen ||
@@ -238,6 +235,7 @@ export function Board({
   ]);
 
   function changeView(next: "overview" | "pipeline") {
+    setOpenSlug(null);
     if (next === view) return;
     const url = new URL(window.location.href);
     url.searchParams.set("view", next);
@@ -270,7 +268,7 @@ export function Board({
           setPaletteOpen(true);
         }}
       />
-      {snapshot.attentionItems.some((item) => item.kind === "permission") && (
+      {!openItem && snapshot.attentionItems.some((item) => item.kind === "permission") && (
         <div className="page-width pt-4">
           <button
             type="button"
@@ -312,7 +310,9 @@ export function Board({
       >
         <main
           hidden={view === "overview"}
-          className={`pipeline-main ${view === "overview" ? "hidden" : "flex"} ${fullDetail && openItem ? "lg:hidden" : ""} min-h-0 min-w-0 flex-1 flex-col`}
+          aria-hidden={openItem ? true : undefined}
+          {...(openItem ? { inert: "" } : {})}
+          className={`pipeline-main ${view === "overview" ? "hidden" : "flex"} ${openItem ? "invisible opacity-0 pointer-events-none absolute inset-0" : ""} min-h-0 min-w-0 flex-1 flex-col`}
         >
           <BoardWorkflowFilter snapshot={snapshot} items={visible} openSlug={openSlug}>
             {(filtered, workflowPicker) => {
@@ -491,7 +491,6 @@ export function Board({
                                               }
                                               narrow={narrow}
                                               showWorkflow={showWorkflow}
-                                              panelOpen={!!openItem}
                                               onOpen={openWorkItem}
                                             />
                                           ))}
@@ -526,53 +525,51 @@ export function Board({
             }}
           </BoardWorkflowFilter>
         </main>
-        <AnimatePresence>
-          {view === "pipeline" && openItem && drawerItem && (
-            <WorkItemDrawer
-              mainHead={snapshot.mainHead}
-              localTracker={snapshot.setup.tracker === "local-markdown"}
-              workflows={snapshot.workflows}
-              attentionCount={
-                snapshot.attentionItems.filter((entry) => entry.workItem === openItem.slug).length
-              }
-              pendingPermissions={snapshot.attentionItems.some(
-                (item) => item.kind === "permission",
-              )}
-              onOpenNeedsYou={() => {
-                setFocusAttentionId(null);
-                setNeedsYouOpen(true);
-              }}
-              warnings={snapshot.warnings}
-              key={`${openItem.slug}:${drawerVersion}`}
-              item={drawerItem}
-              initialUrlOpen={initialItem.current === openItem.slug}
-              githubRetryAt={snapshot.github?.retryAt}
-              githubReadOnly={
-                githubTracker &&
-                (!!snapshot.github?.discoveryFailed ||
-                  !!snapshot.github?.items.find((item) => item.id === openItem.github?.issueId)
-                    ?.detail?.stale ||
-                  !!snapshot.github?.items.find((item) => item.id === openItem.github?.issueId)
-                    ?.detailFailed)
-              }
-              agents={snapshot.agents}
-              milestone={snapshot.milestones.find((entry) => entry.id === openItem.milestone)}
-              full={fullDetail}
-              onFullChange={(full) => {
-                setFullDetail(full);
-                const url = new URL(window.location.href);
-                if (full) url.searchParams.set("detail", "full");
-                else url.searchParams.delete("detail");
-                window.history.replaceState(window.history.state, "", url);
-              }}
-              onClose={() => {
-                setFullDetail(false);
-                setOpenSlug(null);
-              }}
-              onCustomiseWorkflow={setCustomiseId}
-            />
-          )}
-        </AnimatePresence>
+        {view === "pipeline" && openItem && drawerItem && (
+          <WorkItemDrawer
+            conversation
+            projectPermissionLevel={snapshot.permissionLevel}
+            mainHead={snapshot.mainHead}
+            localTracker={snapshot.setup.tracker === "local-markdown"}
+            workflows={snapshot.workflows}
+            attentionCount={
+              snapshot.attentionItems.filter((entry) => entry.workItem === openItem.slug).length
+            }
+            pendingPermissions={snapshot.attentionItems.some((item) => item.kind === "permission")}
+            onOpenNeedsYou={() => {
+              setFocusAttentionId(null);
+              setNeedsYouOpen(true);
+            }}
+            warnings={snapshot.warnings}
+            key={`${openItem.slug}:${drawerVersion}`}
+            item={drawerItem}
+            initialUrlOpen={initialItem.current === openItem.slug}
+            githubRetryAt={snapshot.github?.retryAt}
+            githubReadOnly={
+              githubTracker &&
+              (!!snapshot.github?.discoveryFailed ||
+                !!snapshot.github?.items.find((item) => item.id === openItem.github?.issueId)
+                  ?.detail?.stale ||
+                !!snapshot.github?.items.find((item) => item.id === openItem.github?.issueId)
+                  ?.detailFailed)
+            }
+            agents={snapshot.agents}
+            milestone={snapshot.milestones.find((entry) => entry.id === openItem.milestone)}
+            full={fullDetail}
+            onFullChange={(full) => {
+              setFullDetail(full);
+              const url = new URL(window.location.href);
+              if (full) url.searchParams.set("detail", "full");
+              else url.searchParams.delete("detail");
+              window.history.replaceState(window.history.state, "", url);
+            }}
+            onClose={() => {
+              setFullDetail(false);
+              setOpenSlug(null);
+            }}
+            onCustomiseWorkflow={setCustomiseId}
+          />
+        )}
       </div>
       {(needsYouOpen || needsYouMounted) && (
         <NeedsYouQueue

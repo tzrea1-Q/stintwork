@@ -89,6 +89,8 @@ export type ProjectSnapshot = {
     stints: StintSummary[];
     activeStint: Stint | null;
     gateWriteActive?: boolean;
+    hasCloseStageProgress?: boolean;
+    recoveryCleanupBlocked?: boolean;
     worktreePath?: string;
     reviewDecisions?: ReviewDecision[];
     memoryProposals?: MemoryProposalAttentionItem[];

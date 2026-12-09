@@ -48,13 +48,14 @@ test.each(["feature", "team", "constructor"])(
     const column = screen.getByRole("region", { name: "Spec" });
     const card = within(column).getByRole("article", { name: "example: Example" });
     fireEvent.click(within(card).getByRole("button", { name: "Open example: Example" }));
+    fireEvent.click(screen.getByRole("button", { name: "Work item details" }));
     fireEvent.click(screen.getByText("Agents by stage"));
     expect(screen.getByRole("list", { name: "Team workflow workflow stages" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Design agent" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Build agent" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Deliver agent" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Design gate" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start stint" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ })).toBeEnabled();
   },
 );
 
@@ -65,6 +66,7 @@ test("custom implementation gates and renamed Ship stages stay usable", () => {
   );
   window.history.replaceState({}, "", "/?item=example");
   const rendered = render(<Board snapshot={project("team", "build")} />);
+  fireEvent.click(screen.getByRole("button", { name: "Work item details" }));
   expect(screen.getByRole("button", { name: "Approve Build" })).toBeDisabled();
   rendered.rerender(<Board snapshot={project("team", "build", true)} />);
   expect(screen.getByRole("button", { name: "Approve Build" })).toBeEnabled();

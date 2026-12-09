@@ -324,6 +324,9 @@ test("fresh bookkeeping evidence enables Review approval, but the server's refus
   const approve = screen.getByRole("button", { name: "Approve Review" });
   expect(approve).toBeEnabled();
   await user.click(approve);
+  const confirmation = screen.getByRole("alertdialog");
+  await user.click(within(confirmation).getByRole("checkbox"));
+  await user.click(within(confirmation).getByRole("button", { name: "Approve Review" }));
   expect(fetch).toHaveBeenCalledWith(
     "/api/work-items/first/gates/review/approve",
     expect.objectContaining({ method: "POST" }),
@@ -490,7 +493,10 @@ test("in-progress evidence disables approval and explains the refusal", () => {
 
 test("the Needs-you gate item contains evidence and an approval action", async () => {
   const user = userEvent.setup();
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"stage":"review"}')));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response('{"stage":"review"}')),
+  );
   render(<Board snapshot={project()} />);
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   const queue = within(screen.getByRole("dialog", { name: "Needs you 1" }));
@@ -1029,6 +1035,9 @@ test.each(["local", "github"])(
     render(<WorkItemDrawer item={item} onClose={() => {}} />);
     const gate = screen.getByRole("region", { name: "Spec gate" });
     await userEvent.click(screen.getByRole("button", { name: "Approve Spec" }));
+    const confirmation = screen.getByRole("alertdialog");
+    await userEvent.click(within(confirmation).getByRole("checkbox"));
+    await userEvent.click(within(confirmation).getByRole("button", { name: "Approve Spec" }));
     if (tracker === "github") {
       expect(
         await within(gate).findByText("Approval is stale; GitHub evidence changed."),
@@ -1041,3 +1050,100 @@ test.each(["local", "github"])(
     }
   },
 );
+
+test("gate approval requires confirmation and cancel does not post", async () => {
+  const item = project().workItems[0];
+  item.stints = [stint];
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ stage: "review" })));
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <LanguageProvider>
+      <GateView item={item} />
+    </LanguageProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Approve Implement" }));
+  let dialog = screen.getByRole("alertdialog", { name: "Review unresolved items" });
+  expect(within(dialog).getByText("Confirm the output")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Approve Implement" })).toBeDisabled();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(fetcher).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Approve Implement" }));
+  dialog = screen.getByRole("alertdialog", { name: "Review unresolved items" });
+  await userEvent.click(within(dialog).getByRole("checkbox"));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Approve Implement" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("/gates/implement/approve"),
+    expect.objectContaining({ body: JSON.stringify({ confirmUnresolved: true }) }),
+  );
+});
+
+test("a stale approval refusal opens the confirmation with server text", async () => {
+  const item = project().workItems[0];
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          reason: "New question?",
+          reasonCode: "unresolved-confirmation-required",
+          unresolved: "New question?",
+        }),
+        { status: 409 },
+      ),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ stage: "review" })));
+  vi.stubGlobal("fetch", fetcher);
+  render(<GateView item={item} />);
+  await userEvent.click(screen.getByRole("button", { name: "Approve Implement" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("New question?")).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("checkbox"));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Approve Implement" }));
+  expect(fetcher).toHaveBeenLastCalledWith(
+    expect.any(String),
+    expect.objectContaining({ body: JSON.stringify({ confirmUnresolved: true }) }),
+  );
+});
+
+test("Needs you gate asks for confirmation before posting", async () => {
+  const { GateSummary } = await import("./GateSummary");
+  const snapshot = project();
+  const item = snapshot.workItems[0];
+  item.stints = [stint];
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ stage: "review" })));
+  vi.stubGlobal("fetch", fetcher);
+  render(<GateSummary item={item} workflows={snapshot.workflows} onOpen={() => {}} />);
+  await userEvent.click(screen.getByRole("button", { name: "Approve Implement" }));
+  const dialog = screen.getByRole("alertdialog");
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.click(within(dialog).getByRole("checkbox"));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Approve Implement" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ body: JSON.stringify({ confirmUnresolved: true }) }),
+  );
+});
+
+test("gate evidence scopes warnings to the work item and hides an absent handoff while running", () => {
+  const item = project().workItems[0];
+  item.activeStint = {
+    ...stint,
+    status: "running",
+    events: [],
+    baseCommit: "abc",
+    worktree: { path: "/worktree", branch: "branch" },
+    brief: { skill: null, pointers: [], lastHandoff: null, changedPaths: [], prompt: "" },
+  };
+  item.stints = [{ ...stint, status: "running", handoff: null, checkpointCommit: "abc" }];
+  const warnings = [
+    { path: `.scratch/${item.slug}/spec.md`, message: "Current warning" },
+    { path: ".scratch/other/spec.md", message: "Other warning" },
+  ];
+  const view = render(<GateView item={item} warnings={warnings} />);
+  expect(screen.getByText(/Current warning/)).toBeInTheDocument();
+  expect(screen.queryByText(/Other warning/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Last handoff")).not.toBeInTheDocument();
+  view.rerender(<GateView item={{ ...item, activeStint: null }} warnings={warnings} />);
+  expect(screen.getByText("Last handoff")).toBeInTheDocument();
+});

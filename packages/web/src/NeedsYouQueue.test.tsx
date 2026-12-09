@@ -12,6 +12,7 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { Board } from "./Board";
+import { recoverySnapshot, recoveryStint } from "./recovery-test-fixtures";
 import { en } from "./i18n/en";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { zhCN } from "./i18n/zh-CN";
@@ -28,6 +29,51 @@ afterEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
+
+test.each(["en", "zh-CN"] as const)(
+  "Needs you names the next stage and agent (%s)",
+  async (language) => {
+    localStorage.setItem(languageStorageKey, language);
+    const t = language === "en" ? en : zhCN;
+    const previous = {
+      ...recoveryStint("resumed"),
+      stage: "clarify",
+      status: "finished" as const,
+      endedAt: "2026-10-26T11:00:00Z",
+    };
+    const snapshot = recoverySnapshot(previous);
+    const item = snapshot.workItems[0];
+    item.workflow = "feature";
+    item.stage = "spec";
+    item.column = "spec";
+    item.activeStint = null;
+    item.stints = [previous];
+    item.stages.clarify = {
+      approved: { by: "Developer", at: "2026-10-26T12:00:00Z", commit: "abcdef0123456789" },
+    };
+    snapshot.attentionItems = [];
+    render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: new RegExp(t.topBar.needsYou) }));
+    expect(
+      screen.getByRole("heading", {
+        name: t.conversation.startStage(language === "en" ? "Spec" : "规格"),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(`Codex · ${t.conversation.stageOutput.spec}`, { exact: true }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(t.conversation.startHint(language === "en" ? "Spec" : "规格", "Codex"), {
+        exact: false,
+      }),
+    ).toBeNull();
+  },
+);
 
 test.each(["en", "zh-CN"] as const)(
   "Needs you separates warnings from attention and handles every empty state (%s)",
@@ -54,6 +100,9 @@ test.each(["en", "zh-CN"] as const)(
       const next = {
         ...snapshot,
         attentionItems: items ? snapshot.attentionItems : [],
+        workItems: items
+          ? snapshot.workItems
+          : snapshot.workItems.map((item) => ({ ...item, activeStint: null, memoryProposals: [] })),
         warnings: warnings ? [warning] : [],
       };
       rerender(
@@ -130,23 +179,28 @@ test("keyboard navigation from Needs you focuses the drawer, then returns to the
   screen.getByRole("button", { name: "First work item · first" }).focus();
   await user.keyboard("{Enter}");
   const close = await screen.findByRole("button", { name: "Close work item" });
-  await waitFor(() => expect(close).toHaveFocus());
+  await waitFor(() => expect(document.activeElement).toHaveAttribute("data-permission-primary"));
   expect(screen.queryByRole("dialog", { name: "Needs you 1" })).not.toBeInTheDocument();
   await user.click(close);
   await waitFor(() => expect(document.activeElement).toHaveAttribute("data-work-item", "first"));
 });
 
-test("selecting the open work item returns focus to the drawer's permission banner", async () => {
+test("selecting the open work item from Needs you returns focus to its permission", async () => {
   const user = userEvent.setup();
   render(<Board snapshot={attentionSnapshot()} />);
   await user.click(screen.getByRole("button", { name: /First work item/ }));
-  const drawer = screen.getByRole("dialog", { name: "First work item" });
-  const banner = within(drawer).getByRole("button", { name: en.needsYou.pendingPermissions });
-  await user.click(banner);
+  const drawer = screen.getByRole("main", { name: "First work item" });
+  expect(
+    within(drawer).queryByRole("button", { name: en.needsYou.pendingPermissions }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: en.needsYou.pendingPermissions }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
   await user.click(within(queue).getByRole("button", { name: "First work item · first" }));
   expect(screen.queryByRole("dialog", { name: "Needs you 1" })).not.toBeInTheDocument();
-  await waitFor(() => expect(banner).toHaveFocus());
+  await waitFor(() => expect(document.activeElement).toHaveAttribute("data-permission-primary"));
 });
 
 test("permission answer refusals retain their code through the queue", async () => {
@@ -261,10 +315,18 @@ test.each([attentionProfile, loginAttentionProfile])(
     expect(within(handoff).getByRole("button", { name: "Dismiss" })).toBeEnabled();
     if (profile.availability?.kind === "login-required") {
       expect(
-        within(articles[1]).getByText("test-agent login", { selector: "code" }),
+        within(
+          articles.find(
+            (article) => article.getAttribute("data-attention-kind") === "login-required",
+          ) as HTMLElement,
+        ).getByText("test-agent login", { selector: "code" }),
       ).toBeInTheDocument();
       expect(
-        within(articles[1]).getByRole("button", { name: "Refresh agent availability" }),
+        within(
+          articles.find(
+            (article) => article.getAttribute("data-attention-kind") === "login-required",
+          ) as HTMLElement,
+        ).getByRole("button", { name: "Refresh agent availability" }),
       ).toBeEnabled();
     }
   },
@@ -275,13 +337,16 @@ test("Needs you opens a slide-over with source, waiting time, full command and p
   const { rerender } = render(<Board snapshot={attentionSnapshot()} />);
   expect(document.title).toBe("Permission requests need your attention · (1) Project · Stintwork");
   const card = within(screen.getByRole("article", { name: /^first:/ }));
-  expect(card.getByLabelText("1 open attention items")).toHaveTextContent("Needs you · 1");
+  expect(card.getByText("Waiting for approval")).toHaveTextContent("Waiting for approval");
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   const queue = screen.getByRole("dialog", { name: "Needs you 1" });
   expect(screen.getByRole("button", { name: "Close Needs you" })).toHaveFocus();
   expect(within(queue).getByText(/Test Agent · Ticket 01/)).toBeInTheDocument();
   expect(within(queue).getByText(/Ticket 01 · Stint/)).toHaveTextContent("stint");
-  expect(within(queue).getByText(/Waiting/)).toHaveAttribute("datetime", "2026-10-09T10:15:00Z");
+  expect(within(queue).getByText(/Waiting/, { selector: "time" })).toHaveAttribute(
+    "datetime",
+    "2026-10-09T10:15:00Z",
+  );
   expect(within(queue).getByText(/pnpm test --filter/).textContent).toBe(
     "pnpm test --filter /full/path/to/project\n/full/path/to/file.ts",
   );
@@ -289,7 +354,7 @@ test("Needs you opens a slide-over with source, waiting time, full command and p
   rerender(<Board snapshot={attentionSnapshot([])} />);
   expect(screen.getByRole("button", { name: "Needs you 0", hidden: true })).toBeInTheDocument();
   expect(document.title).toBe("Project · Stintwork");
-  expect(screen.queryByLabelText("1 open attention items")).not.toBeInTheDocument();
+  expect(card.queryByText("Waiting for approval")).not.toBeInTheDocument();
   expect(within(queue).getByText("Nothing needs you right now.")).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -332,12 +397,16 @@ test("failed answers stay visible with the server's reason and can be retried", 
   const user = userEvent.setup();
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ reason: "The agent is unavailable" }), { status: 503 }),
-      )
-      .mockResolvedValueOnce(new Response("{}")),
+    (() => {
+      let attempts = 0;
+      return vi.fn(async (url: string) =>
+        String(url).includes("close-stage")
+          ? new Response("{}")
+          : ++attempts === 1
+            ? new Response(JSON.stringify({ reason: "The agent is unavailable" }), { status: 503 })
+            : new Response("{}"),
+      );
+    })(),
   );
   render(<Board snapshot={attentionSnapshot()} />);
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
@@ -396,7 +465,7 @@ test("the queue spans all work items regardless of the board's milestone filter 
   await user.keyboard("{Enter}{End}{Enter}");
   await user.click(screen.getByRole("button", { name: "Needs you 1" }));
   await user.click(screen.getByRole("button", { name: "First work item · first" }));
-  expect(screen.getByRole("dialog", { name: "First work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "First work item" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: /Needs you/ })).not.toBeInTheDocument();
 });
 
@@ -787,17 +856,17 @@ test.each(["en", "zh-CN"] as const)(
       ({ kind }) => kind === "approval-stale",
     );
     let resolve!: (response: Response) => void;
-    const fetchMock = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((done) => {
-            resolve = done;
-          }),
-      )
-      .mockResolvedValueOnce(
+    let calls = 0;
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/close-stage")) return Promise.resolve(new Response("{}"));
+      if (++calls === 1)
+        return new Promise<Response>((done) => {
+          resolve = done;
+        });
+      return Promise.resolve(
         new Response(JSON.stringify({ reason: "Refused to reopen" }), { status: 409 }),
       );
+    });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(
@@ -814,7 +883,9 @@ test.each(["en", "zh-CN"] as const)(
     expect(sheet.getByText(t.needsYou.staleApprovalDetails(stage))).toBeVisible();
     const button = sheet.getByRole("button", { name: t.needsYou.reopenStage(stage) });
     await user.click(button);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/gates/spec/reopen")),
+    ).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/work-items/first/gates/spec/reopen", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -917,10 +988,14 @@ test.each(["en", "zh-CN"] as const)(
     expect(document.title).toContain(t.needsYou.pendingPermissions);
     await user.click(screen.getByRole("button", { name: /First work item/ }));
     expect(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(screen.getByRole("main", { name: "First work item" })).queryByRole("button", {
         name: t.needsYou.pendingPermissions,
       }),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t.needsYou.pendingPermissions }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: new RegExp(`^${t.topBar.needsYou}`) })).toBeVisible();
     view.rerender(
       <LanguageProvider>
         <Board snapshot={{ ...snapshot, attentionItems: [] }} />
@@ -973,10 +1048,10 @@ test("sorts kinds by priority and oldest first without mutating input", () => {
   expect(sortAttentionItems(shuffled).map((item) => item.kind)).toEqual([
     "permission",
     "permission",
-    "login-required",
-    "gate-ready",
-    "handoff-unresolved",
     "memory-proposal",
+    "gate-ready",
+    "login-required",
+    "handoff-unresolved",
     "checkpoint-warning",
     "approval-stale",
   ]);
@@ -1007,11 +1082,11 @@ test.each(["en", "zh-CN"] as const)(
     expect(articles).toHaveLength(7);
     const sorted = sortAttentionItems(snapshot.attentionItems);
     const icons = [
-      "shield-check",
-      "key-round",
-      "list-checks",
-      "message-circle-question",
+      "shield",
       "brain",
+      "shield",
+      "key-round",
+      "message-circle-question",
       "triangle-alert",
       "history",
     ];
@@ -1029,7 +1104,7 @@ test.each(["en", "zh-CN"] as const)(
       expect(article.querySelectorAll(":scope > h3")).toHaveLength(1);
       expect(article.querySelectorAll(":scope > [data-queue-metadata]")).toHaveLength(1);
       const link = article.querySelector(":scope > .attention-work-item");
-      expect(Boolean(link)).toBe(index !== 1);
+      expect(Boolean(link)).toBe(item.kind !== "login-required");
       if (link) expect(link.previousElementSibling).toHaveAttribute("data-queue-metadata");
       const metadata = article.querySelector("[data-queue-metadata]");
       expect(metadata).toBeInTheDocument();
@@ -1046,9 +1121,9 @@ test.each(["en", "zh-CN"] as const)(
     }
     if (language === "zh-CN") {
       expect(
-        within(articles[4]).getByRole("heading", { name: "记忆提案：AGENTS.md" }),
+        within(articles[1]).getByRole("heading", { name: "记忆提案：AGENTS.md" }),
       ).toBeInTheDocument();
-      expect(articles[1]).not.toHaveTextContent("Sign in with");
+      expect(articles[3]).not.toHaveTextContent("Sign in with");
     }
     expect(
       within(articles[6]).getByRole("button", {
@@ -1079,7 +1154,7 @@ test("compact gate approves and opens the work item", async () => {
     }),
     { name: "Test" },
   );
-  const fetcher = vi.fn().mockResolvedValue(new Response('{"stage":"review"}'));
+  const fetcher = vi.fn(async () => new Response('{"stage":"review"}'));
   vi.stubGlobal("fetch", fetcher);
   const user = userEvent.setup();
   const { rerender } = render(<Board snapshot={snapshot} />);
@@ -1132,10 +1207,16 @@ test("permission failure is inline and a handoff success has one status without 
   const success = vi.spyOn(toast, "success");
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce(new Response('{"reason":"Denied"}', { status: 409 }))
-      .mockResolvedValueOnce(new Response("{}")),
+    (() => {
+      let attempts = 0;
+      return vi.fn(async (url: string) =>
+        String(url).includes("close-stage")
+          ? new Response("{}")
+          : ++attempts === 1
+            ? new Response('{"reason":"Denied"}', { status: 409 })
+            : new Response("{}"),
+      );
+    })(),
   );
   const user = userEvent.setup();
   render(<Board snapshot={mixedAttentionSnapshot()} />);
@@ -1187,5 +1268,97 @@ test("Open gate closes the queue and opens the associated work item", async () =
   );
   await userEvent.setup().click(screen.getByRole("button", { name: "Open gate" }));
   expect(onClose).toHaveBeenCalledOnce();
-  expect(onOpenItem).toHaveBeenCalledWith("first", true);
+  expect(onOpenItem).toHaveBeenCalledWith("first");
+  expect(new URLSearchParams(window.location.search).get("request")).toBe(
+    snapshot.attentionItems[0].id,
+  );
+});
+
+test("Needs you lists the question before the plan and opens the question", async () => {
+  const snapshot = attentionSnapshot();
+  const item = snapshot.workItems[0];
+  const active = item.activeStint;
+  if (!active) throw new Error("Missing active stint");
+  active.events = active.events.map((event) =>
+    event.type === "permission_request"
+      ? {
+          ...event,
+          kind: "switch_mode",
+          title: "Implement this plan?",
+          details: JSON.stringify({ rawInput: { plan: "# Plan\nMake changes" } }),
+          options: [
+            { optionId: "implement_plan", name: "Implement", kind: "allow_once" },
+            { optionId: "revise_plan", name: "Revise", kind: "reject_once" },
+          ],
+        }
+      : event,
+  );
+  active.events.push({
+    type: "question_request",
+    requestId: "q",
+    message: "Choose",
+    questions: [
+      {
+        id: "answer",
+        title: "Format",
+        prompt: "Choose a format",
+        options: [{ value: "short", label: "Short" }],
+        multiSelect: false,
+        allowOther: false,
+        required: true,
+      },
+    ],
+    schema: {
+      type: "object",
+      properties: { answer: { type: "string", enum: ["short"] } },
+      required: ["answer"],
+    },
+  });
+  snapshot.attentionItems = deriveAttentionItems(snapshot);
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: "Needs you 2" }));
+  const queue = screen.getByRole("dialog", { name: "Needs you 2" });
+  const articles = within(queue).getAllByRole("article");
+  expect(articles[0]).toHaveAttribute("data-attention-kind", "question");
+  expect(articles[1]).toHaveAttribute("data-attention-kind", "permission");
+  await user.click(within(articles[0]).getByRole("button", { name: /First work item/ }));
+  expect(await screen.findByText("Choose a format")).toBeVisible();
+});
+
+test("Needs you reads close progress from snapshots without requesting previews", async () => {
+  const source = attentionSnapshot();
+  const template = source.workItems[0];
+  const workItems = Array.from({ length: 50 }, (_, index) => ({
+    ...template,
+    slug: `candidate-${index}`,
+    activeStint: index === 1 ? { ...recoveryStint("resumed"), waiting: false } : null,
+    stints: [],
+    hasCloseStageProgress: index === 0,
+  }));
+  const snapshot = { ...source, workItems, attentionItems: [] };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: /^Needs you/ }));
+  expect(
+    within(screen.getByRole("dialog", { name: /Needs you/ })).getByText(/Approve and move to/),
+  ).toBeVisible();
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
+  view.rerender(
+    <Board
+      snapshot={{
+        ...snapshot,
+        workItems: workItems.map((item) => ({
+          ...item,
+          activeStint: item.activeStint ? { ...item.activeStint, waiting: true } : null,
+        })),
+      }}
+    />,
+  );
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
+    0,
+  );
 });

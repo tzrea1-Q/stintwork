@@ -2,6 +2,7 @@
 import { getReducedMotion, subscribeAppearance } from "../appearance";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+export const shimmer = { duration: 2.2 } as const;
 export const spring = {
   press: { type: "spring", visualDuration: 0.15, bounce: 0.3 },
   pop: { type: "spring", visualDuration: 0.25, bounce: 0.25 },

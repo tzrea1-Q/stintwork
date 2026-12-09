@@ -7,6 +7,12 @@ import { dialogBrief, dialogItem, dialogSnapshot, gate as requestGate } from "./
 import { assertLayout } from "./layout-check";
 import { expectNoAddedFocusRing, expectNoFocusRing } from "./support/focus-ring";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 const wideCode = `const result = ${JSON.stringify("Developer-authored content 原文 ".repeat(80))};`;
 const recorded: Stint = {
   id: "recorded-stint",
@@ -55,7 +61,8 @@ const recorded: Stint = {
 
 async function capture(page: Page, overlay: Locator, info: TestInfo, state: string) {
   await expect(overlay).toBeVisible();
-  const docked = (await overlay.evaluate((element) => element.tagName)) === "ASIDE";
+  const tag = await overlay.evaluate((element) => element.tagName);
+  const docked = tag === "ASIDE" || tag === "MAIN";
   if (!docked) await expect(overlay).toHaveAttribute("data-state", "open");
   const id = await overlay.getAttribute("id");
   await assertLayout(page, { region: docked ? ".work-item-drawer" : `[id="${id}"]` });
@@ -74,6 +81,13 @@ async function scrollCode(page: Page, code: Locator) {
 
 for (const language of ["en", "zh-CN"] as const) {
   const t = language === "en" ? en : zhCN;
+  async function confirmUnresolved(page: Page) {
+    const dialog = page.getByRole("alertdialog", { name: t.stints.confirmUnresolvedTitle });
+    await dialog.getByRole("checkbox", { name: t.stints.confirmUnresolved }).check();
+    await dialog
+      .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
+      .click();
+  }
   for (const width of [1440, 1024, 768, 390, 360]) {
     for (const colorScheme of width === 1440 || width === 390
       ? (["light", "dark"] as const)
@@ -126,6 +140,7 @@ for (const language of ["en", "zh-CN"] as const) {
               stage: "spec",
               reviewedDigest: "digest",
               reviewedHead: "head",
+              confirmUnresolved: true,
             });
             await route.fulfill({ json: { approval: "stale" } });
           });
@@ -136,10 +151,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -147,17 +163,19 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await confirmUnresolved(page);
           await expect(gate.getByText(t.stints.githubApproval.stale)).toBeVisible();
           await expect(gate.getByRole("button", { name: t.stints.githubRefresh })).toBeVisible();
           await capture(page, drawer, info, "github-gate-stale");
         });
 
         test("local gate shows a stale approval after a HEAD race", async ({ page }, info) => {
-          await page.route("**/api/work-items/*/gates/spec/approve", (route) =>
-            route.fulfill({
+          await page.route("**/api/work-items/*/gates/spec/approve", (route) => {
+            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
+            return route.fulfill({
               json: { stage: "tickets", approval: "stale", reason: "head-changed" },
-            }),
-          );
+            });
+          });
           await page.goto("/?view=pipeline");
           await page
             .getByRole("button", {
@@ -165,10 +183,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -176,6 +195,7 @@ for (const language of ["en", "zh-CN"] as const) {
             .locator(".drawer-footer")
             .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
             .click();
+          await confirmUnresolved(page);
           await expect(
             gate.getByText(
               t.stints.localApprovalStaleAfterApprove(t.workflows.feature.stages.spec),
@@ -203,10 +223,11 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -219,7 +240,19 @@ for (const language of ["en", "zh-CN"] as const) {
         });
 
         test("local stale approval survives the stage advance", async ({ page }, info) => {
-          await page.route("**/api/work-items/*/gates/spec/approve", async (route) => {
+          await page.route("**/api/work-items/*/close-stage", async (route) => {
+            if (route.request().method() === "GET") {
+              await route.fulfill({
+                json: { proposals: [], blockers: [], unresolved: recorded.handoff?.unresolved },
+              });
+              return;
+            }
+            expect(route.request().postDataJSON()).toEqual({
+              decisions: {},
+              previewHashes: {},
+              unresolvedConfirmed: true,
+              confirmedUnresolved: recorded.handoff?.unresolved,
+            });
             snapshot.workItems[0] = {
               ...snapshot.workItems[0],
               stage: "tickets",
@@ -249,14 +282,25 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
           await drawer
-            .locator(".drawer-footer")
-            .getByRole("button", { name: t.stints.approve(t.workflows.feature.stages.spec) })
+            .getByRole("region", { name: t.conversation.requests })
+            .getByRole("button", {
+              name: new RegExp(t.conversation.closeStage.title(t.workflows.feature.stages.tickets)),
+            })
             .click();
+          const close = drawer.getByRole("region", {
+            name: t.conversation.closeStage.title(t.workflows.feature.stages.tickets),
+          });
+          await close
+            .getByRole("button", {
+              name: t.conversation.closeStage.confirmApprove,
+            })
+            .click();
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.tickets),
           });
@@ -277,6 +321,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const saving = requestGate();
           let attempts = 0;
           await page.route("**/api/work-items/*/gates/spec/approve", async (route) => {
+            expect(route.request().postDataJSON()).toEqual({ confirmUnresolved: true });
             attempts++;
             if (attempts === 1) {
               await saving.ready;
@@ -294,10 +339,11 @@ for (const language of ["en", "zh-CN"] as const) {
             exact: true,
           });
           await trigger.click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const gate = drawer.getByRole("region", {
             name: t.stints.gate(t.workflows.feature.stages.spec),
           });
@@ -324,6 +370,13 @@ for (const language of ["en", "zh-CN"] as const) {
             name: t.stints.approve(t.workflows.feature.stages.spec),
           });
           await approve.click();
+          await capture(
+            page,
+            page.getByRole("alertdialog", { name: t.stints.confirmUnresolvedTitle }),
+            info,
+            "gate-unresolved-confirmation",
+          );
+          await confirmUnresolved(page);
           await expect(approve).toBeDisabled();
           await capture(page, drawer, info, "gate-saving");
           saving.release();
@@ -331,6 +384,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(approve).toBeEnabled();
           await capture(page, drawer, info, "gate-error");
           await approve.click();
+          await confirmUnresolved(page);
           await expect(gate.getByRole("status").last()).toHaveText(
             t.stints.gateApproved(t.workflows.feature.stages.tickets),
           );
@@ -366,6 +420,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(drawer).toBeFocused();
           await expectNoAddedFocusRing(drawer);
           await expectNoFocusRing(drawer.getByRole("button", { name: t.stints.closeWorkItem }));
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           await expect(approve).toBeDisabled();
           await expect(gate.getByText(t.stints.emptyGateEvidence, { exact: true })).toBeVisible();
           await gate.scrollIntoViewIfNeeded();
@@ -457,13 +512,14 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
-          const drawer = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const drawer = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
           await expect(drawer).toBeFocused();
           await expectNoAddedFocusRing(drawer);
           await expectNoFocusRing(drawer.getByRole("button", { name: t.stints.closeWorkItem }));
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const ship = drawer.getByRole("region", { name: t.review.ship.label, exact: true });
           const publish = drawer.getByRole("button", { name: t.review.ship.openPr });
           await ship.scrollIntoViewIfNeeded();
@@ -567,6 +623,7 @@ for (const language of ["en", "zh-CN"] as const) {
               exact: true,
             })
             .click();
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           const merge = drawer.getByRole("button", { name: t.review.ship.mergePr });
           await expect(merge).toBeEnabled();
           await merge.click();
@@ -629,6 +686,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await page.reload();
           await expect(drawer).toBeVisible();
           expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           await expect(
             ship.getByRole("heading", { name: t.review.ship.shipped, exact: true }),
           ).toBeVisible();

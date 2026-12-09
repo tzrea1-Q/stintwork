@@ -4,12 +4,13 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   antigravityProfile,
   createAgentLauncher,
   createAntigravityAgent,
   refreshAgentAvailability,
+  type AgentLauncher,
 } from "./index.js";
 import { createFakeAgentLauncher, sourceNodeArgs } from "./testing.js";
 
@@ -75,6 +76,26 @@ test("a compatible version clears a transient failure without changing the execu
     selection: { reason: "native" },
   });
   expect(agent.availability?.reason).toBeUndefined();
+});
+
+test("the native preparation handshake forwards the bounded model probe", async () => {
+  const { cwd, env } = await fixture();
+  const seen: string[] = [];
+  const launch = vi.fn<AgentLauncher>((request) => {
+    expect(request.probeModelOptions).toBe(true);
+    expect(request.probeModelOptionsTimeoutMs).toBe(3000);
+    request.onEvent({
+      type: "other",
+      kind: "model_options_probe",
+      update: { model: "a", configOptions: [] },
+    });
+    return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+  });
+  await createAntigravityAgent({ env, launch }).prepare?.({
+    cwd,
+    onModelOptionsProbe: (model) => seen.push(model),
+  });
+  expect(seen).toEqual(["a"]);
 });
 
 test("a hung version check times out and a later refresh clears it", async () => {

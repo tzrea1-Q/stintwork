@@ -49,6 +49,7 @@ Motion is expressive within a frequency gate (ADR 0022). Use Motion (`motion/rea
 | `spring.arrive` | 0.5, bounce 0.3 | Items arriving: a new card, a stream message, the first-load stagger |
 | `spring.celebrate` | 0.6, bounce 0.45 | Rare moments only: a check popping, a work item shipped |
 | `spring.number` | 0.8, bounce 0 | Counts rolling and progress filling |
+| `shimmer` | 2200ms | Visible live activity shimmer |
 | `tween.color` | 150ms, `ease` | Hover and colour changes (CSS) |
 | `tween.fade` | 200ms, ease-out `cubic-bezier(0.23, 1, 0.32, 1)` | Fades in place |
 | `tween.menu` | 180ms, ease-soft `cubic-bezier(0.215, 0.61, 0.355, 1)` | Command palette and menus opened from the keyboard all day |

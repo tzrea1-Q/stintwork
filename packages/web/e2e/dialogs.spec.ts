@@ -15,9 +15,18 @@ import {
 } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+import { stubModelCatalog } from "./support/model-catalog";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+  await stubModelCatalog(page);
+});
+
 async function capture(page: Page, dialog: Locator, testInfo: TestInfo, state: string) {
   await expect(dialog).toBeVisible();
-  const docked = (await dialog.evaluate((element) => element.tagName)) === "ASIDE";
+  const tag = await dialog.evaluate((element) => element.tagName);
+  const docked = tag === "ASIDE" || tag === "MAIN";
   if (!docked) await expect(dialog).toHaveAttribute("data-state", "open");
   if (await dialog.getAttribute("class").then((value) => value?.includes("command-palette"))) {
     for (const region of [".command-search", "[cmdk-list]", ".command-footer"])
@@ -536,11 +545,14 @@ for (const language of ["en", "zh-CN"] as const) {
             );
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
-          const trigger = parent.getByRole("button", { name: t.stints.startStint, exact: true });
+          const trigger = parent.getByRole("button", {
+            name: /^(Start(?: .+)? stint|开始.* Stint)$/,
+            exact: true,
+          });
           await trigger.click();
           const dialog = page.getByRole("dialog", { name: t.stints.briefPreview });
           await expect(dialog.getByRole("status")).toContainText(t.stints.readingBrief);
@@ -559,33 +571,70 @@ for (const language of ["en", "zh-CN"] as const) {
             name: new RegExp(`^(${t.stints.start}|${t.stints.preparation.retry})$`),
           });
           await expect(start).toBeEnabled();
-          for (const label of [t.stints.agent, t.stints.permissionLevel]) {
-            const picker = dialog.getByRole("combobox", { name: label, exact: true });
-            await picker.scrollIntoViewIfNeeded();
-            await picker.click();
-            await capture(
-              page,
-              page.getByRole("listbox"),
-              testInfo,
-              label === t.stints.agent ? "brief-agent-open" : "brief-permission-level-open",
-            );
-            await page.keyboard.press("Escape");
-            await expect(picker).toBeFocused();
-            await expect(dialog).toBeVisible();
+          const agent = dialog.getByRole("button", {
+            name: t.stints.modelPicker.model,
+            exact: true,
+          });
+          const badge = dialog.getByText(t.stints.preparation.states["not-prepared"], {
+            exact: true,
+          });
+          const agentBox = await agent.boundingBox();
+          const badgeBox = await badge.boundingBox();
+          if (!agentBox || !badgeBox) throw new Error("Missing settings geometry");
+          const badgeSameRow =
+            Math.abs(agentBox.y + agentBox.height / 2 - (badgeBox.y + badgeBox.height / 2)) < 2;
+          if (width >= 640) expect(badgeSameRow).toBe(true);
+          else if (!badgeSameRow) {
+            expect(badgeBox.y).toBeGreaterThanOrEqual(agentBox.y + agentBox.height);
+            expect(Math.abs(badgeBox.x - agentBox.x)).toBeLessThan(2);
           }
+          const row = agent.locator('xpath=ancestor::*[@role="group"][1]');
+          const iconBox = await row.locator("svg").first().boundingBox();
+          const labelBox = await row.locator("dt").boundingBox();
+          if (!iconBox || !labelBox) throw new Error("Missing settings label geometry");
+          expect(
+            Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2)),
+          ).toBeLessThan(2);
+          if (badgeSameRow)
+            expect(
+              Math.abs(labelBox.y + labelBox.height / 2 - (agentBox.y + agentBox.height / 2)),
+            ).toBeLessThan(2);
+          await expect(dialog.getByText(t.stints.notPreparedExplanation)).toBeVisible();
+          await expect(dialog.getByText(t.stints.chooseAgent)).toHaveCount(0);
+          await agent.click();
+          await capture(
+            page,
+            page.locator('[data-radix-popper-content-wrapper] [data-state="open"]').first(),
+            testInfo,
+            "brief-model-open",
+          );
+          await page.getByRole("button", { name: t.conversation.settingsPermission }).click();
+          await expect(
+            page.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.ask) }),
+          ).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(page.locator('[role="menu"]')).toBeHidden();
+          await page.keyboard.press("Escape");
+          await expect(agent).toBeFocused();
+          await expect(dialog).toBeVisible();
           await reachable(page, start);
           const content = dialog.locator(".brief-preview-content");
+          const promptHeading = dialog.getByRole("heading", { name: t.stints.fullPrompt });
+          const disclosure = promptHeading.locator("xpath=ancestor::details");
+          await expect(disclosure).not.toHaveAttribute("open");
+          await promptHeading.scrollIntoViewIfNeeded();
+          await disclosure.locator("summary").focus();
+          await page.keyboard.press("Enter");
+          await expect(disclosure).toHaveAttribute("open", "");
           expect(
             await content.evaluate((element) => element.scrollHeight > element.clientHeight),
           ).toBe(true);
-          await dialog.getByRole("heading", { name: t.stints.fullPrompt }).scrollIntoViewIfNeeded();
-          const prompt = dialog.locator(".brief-prompt").last();
-          await expect(prompt).toHaveCSS("overflow", "auto");
-          await prompt.focus();
-          await page.keyboard.press("ArrowDown");
-          await expect
-            .poll(() => prompt.evaluate((element) => element.scrollTop))
-            .toBeGreaterThan(0);
+          await reachable(page, start);
+          const prompt = disclosure.locator(".brief-prompt");
+          await expect(prompt).toHaveCSS("white-space", "pre-wrap");
+          expect(
+            await prompt.evaluate((element) => element.scrollWidth <= element.clientWidth),
+          ).toBe(true);
           await expect(dialog.getByRole("region", { name: t.stints.changedPaths })).toHaveCSS(
             "overflow",
             "auto",
@@ -663,7 +712,7 @@ for (const language of ["en", "zh-CN"] as const) {
             );
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
@@ -841,7 +890,7 @@ for (const language of ["en", "zh-CN"] as const) {
               });
           });
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });

@@ -1,4 +1,6 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/ui/button.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import { cva, type VariantProps } from "class-variance-authority";
 import { m } from "motion/react";
@@ -15,6 +17,24 @@ import {
 } from "react";
 import { cn } from "./cn";
 
+export const InlineButton = forwardRef<
+  HTMLButtonElement,
+  ComponentPropsWithoutRef<"button"> & { tone?: "default" | "muted" }
+>(function InlineButton({ tone = "default", className, type = "button", ...props }, ref) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-65",
+        tone === "muted" ? "text-muted-foreground hover:text-foreground" : "text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
 const buttonVariants = cva(
   "inline-flex max-w-full shrink-0 items-center justify-center gap-2 whitespace-normal border text-sm font-medium [overflow-wrap:anywhere] transition-[color,background-color,border-color,box-shadow,opacity] duration-(--motion-duration-color) ease-(--motion-ease-color) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-icon-sm",
   {
@@ -29,6 +49,7 @@ const buttonVariants = cva(
         danger: "border-transparent bg-destructive text-destructive-foreground hover:opacity-90",
       },
       size: {
+        xs: "h-6 min-h-6 rounded-lg px-2 text-xs",
         sm: "min-h-7 rounded-[14px] px-2 py-1",
         md: "min-h-8 rounded-[16px] px-3 py-1",
         lg: "min-h-10 rounded-[20px] px-4 py-2",

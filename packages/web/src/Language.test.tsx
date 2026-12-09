@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtInWorkflows, createMemoryRepoFiles, indexProject, planSetup } from "@stintwork/core";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
@@ -191,8 +191,9 @@ test("Settings persists language and the drawer remains reachable in each langua
   );
   for (const language of ["zh-CN", "en"] as const) {
     await user.click(screen.getByRole("button", { name: /Open example:|打开 example：/ }));
-    const drawer = await screen.findByRole("dialog", { name: "Repo title 中文" });
+    const drawer = await screen.findByRole("main", { name: "Repo title 中文" });
     expect(within(drawer).queryByRole("button", { name: /Language|语言/ })).not.toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: /Work item details|工作项详情/ }));
     await user.click(within(drawer).getByRole("tab", { name: /Tickets|工单/ }));
     await user.click(within(drawer).getByText("01 · Repo ticket 中文"));
     expect(within(drawer).getByText("01 · Repo ticket 中文").closest("button")).toHaveAttribute(
@@ -213,7 +214,10 @@ test("Settings persists language and the drawer remains reachable in each langua
     expect(document.documentElement).toHaveAttribute("lang", language);
     expect(localStorage.getItem(languageStorageKey)).toBe(language);
     await user.click(screen.getByRole("button", { name: /Open example:|打开 example：/ }));
-    const reopened = await screen.findByRole("dialog", { name: "Repo title 中文" });
+    const reopened = await screen.findByRole("main", { name: "Repo title 中文" });
+    await user.click(
+      within(reopened).getByRole("button", { name: /Work item details|工作项详情/ }),
+    );
     await user.click(within(reopened).getByRole("tab", { name: /Tickets|工单/ }));
     expect(within(reopened).getByText("01 · Repo ticket 中文")).toBeInTheDocument();
     expect(new URL(window.location.href).searchParams.get("item")).toBe("example");
@@ -262,7 +266,9 @@ test.each(["team", "feature", "constructor"])(
     const card = within(screen.getByRole("article", { name: "example: Repo title 中文" }));
     expect(card.getByText("Team workflow 自定义:")).toBeInTheDocument();
     await user.click(card.getByRole("button", { name: "打开 example：Repo title 中文" }));
-    const drawer = within(screen.getByRole("dialog", { name: "Repo title 中文" }));
+    await user.click(screen.getByRole("button", { name: "工作项详情" }));
+    const drawer = within(screen.getByRole("main", { name: "Repo title 中文" }));
+    await user.click(drawer.getByText("各阶段 Agent"));
     expect(drawer.getByRole("list", { name: "Team workflow 自定义工作流阶段" })).toHaveTextContent(
       "Design 自定义",
     );
@@ -537,3 +543,139 @@ test.each(["built-in", "custom-name", "custom-skill", "custom-agent"])(
       expect(skills.getAllByText(skill.skill as string).length).toBeGreaterThan(0);
   },
 );
+
+test("project language sync survives unavailable browser storage and server failures", async () => {
+  const user = userEvent.setup();
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ language: "zh-CN" })))
+    .mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("unavailable");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("unavailable");
+  });
+  function Choice() {
+    const { language, setLanguage } = useLanguage();
+    return (
+      <button type="button" onClick={() => setLanguage("en")}>
+        {language}
+      </button>
+    );
+  }
+  render(
+    <LanguageProvider syncProject>
+      <Choice />
+    </LanguageProvider>,
+  );
+  await screen.findByRole("button", { name: "zh-CN" });
+  await user.click(screen.getByRole("button", { name: "zh-CN" }));
+  expect(screen.getByRole("button", { name: "en" })).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/project/language",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ language: "en" }) }),
+  );
+});
+
+test.each([
+  ["en", "zh-CN"],
+  ["zh-CN", "en"],
+  ["zh-CN", null],
+] as const)("stored %s wins over server %s and is mirrored", async (stored, server) => {
+  localStorage.setItem(languageStorageKey, stored);
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ language: server })))
+    .mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetchMock);
+  function Current() {
+    return <span>{useLanguage().language}</span>;
+  }
+  render(
+    <LanguageProvider syncProject>
+      <Current />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(stored)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/project/language",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ language: stored }) }),
+    ),
+  );
+  expect(screen.getByText(stored)).toBeInTheDocument();
+});
+
+test("a matching stored language does not write the server preference", async () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ language: "zh-CN" })));
+  vi.stubGlobal("fetch", fetchMock);
+  function Current() {
+    return <span>{useLanguage().language}</span>;
+  }
+  render(
+    <LanguageProvider syncProject>
+      <Current />
+    </LanguageProvider>,
+  );
+  await act(async () => {});
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("zh-CN")).toBeInTheDocument();
+});
+
+test.each([null, "invalid"])(
+  "server language is adopted and stored when browser value is %s",
+  async (stored) => {
+    if (stored !== null) localStorage.setItem(languageStorageKey, stored);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ language: "zh-CN" }))),
+    );
+    function Current() {
+      return <span>{useLanguage().language}</span>;
+    }
+    render(
+      <LanguageProvider syncProject>
+        <Current />
+      </LanguageProvider>,
+    );
+    expect(await screen.findByText("zh-CN")).toBeInTheDocument();
+    expect(localStorage.getItem(languageStorageKey)).toBe("zh-CN");
+  },
+);
+
+test("a settings change wins over a pending preference read", async () => {
+  let complete: (response: Response) => void = () => {};
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          complete = resolve;
+        }),
+    )
+    .mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetchMock);
+  function Choice() {
+    const { language, setLanguage } = useLanguage();
+    return (
+      <button type="button" onClick={() => setLanguage("zh-CN")}>
+        {language}
+      </button>
+    );
+  }
+  render(
+    <LanguageProvider syncProject>
+      <Choice />
+    </LanguageProvider>,
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "en" }));
+  await act(async () => {
+    complete(new Response(JSON.stringify({ language: "en" })));
+  });
+  expect(screen.getByRole("button", { name: "zh-CN" })).toBeInTheDocument();
+  expect(localStorage.getItem(languageStorageKey)).toBe("zh-CN");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});

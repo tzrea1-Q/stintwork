@@ -39,6 +39,8 @@ test("every registered write route has an identity classification", async () => 
     // Project-wide operations and read-only POSTs have no GitHub work-item write to authorize.
     const projectOrReadOnly = [
       "/api/project/permission-level",
+      "/api/project/language",
+      "/api/agents/:id/models",
       "/api/github/discovery/:action",
       "/api/github/items/:number/refresh",
       "/api/work-items/preview",
@@ -52,7 +54,9 @@ test("every registered write route has an identity classification", async () => 
     ];
     const localSafety = [
       "/api/stints/:stintId/stop",
+      "/api/stints/:stintId/interrupt",
       "/api/stints/:stintId/permissions/:requestId",
+      "/api/stints/:stintId/questions/:requestId",
       "/api/work-items/:slug/checks/cancel",
     ];
     const freshViewer = [
@@ -61,6 +65,11 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/confirm-agent",
       "/api/stints/:stintId/resolve-handoff",
       "/api/stints/:stintId/handoff-answer",
+      "/api/stints/:stintId/replies",
+      "/api/stints/:stintId/settings",
+      "/api/stints/:stintId/recovery/retry",
+      "/api/stints/:stintId/plans/:requestId",
+      "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
       "/api/github/items/:number/gates/reopen",
       "/api/work-items/:slug/stages/:stage/agent",
@@ -70,6 +79,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/work-items/:slug/findings/send-back",
       "/api/work-items/:slug/risky-paths/accept",
       "/api/work-items/:slug/memory-proposals/decision",
+      "/api/work-items/:slug/close-stage",
       "/api/work-items/:slug/checks",
       "/api/work-items/:slug/mark-shipped",
       "/api/work-items/:slug/ship/merge-local",
@@ -80,8 +90,12 @@ test("every registered write route has an identity classification", async () => 
     const classified = [...projectOrReadOnly, ...localSafety, ...freshViewer].map(
       (path) => `POST ${path}`,
     );
+    classified.push(
+      "PATCH /api/stints/:stintId/replies/:replyId",
+      "DELETE /api/stints/:stintId/replies/:replyId",
+    );
     const registered = server.app.routes
-      .filter(({ method }) => method === "POST" || method === "DELETE")
+      .filter(({ method }) => ["POST", "PATCH", "DELETE"].includes(method))
       .map(({ method, path }) => `${method} ${path}`);
     expect(new Set(classified).size).toBe(classified.length);
     expect(registered.sort()).toEqual(classified.sort());
@@ -100,6 +114,7 @@ test.each([
   ["reopen gate", "/api/github/items/1/gates/reopen", {}],
   ["accept memory", "/api/work-items/github-1/memory-proposals/decision", { status: "accepted" }],
   ["reject memory", "/api/work-items/github-1/memory-proposals/decision", { status: "rejected" }],
+  ["close stage", "/api/work-items/github-1/close-stage", {}],
   ["finding decision", "/api/work-items/github-1/findings/decision", {}],
   ["finding send back", "/api/work-items/github-1/findings/send-back", {}],
   ["accept risk", "/api/work-items/github-1/risky-paths/accept", {}],
@@ -111,8 +126,18 @@ test.each([
   ["move roadmap item", "/api/roadmap", { kind: "move", workItem: "github-1" }],
   ["resolve handoff", "/api/stints/s1/resolve-handoff", {}],
   ["answer handoff", "/api/stints/s1/handoff-answer", {}],
+  ["reply to stint", "/api/stints/s1/replies", { id: "reply", text: "Hello" }],
+  ["retry recovery", "/api/stints/s1/recovery/retry", {}],
+  [
+    "change stint settings",
+    "/api/stints/s1/settings",
+    { setting: "permissionLevel", value: "ask" },
+  ],
+  ["edit queued reply", "/api/stints/s1/replies/reply", { text: "Edited" }, "PATCH"],
+  ["withdraw queued reply", "/api/stints/s1/replies/reply", {}, "DELETE"],
+  ["finish stint", "/api/stints/s1/finish", {}],
   ["confirm agent", "/api/stints/s1/confirm-agent", {}],
-])("%s verifies the viewer inside the cache TTL", async (_name, path, body) => {
+])("%s verifies the viewer inside the cache TTL", async (_name, path, body, method = "POST") => {
   const root = await mkdtemp(join(tmpdir(), "github-write-viewer-"));
   const oldPath = process.env.PATH;
   let server: ReturnType<typeof createProjectServer> | undefined;
@@ -168,7 +193,7 @@ test.each([
     expect(initial.github.items).toHaveLength(1);
     await gh.script({ ...replies, "api user": { stdout: { id: 202, login: "202" } } });
     const response = await server.app.request(path, {
-      method: "POST",
+      method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -195,7 +220,7 @@ test.each([
   ],
   ["account change", {}, { stdout: { id: 202, login: "202" } }],
 ])(
-  "local stop and permission routes remain reachable after GitHub %s",
+  "local safety and project preference routes remain reachable after GitHub %s",
   async (_failure, authFailure, viewerFailure) => {
     const root = await mkdtemp(join(tmpdir(), "github-local-safety-"));
     const oldPath = process.env.PATH;
@@ -289,6 +314,17 @@ test.each([
         });
         expect(response.status).toBe(409);
         expect((await response.json()).reasonMessage.code).toBe(code);
+      }
+      for (const [path, body] of [
+        ["/api/project/permission-level", { permissionLevel: "ask" }],
+        ["/api/project/language", { language: "zh-CN" }],
+      ] as const) {
+        const response = await server.app.request(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(200);
       }
       const response = await server.app.request("/api/stints/s1/confirm-agent", { method: "POST" });
       expect((await response.json()).reasonMessage.code).toBe("gate.identityAmbiguous");

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { X } from "lucide-react";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { Button } from "./ui/Button";
@@ -13,13 +12,37 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./ui/Dialog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 
-export function MarkShipped({ slug, head }: { slug: string; head?: string }) {
+export function MarkShipped({
+  slug,
+  head,
+  open: controlledOpen,
+  onOpenChange,
+  returnFocus,
+}: {
+  slug: string;
+  head?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  returnFocus?: React.RefObject<HTMLButtonElement>;
+}) {
   const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (value: boolean) => {
+    setInternalOpen(value);
+    onOpenChange?.(value);
+  };
   const [commit, setCommit] = useState(head ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useErrorText();
+  useEffect(() => {
+    if (controlledOpen) {
+      setCommit(head ?? "");
+      setError("");
+    }
+  }, [controlledOpen, head, setError]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -53,12 +76,24 @@ export function MarkShipped({ slug, head }: { slug: string; head?: string }) {
         }
       }}
     >
-      <DialogTrigger asChild>
-        <Button variant="secondary" size="sm">
-          {t.markShipped.mark}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="[&_label]:grid [&_label]:gap-1 [&_label]:text-sm [&_input]:w-full [&_input]:rounded-xl [&_input]:border [&_input]:border-border [&_input]:bg-card [&_input]:p-2">
+      {controlledOpen === undefined && (
+        <DialogTrigger asChild>
+          <Button variant="secondary" size="sm">
+            {t.markShipped.mark}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent
+        onCloseAutoFocus={
+          returnFocus
+            ? (event) => {
+                event.preventDefault();
+                returnFocus.current?.focus();
+              }
+            : undefined
+        }
+        className="[&_label]:grid [&_label]:gap-1 [&_label]:text-sm [&_input]:w-full [&_input]:rounded-xl [&_input]:border [&_input]:border-border [&_input]:bg-card [&_input]:p-2"
+      >
         <div className="flex items-center justify-between gap-3">
           <DialogTitle className="text-xl font-medium">{t.markShipped.mark}</DialogTitle>
           <TooltipProvider>

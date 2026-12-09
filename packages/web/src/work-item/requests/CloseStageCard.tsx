@@ -1,0 +1,725 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  ShieldCheck,
+  LoaderCircle,
+  Circle,
+  CircleCheck,
+  CircleAlert,
+  ChevronDown,
+  FileText,
+} from "lucide-react";
+import { ComposerBanner } from "../ComposerBanner";
+import { stageName } from "../../i18n/workflow-names";
+import { Button, InlineButton } from "../../ui/Button";
+import { Checkbox } from "../../ui/Checkbox";
+import { Markdown } from "../../ui/Markdown";
+import { unifiedLineDiff } from "@stintwork/core";
+import { ReviewDiff } from "../../ReviewOverlay";
+import type { WorkItemDiff } from "@stintwork/git";
+import type { DrawerState } from "../useDrawerState";
+
+type Proposal = {
+  path: string;
+  kind: "added" | "modified" | "deleted";
+  hash: string;
+  before: string | null;
+  after: string | null;
+};
+
+function ProposalFile({
+  proposal,
+  labels,
+}: {
+  proposal: Proposal;
+  labels: DrawerState["t"]["conversation"]["closeStage"];
+}) {
+  const [view, setView] = useState<"diff" | "preview">("diff");
+  const [open, setOpen] = useState(false);
+  const parts = unifiedLineDiff(proposal.before, proposal.after ?? "");
+  const hunks = parts.map((part) => {
+    const match = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@/.exec(part.header);
+    let old = Number(match?.[1] ?? 0);
+    let next = Number(match?.[3] ?? 0);
+    return {
+      header: part.header,
+      oldStart: old,
+      oldCount: Number(match?.[2] ?? 0),
+      newStart: next,
+      newCount: Number(match?.[4] ?? 0),
+      lines: part.lines.map((line) => ({
+        kind: line.kind,
+        text: line.text,
+        noNewline: line.noNewline,
+        oldLine: line.kind === "added" ? null : old++,
+        newLine: line.kind === "removed" ? null : next++,
+      })),
+    };
+  });
+  const lines = hunks.flatMap((hunk) => hunk.lines);
+  const diff: WorkItemDiff = {
+    branch: "",
+    mainBranch: "",
+    mainCommit: "",
+    mergeBase: "",
+    headCommit: "",
+    files: [
+      {
+        path: proposal.path,
+        status: proposal.kind === "deleted" ? "removed" : proposal.kind,
+        additions: lines.filter((line) => line.kind === "added").length,
+        deletions: lines.filter((line) => line.kind === "removed").length,
+        binary: false,
+        hunks,
+      },
+    ],
+  };
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        className="flex min-h-7 w-full min-w-0 items-center gap-2 text-left"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span
+          className="min-w-0 flex-1 truncate text-left font-mono"
+          dir="rtl"
+          data-truncate
+          title={proposal.path}
+        >
+          {proposal.path}
+        </span>
+        <span className="shrink-0 text-muted-foreground">{labels[proposal.kind]}</span>
+        <span className="text-success-foreground">+{diff.files[0].additions}</span>
+        <span className="text-destructive">−{diff.files[0].deletions}</span>
+        <ChevronDown className={`size-3 shrink-0 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="min-w-0 space-y-2 py-2">
+          {proposal.path.toLowerCase().endsWith(".md") && (
+            <div className="inline-flex rounded-lg bg-input/40 p-0.5">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="aria-pressed:bg-input/70 aria-pressed:text-foreground"
+                aria-pressed={view === "diff"}
+                onClick={() => setView("diff")}
+              >
+                {labels.diff}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                className="aria-pressed:bg-input/70 aria-pressed:text-foreground"
+                aria-pressed={view === "preview"}
+                onClick={() => setView("preview")}
+              >
+                {labels.preview}
+              </Button>
+            </div>
+          )}
+          {view === "preview" ? (
+            <Markdown>{proposal.after ?? proposal.before ?? ""}</Markdown>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <ReviewDiff diff={diff} bare />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+type Step = {
+  id: "handoff" | "checkpoint" | "memory" | "approval";
+  status: "pending" | "done" | "failed";
+  error?: string;
+};
+type Progress = {
+  steps: Step[];
+  decisions: Record<string, "accept" | "reject">;
+  unresolvedConfirmed: boolean;
+};
+type Preview = {
+  canClose?: boolean;
+  proposals: Proposal[];
+  blockers: string[];
+  unresolved: string | null;
+  progress?: Progress;
+  cleanupReason?: string;
+  recoveryCleanupReason?: string;
+};
+
+export function CloseStageCard({
+  state,
+  onJump,
+  openRequest = false,
+  pager,
+}: {
+  state: DrawerState;
+  openRequest?: boolean;
+  pager?: ReactNode;
+  onJump: (kind: "permission" | "question" | "reply" | "working") => void;
+}) {
+  const { item, workflow, t } = state;
+  const labels = t.conversation.closeStage;
+  const id = useId();
+  const stageIndex = workflow.stages.findIndex((stage) => stage.id === item.stage);
+  const next = stageIndex < 0 ? undefined : workflow.stages[stageIndex + 1];
+  const title = labels.title(next ? stageName(workflow, next, t) : "");
+  const url = `/api/work-items/${encodeURIComponent(item.slug)}/close-stage`;
+  const [expanded, setExpanded] = useState(
+    openRequest || !!item.hasCloseStageProgress || !!item.activeStint?.finishing,
+  );
+  useEffect(() => {
+    if (openRequest || item.hasCloseStageProgress || item.activeStint?.finishing) setExpanded(true);
+  }, [openRequest, item.hasCloseStageProgress, item.activeStint?.finishing]);
+  useEffect(() => {
+    const open = (event: Event) => {
+      if (
+        (event as CustomEvent<string>).detail ===
+        `gate-ready:${JSON.stringify([item.slug, item.stage])}`
+      )
+        setExpanded(true);
+    };
+    window.addEventListener("stintwork:request", open);
+    return () => window.removeEventListener("stintwork:request", open);
+  }, [item.slug, item.stage]);
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [recoveryDetails, setRecoveryDetails] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
+  const [confirmed, setConfirmed] = useState(false);
+  const [changed, setChanged] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const starting = useRef(false);
+  const [complete, setComplete] = useState(false);
+  const loadVersion = useRef(0);
+  const lastRefreshKey = useRef<string>();
+  const active = item.activeStint;
+  const refreshKey = JSON.stringify({
+    stage: item.stage,
+    stageRecord: item.stage ? item.stages?.[item.stage] : undefined,
+    gateWriteActive: item.gateWriteActive,
+    progress: item.hasCloseStageProgress,
+    recoveryBlocked: item.recoveryCleanupBlocked,
+    active: active && [
+      active.id,
+      active.status,
+      active.waiting,
+      active.finishing,
+      active.checkpointCommit,
+    ],
+    stints: item.stints?.map((stint) => [
+      stint.id,
+      stint.stage,
+      stint.status,
+      stint.checkpointCommit,
+    ]),
+    memoryProposals: item.memoryProposals?.map((proposal) => [
+      proposal.path,
+      proposal.checkpointCommit,
+    ]),
+    requests: active?.events
+      ?.filter(
+        (event) =>
+          event.type.includes("permission") ||
+          event.type.includes("question") ||
+          event.type === "developer_message" ||
+          event.type === "reply_delivery",
+      )
+      .map((event) =>
+        event.type === "developer_message" ? [event.type, event.id, event.delivery] : event,
+      ),
+  });
+  const load = useCallback(
+    async (signal?: AbortSignal, applied?: () => void) => {
+      const version = ++loadVersion.current;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let data: Preview;
+      try {
+        data = await Promise.race([
+          (async () => {
+            const response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(labels.loadFailed);
+            const body = (await response.json()) as Preview;
+            if (!Array.isArray(body.proposals) || !Array.isArray(body.blockers))
+              throw new Error(labels.loadFailed);
+            return body;
+          })(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(labels.loadFailed)), 30000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (signal?.aborted || version !== loadVersion.current) return data;
+      applied?.();
+      setPreview((previous) => ({ ...data, progress: data.progress ?? previous?.progress }));
+      if (data.progress) {
+        setExpanded(true);
+        setDecisions((previous) => ({ ...data.progress?.decisions, ...previous }));
+        setConfirmed((previous) => previous || !!data.progress?.unresolvedConfirmed);
+      }
+      return data;
+    },
+    [url, labels.loadFailed],
+  );
+  useEffect(() => {
+    if (!expanded || busy || complete || lastRefreshKey.current === refreshKey) return;
+    const controller = new AbortController();
+    void load(controller.signal, () => {
+      lastRefreshKey.current = refreshKey;
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(labels.loadFailed);
+    });
+    return () => controller.abort();
+  }, [expanded, busy, complete, refreshKey, load, labels.loadFailed]);
+  useEffect(() => {
+    if (!closing) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      if (closingRef.current) void load(controller.signal).catch(() => {});
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [closing, load]);
+  async function retryRecovery() {
+    if (busy || !item.activeStint) return;
+    loadVersion.current++;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/stints/${encodeURIComponent(item.activeStint.id)}/recovery/retry`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!response.ok) {
+        setError(labels.recoveryFailed);
+      }
+      await load();
+    } catch {
+      setError(labels.recoveryFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function close(current = preview, confirmation = confirmed) {
+    if (!current || busy) return;
+    loadVersion.current++;
+    closingRef.current = true;
+    setClosing(true);
+    setBusy(true);
+    setError("");
+    setPreview(
+      (previous) =>
+        previous && {
+          ...previous,
+          progress: previous.progress ?? {
+            decisions,
+            unresolvedConfirmed: confirmation,
+            steps: (["handoff", "checkpoint", "memory", "approval"] as const).map((id) => ({
+              id,
+              status: "pending" as const,
+            })),
+          },
+        },
+    );
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decisions,
+          previewHashes: Object.fromEntries(
+            current.proposals.map(({ path, hash }) => [path, hash]),
+          ),
+          unresolvedConfirmed: confirmation,
+          ...(confirmation && current.unresolved
+            ? { confirmedUnresolved: current.unresolved }
+            : {}),
+        }),
+      });
+      closingRef.current = false;
+      setClosing(false);
+      loadVersion.current++;
+      const result = await response.json();
+      if (response.ok) {
+        setComplete(true);
+        return;
+      }
+      await load().catch(() => {});
+      if (result.code === "proposals-changed" && Array.isArray(result.proposals)) {
+        const proposals = result.proposals as Proposal[];
+        setDetailsOpen(true);
+        setChanged(
+          proposals
+            .filter(
+              (proposal) =>
+                !current.proposals.some(
+                  (old) => old.path === proposal.path && old.hash === proposal.hash,
+                ),
+            )
+            .map(({ path }) => path),
+        );
+        setPreview((old) =>
+          old ? { ...old, proposals, progress: result.progress ?? old.progress } : old,
+        );
+        setError(labels.changed);
+        return;
+      }
+      if (result.code === "unresolved-unconfirmed") {
+        setDetailsOpen(true);
+        setPreview((old) =>
+          old
+            ? { ...old, unresolved: result.unresolved, progress: result.progress ?? old.progress }
+            : old,
+        );
+        setConfirmed(false);
+        return;
+      }
+      if (result.code === "cleanup-blocked") {
+        setPreview((old) =>
+          old
+            ? {
+                ...old,
+                cleanupReason: result.cleanupReason,
+                progress: result.progress ?? old.progress,
+              }
+            : old,
+        );
+        return;
+      }
+      if (result.progress) setPreview((old) => (old ? { ...old, progress: result.progress } : old));
+      setError(result.code === "no-checkpoint" ? labels.noCheckpoint : labels.failedClose);
+    } catch {
+      setError(labels.failedClose);
+    } finally {
+      loadVersion.current++;
+      closingRef.current = false;
+      setClosing(false);
+      setBusy(false);
+    }
+  }
+  if (complete) return null;
+  const steps = preview?.progress?.steps.map((step) =>
+    preview.canClose && step.id === "handoff" && step.error === "finish-in-progress"
+      ? { ...step, status: "done" as const, error: undefined }
+      : step,
+  );
+  const failedStep = steps?.find((step) => step.status === "failed");
+  const failed = !!failedStep && !changed.length;
+  const recovery = !!preview?.recoveryCleanupReason;
+  const stepMessage =
+    failedStep &&
+    (failedStep.error === "cleanup-blocked"
+      ? labels.cleanupBlocked
+      : failedStep.error === "no-checkpoint"
+        ? labels.noCheckpoint
+        : failedStep.error === "proposals-changed"
+          ? labels.changed
+          : failedStep.id === "handoff"
+            ? labels.handoffFailed
+            : failedStep.id === "checkpoint"
+              ? labels.checkpointFailed
+              : failedStep.id === "memory"
+                ? labels.memoryFailed
+                : labels.approvalFailed);
+  const stage = workflow.stages[stageIndex];
+  const nextStep =
+    item.activeStint?.handoff?.nextStep ??
+    item.stints?.find((stint) => stint.stage === item.stage && stint.handoff)?.handoff?.nextStep;
+  const blockers = preview?.blockers ?? [];
+  const showConfirmationReason = !!preview?.unresolved && !confirmed;
+  const hasDetails =
+    recovery || (!!preview && (!!preview.proposals.length || !!preview.unresolved));
+  const description = recovery
+    ? labels.recoveryCleanupBlocked
+    : failed
+      ? stepMessage
+      : error ||
+        (state.githubReadOnly
+          ? labels.readOnly
+          : !preview && (expanded || busy)
+            ? labels.loading
+            : nextStep);
+  function begin() {
+    if (starting.current) return;
+    starting.current = true;
+    setBusy(true);
+    setError("");
+    void load()
+      .then(async (data) => {
+        if (
+          data.canClose === false ||
+          data.cleanupReason ||
+          data.recoveryCleanupReason ||
+          data.blockers.length ||
+          data.unresolved ||
+          data.proposals.length
+        )
+          setExpanded(true);
+        else await close(data);
+      })
+      .catch(() => {
+        setError(labels.loadFailed);
+        setExpanded(true);
+      })
+      .finally(() => {
+        starting.current = false;
+        setBusy(false);
+      });
+  }
+  const banner = (
+    <ComposerBanner.Root
+      variant={failed || recovery || (!!error && !preview) ? "error" : "warning"}
+      detached={!active}
+      className={!active ? "w-full" : undefined}
+      density="spacious"
+      role="region"
+      aria-label={title}
+    >
+      <ComposerBanner.Row layout="approval">
+        <ComposerBanner.Icon className={failed || recovery ? "text-destructive" : undefined}>
+          {busy || (!preview && expanded && !error) ? (
+            <LoaderCircle className="animate-spin" />
+          ) : failed || recovery || (error && !preview) ? (
+            <CircleAlert />
+          ) : (
+            <ShieldCheck />
+          )}
+        </ComposerBanner.Icon>
+        <ComposerBanner.Content className="flex-col items-start gap-0.5">
+          <span className="text-base font-medium text-foreground">
+            {closing ? (
+              labels.closing
+            ) : recovery ? (
+              labels.recoveryTitle
+            ) : failed && !recovery ? (
+              labels.approvalDidNotFinish
+            ) : !expanded ? (
+              <button type="button" aria-expanded="false" onClick={() => setExpanded(true)}>
+                {labels.ready(stage ? stageName(workflow, stage, t) : "")}
+              </button>
+            ) : (
+              labels.ready(stage ? stageName(workflow, stage, t) : "")
+            )}
+          </span>
+          {(!blockers.length || recovery || failed || error || state.githubReadOnly) && (
+            <span
+              role={failed || recovery || error ? "alert" : undefined}
+              className={
+                failed || recovery || error
+                  ? "w-full whitespace-pre-wrap break-words text-muted-foreground"
+                  : "min-h-4 w-full truncate text-muted-foreground"
+              }
+              title={description}
+              data-truncate={description && !failed && !recovery && !error ? "" : undefined}
+            >
+              {description}
+              {failedStep?.error === "cleanup-blocked" && preview?.cleanupReason && (
+                <span className="block whitespace-pre-wrap break-words">
+                  {preview.cleanupReason}
+                </span>
+              )}
+            </span>
+          )}
+          {!recovery &&
+            blockers.map((code) => {
+              const kind =
+                code === "permission-pending"
+                  ? "permission"
+                  : code === "question-pending"
+                    ? "question"
+                    : code === "reply-queued"
+                      ? "reply"
+                      : code === "agent-working"
+                        ? "working"
+                        : null;
+              const text =
+                kind === "permission"
+                  ? labels.permission
+                  : kind === "question"
+                    ? labels.question
+                    : kind === "reply"
+                      ? labels.queued
+                      : kind === "working"
+                        ? labels.working
+                        : labels.blocked;
+              return (
+                <span key={code} className="text-muted-foreground">
+                  {text}{" "}
+                  {kind && (
+                    <InlineButton tone="muted" onClick={() => onJump(kind)}>
+                      {labels.jump}
+                    </InlineButton>
+                  )}
+                </span>
+              );
+            })}
+        </ComposerBanner.Content>
+        <ComposerBanner.Actions data-request-actions>
+          {pager}
+          {hasDetails && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={recovery ? recoveryDetails : detailsOpen}
+              onClick={() =>
+                recovery ? setRecoveryDetails(!recoveryDetails) : setDetailsOpen(!detailsOpen)
+              }
+            >
+              {labels.recoveryDetails}{" "}
+              {!!preview?.proposals.length && !recovery && preview.proposals.length} <ChevronDown />
+            </Button>
+          )}
+          {!preview && error ? (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setError("");
+                void load().catch(() => setError(labels.loadFailed));
+              }}
+            >
+              {labels.retry}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={
+                busy ||
+                (!preview && expanded) ||
+                (!recovery && blockers.length > 0) ||
+                state.githubReadOnly
+              }
+              onClick={() => {
+                if (recovery) void retryRecovery();
+                else if (!preview) begin();
+                else {
+                  if (showConfirmationReason) setConfirmed(true);
+                  void close(preview, confirmed || showConfirmationReason);
+                }
+              }}
+            >
+              {recovery
+                ? labels.retryRecovery
+                : failed
+                  ? labels.retry
+                  : showConfirmationReason
+                    ? labels.confirmApprove
+                    : title}
+            </Button>
+          )}
+        </ComposerBanner.Actions>
+      </ComposerBanner.Row>
+      {!recovery && steps && (
+        <ol
+          data-close-progress
+          className="flex flex-wrap gap-x-3 gap-y-1 ps-9 pt-2 sm:ps-8"
+          aria-live="polite"
+        >
+          {steps.map((step) => (
+            <li key={step.id} className="inline-flex items-center gap-1">
+              {step.status === "done" ? (
+                <CircleCheck className="size-3.5 text-success-foreground" />
+              ) : step.status === "failed" ? (
+                <CircleAlert className="size-3.5 text-destructive" />
+              ) : closing && steps.find((entry) => entry.status !== "done")?.id === step.id ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Circle className="size-3.5" />
+              )}
+              {labels[step.id]} <span className="sr-only">{labels[step.status]}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!recovery &&
+        steps
+          ?.filter((step) => step.error && step !== failedStep)
+          .map((step) => (
+            <p key={step.id} role="alert" className="ps-9 sm:ps-8">
+              {step.error === "cleanup-blocked"
+                ? labels.cleanupBlocked
+                : step.error === "no-checkpoint"
+                  ? labels.noCheckpoint
+                  : step.error === "proposals-changed"
+                    ? labels.changed
+                    : step.id === "handoff"
+                      ? labels.handoffFailed
+                      : step.id === "checkpoint"
+                        ? labels.checkpointFailed
+                        : step.id === "memory"
+                          ? labels.memoryFailed
+                          : labels.approvalFailed}
+            </p>
+          ))}
+      {recovery && (
+        <pre hidden={!recoveryDetails} className="whitespace-pre-wrap break-words">
+          {preview?.recoveryCleanupReason}
+        </pre>
+      )}
+      {recovery && error && <p role="alert">{error}</p>}
+      {!recovery && preview && detailsOpen && hasDetails && (
+        <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
+          {preview.proposals.length > 0 && (
+            <div>
+              <h4 className="text-xs font-medium text-muted-foreground">{labels.proposals}</h4>
+              <ul className="space-y-1">
+                {preview.proposals.map((proposal, index) => (
+                  <li key={proposal.path} className="min-w-0">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <Checkbox
+                        id={`${id}-${index}`}
+                        checked={decisions[proposal.path] !== "reject"}
+                        disabled={busy}
+                        className="mt-1.5"
+                        onChange={(event) =>
+                          setDecisions((old) => ({
+                            ...old,
+                            [proposal.path]: event.target.checked ? "accept" : "reject",
+                          }))
+                        }
+                      />
+                      <label htmlFor={`${id}-${index}`} className="sr-only">
+                        {proposal.path}
+                      </label>
+                      <div className="min-w-0 flex-1">
+                        <ProposalFile proposal={proposal} labels={labels} />
+                        {changed.includes(proposal.path) && <strong>{labels.newProposal}</strong>}
+                      </div>
+                    </div>
+                    {decisions[proposal.path] === "reject" && (
+                      <p className="pl-6">{labels.warning}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {preview.unresolved && (
+            <div className="space-y-2 pt-2">
+              <h4 className="text-xs font-medium text-muted-foreground">{labels.confirmStep}</h4>
+              <Markdown className="text-foreground">{preview.unresolved}</Markdown>
+            </div>
+          )}
+        </ComposerBanner.Scroll>
+      )}
+    </ComposerBanner.Root>
+  );
+  return active ? <ComposerBanner.Attachment>{banner}</ComposerBanner.Attachment> : banner;
+}

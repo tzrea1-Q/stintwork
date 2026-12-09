@@ -351,13 +351,19 @@ test.each([
     const approved = await project.app.request(`/api/work-items/planning/gates/${stage}/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ confirmUnresolved: true }),
     });
     expect(approved.status).toBe(200);
-    expect(await approved.json()).toMatchObject({ stage: nextStage });
-    expect(await readFile(join(stint.worktree.path, folder, "workflow.yaml"), "utf8")).toContain(
-      `stage: ${nextStage}`,
+    expect(await approved.json()).toMatchObject({
+      stage: nextStage,
+      record: { unresolvedConfirmed: true },
+    });
+    const workflowRecord = await readFile(
+      join(stint.worktree.path, folder, "workflow.yaml"),
+      "utf8",
     );
+    expect(workflowRecord).toContain(`stage: ${nextStage}`);
+    expect(workflowRecord).toContain("unresolvedConfirmed: true");
     expect(await readFile(join(root, folder, "workflow.yaml"), "utf8")).toContain(
       `stage: ${stage}`,
     );

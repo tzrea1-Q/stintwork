@@ -7,6 +7,14 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { dialogBrief, dialogItem, dialogSnapshot, gate } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+import { stubModelCatalog } from "./support/model-catalog";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+  await stubModelCatalog(page);
+});
+
 async function capture(page: Page, testInfo: TestInfo, state: string) {
   const dialog = page.locator('.brief-preview-sheet[data-state="open"]');
   await expect(dialog).toBeVisible();
@@ -141,13 +149,15 @@ for (const language of ["en", "zh-CN"] as const) {
               await route.fulfill({ json: dialogBrief });
             });
             await page.goto("/?item=dialog-item");
-            const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+            const parent = page.getByRole("main", {
               name: dialogItem.title,
               exact: true,
             });
-            const trigger = parent.getByRole("button", { name: t.stints.startStint, exact: true });
+            const trigger = parent.getByRole("button", {
+              name: /^(Start(?: .+)? stint|开始.* Stint)$/,
+              exact: true,
+            });
             const dialog = page.getByRole("dialog", { name: t.stints.briefPreview });
-            const agentSection = dialog.getByRole("region", { name: t.stints.agent, exact: true });
             if (state === "not-prepared") {
               await trigger.click();
               await expect(dialog.getByText(t.stints.readingBrief)).toBeVisible();
@@ -185,18 +195,37 @@ for (const language of ["en", "zh-CN"] as const) {
             if (state === "login-required")
               await expect(dialog.getByText("codex login", { exact: true })).toBeVisible();
             if (state === "ready") {
+              await dialog
+                .getByText(`Codex 0.163.0 · ${t.stints.preparation.adapter} 2.1.1`)
+                .locator("xpath=ancestor::details[1]/summary")
+                .click();
               await expect(
                 dialog.getByText(`Codex 0.163.0 · ${t.stints.preparation.adapter} 2.1.1`),
               ).toBeVisible();
-              await expect(agentSection.locator("details").getByText(/long-path/)).toBeHidden();
+              await expect(
+                dialog.getByText(
+                  `${t.stints.preparation.source}: ${t.stints.preparation.installed}`,
+                ),
+              ).toBeVisible();
+              await expect(
+                dialog.getByText(`/fixture/${"long-path/".repeat(20)}codex`),
+              ).toBeHidden();
             }
             await capture(page, testInfo, state === "ready" ? "installed-ready" : state);
             if (state === "ready") {
-              await dialog.getByText(t.stints.preparation.details, { exact: true }).click();
-              await expect(agentSection.locator("details").getByText(/long-path/)).toBeVisible();
+              await dialog
+                .locator("details details")
+                .getByText(t.stints.preparation.details, { exact: true })
+                .click();
+              await expect(
+                dialog.getByText(`/fixture/${"long-path/".repeat(20)}codex`),
+              ).toBeVisible();
               await assertLayout(page, { region: ".brief-preview-sheet" });
             }
-            const picker = dialog.getByRole("combobox", { name: t.stints.agent, exact: true });
+            const picker = dialog.getByRole("button", {
+              name: t.stints.modelPicker.model,
+              exact: true,
+            });
             await picker.click();
             await expect(page.getByRole("listbox")).toBeVisible();
             await page.keyboard.press("Escape");
@@ -237,11 +266,14 @@ for (const language of ["en", "zh-CN"] as const) {
             route.fulfill({ json: dialogBrief }),
           );
           await page.goto("/?item=dialog-item");
-          const parent = page.getByRole(width >= 1024 ? "complementary" : "dialog", {
+          const parent = page.getByRole("main", {
             name: dialogItem.title,
             exact: true,
           });
-          const trigger = parent.getByRole("button", { name: t.stints.startStint, exact: true });
+          const trigger = parent.getByRole("button", {
+            name: /^(Start(?: .+)? stint|开始.* Stint)$/,
+            exact: true,
+          });
           await trigger.click();
           const dialog = page.getByRole("dialog", { name: t.stints.briefPreview });
           await dialog.getByRole("button", { name: t.stints.start, exact: true }).click();
@@ -265,8 +297,18 @@ for (const language of ["en", "zh-CN"] as const) {
           ).toBeVisible();
           await expect(dialog.getByText("Codex 0.159.3", { exact: false })).toBeVisible();
           const progress = dialog.getByRole("progressbar", { name: t.stints.preparation.progress });
-          await expect(progress).not.toHaveAttribute("aria-valuenow");
           const spinner = progress.locator("svg");
+          const spinnerBox = await spinner.boundingBox();
+          const labelBox = await dialog.locator("[data-preparation-label]").boundingBox();
+          expect(spinnerBox).not.toBeNull();
+          expect(labelBox).not.toBeNull();
+          if (spinnerBox && labelBox)
+            expect(
+              Math.abs(spinnerBox.y + spinnerBox.height / 2 - labelBox.y - labelBox.height / 2),
+            ).toBeLessThanOrEqual(1);
+          if (spinnerBox && labelBox)
+            expect(spinnerBox.x + spinnerBox.width).toBeLessThan(labelBox.x);
+          await expect(progress).not.toHaveAttribute("aria-valuenow");
           await expect(spinner).toHaveCSS("animation-name", "spin");
           await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
           await expect(spinner).toHaveCSS("animation-name", "none");

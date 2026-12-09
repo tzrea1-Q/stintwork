@@ -9,14 +9,14 @@ import {
   type Stint,
   summarizeStint,
 } from "@stintwork/core";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { codexProfile } from "../../agents/src/profiles";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { StintHistory } from "./StintHistory";
 import { StintStream } from "./StintStream";
-import { chooseOption } from "./select-test-helper";
+import { choosePermission, openPermissionMenu } from "./model-picker-test-helper";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const files = createMemoryRepoFiles({
@@ -100,12 +100,16 @@ test("Chinese drawer sections, stage agents and Stop keep repo content verbatim"
   await user.click(sections.getByRole("tab", { name: "规格" }));
   expect(drawer.getByText("Spec body café 中文")).toBeInTheDocument();
   await user.click(sections.getByRole("tab", { name: "概览" }));
-  expect(drawer.getByRole("button", { name: "开始 Stint" })).toBeDisabled();
-  await user.click(drawer.getByRole("button", { name: "停止" }));
+  expect(drawer.getByRole("button", { name: /^开始.* Stint$/ })).toBeDisabled();
+  await user.click(drawer.getByRole("button", { name: "更多操作" }));
+  await user.click(screen.getByRole("menuitem", { name: "结束 Stint，暂不批准" }));
+  await user.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", { name: "结束 Stint，暂不批准" }),
+  );
   expect(fetch).toHaveBeenCalledWith("/api/stints/stint-%E4%B8%AD%E6%96%87/stop", {
     method: "POST",
   });
-  expect(drawer.getByRole("button", { name: "正在停止 Stint…" })).toBeDisabled();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   await user.click(drawer.getByRole("button", { name: "关闭工作项" }));
   expect(onClose).toHaveBeenCalledOnce();
 });
@@ -131,22 +135,24 @@ test("Chinese resume brief uses glossary permission names and preserves the prom
       <WorkItemDrawer item={{ ...item, stints: [summarizeStint(finished)] }} onClose={() => {}} />
     </LanguageProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "开始 Stint" }));
+  await user.click(screen.getByRole("button", { name: /^开始.* Stint$/ }));
   const sheet = within(screen.getByRole("dialog", { name: "简报预览" }));
   await sheet.findByRole("heading", { name: "完整提示词" });
-  await user.click(sheet.getByRole("combobox", { name: "权限级别" }));
+  await openPermissionMenu(user, sheet);
   for (const name of ["问询", "自由编辑", "自主"])
-    expect(screen.getByRole("option", { name })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
   await user.keyboard("{Escape}");
-  await chooseOption(user, sheet.getByRole("combobox", { name: "权限级别" }), "问询");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  await user.keyboard("{Escape}");
+  await choosePermission(user, sheet, "问询");
   const requests = vi.mocked(fetch).mock.calls.length;
   act(() => changeLanguage("en"));
   expect(screen.getByRole("dialog", { name: "Brief preview" })).toBeInTheDocument();
-  expect(sheet.getByRole("combobox", { name: "Permission level" })).toHaveTextContent("Ask");
+  expect(sheet.getByRole("button", { name: "Permission level" })).toHaveTextContent("Ask");
   act(() => changeLanguage("zh-CN"));
-  expect(sheet.getByRole("combobox", { name: "权限级别" })).toHaveTextContent("问询");
+  expect(sheet.getByRole("button", { name: "权限级别" })).toHaveTextContent("问询");
   expect(fetch).toHaveBeenCalledTimes(requests);
-  await chooseOption(user, sheet.getByRole("combobox", { name: "权限级别" }), "自由编辑");
+  await choosePermission(user, sheet, "自由编辑");
   expect(sheet.getByText("Handoff 原文 café")).toBeInTheDocument();
   expect(sheet.getByText("checkpoint-sha")).toBeInTheDocument();
   expect(
@@ -226,7 +232,7 @@ test("Chinese history formats dates with Intl and replays original non-ASCII out
   expect(log.getByText("Agent output 原文 café 🚀")).toBeInTheDocument();
   expect(log.getByText("Agent thought 原文")).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Stint 计划" })).toHaveTextContent(
-    "Agent plan 原文已完成",
+    "Agent plan 原文高优先级已完成",
   );
   expect(log.getByText("printf 原文")).toBeInTheDocument();
   await user.click(log.getByText("工具输出", { selector: "summary" }));
@@ -436,14 +442,14 @@ test("Chinese gate approval keeps ticket titles, warning paths and warning messa
     <LanguageProvider>
       <WorkItemDrawer
         item={{ ...item, tickets: item.tickets.map((ticket) => ({ ...ticket, resolved: true })) }}
-        warnings={[{ path: ".scratch/中文/spec.md", message: "Core warning 原文" }]}
+        warnings={[{ path: ".scratch/example/spec.md", message: "Core warning 原文" }]}
         onClose={() => {}}
       />
     </LanguageProvider>,
   );
   const gate = within(screen.getByRole("region", { name: "实现关卡" }));
   expect(gate.getByText("Core warning 原文", { exact: false })).toHaveTextContent(
-    ".scratch/中文/spec.md",
+    ".scratch/example/spec.md",
   );
   await user.click(screen.getByRole("tab", { name: "工单" }));
   expect(screen.getByText("01 · Ticket title 原文")).toBeInTheDocument();

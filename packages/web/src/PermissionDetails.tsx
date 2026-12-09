@@ -2,6 +2,7 @@
 
 import { useLanguage } from "./i18n/language";
 import { CodeBlock } from "./ui/CodeBlock";
+import { Disclosure } from "./ui/Disclosure";
 
 export function PermissionDetails({ details }: { details?: string }) {
   const { t } = useLanguage();
@@ -38,10 +39,9 @@ export function PermissionDetails({ details }: { details?: string }) {
           <code>{path}</code>
         </p>
       ))}
-      <details>
-        <summary>{t.needsYou.fullPermissionJson}</summary>
+      <Disclosure label={t.needsYou.fullPermissionJson}>
         <CodeBlock className="permission-details">{details}</CodeBlock>
-      </details>
+      </Disclosure>
     </>
   );
 }
