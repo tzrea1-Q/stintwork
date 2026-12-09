@@ -132,6 +132,7 @@ for (const language of ["en", "zh-CN"] as const) {
           ["preparation-failed", "preparationFailed"],
           ["start-failed", "startFailed"],
           ["approval-stale", "stale"],
+          ["checkpoint-moved", "checkpointMoved"],
           ["uncertain", "uncertain"],
         ] as const;
         for (const [code, key] of failures) {
@@ -145,7 +146,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(
             page.getByText(t.conversation.nextStart[key], { exact: true }),
           ).toBeVisible();
-          if (code === "approval-stale")
+          if (code === "approval-stale" || code === "checkpoint-moved")
             await expect(
               page.getByRole("button", { name: t.conversation.nextStart.retry, exact: true }),
             ).toHaveCount(0);

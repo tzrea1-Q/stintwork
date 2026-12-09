@@ -92,6 +92,18 @@ export type ProjectSnapshot = {
     activeStint: Stint | null;
     nextStart?: StartIntent;
     sendBackReason?: "no-implementation-stage";
+    reviewRound?: {
+      phase: "reviewing" | "fixing" | "checking" | "re-reviewing" | "waiting";
+      automatic: boolean;
+      reason?:
+        | "fix-unresolved"
+        | "automatic-fix-unrecorded"
+        | "no-implementation-stage"
+        | "report-invalid"
+        | "checkpoint-moved";
+      findings?: number;
+      unresolved?: string;
+    };
     sequence?: SequenceStatus;
     nextStageStart?: {
       stage: string;

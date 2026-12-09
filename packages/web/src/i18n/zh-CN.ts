@@ -866,6 +866,7 @@ export const zhCN: Catalog = {
       preparationFailed: "Agent 准备失败。",
       startFailed: "无法启动 Stint。",
       stale: "批准已被重新打开，或阶段已更改。",
+      checkpointMoved: "修复检查点已更改，请开始新的 Review 来审查当前提交。",
       uncertain: "Stintwork 无法确认上一次尝试是否仍在运行。",
       retry: "重试",
       retryActive: "上一次尝试可能仍在运行，请在其停止后重试。",

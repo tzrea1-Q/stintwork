@@ -128,7 +128,11 @@ export function createChecks(
       appendFileSync(prepareLog(root, execution.id), `${JSON.stringify(execution)}\n`);
     }
   }
-  function start(slug: string, worktree: string): CheckExecution {
+  function start(
+    slug: string,
+    worktree: string,
+    resume?: { id: string; commit: string },
+  ): CheckExecution {
     if (closing) throw new CoreTextError({ code: "server.stopping" });
     if (active.has(slug)) throw new CoreTextError({ code: "checks.alreadyActive" });
     if (git(worktree, "symbolic-ref", "--short", "HEAD") !== `stintwork/${slug}`)
@@ -138,8 +142,18 @@ export function createChecks(
     const configured = commands(root);
     if (!configured.length) throw new CoreTextError({ code: "checks.noneConfigured" });
     const commit = git(worktree, "rev-parse", "HEAD");
-    const execution: CheckExecution = {
-      id: randomUUID(),
+    if (resume && resume.commit !== commit)
+      throw new CoreTextError({ code: "checks.worktreeChanged" });
+    const previous = resume && history().find((entry) => entry.id === resume.id);
+    if (previous && (previous.workItem !== slug || previous.commit !== commit))
+      throw new Error("Recorded checks no longer match this intent.");
+    if (
+      previous?.endedAt &&
+      previous.results.every((result) => result.status === "passed" || result.status === "failed")
+    )
+      return previous;
+    const execution: CheckExecution = previous ?? {
+      id: resume?.id ?? randomUUID(),
       workItem: slug,
       commit,
       startedAt: new Date().toISOString(),
@@ -153,7 +167,12 @@ export function createChecks(
       })),
     };
     const path = prepareLog(root, execution.id);
-    writeFileSync(path, `${JSON.stringify(execution)}\n`, { flag: "wx", mode: 0o600 });
+    if (previous) {
+      execution.endedAt = null;
+      for (const result of execution.results)
+        if (result.status === "cancelled" || result.status === "running") result.status = "pending";
+      appendFileSync(path, `${JSON.stringify(execution)}\n`);
+    } else writeFileSync(path, `${JSON.stringify(execution)}\n`, { flag: "wx", mode: 0o600 });
     let cancelled = false;
     let child: ChildProcess | undefined;
     let forceKilled = false;
@@ -189,6 +208,7 @@ export function createChecks(
     }
     async function executeChecks() {
       for (const result of execution.results) {
+        if (result.status === "passed" || result.status === "failed") continue;
         if (cancelled) {
           result.status = "cancelled";
           continue;
@@ -276,6 +296,7 @@ export function createChecks(
     recover,
     start,
     commands: () => commands(root),
+    wait: (slug: string) => active.get(slug)?.completion ?? Promise.resolve(),
     isActive: (slug: string) => active.has(slug),
     cancel: (slug: string) => {
       const state = active.get(slug);

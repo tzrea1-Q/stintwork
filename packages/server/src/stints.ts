@@ -12,6 +12,9 @@ import {
   pendingStintPermissions,
   pendingStintQuestions,
   gateReadiness,
+  gateStints,
+  latestReviewStint,
+  hasUnresolvedHandoff,
   questionsFromSchema,
   agentUnavailable,
   type BriefHandoff,
@@ -44,7 +47,7 @@ import {
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -110,6 +113,7 @@ import {
   type StartIntent,
 } from "./next-start.js";
 import { nextStartSettings } from "./next-start-settings.js";
+import type { createChecks } from "./checks.js";
 import { InvalidCreationStart } from "./create-work-item.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { itemSequence, trackerUnavailable } from "./sequence-status.js";
@@ -196,6 +200,7 @@ export function addStintRoutes(
   warn: (warning: Warning) => void = () => {},
   githubSource?: GithubBriefSource,
   refreshGithubDetail?: (number: number) => Promise<unknown>,
+  checks?: ReturnType<typeof createChecks>,
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
   const catalog = createModelCatalog(options.modelCatalogPath);
@@ -525,6 +530,39 @@ export function addStintRoutes(
       ...(intent.lastFailure ? { reason: intent.lastFailure.code } : {}),
     };
   }
+  function checkpointMoved(intent: StartIntent): boolean {
+    if (!intent.cause.reReview) return false;
+    const worktree = readProjectFiles().worktreePaths.get(intent.workItem);
+    if (!worktree) return false;
+    try {
+      return (
+        execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() !==
+        intent.cause.commit
+      );
+    } catch {
+      return false;
+    }
+  }
+  function recordMovedCheckpoint(intent: StartIntent): boolean {
+    if (!checkpointMoved(intent)) return false;
+    const release = reserveStintWorkItem(
+      prepareLogs(root, "stint-owners").directory,
+      intent.workItem,
+    );
+    try {
+      const current = readStartIntent(root, intent.workItem);
+      if (current?.startId === intent.startId && current.state === intent.state) {
+        writeStartIntent(
+          root,
+          transitionStartIntent(current, { type: "failed", code: "checkpoint-moved" }),
+        );
+        refresh();
+      }
+    } finally {
+      release();
+    }
+    return true;
+  }
   function approvalCurrent(intent: StartIntent): boolean {
     const project = readProjectFiles();
     const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
@@ -550,7 +588,76 @@ export function addStintRoutes(
         )
       );
     }
+    if (intent.cause.reReview) {
+      if (intent.cause.stage !== item.stage || indexStints(project.files).warnings.length)
+        return false;
+      const selected = gateStints(item, snapshot.workflows);
+      const latest = selected.at(-1);
+      const ownAttempt =
+        intent.state === "starting" &&
+        latest?.status === "running" &&
+        latest.id === intent.attempts.at(-1)?.id;
+      const fix = ownAttempt ? selected.at(-2) : latest;
+      if (
+        !fix ||
+        fix.kind !== "fix" ||
+        fix.id !== intent.cause.reReview.fixStintId ||
+        fix.status !== "finished" ||
+        fix.checkpointCommit !== intent.cause.commit ||
+        !fix.handoff ||
+        hasUnresolvedHandoff(fix.handoff.unresolved)
+      )
+        return false;
+      const worktree = project.worktreePaths.get(item.slug);
+      if (!worktree) return false;
+      try {
+        return (
+          execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() ===
+          intent.cause.commit
+        );
+      } catch {
+        return false;
+      }
+    }
     if (intent.kind === "fix") {
+      if (intent.cause.automaticFix) {
+        if (intent.cause.stage !== item.stage || indexStints(project.files).warnings.length)
+          return false;
+        const selected = gateStints(item, snapshot.workflows);
+        const reviews = selected.filter((stint) => stint.kind !== "fix");
+        const review = latestReviewStint(selected, item.stage);
+        const automatic = intent.cause.automaticFix;
+        const open = review?.findings?.findings?.filter(
+          (finding) =>
+            !item.reviewDecisions?.some(
+              (decision) =>
+                decision.kind === "finding" &&
+                decision.id === finding.id &&
+                decision.status !== "open",
+            ),
+        );
+        return (
+          reviews.length === 1 &&
+          review?.id === automatic.reviewStintId &&
+          review.status === "finished" &&
+          review.checkpointCommit === intent.cause.commit &&
+          review.findings?.commit === automatic.reportCommit &&
+          createHash("sha256").update(JSON.stringify(review.findings)).digest("hex") ===
+            automatic.reportDigest &&
+          !!open?.length &&
+          open.length === intent.findingIds?.length &&
+          open.every((finding) => intent.findingIds?.includes(finding.id)) &&
+          !selected.some(
+            (stint) =>
+              stint.kind === "fix" &&
+              !(
+                intent.state === "starting" &&
+                stint.status === "running" &&
+                intent.attempts.at(-1)?.id === stint.id
+              ),
+          )
+        );
+      }
       const worktree = project.worktreePaths.get(item.slug);
       if (!worktree || intent.cause.stage !== item.stage || !intent.cause.reviewNote) return false;
       try {
@@ -678,8 +785,11 @@ export function addStintRoutes(
     if (!intent) return context.json({ code: "intent-not-found" }, 404);
     if (
       !["blocked", "failed", "uncertain"].includes(intent.state) ||
-      startingIntents.has(intent.workItem)
+      startingIntents.has(intent.workItem) ||
+      intent.lastFailure?.code === "checkpoint-moved"
     )
+      return context.json({ code: "intent-not-retryable" }, 409);
+    if (intent.state !== "uncertain" && recordMovedCheckpoint(intent))
       return context.json({ code: "intent-not-retryable" }, 409);
     if (!approvalCurrent(intent)) return context.json({ code: "approval-stale" }, 409);
     if (intent.state === "uncertain") {
@@ -799,6 +909,32 @@ export function addStintRoutes(
     }
   });
   const startingIntents = new Map<string, Promise<void>>();
+  const checkingIntents = new Map<string, Promise<void>>();
+  function startReReview(intent: StartIntent) {
+    if (!checks || checkingIntents.has(intent.workItem)) return;
+    const task = (async () => {
+      await startingIntents.get(intent.workItem);
+      if (closing || recordMovedCheckpoint(intent) || !approvalCurrent(intent)) return;
+      const project = readProjectFiles();
+      const worktree = project.worktreePaths.get(intent.workItem);
+      if (!worktree) throw new Error("Worktree unavailable");
+      if (checks.commands().length) {
+        checks.start(intent.workItem, worktree, {
+          id: intent.startId,
+          commit: intent.cause.commit,
+        });
+        refresh();
+        await checks.wait(intent.workItem);
+      }
+      if (closing || recordMovedCheckpoint(intent) || !approvalCurrent(intent)) return;
+      reserveAndDispatch(transitionStartIntent(intent, { type: "approved" }), "close-pending");
+    })()
+      .catch((error) => {
+        if (!recordMovedCheckpoint(intent)) console.error("Could not run re-review checks:", error);
+      })
+      .finally(() => checkingIntents.delete(intent.workItem));
+    checkingIntents.set(intent.workItem, task);
+  }
   function dispatchStart(reserved: StartIntent) {
     if (startingIntents.has(reserved.workItem)) return;
     const task = Promise.resolve()
@@ -811,7 +947,10 @@ export function addStintRoutes(
         );
         try {
           if (!approvalCurrent(intent)) {
-            intent = transitionStartIntent(intent, { type: "failed", code: "approval-stale" });
+            intent = transitionStartIntent(intent, {
+              type: "failed",
+              code: checkpointMoved(intent) ? "checkpoint-moved" : "approval-stale",
+            });
             if (readStartIntent(root, slug)?.startId === intent.startId)
               writeStartIntent(root, intent);
             refresh();
@@ -835,7 +974,10 @@ export function addStintRoutes(
               stintId: intent.attempts.at(-1)?.id ?? intent.startId,
             });
           else if (!approvalCurrent(intent))
-            intent = transitionStartIntent(intent, { type: "failed", code: "approval-stale" });
+            intent = transitionStartIntent(intent, {
+              type: "failed",
+              code: checkpointMoved(intent) ? "checkpoint-moved" : "approval-stale",
+            });
           else if (active.get(slug)?.recoveryBlocked || active.get(slug)?.cleanupReason)
             intent = transitionStartIntent(intent, {
               type: "uncertain",
@@ -945,6 +1087,10 @@ export function addStintRoutes(
         if (intent?.state === "close-pending" && intent.kind === "fix") {
           if (!approvalCurrent(intent)) continue;
           reserveAndDispatch(transitionStartIntent(intent, { type: "approved" }), "close-pending");
+          continue;
+        }
+        if (intent?.state === "close-pending" && intent.cause.reReview) {
+          startReReview(intent);
           continue;
         }
         if (!intent || !["ready", "starting", "uncertain"].includes(intent.state)) continue;
@@ -1976,6 +2122,127 @@ export function addStintRoutes(
           details.error = { text: `Could not record unattended finish: ${errorText(error).text}` };
         }
       }
+      let automaticFix: StartIntent | undefined;
+      let reReview: StartIntent | undefined;
+      if (
+        evidence &&
+        status === "finished" &&
+        checkpointCommit &&
+        details.findings?.findings?.length
+      ) {
+        try {
+          const project = readProjectFiles();
+          const indexed = indexStints(project.files);
+          if (indexed.warnings.length) throw new Error("Stint history unavailable");
+          const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+          const item = snapshot.workItems.find((entry) => entry.slug === workItem);
+          const implementation =
+            item &&
+            snapshot.workflows[item.workflow]?.stages.find((stage) => stage.column === "implement");
+          const selected = item && gateStints(item, snapshot.workflows);
+          const reviews = selected?.filter((stint) => stint.kind !== "fix");
+          const open = details.findings.findings.filter(
+            (finding) =>
+              !item?.reviewDecisions?.some(
+                (decision) =>
+                  decision.kind === "finding" &&
+                  decision.id === finding.id &&
+                  decision.status !== "open",
+              ),
+          );
+          if (
+            item &&
+            item.stage === started.stint.stage &&
+            implementation &&
+            reviews?.length === 1 &&
+            reviews[0].id === id &&
+            !selected?.some((stint) => stint.kind === "fix") &&
+            open.length
+          ) {
+            const history = indexed.stints;
+            const agent = stageAgent(
+              item,
+              implementation.id,
+              [...registry.values()],
+              snapshot.workflows,
+            );
+            automaticFix = {
+              workItem,
+              cause: {
+                stage: item.stage,
+                commit: checkpointCommit,
+                automaticFix: {
+                  reviewStintId: id,
+                  reportCommit: details.findings.commit,
+                  reportDigest: createHash("sha256")
+                    .update(JSON.stringify(details.findings))
+                    .digest("hex"),
+                },
+              },
+              targetStage: item.stage,
+              kind: "fix",
+              findingIds: open.map((finding) => finding.id),
+              agent,
+              settings: nextStartSettings(
+                history.filter((entry) => entry.workItem === workItem),
+                history,
+                agent,
+                snapshot.permissionLevel ?? defaultPermissionLevel,
+                catalog.entries[agent]?.options,
+              ),
+              startId: randomUUID(),
+              state: "close-pending",
+              attempts: [],
+            };
+            writeStartIntent(root, automaticFix);
+          }
+        } catch (error) {
+          automaticFix = undefined;
+          details.error = { text: `automatic-fix-unrecorded: ${errorText(error).text}` };
+        }
+      }
+      if (
+        checks &&
+        started.stint.kind === "fix" &&
+        status === "finished" &&
+        checkpointCommit &&
+        details.handoff &&
+        !hasUnresolvedHandoff(details.handoff.unresolved)
+      ) {
+        try {
+          const project = readProjectFiles();
+          const indexed = indexStints(project.files);
+          if (indexed.warnings.length) throw new Error("Stint history unavailable");
+          const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+          const item = snapshot.workItems.find((entry) => entry.slug === workItem);
+          if (
+            item?.stage === started.stint.stage &&
+            gateStints(item, snapshot.workflows).at(-1)?.id === id
+          ) {
+            const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+            reReview = {
+              workItem,
+              cause: { stage: item.stage, commit: checkpointCommit, reReview: { fixStintId: id } },
+              targetStage: item.stage,
+              agent,
+              settings: nextStartSettings(
+                indexed.stints.filter((entry) => entry.workItem === workItem),
+                indexed.stints,
+                agent,
+                snapshot.permissionLevel ?? defaultPermissionLevel,
+                catalog.entries[agent]?.options,
+              ),
+              startId: randomUUID(),
+              state: "close-pending",
+              attempts: [],
+            };
+            writeStartIntent(root, reReview);
+          }
+        } catch (error) {
+          reReview = undefined;
+          details.error = { text: `re-review-unrecorded: ${errorText(error).text}` };
+        }
+      }
       const { error, handoffError, ...rest } = details;
       try {
         append({
@@ -1995,6 +2262,18 @@ export function addStintRoutes(
         state.releaseOwnership = undefined;
         active.delete(workItem);
         refresh();
+        if (reReview && status === "finished") startReReview(reReview);
+        if (automaticFix && status === "finished") {
+          const intent = automaticFix;
+          void (async () => {
+            await startingIntents.get(workItem);
+            if (closing || !approvalCurrent(intent)) return;
+            reserveAndDispatch(
+              transitionStartIntent(intent, { type: "approved" }),
+              "close-pending",
+            );
+          })().catch((error) => console.error("Could not start automatic fix:", error));
+        }
         if (
           ticket !== null &&
           unattendedFinish &&
@@ -2067,7 +2346,7 @@ export function addStintRoutes(
     };
     function finishSettledStint() {
       if (
-        (ticket !== null || started.stint.kind === "fix") &&
+        (ticket !== null || started.stint.kind === "fix" || evidence) &&
         (!recovery || resumeEstablished) &&
         state.waiter &&
         !state.queue?.length &&
@@ -2087,6 +2366,7 @@ export function addStintRoutes(
           current &&
           item?.stage === started.stint.stage &&
           (started.stint.kind === "fix" ||
+            evidence ||
             item.tickets.some((entry) => entry.number === ticket && entry.resolved)) &&
           !pendingStintPermissions(current).length &&
           !pendingStintQuestions(current).length &&
@@ -3113,7 +3393,15 @@ export function addStintRoutes(
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
-    if (!cause && startingIntents.has(slug))
+    const fixBrief = cause?.reviewNote
+      ? { noteId: cause.reviewNote }
+      : cause?.automaticFix
+        ? {
+            reviewStintId: cause.automaticFix.reviewStintId,
+            findingIds: readStartIntent(root, slug)?.findingIds ?? [],
+          }
+        : undefined;
+    if (!cause && (startingIntents.has(slug) || checkingIntents.has(slug)))
       return context.json(coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }), 409);
     const githubStart = /^github-\d+$/.test(slug);
     if (githubStart && active.has(slug))
@@ -3131,7 +3419,7 @@ export function addStintRoutes(
         "agent" in body ? (body.agent as string) : undefined,
         "permissionLevel" in body ? (body.permissionLevel as PermissionLevel) : undefined,
         githubSource,
-        cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
+        fixBrief,
       );
       await yieldImmediate();
       refresh();
@@ -3245,7 +3533,7 @@ export function addStintRoutes(
             id: state.id as string,
             workItem: workItem.slug,
             stage: initialStage.id,
-            ...(cause?.reviewNote
+            ...(fixBrief
               ? {
                   kind: "fix" as const,
                   findingIds: readStartIntent(root, workItem.slug)?.findingIds,
@@ -3436,7 +3724,7 @@ export function addStintRoutes(
               agent.id,
               result.brief.permissionLevel,
               githubSource,
-              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
+              fixBrief,
             );
             state.setupCancellation?.signal.throwIfAborted();
             if (verified.reason) throw new CoreTextError(verified.reason);
@@ -3490,7 +3778,7 @@ export function addStintRoutes(
               agent.id,
               result.brief.permissionLevel,
               githubSource,
-              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
+              fixBrief,
             );
             if (prepared.reason) throw new CoreTextError(prepared.reason);
           } catch (error) {
@@ -3593,7 +3881,7 @@ export function addStintRoutes(
               agent.id,
               brief.permissionLevel,
               githubSource,
-              cause?.reviewNote ? { noteId: cause.reviewNote } : undefined,
+              fixBrief,
             );
             if (review.reason) throw new CoreTextError(review.reason);
             brief = {
@@ -3627,7 +3915,7 @@ export function addStintRoutes(
               id,
               workItem: workItem.slug,
               stage: stage.id,
-              ...(cause?.reviewNote
+              ...(fixBrief
                 ? {
                     kind: "fix" as const,
                     findingIds: readStartIntent(root, workItem.slug)?.findingIds,
@@ -3700,7 +3988,7 @@ export function addStintRoutes(
             started,
             state,
             agent,
-            stage.gate === "evidence" && !cause?.reviewNote,
+            stage.gate === "evidence" && !fixBrief,
             sequence,
             {
               preparedAgent,

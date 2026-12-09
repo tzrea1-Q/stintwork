@@ -218,6 +218,8 @@ export type Stint = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
+    reReview?: { fixStintId: string };
     modelFallback?: string;
     model?: string;
   };
@@ -856,6 +858,32 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
         ((stint.cause as Record<string, unknown>).ticket === undefined ||
           (Number.isSafeInteger((stint.cause as Record<string, unknown>).ticket) &&
             Number((stint.cause as Record<string, unknown>).ticket) > 0)) &&
+        ((stint.cause as Record<string, unknown>).reReview === undefined ||
+          (typeof (stint.cause as Record<string, unknown>).reReview === "object" &&
+            (stint.cause as Record<string, unknown>).reReview !== null &&
+            typeof ((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+              .fixStintId === "string" &&
+            !!((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+              .fixStintId)) &&
+        ((stint.cause as Record<string, unknown>).automaticFix === undefined ||
+          (typeof (stint.cause as Record<string, unknown>).automaticFix === "object" &&
+            (stint.cause as Record<string, unknown>).automaticFix !== null &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reviewStintId === "string" &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reportCommit === "string" &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reportDigest === "string")) &&
+        ((stint.cause as Record<string, unknown>).automaticFix === undefined ||
+          /^[a-f0-9]{64}$/.test(
+            String(
+              ((stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>)
+                .reportDigest,
+            ),
+          )) &&
         ["modelFallback", "model", "reviewNote"].every(
           (key) =>
             (stint.cause as Record<string, unknown>)[key] === undefined ||

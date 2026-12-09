@@ -112,7 +112,7 @@ export async function prepareStintBrief(
   chosenAgent?: string,
   chosenLevel?: PermissionLevel,
   githubSource?: GithubBriefSource,
-  fix?: { noteId: string },
+  fix?: { noteId: string } | { reviewStintId: string; findingIds: string[] },
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -377,7 +377,7 @@ export async function prepareStintBrief(
     lastHandoff: previous?.handoff,
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
-      fix ? reviewNotes.filter((note) => note.id === fix.noteId) : reviewNotes,
+      fix ? reviewNotes.filter((note) => "noteId" in fix && note.id === fix.noteId) : reviewNotes,
     ),
     checkpointCommit,
     changedPaths,
@@ -418,6 +418,20 @@ export async function prepareStintBrief(
       ...(stage.gate === "evidence" && !fix
         ? {
             prompt: `${brief.prompt}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
+          }
+        : {}),
+      ...(fix && "reviewStintId" in fix
+        ? {
+            prompt: `${brief.prompt}\n\n## Review findings\nFrom review — address these findings in ${snapshot.workflows[workItem.workflow].stages.find((entry) => entry.column === "implement")?.name ?? "implementation"}:\n\n${(
+              workItem.stints.find((stint) => stint.id === fix.reviewStintId)?.findings?.findings ??
+              []
+            )
+              .filter((finding) => fix.findingIds.includes(finding.id))
+              .map(
+                (finding) =>
+                  `### ${finding.title}\nFinding ${finding.id} · ${finding.axis} · ${finding.severity}\n${finding.path}:${finding.line}\n${finding.body}`,
+              )
+              .join("\n\n")}`,
           }
         : {}),
     },

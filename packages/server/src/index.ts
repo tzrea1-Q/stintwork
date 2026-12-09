@@ -33,6 +33,7 @@ import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
 import { readStartIntent } from "./next-start.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { itemSequence } from "./sequence-status.js";
+import { reviewRound } from "./review-round.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
@@ -456,6 +457,7 @@ export function createProjectServer(
       }
       item.nextStageStart = nextStageChoice(item, snapshot.workflows, [...agentRegistry.values()]);
       item.sequence = itemSequence(item, snapshot, sequenceStints);
+      item.reviewRound = reviewRound(item, snapshot.workflows, sequenceStints);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
@@ -885,6 +887,10 @@ export function createProjectServer(
       const history = indexStints(readProjectFiles().files).stints;
       item.sequence = itemSequence(item, snapshot, history);
     }
+    item.reviewRound = reviewRound(item, snapshot.workflows, [
+      stint,
+      ...indexStints(readProjectFiles().files).stints.filter((entry) => entry.id !== stint.id),
+    ]);
     snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
       (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
     );
@@ -1704,13 +1710,18 @@ export function createProjectServer(
     (message) => {
       const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
       const oldSequence = JSON.stringify(item?.sequence);
+      const oldReviewRound = JSON.stringify(item?.reviewRound);
       const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
       const stint = applyStintLogEntry(previous, message.entry);
       if (stint && stint.id === message.stintId) updateStint(message.workItem, stint);
       for (const client of websocket.clients) {
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }
-      if (oldSequence !== JSON.stringify(item?.sequence)) broadcastSnapshot();
+      if (
+        oldSequence !== JSON.stringify(item?.sequence) ||
+        oldReviewRound !== JSON.stringify(item?.reviewRound)
+      )
+        broadcastSnapshot();
     },
     (paths) => refresh(watcherReady ? paths : undefined),
     checks.isActive,
@@ -1721,6 +1732,7 @@ export function createProjectServer(
       pendingStintDetails.add(number);
       drainStintDetails();
     },
+    checks,
   );
   addWorkItemCreationRoutes(app, root, readProjectFiles, refresh, (details) =>
     stopStints.startCreation(details),

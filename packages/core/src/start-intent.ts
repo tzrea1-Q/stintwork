@@ -10,6 +10,8 @@ export type StartIntent = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
+    reReview?: { fixStintId: string };
   };
   targetStage: string;
   kind?: "fix";

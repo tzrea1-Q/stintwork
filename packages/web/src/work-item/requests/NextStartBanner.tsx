@@ -48,7 +48,9 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
               ? labels.preparationFailed
               : code === "approval-stale"
                 ? labels.stale
-                : labels.startFailed;
+                : code === "checkpoint-moved"
+                  ? labels.checkpointMoved
+                  : labels.startFailed;
   const command =
     code === "login-required"
       ? profile?.capabilities?.authenticationRequired?.loginCommand
@@ -131,13 +133,16 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
             </span>
           )}
         </ComposerBanner.Content>
-        {!working && code !== "approval-stale" && refusal !== labels.retryStale && (
-          <ComposerBanner.Actions>
-            <Button size="sm" variant="primary" onClick={() => void retry()}>
-              {labels.retry}
-            </Button>
-          </ComposerBanner.Actions>
-        )}
+        {!working &&
+          code !== "approval-stale" &&
+          code !== "checkpoint-moved" &&
+          refusal !== labels.retryStale && (
+            <ComposerBanner.Actions>
+              <Button size="sm" variant="primary" onClick={() => void retry()}>
+                {labels.retry}
+              </Button>
+            </ComposerBanner.Actions>
+          )}
       </ComposerBanner.Row>
     </ComposerBanner.Root>
   );

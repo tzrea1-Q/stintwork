@@ -48,6 +48,20 @@ test("retry requires proof that the prior attempt is inactive", () => {
   expect(() => transitionStartIntent(uncertain, { type: "retry", inactive: true })).toThrow();
 });
 
+test("a moved checkpoint is terminal and cannot be retried", () => {
+  const failed = transitionStartIntent(intent, { type: "failed", code: "checkpoint-moved" });
+  expect(failed).toMatchObject({ state: "failed", lastFailure: { code: "checkpoint-moved" } });
+  expect(() => transitionStartIntent(failed, { type: "retry", inactive: true })).toThrow();
+  expect(() => transitionStartIntent(intent, { type: "failed", code: "start-failed" })).toThrow();
+  const blocked = transitionStartIntent(transitionStartIntent(intent, { type: "approved" }), {
+    type: "blocked",
+    code: "login-required",
+  });
+  expect(
+    transitionStartIntent(blocked, { type: "failed", code: "checkpoint-moved" }),
+  ).toMatchObject({ state: "failed", lastFailure: { code: "checkpoint-moved" } });
+});
+
 test("intent storage replaces records atomically and refuses unsafe paths", async () => {
   const { mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -70,6 +84,41 @@ test("intent storage replaces records atomically and refuses unsafe paths", asyn
     };
     writeStartIntent(root, resumed);
     expect(readStartIntent(root, "first")).toEqual(resumed);
+    const automatic = {
+      ...ready,
+      kind: "fix" as const,
+      cause: {
+        stage: "review",
+        commit: "checkpoint",
+        automaticFix: {
+          reviewStintId: "review-1",
+          reportCommit: "base",
+          reportDigest: "a".repeat(64),
+        },
+      },
+      targetStage: "review",
+      findingIds: ["review-1:1"],
+    };
+    writeStartIntent(root, automatic);
+    expect(readStartIntent(root, "first")).toEqual(automatic);
+    writeStartIntent(root, {
+      ...automatic,
+      cause: {
+        ...automatic.cause,
+        automaticFix: { ...automatic.cause.automaticFix, reportDigest: "bad" },
+      },
+    });
+    expect(() => readStartIntent(root, "first")).toThrow();
+    const rereview = {
+      ...ready,
+      startId: "11111111-1111-4111-8111-111111111111",
+      targetStage: "review",
+      cause: { stage: "review", commit: "checkpoint", reReview: { fixStintId: "fix-1" } },
+    };
+    writeStartIntent(root, rereview);
+    expect(readStartIntent(root, "first")).toEqual(rereview);
+    writeStartIntent(root, { ...rereview, startId: "invalid" });
+    expect(() => readStartIntent(root, "first")).toThrow();
     writeStartIntent(root, {
       ...resumed,
       cause: { ...resumed.cause, resume: false },

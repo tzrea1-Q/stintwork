@@ -46,6 +46,16 @@ test.each([en, zhCN])("starting is quiet and hides when its stint appears", (t) 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+test.each([en, zhCN])("a moved checkpoint explains the manual Review and offers no retry", (t) => {
+  const item = {
+    ...state.item,
+    nextStart: { ...intent, state: "failed" as const, lastFailure: { code: "checkpoint-moved" } },
+  };
+  render(<NextStartBanner state={{ ...state, item, t }} />);
+  expect(screen.getByText(t.conversation.nextStart.checkpointMoved)).toBeVisible();
+  expect(screen.queryByRole("button", { name: t.conversation.nextStart.retry })).toBeNull();
+});
+
 test.each([
   ["login-required", "login"],
   ["agent-not-prepared", "notPrepared"],

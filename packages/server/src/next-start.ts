@@ -49,7 +49,11 @@ export function transitionStartIntent(intent: StartIntent, event: StartEvent): S
     return { ...intent, state: "started", stintId: event.stintId };
   if (
     (event.type === "blocked" || event.type === "failed") &&
-    (intent.state === "ready" || intent.state === "starting") &&
+    (intent.state === "ready" ||
+      intent.state === "starting" ||
+      (event.type === "failed" &&
+        event.code === "checkpoint-moved" &&
+        ["close-pending", "blocked", "failed"].includes(intent.state))) &&
     event.code
   )
     return { ...intent, state: event.type, lastFailure: { code: event.code } };
@@ -58,6 +62,7 @@ export function transitionStartIntent(intent: StartIntent, event: StartEvent): S
   if (
     event.type === "retry" &&
     (intent.state === "blocked" || intent.state === "failed") &&
+    intent.lastFailure?.code !== "checkpoint-moved" &&
     event.inactive
   )
     return { ...intent, state: "ready" };
@@ -99,14 +104,29 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !string(value.cause.commit) ||
     (value.cause.create !== undefined && value.cause.create !== true) ||
     (value.cause.reviewNote !== undefined && !string(value.cause.reviewNote)) ||
+    (value.cause.reReview !== undefined &&
+      (!record(value.cause.reReview) ||
+        !string(value.cause.reReview.fixStintId) ||
+        value.kind !== undefined ||
+        typeof value.startId !== "string" ||
+        !/^[a-f\d-]{36}$/i.test(value.startId))) ||
+    (value.cause.automaticFix !== undefined &&
+      (!record(value.cause.automaticFix) ||
+        !string(value.cause.automaticFix.reviewStintId) ||
+        !string(value.cause.automaticFix.reportCommit) ||
+        typeof value.cause.automaticFix.reportDigest !== "string" ||
+        !/^[a-f0-9]{64}$/.test(value.cause.automaticFix.reportDigest))) ||
     (value.kind !== undefined && value.kind !== "fix") ||
     (value.kind === "fix" &&
-      (!string(value.cause.reviewNote) ||
+      ((!string(value.cause.reviewNote) && !record(value.cause.automaticFix)) ||
+        (value.cause.reviewNote !== undefined && value.cause.automaticFix !== undefined) ||
         !Array.isArray(value.findingIds) ||
         value.findingIds.length === 0 ||
         value.findingIds.some((id) => !string(id)))) ||
     (value.kind !== "fix" &&
-      (value.findingIds !== undefined || value.cause.reviewNote !== undefined)) ||
+      (value.findingIds !== undefined ||
+        value.cause.reviewNote !== undefined ||
+        value.cause.automaticFix !== undefined)) ||
     (value.cause.resume !== undefined && value.cause.resume !== true) ||
     (value.cause.ticket !== undefined &&
       (!Number.isSafeInteger(value.cause.ticket) || (value.cause.ticket as number) < 1)) ||

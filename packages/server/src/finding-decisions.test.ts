@@ -42,6 +42,7 @@ const findings = ["Missing limit", "Naming mismatch", "Extra finding", "Resolved
       `## Finding\nAxis: Spec\nSeverity: major\nPath: src/example.ts\nLine: 1\nTitle: ${title}\n### Body\n${title} needs attention.`,
   )
   .join("\n\n");
+const primed = new WeakSet<Hono>();
 
 function git(root: string, ...args: string[]) {
   return execFileSync("git", args, {
@@ -80,6 +81,13 @@ function fixture(workflow: WorkflowId = "feature", approved = true, fixAgent = "
       [{ type: "message", text: findings }],
     ],
   });
+  const initialReview = createFakeAgentLauncher([], [], {
+    afterTurnRequests: [
+      [{ type: "message", text: handoff }],
+      [{ type: "message", text: "No findings" }],
+    ],
+  });
+  let reviewCount = 0;
   const implement = createFakeAgentLauncher(
     [
       { type: "expect-prompt", includes: "## Review findings" },
@@ -94,9 +102,13 @@ function fixture(workflow: WorkflowId = "feature", approved = true, fixAgent = "
     {
       ...fakeAgentProfiles.codex,
       launch: (options) =>
-        (options.prompt.includes("/code-review") ? (holdReview ? heldReview : review) : implement)(
-          options,
-        ),
+        (options.prompt.includes("/code-review")
+          ? holdReview
+            ? heldReview
+            : reviewCount++ === 0
+              ? initialReview
+              : review
+          : implement)(options),
     },
     {
       ...fakeAgentProfiles.claude,
@@ -186,6 +198,7 @@ test("sending findings back starts one fix in Review with the implementation age
     stints: [
       expect.objectContaining({ id: fix.id, kind: "fix", findingIds: ids }),
       expect.objectContaining({ id: review.id, findings: review.findings }),
+      expect.objectContaining({ findings: expect.objectContaining({ findings: [] }) }),
     ],
   });
   expect(latestReviewStint(snapshot.workItems[0].stints)?.id).toBe(review.id);
@@ -230,6 +243,13 @@ function decide(app: Hono, id: string, status: string, reason = "") {
   return post(app, "/api/work-items/example/findings/decision", { id, status, reason });
 }
 async function start(app: Hono, ticket: number | null = null) {
+  if (!primed.has(app)) {
+    primed.add(app);
+    const initial = await post(app, "/api/stints", { workItem: "example", agent: "codex", ticket });
+    expect(initial.status).toBe(201);
+    const first = (await initial.json()).stint as Stint;
+    expect((await ended(app, first.id)).findings?.findings).toEqual([]);
+  }
   const response = await post(app, "/api/stints", { workItem: "example", agent: "codex", ticket });
   expect(response.status).toBe(201);
   return (await response.json()).stint as Stint;
