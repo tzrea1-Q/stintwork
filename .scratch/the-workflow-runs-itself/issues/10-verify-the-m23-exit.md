@@ -28,3 +28,70 @@ Fix (Codex, verified outside the sandbox):
 - For `agent-not-prepared`, the banner action is **Prepare and start**. It shows the existing preparation details (source, adapter, download note) and, once the developer confirms, prepares and starts under the same intent: exactly once, and a concurrent request gets `intent-not-retryable`.
 - Automatic starts after approval or between tickets still never prepare on their own.
 - Checks: 213 server tests (creation, next-start, sequence, Review, GitHub lifecycle) and 1,433 web unit tests pass. `create-and-start.spec.ts` and `next-start.spec.ts` pass (37 cases), including the new keyboard-only Prepare and start case at all widths, both languages and both schemes. Typecheck, lint (14 warnings) and format:check pass.
+
+### 2026-12-09 — Claude: attempt 2 (does not count) and second fix
+
+Attempt 2 on `41c6895` used a fresh project and an empty agent cache. Create and start stopped correctly at **Prepare and start** (the installed source needs confirmation), but confirming failed again with `source-confirmation-required`. The confirmed retry compared the whole preparation event, and real Codex adds `executable.elapsedMs`, which changes on every call. Each blocked attempt also left a "preparation failed" stint row. Fixed in `fca2b9c`: preparation is matched by its stable identity (agent, adapter, source and executable path, version and identity), the same key streaming preparation uses, and a confirmation request is no longer logged as a failed stint. 171 creation, next-start, stint and preparation tests pass outside the sandbox.
+
+### 2026-12-09 — Claude: coordinator walkthrough (attempt 3)
+
+**Setup.**
+- **Revision and project:** revision `fca2b9c`; a fresh scratch project `textstat`, a plain JavaScript library with `npm test` and no remote, with setup commit `613129e` and an empty agent cache.
+- **Agent:** signed-in Codex 0.174.0 (adapter 2.1.1, installed source). Every stint ran with model `gpt-6.2-astra`, effort `xhigh`, speed off and **Edit freely**.
+- **Browser:** headless Chromium at 1440×900, driven one action at a time. The M20 baseline used 1280×800.
+
+**Work item and stints.**
+- **Work item:** `count-sentences`, "Count sentences" (Feature): creation commit `4225e88`, setup `b1b6f64`.
+- **Stints:** one per stage, and each finished.
+
+| Stage | Stint | Checkpoint | Approval |
+|---|---|---|---|
+| Clarify | `faf36b84` | `9a8cf12` | `54eb7e1`, after memory decisions `837df44` (GLOSSARY.md) and `357276f` (ADR 0002) |
+| Spec | `49a75218` | `e082f06` | `20d912f` |
+| Tickets | `4eaf2127` | `51c5ca7`: one ticket | `7df191b` |
+| Implement, ticket 01 | `355bbad6` | `cbc43ce`: ticket resolved, finished unattended | `e113943` |
+| Review | `3f72c176` | `e113943`: no findings, so no automatic fix | `221778a` |
+
+- **Checks:** `npm test` ran from the Review card and passed.
+- **Ship:** Merge locally fast-forwarded main to `221778a` and recorded the merge as `b57bca5`. The worktree and branch were removed, and `npm test` passes on main (2/2). There was no push, pull request or permission request beyond the plan approval.
+
+**Count** (one action per click, key press, typed entry or dialog choice, as in M20):
+
+| # | Category | Action |
+|---|---|---|
+| 1–5 | Creation | New work item; type title; click Intent; type intent; **Create and start Clarify with Codex** |
+| 6–7 | Preparation | Prepare and start (shows the installed source); Prepare and start again (confirms). Needed only while the agent is unprepared. |
+| 8–12 | Answers | Five structured questions, each one option choice; answers submit on their own |
+| 13 | Permission | "Write the documents" (Clarify plan) |
+| 14–15 | Gates | Approve and start Spec: the first click opened the details with two checked memory proposals, the second approved and accepted them |
+| 16 | Gates | Approve and start Tickets |
+| 17 | Gates | Approve and start ticket 01. **Ticket 01 resolved unattended** |
+| 18 | Gates | Approve and start Review |
+| 19 | Gates | Approve and move to Ship: only opened the evidence, because approval was blocked by checks not yet run |
+| 20 | Checks | Run checks |
+| 21 | Gates | Approve and move to Ship |
+| 22–24 | Navigation | Open review, Close review, Work item details: looking for the merge action |
+| 25 | Ship | Merge locally |
+
+- **Through the first resolved ticket: 17 actions**, against M20's measured **55**.
+- **Through the local merge: 25 actions.** M20's 100–150 is an estimate, not a measurement, so this is not compared with it.
+- **Beyond one per gate plus Clarify answers:**
+
+| Actions | What |
+|---|---|
+| 5 | Creation |
+| 2 | First-time agent preparation |
+| 1 | Plan approval |
+| 1 | Extra Clarify gate click to show the memory proposals |
+| 2 | Review approval: the blocked click, then Run checks |
+| 3 | Navigation to reach Merge locally |
+
+**Findings.**
+1. A stint started by creation says "Started after Clarify was approved"; it should name creation.
+2. At Ship the conversation offers no merge action. Merge locally lives only in Work item details → Overview (3 extra actions).
+3. The collapsed Review approval card showed an enabled-looking approve button while approval was blocked. The blocking conditions and Run checks appeared only after a click. The initial Review without findings does not run checks itself.
+4. With memory proposals, the first Approve click opens the details instead of approving (1 extra action per such gate).
+5. After the merge, the conversation still ends at "Ship · Prepare the work for delivery." with no merge record, and the header still says Ship.
+6. Prepare and start uses the same label for "show the source" and "confirm".
+
+**Browser review.** The real work item was reviewed at 1440 and 390 px in en and zh-CN; the conversation, dividers, handoffs, findings and Ship divider render without clipping.
