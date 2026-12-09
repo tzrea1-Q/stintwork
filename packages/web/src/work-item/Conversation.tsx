@@ -130,11 +130,13 @@ function Segment({
             <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
             {cause && (
               <span className="block text-sm font-normal">
-                {cause.ticket === undefined
-                  ? state.t.conversation.nextStart.cause(
-                      causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
-                    )
-                  : state.t.conversation.nextStart.ticketCause(cause.ticket)}
+                {cause.resume && stint.ticket !== null
+                  ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                  : cause.ticket === undefined
+                    ? state.t.conversation.nextStart.cause(
+                        causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                      )
+                    : state.t.conversation.nextStart.ticketCause(cause.ticket)}
               </span>
             )}
             {cause?.modelFallback && cause.model && (

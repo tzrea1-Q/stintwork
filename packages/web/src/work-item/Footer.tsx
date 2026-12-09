@@ -42,7 +42,11 @@ export function Footer({
     ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
   const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
   const requestsPending =
-    conversation && (developerRequests(item, workflows).length > 0 || nextPending);
+    conversation &&
+    (developerRequests(item, workflows).length > 0 ||
+      nextPending ||
+      item.sequence?.state === "paused" ||
+      item.sequence?.state === "waiting");
   const composer =
     conversation &&
     (!starting || item.hasCloseStageProgress) &&
@@ -55,28 +59,30 @@ export function Footer({
     return gateAction.confirmationDialog;
   const secondaryActions = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
-      {showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint) && (
-        <section
-          aria-label={t.stints.stageStintSection}
-          className={
-            startPrimary && !requestsPending
-              ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
-              : "contents [&_.brief-action]:mb-0"
-          }
-        >
-          <h3 className="sr-only">
-            {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
-          </h3>
-          <StageBriefPreview
-            conversational={conversation}
-            item={item}
-            agents={state.agents}
-            workflows={workflows}
-            githubReadOnly={githubReadOnly}
-          />
-        </section>
-      )}
-      {nextTicket && (
+      {showStageAction &&
+        item.sequence?.state !== "paused" &&
+        !(conversation && item.stints.length === 0 && !item.activeStint) && (
+          <section
+            aria-label={t.stints.stageStintSection}
+            className={
+              startPrimary && !requestsPending
+                ? "footer-primary contents [&_.brief-action]:mb-0 [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground"
+                : "contents [&_.brief-action]:mb-0"
+            }
+          >
+            <h3 className="sr-only">
+              {t.stints.stageStint(stage ? stageName(workflow, stage, t) : "")}
+            </h3>
+            <StageBriefPreview
+              conversational={conversation}
+              item={item}
+              agents={state.agents}
+              workflows={workflows}
+              githubReadOnly={githubReadOnly}
+            />
+          </section>
+        )}
+      {nextTicket && item.sequence?.state !== "paused" && (
         <div
           className={
             startPrimary && !requestsPending

@@ -237,3 +237,5 @@ export { pendingStintQuestions } from "./stint-questions.js";
 
 export type { StartIntent } from "./start-intent.js";
 export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+
+export { sequenceStatus, type SequenceStatus } from "./sequence-status.js";

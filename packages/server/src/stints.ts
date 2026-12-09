@@ -107,6 +107,7 @@ import {
 } from "./next-start.js";
 import { nextStartSettings } from "./next-start-settings.js";
 import { nextStageChoice } from "./next-stage-choice.js";
+import { itemSequence, trackerUnavailable } from "./sequence-status.js";
 import { projectLocalApprovals } from "./approval-head.js";
 import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 import {
@@ -586,7 +587,11 @@ export function addStintRoutes(
       release?.();
     }
   }
-  function reserveAndDispatch(intent: StartIntent, expectedState = intent.state) {
+  function reserveAndDispatch(
+    intent: StartIntent,
+    expectedState = intent.state,
+    replace?: StartIntent | null,
+  ) {
     const release = reserveStintWorkItem(
       prepareLogs(root, "stint-owners").directory,
       intent.workItem,
@@ -594,7 +599,15 @@ export function addStintRoutes(
     let reserved: StartIntent;
     try {
       const current = readStartIntent(root, intent.workItem);
-      if (!current || current.startId !== intent.startId || current.state !== expectedState)
+      if (replace !== undefined) {
+        if (
+          (current?.startId ?? null) !== (replace?.startId ?? null) ||
+          (current?.state ?? null) !== (replace?.state ?? null)
+        )
+          throw new Error("Start intent changed while reserving");
+        if (active.has(intent.workItem) || startingIntents.has(intent.workItem))
+          throw new Error("A stint is already active");
+      } else if (!current || current.startId !== intent.startId || current.state !== expectedState)
         throw new Error("Start intent changed while reserving");
       reserved = transitionStartIntent(intent, { type: "reserve", attemptId: randomUUID() });
       writeStartIntent(root, reserved);
@@ -644,10 +657,97 @@ export function addStintRoutes(
       intent.state === "uncertain"
         ? transitionStartIntent(intent, { type: "inactive" })
         : transitionStartIntent(intent, { type: "retry", inactive: true });
+    const authorized =
+      context.req.header("x-stintwork-sequence-resume") === "1"
+        ? { ...ready, cause: { ...ready.cause, resume: true as const } }
+        : ready;
     try {
-      return context.json(intentResponse(reserveAndDispatch(ready, intent.state)), 202);
+      return context.json(intentResponse(reserveAndDispatch(authorized, intent.state)), 202);
     } catch {
       return context.json({ code: "intent-changed-or-owned" }, 409);
+    }
+  });
+  const resumingSequences = new Set<string>();
+  app.post("/api/work-items/:slug/sequence/resume", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-resume" }, 400);
+    const slug = context.req.param("slug");
+    if (resumingSequences.has(slug)) return context.json({ code: "resume-in-progress" }, 409);
+    resumingSequences.add(slug);
+    try {
+      const project = readProjectFiles();
+      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      snapshot.warnings.push(...project.warnings);
+      const item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (!item) return context.json({ code: "work-item-not-found" }, 404);
+      if (!item.stage || item.merged) return context.json({ code: "sequence-not-paused" }, 409);
+      item.nextStart = readStartIntent(root, slug);
+      const indexed = indexStints(project.files);
+      if (indexed.warnings.length) return context.json({ code: "stint-history-unavailable" }, 409);
+      const history = indexed.stints;
+      const status = itemSequence(item, snapshot, history);
+      if (!status || status.state !== "paused" || active.has(slug) || startingIntents.has(slug))
+        return context.json({ code: "sequence-not-paused" }, 409);
+      if (!project.worktreePaths.has(slug))
+        return context.json({ state: "paused", reason: "tracker-unavailable" }, 409);
+      if (status.reason === "start-failed") {
+        return await app.request(
+          new URL(`/api/work-items/${encodeURIComponent(slug)}/next-start/retry`, context.req.url),
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-stintwork-sequence-resume": "1" },
+            body: "{}",
+          },
+        );
+      }
+      if (status.reason === "tracker-unavailable") return context.json(status, 409);
+      const selection = selectNextTicket(item.tickets);
+      const ticket =
+        status.reason === "stint-ended" || status.reason === "stint-failed"
+          ? status.ticket
+          : selection.kind === "ready"
+            ? selection.ticket
+            : undefined;
+      if (!ticket) return context.json(status, 409);
+      if (!item.tickets.some((entry) => entry.number === ticket && !entry.resolved))
+        return context.json({ code: "ticket-not-unresolved" }, 409);
+      const worktree = project.worktreePaths.get(slug);
+      if (!worktree) return context.json({ code: "worktree-unavailable" }, 409);
+      const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: worktree,
+        encoding: "utf8",
+      }).trim();
+      const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+      const intent: StartIntent = {
+        workItem: slug,
+        cause: { stage: item.stage, commit, ticket, resume: true },
+        targetStage: item.stage,
+        ticket,
+        agent,
+        settings: nextStartSettings(
+          history.filter((entry) => entry.workItem === slug),
+          history,
+          agent,
+          snapshot.permissionLevel ?? defaultPermissionLevel,
+          catalog.entries[agent]?.options,
+        ),
+        startId: randomUUID(),
+        state: "ready",
+        attempts: [],
+      };
+      return context.json(
+        intentResponse(reserveAndDispatch(intent, intent.state, item.nextStart ?? null)),
+        202,
+      );
+    } catch {
+      return context.json({ code: "resume-unavailable" }, 409);
+    } finally {
+      resumingSequences.delete(slug);
     }
   });
   const startingIntents = new Map<string, Promise<void>>();
@@ -1582,7 +1682,7 @@ export function addStintRoutes(
     }
     let workStarted = false;
     let unattendedFinish = false;
-    let interruptedTurn = false;
+    let interruptedTurn = recovery ? !!readStint(stintFiles, id)?.turnStopped : false;
     async function end(
       status: "finished" | "stopped" | "failed" | "interrupted",
       details: {
@@ -1702,6 +1802,18 @@ export function addStintRoutes(
           findings: null,
           error: coreText({ code: "stint.reviewEndedEarly" }).text,
         };
+      if (unattendedFinish && status === "finished" && checkpointCommit && details.handoff) {
+        try {
+          append({
+            type: "event",
+            at: new Date().toISOString(),
+            event: { type: "other", kind: "sequence_unattended_finish", update: {} },
+          });
+        } catch (error) {
+          status = "failed";
+          details.error = { text: `Could not record unattended finish: ${errorText(error).text}` };
+        }
+      }
       const { error, handoffError, ...rest } = details;
       try {
         append({
@@ -1734,8 +1846,14 @@ export function addStintRoutes(
             if (closing || active.has(workItem)) return;
             const project = readProjectFiles();
             const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+            snapshot.warnings.push(...project.warnings);
             const item = snapshot.workItems.find((entry) => entry.slug === workItem);
-            if (!item || item.stage !== started.stint.stage) return;
+            if (
+              !item ||
+              item.stage !== started.stint.stage ||
+              trackerUnavailable(item, snapshot, true)
+            )
+              return;
             const selection = selectNextTicket(item.tickets);
             if (selection.kind !== "ready") return;
             const history = indexStints(project.files).stints;
@@ -1743,6 +1861,7 @@ export function addStintRoutes(
               return;
             const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
             if (!agent) return;
+            const previousIntent = readStartIntent(root, workItem);
             const intent: StartIntent = {
               workItem,
               cause: { stage: item.stage, ticket, commit: checkpoint },
@@ -1760,8 +1879,7 @@ export function addStintRoutes(
               state: "ready",
               attempts: [],
             };
-            writeStartIntent(root, intent);
-            reserveAndDispatch(intent);
+            reserveAndDispatch(intent, intent.state, previousIntent ?? null);
           })().catch((error) => console.error("Could not continue ticket sequence:", error));
         }
         const githubNumber = /^github-(\d+)$/.exec(workItem)?.[1];
@@ -2826,7 +2944,7 @@ export function addStintRoutes(
   async function startStint(
     context: Context,
     body: StartBody,
-    cause?: { stage: string; commit: string; ticket?: number },
+    cause?: { stage: string; commit: string; ticket?: number; resume?: true },
     startId?: string,
   ) {
     if (closing)

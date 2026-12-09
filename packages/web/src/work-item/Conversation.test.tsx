@@ -646,3 +646,43 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
     window.history.replaceState(null, "", "/");
   },
 );
+
+test.each([en, (await import("../i18n/zh-CN")).zhCN])(
+  "ticket divider identifies an explicitly resumed stint",
+  async (t) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { LanguageProvider } = await import("../i18n/language");
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "implement",
+      ticket: 2,
+      cause: { stage: "implement", ticket: 1, commit: "abc", resume: true as const },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "implement";
+    snapshot.workItems[0].column = "implement";
+    const { vi } = await import("vitest");
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    localStorage.setItem("stintwork.language", t === en ? "en" : "zh-CN");
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    expect(
+      within(screen.getByRole("region", { name: t.conversation.title })).getByText(
+        t === en ? "Started after resuming ticket 02" : "继续工单 02 后开始",
+      ),
+    ).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+    window.history.replaceState(null, "", "/");
+  },
+);

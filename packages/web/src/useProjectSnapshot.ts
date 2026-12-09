@@ -36,6 +36,9 @@ function isNextStart(value: unknown) {
     isRecord(value.cause) &&
     typeof value.cause.stage === "string" &&
     typeof value.cause.commit === "string" &&
+    (value.cause.resume === undefined || value.cause.resume === true) &&
+    (value.cause.ticket === undefined ||
+      (Number.isSafeInteger(value.cause.ticket) && Number(value.cause.ticket) > 0)) &&
     isRecord(value.settings) &&
     isPermissionLevel(value.settings.permissionLevel) &&
     [
@@ -55,6 +58,29 @@ function isNextStart(value: unknown) {
     (value.stintId === undefined || typeof value.stintId === "string") &&
     (value.lastFailure === undefined ||
       (isRecord(value.lastFailure) && typeof value.lastFailure.code === "string"))
+  );
+}
+
+function isSequenceStatus(value: unknown) {
+  if (!isRecord(value)) return false;
+  const positive = (number: unknown) => Number.isSafeInteger(number) && Number(number) > 0;
+  if (value.state === "done") return true;
+  if (value.state === "running" || value.state === "waiting" || value.state === "stopped-turn")
+    return positive(value.ticket);
+  if (value.state !== "paused") return false;
+  if (value.reason === "tracker-unavailable") return true;
+  if (value.reason === "start-failed")
+    return (
+      positive(value.ticket) && (value.failure === undefined || typeof value.failure === "string")
+    );
+  if (value.reason === "stint-ended" || value.reason === "stint-failed")
+    return positive(value.ticket);
+  return (
+    value.reason === "no-eligible" &&
+    ["ready", "blocked", "cycle", "unknown-blocker"].includes(String(value.selection)) &&
+    Array.isArray(value.tickets) &&
+    value.tickets.every(positive) &&
+    (value.ticket === undefined || positive(value.ticket))
   );
 }
 
@@ -211,6 +237,7 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
           )) &&
         (item.milestone === undefined || typeof item.milestone === "string") &&
         (item.nextStart === undefined || isNextStart(item.nextStart)) &&
+        (item.sequence === undefined || isSequenceStatus(item.sequence)) &&
         (item.nextStageStart === undefined ||
           item.nextStageStart === null ||
           (isRecord(item.nextStageStart) &&

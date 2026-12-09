@@ -828,6 +828,27 @@ export const en = {
     settingsModel: "Model",
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
+    sequence: {
+      pausedTitle: "Ticket sequence paused",
+      waitingTitle: "Waiting for your reply",
+      fixTickets: "Fix the tickets' status or dependencies, then resume.",
+      sentenceGap: " ",
+      resume: "Resume",
+      waiting: (ticket: string) => `Ticket ${ticket} is waiting. Reply to continue this stint.`,
+      ended: (ticket: string) => `Ticket ${ticket} ended without approval.`,
+      failed: (ticket: string) => `Ticket ${ticket} failed.`,
+      startFailed: (ticket: string) => `Ticket ${ticket} could not start.`,
+      unavailable: "Cannot read tickets.",
+      blocked: (ticket: string, blockers: string) =>
+        `Ticket ${ticket} is blocked by ticket ${blockers}.`,
+      join: (first: string, second: string) => `${first} and ${second}`,
+      cycle: (tickets: string) => `Tickets ${tickets} have a dependency cycle.`,
+      unknown: (ticket: string, blockers: string) =>
+        `Ticket ${ticket} depends on missing ticket ${blockers}.`,
+      ready: (ticket: string) => `Ticket ${ticket} is ready to resume.`,
+      noEligible: (tickets: string) => `No ticket is eligible: ${tickets}.`,
+      resumeFailed: "Could not resume the sequence. Check the tracker and try again.",
+    },
     nextStart: {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
@@ -853,6 +874,8 @@ export const en = {
       copied: "Copied",
       copyFailed: "Could not copy the command.",
       cause: (stage: string) => `Started after ${stage} was approved`,
+      resumeCause: (ticket: number) =>
+        `Started after resuming ticket ${String(ticket).padStart(2, "0")}`,
       ticketCause: (ticket: number) =>
         `Started after ticket ${String(ticket).padStart(2, "0")} was resolved`,
       fallback: (remembered: string, selected: string) =>

@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { en } from "../../i18n/en";
+import { zhCN } from "../../i18n/zh-CN";
+import type { DrawerState } from "../useDrawerState";
+import { SequenceBanner } from "./SequenceBanner";
+
+afterEach(() => vi.restoreAllMocks());
+
+test.each([
+  [en, "Waiting for your reply", "Ticket 02 is waiting. Reply to continue this stint."],
+  [zhCN, "等待你的回复", "工单 02 等待回复，回复后继续当前 Stint。"],
+] as const)("waiting explains how to continue", (t, title, label) => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t,
+          item: { slug: "first", sequence: { state: "waiting", ticket: 2 }, activeStint: {} },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.getByText(title)).toHaveClass("text-base", "font-medium");
+  expect(screen.getByRole("status")).toHaveAttribute("data-composer-banner-surface", "attached");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("resume sends the explicit sequence action", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: en,
+          item: {
+            slug: "first",
+            sequence: { state: "paused", reason: "stint-ended", ticket: 2 },
+            activeStint: null,
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText("Ticket sequence paused")).toHaveClass("text-base", "font-medium");
+  expect(screen.getByRole("button", { name: "Resume" })).toHaveClass("bg-primary");
+  await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/first/sequence/resume",
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+test.each([
+  [
+    { state: "paused", reason: "no-eligible", selection: "blocked", ticket: 3, tickets: [2] },
+    "工单 03 被工单 02 阻塞。",
+  ],
+  [
+    { state: "paused", reason: "no-eligible", selection: "cycle", tickets: [2, 4] },
+    "工单 02 与 04 循环依赖。",
+  ],
+  [
+    {
+      state: "paused",
+      reason: "no-eligible",
+      selection: "unknown-blocker",
+      ticket: 5,
+      tickets: [9],
+    },
+    "工单 05 依赖不存在的工单 9。",
+  ],
+  [{ state: "paused", reason: "tracker-unavailable" }, "无法读取工单。"],
+] as const)("explains paused tracker and dependency reasons", (sequence, message) => {
+  render(
+    <SequenceBanner
+      state={
+        { t: zhCN, item: { slug: "first", sequence, activeStint: null } } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.getByText("工单序列已暂停")).toBeVisible();
+  expect(screen.getByText("修改工单状态或依赖后继续。")).toBeVisible();
+  expect(screen.getByRole("button", { name: "继续" })).toBeVisible();
+});
+
+test("a failed start keeps the login explanation available", () => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: en,
+          item: {
+            slug: "first",
+            sequence: {
+              state: "paused",
+              reason: "start-failed",
+              ticket: 1,
+              failure: "login-required",
+            },
+            activeStint: null,
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText(/agent needs you to log in/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
+});
+
+test("blocked tickets include instructions in English", () => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: en,
+          item: {
+            slug: "first",
+            sequence: {
+              state: "paused",
+              reason: "no-eligible",
+              selection: "blocked",
+              ticket: 3,
+              tickets: [2],
+            },
+            activeStint: null,
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText("Ticket 03 is blocked by ticket 02.")).toBeVisible();
+  expect(screen.getByText("Fix the tickets' status or dependencies, then resume.")).toBeVisible();
+});
+
+test("an uncertain start explains that the prior attempt may still be running", () => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: en,
+          item: {
+            slug: "first",
+            sequence: { state: "paused", reason: "start-failed", ticket: 1, failure: "uncertain" },
+            activeStint: null,
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(
+    screen.getByText(/cannot tell whether the previous attempt is still running/),
+  ).toBeVisible();
+});

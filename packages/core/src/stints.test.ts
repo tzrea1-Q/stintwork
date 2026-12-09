@@ -44,8 +44,19 @@ test("an interrupted log entry atomically restores waiting recovery state", () =
   expect(entries.every(isStintLogEntry)).toBe(true);
   expect(foldStintLog(entries)).toMatchObject({
     waiting: true,
+    turnStopped: true,
     recovery: { progress: { phase: "waiting", reply: undefined }, interruptRequestedAt: undefined },
   });
+  expect(
+    foldStintLog([
+      ...entries,
+      {
+        type: "event",
+        at: "2026-12-02T00:00:03Z",
+        event: { type: "conversation_state", state: "working" },
+      },
+    ]),
+  ).toMatchObject({ waiting: false, turnStopped: false });
 });
 
 test("stint log folding retains structured notes, old English and future message codes", () => {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { SequenceStatus } from "./sequence-status.js";
 import { assignMilestones, type Milestone, parseRoadmap } from "./roadmap.js";
 import { detectSetup, type SetupReport } from "./setup.js";
 import { planSetup, type SetupPlan } from "./setup-plan.js";
@@ -90,6 +91,7 @@ export type ProjectSnapshot = {
     stints: StintSummary[];
     activeStint: Stint | null;
     nextStart?: StartIntent;
+    sequence?: SequenceStatus;
     nextStageStart?: {
       stage: string;
       agent: string | null;

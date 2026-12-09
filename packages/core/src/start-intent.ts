@@ -3,7 +3,7 @@ import type { PermissionLevel } from "./permission-levels.js";
 
 export type StartIntent = {
   workItem: string;
-  cause: { stage: string; commit: string; ticket?: number };
+  cause: { stage: string; commit: string; ticket?: number; resume?: true };
   targetStage: string;
   ticket?: number;
   agent: string;

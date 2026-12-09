@@ -64,6 +64,17 @@ test("intent storage replaces records atomically and refuses unsafe paths", asyn
     const ticketIntent = { ...ready, ticket: 2 };
     writeStartIntent(root, ticketIntent);
     expect(readStartIntent(root, "first")).toEqual(ticketIntent);
+    const resumed = {
+      ...ticketIntent,
+      cause: { stage: "implement", commit: "abc", ticket: 2, resume: true as const },
+    };
+    writeStartIntent(root, resumed);
+    expect(readStartIntent(root, "first")).toEqual(resumed);
+    writeStartIntent(root, {
+      ...resumed,
+      cause: { ...resumed.cause, resume: false },
+    } as unknown as StartIntent);
+    expect(() => readStartIntent(root, "first")).toThrow();
     writeStartIntent(root, { ...ready, ticket: -1 });
     expect(() => readStartIntent(root, "first")).toThrow();
     expect(() => writeStartIntent(root, { ...intent, workItem: "../outside" })).toThrow();

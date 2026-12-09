@@ -27,6 +27,7 @@ test.each([
   "no-skill",
   "tickets",
   "tickets-blocked",
+  "tickets-login",
 ] as const)("approval next start: %s", async (scenario) => {
   const root = await mkdtemp(join(tmpdir(), "next-start-flow-"));
   const git = (...args: string[]) =>
@@ -46,13 +47,22 @@ test.each([
     }
     git("add", ".");
     git("commit", "-qm", "fixture");
-    if (scenario === "no-skill" || scenario === "tickets" || scenario === "tickets-blocked") {
+    if (
+      scenario === "no-skill" ||
+      scenario === "tickets" ||
+      scenario === "tickets-blocked" ||
+      scenario === "tickets-login"
+    ) {
       await mkdir(join(root, ".stintwork/workflows"), { recursive: true });
       await writeFile(
         join(root, ".stintwork/workflows/feature.yaml"),
         `id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: clarify, name: Clarify, column: clarify, skill: /clarify, gate: manual }\n${scenario === "no-skill" ? "  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }" : "  - { id: implement, name: Implement, column: implement, skill: /implement, gate: manual }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }"}\n`,
       );
-      if (scenario === "tickets" || scenario === "tickets-blocked") {
+      if (
+        scenario === "tickets" ||
+        scenario === "tickets-blocked" ||
+        scenario === "tickets-login"
+      ) {
         await mkdir(join(root, ".scratch/first/issues"), { recursive: true });
         await writeFile(
           join(root, ".scratch/first/issues/01-first.md"),
@@ -117,6 +127,7 @@ test.each([
       .toBe(true);
     if (
       scenario === "login" ||
+      scenario === "tickets-login" ||
       scenario === "old-blocked" ||
       scenario === "old-failed" ||
       scenario === "retry" ||
@@ -144,7 +155,7 @@ test.each([
         willStart: false,
         reason: "blocked",
       });
-    else if (scenario === "tickets")
+    else if (scenario === "tickets" || scenario === "tickets-login")
       expect(nextPreview.next).toEqual({
         stage: "implement",
         agent: "codex",
@@ -191,6 +202,42 @@ test.each([
       expect(
         await (await project.app.request("/api/work-items/first/next-start")).json(),
       ).toBeNull();
+      return;
+    }
+    if (scenario === "tickets-login") {
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/next-start")).json()).state,
+          { timeout: 10000 },
+        )
+        .toBe("blocked");
+      const oldIntent = await (
+        await project.app.request("/api/work-items/first/next-start")
+      ).json();
+      expect(oldIntent).toMatchObject({
+        ticket: 1,
+        cause: { stage: "clarify" },
+        lastFailure: { code: "login-required" },
+      });
+      agent.availability = { available: true };
+      vi.spyOn(systemProcesses, "read").mockReturnValue([]);
+      const retried = await post("/api/work-items/first/sequence/resume", {});
+      expect(retried.status, await retried.clone().text()).toBe(202);
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/next-start")).json()).state,
+          { timeout: 10000 },
+        )
+        .toBe("started");
+      expect(
+        await (await project.app.request("/api/work-items/first/next-start")).json(),
+      ).toMatchObject({
+        startId: oldIntent.startId,
+        ticket: 1,
+        cause: { stage: "clarify", resume: true },
+      });
       return;
     }
     if (scenario === "tickets-blocked") {

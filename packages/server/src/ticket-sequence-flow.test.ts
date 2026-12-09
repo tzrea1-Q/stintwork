@@ -160,6 +160,13 @@ test.each(["hand-started", "restart"])(
       expect(
         (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.status,
       ).toBe("running");
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/project")).json()).workItems[0].sequence,
+          { timeout: 10000 },
+        )
+        .toEqual({ state: "waiting", ticket: 2 });
       expect(launches).toBe(scenario === "restart" ? 3 : 2);
       await writeFile(
         join(stint.worktree.path, ".scratch/first/issues/02-second.md"),
@@ -341,6 +348,31 @@ test.each(["all-ready", "deferred"])("approving Tickets sequences %s tickets", a
       expect(log.filter((line) => line.type === "ended")).toHaveLength(1);
     }
     expect(launches).toBe(scenario === "deferred" ? 3 : 4);
+    if (scenario === "deferred") {
+      const worktree = (await (await project.app.request(`/api/stints/${sequence[0].id}`)).json())
+        .stint.worktree.path;
+      const noEligible = await post("/api/work-items/first/sequence/resume", {});
+      expect(noEligible.status).toBe(409);
+      expect(await noEligible.json()).toMatchObject({ reason: "no-eligible" });
+      await writeFile(
+        join(worktree, ".scratch/first/issues/02-second.md"),
+        "# Second\nStatus: ready-for-agent\nBlocked by: 01\n",
+      );
+      const results = await Promise.all([
+        post("/api/work-items/first/sequence/resume", {}),
+        post("/api/work-items/first/sequence/resume", {}),
+      ]);
+      expect(results.map((response) => response.status).sort()).toEqual([202, 409]);
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request("/api/work-items/first/close-stage")).json())
+              .canClose,
+          { timeout: 30000 },
+        )
+        .toBe(true);
+      expect(launches).toBe(4);
+    }
   } finally {
     await server?.stop();
     await rm(root, { recursive: true, force: true });

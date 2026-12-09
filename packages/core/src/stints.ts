@@ -214,6 +214,7 @@ export type Stint = {
     stage: string;
     commit: string;
     ticket?: number;
+    resume?: true;
     modelFallback?: string;
     model?: string;
   };
@@ -230,6 +231,7 @@ export type Stint = {
   firstAgentTurnAt?: string;
   currentTurnStartedAt?: string;
   waiting?: boolean;
+  turnStopped?: boolean;
   finishing?: boolean;
   handoff: BriefHandoff | null;
   handoffAnswer?: { at: string; note: string | null };
@@ -471,6 +473,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     return {
       ...stint,
       waiting: true,
+      turnStopped: true,
       finishing: false,
       recovery: {
         ...stint.recovery,
@@ -599,6 +602,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
       (entry.event.type === "developer_message" && entry.event.delivery === undefined)
         ? {
+            turnStopped: false,
             currentTurnStartedAt:
               entry.event.type === "conversation_state" ? (entry.event.at ?? entry.at) : entry.at,
           }
@@ -834,6 +838,11 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
         typeof stint.cause === "object" &&
         typeof (stint.cause as Record<string, unknown>).stage === "string" &&
         typeof (stint.cause as Record<string, unknown>).commit === "string" &&
+        ((stint.cause as Record<string, unknown>).resume === undefined ||
+          (stint.cause as Record<string, unknown>).resume === true) &&
+        ((stint.cause as Record<string, unknown>).ticket === undefined ||
+          (Number.isSafeInteger((stint.cause as Record<string, unknown>).ticket) &&
+            Number((stint.cause as Record<string, unknown>).ticket) > 0)) &&
         ["modelFallback", "model"].every(
           (key) =>
             (stint.cause as Record<string, unknown>)[key] === undefined ||
