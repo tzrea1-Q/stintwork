@@ -215,6 +215,7 @@ export type Stint = {
   cause?: {
     stage: string;
     commit: string;
+    create?: true;
     ticket?: number;
     resume?: true;
     reviewNote?: string;
@@ -853,6 +854,8 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
         typeof stint.cause === "object" &&
         typeof (stint.cause as Record<string, unknown>).stage === "string" &&
         typeof (stint.cause as Record<string, unknown>).commit === "string" &&
+        ((stint.cause as Record<string, unknown>).create === undefined ||
+          (stint.cause as Record<string, unknown>).create === true) &&
         ((stint.cause as Record<string, unknown>).resume === undefined ||
           (stint.cause as Record<string, unknown>).resume === true) &&
         ((stint.cause as Record<string, unknown>).ticket === undefined ||

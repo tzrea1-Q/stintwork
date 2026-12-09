@@ -23,6 +23,88 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test("collapsed Review shows the checks blocker and runs checks before approval", async () => {
+  let ready = false;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+    if (options?.method === "POST" && String(_url).endsWith("/checks")) {
+      ready = true;
+      return response({ execution: {} }, 202);
+    }
+    if (options?.method === "POST") return response({ stage: "ship" });
+    return response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "checks",
+          ready,
+          label: { text: "Every configured check passing" },
+          action: { text: "Run checks" },
+        },
+      ],
+    });
+  });
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item: { ...state.item, stage: "review", activeStint: null, checks: [] },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  const approve = screen.getByRole("button", { name: "Approve and move to Ship" });
+  expect(approve).toBeDisabled();
+  expect(await screen.findByText(en.conversation.closeStage.checksMissing)).toBeVisible();
+  const run = screen.getByRole("button", { name: "Run checks" });
+  run.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.setup().click(approve);
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/work-items/first/close-stage",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+});
+
+test.each(["findings", "freshness"])(
+  "collapsed Review exposes the %s blocker and review action",
+  async (id) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      response({
+        blockers: [],
+        proposals: [],
+        unresolved: null,
+        requirements: [
+          { id, ready: false, label: { text: `Blocked ${id}` }, action: { text: `Resolve ${id}` } },
+        ],
+      }),
+    );
+    const open = vi.fn();
+    render(
+      <CloseStageCard
+        state={
+          {
+            ...state,
+            item: { ...state.item, stage: "review", activeStint: null },
+            setReviewOpen: open,
+          } as unknown as DrawerState
+        }
+        onJump={() => {}}
+      />,
+    );
+    expect(await screen.findByText(`Blocked ${id}`)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve and move to Ship" })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open review" }));
+    expect(open).toHaveBeenCalledWith(true);
+  },
+);
+
 test("Review evidence rows show reasons and open the existing review", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     response({

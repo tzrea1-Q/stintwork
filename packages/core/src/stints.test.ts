@@ -1079,3 +1079,19 @@ test("a started log retains and validates its approval cause", () => {
     isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { stage: "clarify" } } }),
   ).toBe(false);
 });
+
+test("a creation cause survives replay and rejects invalid values", () => {
+  if (started.type !== "started") throw new Error("Expected started fixture");
+  const entry = {
+    ...started,
+    stint: { ...started.stint, cause: { stage: "clarify", commit: "abc", create: true as const } },
+  };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(foldStintLog([entry])?.cause).toEqual({ stage: "clarify", commit: "abc", create: true });
+  expect(
+    isStintLogEntry({
+      ...entry,
+      stint: { ...entry.stint, cause: { ...entry.stint.cause, create: false } },
+    }),
+  ).toBe(false);
+});

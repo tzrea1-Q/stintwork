@@ -25,6 +25,7 @@ import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
+import { ShipActions } from "../../ShipActions";
 
 export function RequestArea({
   state,
@@ -176,6 +177,9 @@ export function RequestArea({
         className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain"
       >
         <SequenceBanner state={state} />
+        {state.stage?.gate === "merge" && !item.merged && (
+          <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
+        )}
         {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
         {item.sequence?.state !== "paused" &&
           item.reviewRound?.reason !== "checkpoint-moved" &&

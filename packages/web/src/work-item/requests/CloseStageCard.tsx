@@ -366,7 +366,13 @@ export function CloseStageCard({
     [url, labels.loadFailed, multipleStints],
   );
   useEffect(() => {
-    if (!expanded || busy || complete || lastRefreshKey.current === refreshKey) return;
+    if (
+      (!expanded && workflow.stages[stageIndex]?.gate !== "evidence") ||
+      busy ||
+      complete ||
+      lastRefreshKey.current === refreshKey
+    )
+      return;
     const controller = new AbortController();
     void load(controller.signal, () => {
       lastRefreshKey.current = refreshKey;
@@ -374,7 +380,7 @@ export function CloseStageCard({
       if (!controller.signal.aborted) setError(labels.loadFailed);
     });
     return () => controller.abort();
-  }, [expanded, busy, complete, refreshKey, load, labels.loadFailed]);
+  }, [expanded, busy, complete, refreshKey, load, labels.loadFailed, workflow, stageIndex]);
   useEffect(() => {
     if (!closing) return;
     const controller = new AbortController();
@@ -594,6 +600,9 @@ export function CloseStageCard({
   const isReview = stage?.gate === "evidence";
   const requirements = isReview ? (preview?.requirements ?? []) : [];
   const unmet = requirements.some((condition) => !condition.ready && condition.id !== "memory");
+  const firstUnmet = requirements.find(
+    (condition) => !condition.ready && condition.id !== "memory",
+  );
   const readyTitle =
     stage?.column === "implement" &&
     item.stints?.some((stint) => stint.stage === item.stage && stint.ticket !== null)
@@ -649,7 +658,10 @@ export function CloseStageCard({
           data.blockers.length ||
           data.unresolved ||
           data.unresolvedItems?.length ||
-          (isReview && data.requirements?.length) ||
+          (isReview &&
+            data.requirements?.some(
+              (condition) => !condition.ready && condition.id !== "memory",
+            )) ||
           data.proposals.length
         )
           setExpanded(true);
@@ -734,6 +746,37 @@ export function CloseStageCard({
             </span>
           )}
           {isReview && item.reviewRound?.phase === "waiting" && <ReviewRound state={state} />}
+          {!expanded && firstUnmet && (
+            <span className="w-full break-words text-muted-foreground">
+              <span>
+                {firstUnmet.id === "checks"
+                  ? item.checks?.some((check) => check.status === "cancelled")
+                    ? labels.checksInterrupted
+                    : item.checks?.some((check) => check.status === "failed")
+                      ? labels.checksFailed
+                      : !item.checks?.length
+                        ? labels.checksMissing
+                        : renderCoreText(firstUnmet.label, firstUnmet.label.text, t)
+                  : renderCoreText(firstUnmet.label, firstUnmet.label.text, t)}
+              </span>
+              {" · "}
+              <InlineButton
+                tone="muted"
+                disabled={busy || (firstUnmet.id === "checks" && !!active)}
+                onClick={() => {
+                  if (firstUnmet.id === "checks") void runChecks();
+                  else {
+                    state.setReviewTarget?.(
+                      firstUnmet.id === "risky-paths" ? "risky-paths" : "findings",
+                    );
+                    state.setReviewOpen(true);
+                  }
+                }}
+              >
+                {firstUnmet.id === "checks" ? t.review.checks.run : t.stints.openReview}
+              </InlineButton>
+            </span>
+          )}
           {isReview && !active && item.reviewRound?.reason === "report-invalid" && (
             <StageBriefPreview
               item={item}
@@ -790,7 +833,7 @@ export function CloseStageCard({
         </ComposerBanner.Content>
         <ComposerBanner.Actions data-request-actions>
           {pager}
-          {hasDetails && (
+          {expanded && hasDetails && (
             <Button
               variant="ghost"
               size="sm"
@@ -821,11 +864,12 @@ export function CloseStageCard({
                 busy ||
                 (!preview && expanded) ||
                 (!recovery && blockers.length > 0) ||
-                (isReview && !active && unmet) ||
+                (isReview && (!preview || unmet)) ||
                 state.githubReadOnly
               }
               onClick={() => {
                 if (recovery) void retryRecovery();
+                else if (!expanded) begin();
                 else if (!preview) begin();
                 else {
                   if (showConfirmationReason) setConfirmed(true);
@@ -899,7 +943,7 @@ export function CloseStageCard({
         </pre>
       )}
       {recovery && error && <p role="alert">{error}</p>}
-      {!recovery && preview && detailsOpen && hasDetails && (
+      {!recovery && expanded && preview && detailsOpen && hasDetails && (
         <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
           {isReview && requirements.length > 0 && (
             <div className="space-y-1">

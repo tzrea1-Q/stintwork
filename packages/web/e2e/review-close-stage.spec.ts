@@ -12,7 +12,7 @@ for (const language of ["en", "zh-CN"] as const)
     for (const scheme of width === 1440 || width === 390
       ? (["light", "dark"] as const)
       : (["light"] as const))
-      for (const scenario of ["approve", "blocker", "retry"] as const)
+      for (const scenario of ["approve", "blocker", "retry", "inline"] as const)
         test(`Review banner ${scenario} ${language} ${width} ${scheme}`, async ({ page }, info) => {
           const t = language === "en" ? en : zhCN;
           await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -50,7 +50,7 @@ for (const language of ["en", "zh-CN"] as const)
             }),
           ];
           snapshot.attentionItems = [];
-          let checksReady = scenario !== "blocker";
+          let checksReady = scenario !== "blocker" && scenario !== "inline";
           let checkRuns = 0;
           let attempts = 0;
           const condition = () => ({
@@ -120,6 +120,24 @@ for (const language of ["en", "zh-CN"] as const)
           });
           await page.goto(`/?view=pipeline&item=${item.slug}`);
           const area = page.getByRole("region", { name: t.conversation.requests });
+          if (scenario === "inline") {
+            const approve = area.getByRole("button", {
+              name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
+            });
+            await expect(approve).toBeDisabled();
+            await expect(area.getByText(t.conversation.closeStage.checksMissing)).toBeVisible();
+            await assertLayout(page);
+            await page.screenshot({ path: info.outputPath("review-inline-blocked.png") });
+            const run = area.getByRole("button", { name: t.review.checks.run });
+            await run.focus();
+            await page.keyboard.press("Enter");
+            await expect.poll(() => checkRuns).toBe(1);
+            await expect(approve).toBeEnabled();
+            await approve.focus();
+            await page.keyboard.press("Enter");
+            await expect.poll(() => attempts).toBe(1);
+            return;
+          }
           await area
             .getByRole("button", {
               name: t.conversation.closeStage.ready(t.workflows.feature.stages.review),

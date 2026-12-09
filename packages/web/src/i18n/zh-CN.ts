@@ -827,6 +827,8 @@ export const zhCN: Catalog = {
     latest: "跳转到最新内容",
   },
   conversation: {
+    merged: (pr, commit) =>
+      pr === undefined ? `已在本地合并，提交 ${commit}` : `已合并拉取请求 #${pr}，提交 ${commit}`,
     settingsAgentHint: "Agent 在每个阶段选择。",
     settingsPermission: "权限级别",
     settingsModel: "模型",
@@ -892,6 +894,10 @@ export const zhCN: Catalog = {
       copy: "复制登录命令",
       copied: "已复制",
       copyFailed: "无法复制命令。",
+      createCause: "创建工作项时开始",
+      automaticFixCause: "审查发现问题后自动开始",
+      reReviewCause: "修复完成后开始",
+      sendBackCause: "问题被打回后开始",
       cause: (stage) => `${stage}已批准后自动开始`,
       resumeCause: (ticket) => `继续工单 ${String(ticket).padStart(2, "0")} 后开始`,
       ticketCause: (ticket) => `工单 ${String(ticket).padStart(2, "0")} 完成后自动开始`,

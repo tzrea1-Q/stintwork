@@ -826,6 +826,8 @@ export const en = {
     latest: "Jump to latest",
   },
   conversation: {
+    merged: (pr: string | undefined, commit: string) =>
+      pr === undefined ? `Merged locally at ${commit}` : `Merged pull request #${pr} at ${commit}`,
     settingsAgentHint: "The agent is chosen per stage.",
     settingsPermission: "Permission level",
     settingsModel: "Model",
@@ -900,6 +902,10 @@ export const en = {
       copy: "Copy login command",
       copied: "Copied",
       copyFailed: "Could not copy the command.",
+      createCause: "Started when the work item was created",
+      automaticFixCause: "Started automatically after Review findings",
+      reReviewCause: "Started after the fix was completed",
+      sendBackCause: "Started after findings were sent back",
       cause: (stage: string) => `Started after ${stage} was approved`,
       resumeCause: (ticket: number) =>
         `Started after resuming ticket ${String(ticket).padStart(2, "0")}`,

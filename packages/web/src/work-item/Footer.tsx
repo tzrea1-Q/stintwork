@@ -38,13 +38,16 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
+  if (conversation && item.merged) return null;
+  const shipRequest = conversation && stage?.gate === "merge" && !item.merged;
   const nextPending =
     !!item.nextStart &&
     ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
   const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
   const requestsPending =
     conversation &&
-    (developerRequests(item, workflows).length > 0 ||
+    (shipRequest ||
+      developerRequests(item, workflows).length > 0 ||
       nextPending ||
       item.sequence?.state === "paused" ||
       item.sequence?.state === "waiting");

@@ -150,15 +150,25 @@ function Segment({
                 {state.t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0)}
               </span>
             )}
-            {cause && stint.kind !== "fix" && (
+            {cause && (
               <span className="block text-sm font-normal">
-                {cause.resume && stint.ticket !== null
-                  ? state.t.conversation.nextStart.resumeCause(stint.ticket)
-                  : cause.ticket === undefined
-                    ? state.t.conversation.nextStart.cause(
-                        causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
-                      )
-                    : state.t.conversation.nextStart.ticketCause(cause.ticket)}
+                {cause.create
+                  ? state.t.conversation.nextStart.createCause
+                  : cause.automaticFix
+                    ? state.t.conversation.nextStart.automaticFixCause
+                    : cause.reReview
+                      ? state.t.conversation.nextStart.reReviewCause
+                      : cause.reviewNote
+                        ? state.t.conversation.nextStart.sendBackCause
+                        : cause.resume && stint.ticket !== null
+                          ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                          : cause.ticket === undefined
+                            ? state.t.conversation.nextStart.cause(
+                                causeStage
+                                  ? stageName(state.workflow, causeStage, state.t)
+                                  : cause.stage,
+                              )
+                            : state.t.conversation.nextStart.ticketCause(cause.ticket)}
               </span>
             )}
             {cause?.modelFallback && cause.model && (
@@ -346,6 +356,7 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
+  const { language } = useLanguage();
   const segments = conversationSegments(item.stints, item.activeStint);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -628,7 +639,8 @@ export function Conversation({
             ) : (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>
-                {state.showStageAction &&
+                {!item.merged &&
+                  state.showStageAction &&
                   state.stage &&
                   !item.activeStint &&
                   item.sequence?.state !== "paused" &&
@@ -644,6 +656,15 @@ export function Conversation({
                     </>
                   )}
               </div>
+            )}
+            {item.merged && (
+              <p
+                className="my-6 border-t border-border pt-4 text-center text-sm text-muted-foreground"
+                title={item.merged.commit}
+              >
+                {t.conversation.merged(item.merged.pr, item.merged.commit.slice(0, 7))} ·{" "}
+                <time dateTime={item.merged.at}>{fullTime(item.merged.at, language)}</time>
+              </p>
             )}
           </div>
         </section>

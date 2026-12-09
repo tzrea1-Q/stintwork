@@ -75,6 +75,10 @@ const samples: Record<string, unknown[][]> = {
   "conversation.nextStart.starting": [["Spec", "Codex"]],
   "conversation.nextStart.failed": [["Spec", "Codex"]],
   "conversation.nextStart.cause": [["Clarify"]],
+  "conversation.merged": [
+    [undefined, "abc1234"],
+    ["42", "abc1234"],
+  ],
   "conversation.nextStart.ticketCause": [[1]],
   "conversation.nextStart.resumeCause": [[1]],
   "conversation.nextStart.fallback": [["old", "new"]],

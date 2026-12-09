@@ -15,6 +15,75 @@ test("segments sort oldest first and merge the live stint by id", () => {
   expect(segments[1]).toBe(active);
 });
 
+test("merge gate offers the existing ship actions in the conversation", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "ship";
+  item.column = "ship";
+  item.activeStint = null;
+  item.stints = [];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ merged: { commit: "abc" } })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const requests = screen.getByRole("region", { name: en.conversation.requests });
+  const merge = within(requests).getByRole("button", { name: "Merge locally" });
+  expect(within(requests).getByRole("button", { name: "Open pull request" })).toBeVisible();
+  merge.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/recovery/ship/merge-local",
+    expect.objectContaining({ method: "POST" }),
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  [undefined, "Merged locally at abc1234"],
+  ["42", "Merged pull request #42 at abc1234"],
+] as const)(
+  "merged conversation records its result and offers no stage actions (%s)",
+  async (pr, expected) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { vi } = await import("vitest");
+    const snapshot = recoverySnapshot();
+    const item = snapshot.workItems[0];
+    item.workflow = "feature";
+    item.stage = "ship";
+    item.column = "ship";
+    item.activeStint = null;
+    item.stints = [];
+    item.merged = { at: "2026-10-26T11:00:00Z", commit: "abc123456789", ...(pr ? { pr } : {}) };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(<Board snapshot={snapshot} />);
+    const main = screen.getByRole("main", { name: item.title });
+    expect(within(main).getByText("Shipped")).toBeVisible();
+    expect(within(main).getByText(expected, { exact: false })).toBeVisible();
+    expect(
+      within(main).getByText(expected, { exact: false }).querySelector("time"),
+    ).toHaveAttribute("datetime", "2026-10-26T11:00:00Z");
+    expect(within(main).queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
+    expect(within(main).queryByRole("button", { name: /Start .* stint/ })).not.toBeInTheDocument();
+    view.unmount();
+    fetcher.mockRestore();
+    window.history.replaceState(null, "", "/");
+  },
+);
+
 test("proposals stay with their originating stint and a failed decision can be retried", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
@@ -564,6 +633,67 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
   ).not.toBeInTheDocument();
   view.unmount();
   fetcher.mockRestore();
+});
+
+test.each([
+  [{ create: true }, "Started when the work item was created", "创建工作项时开始", false],
+  [{}, "Started after Clarify was approved", "澄清已批准后自动开始", false],
+  [{ ticket: 1 }, "Started after ticket 01 was resolved", "工单 01 完成后自动开始", false],
+  [{ resume: true }, "Started after resuming ticket 02", "继续工单 02 后开始", false],
+  [
+    { automaticFix: { reviewStintId: "r", reportCommit: "a", reportDigest: "d" } },
+    "Started automatically after Review findings",
+    "审查发现问题后自动开始",
+    true,
+  ],
+  [
+    { reReview: { fixStintId: "f" } },
+    "Started after the fix was completed",
+    "修复完成后开始",
+    false,
+  ],
+  [{ reviewNote: "note" }, "Started after findings were sent back", "问题被打回后开始", true],
+] as const)("stint divider explains cause %j", async (cause, english, chinese, fix) => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const { LanguageProvider } = await import("../i18n/language");
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  for (const [language, expected] of [
+    ["en", english],
+    ["zh-CN", chinese],
+  ] as const) {
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "spec",
+      ticket: 2,
+      ...(fix ? { kind: "fix" as const, findingIds: ["a"] } : {}),
+      cause: { stage: "clarify", commit: "abc", ...cause },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "spec";
+    snapshot.workItems[0].column = "spec";
+    localStorage.setItem("stintwork.language", language);
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    expect(
+      within(
+        screen.getByRole("region", { name: language === "en" ? "Conversation" : "对话" }),
+      ).getByText(expected),
+    ).toBeVisible();
+    view.unmount();
+  }
+  fetcher.mockRestore();
+  localStorage.removeItem("stintwork.language");
+  window.history.replaceState(null, "", "/");
 });
 
 test.each([en, (await import("../i18n/zh-CN")).zhCN])(
