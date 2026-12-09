@@ -723,6 +723,17 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   snapshot.workItems[0].column = "review";
   snapshot.workItems[0].activeStint = null;
   snapshot.workItems[0].stints = [summarizeStint(review), summarizeStint(fix)];
+  snapshot.workItems[0].headCommit = "new-head";
+  snapshot.workItems[0].checks = [
+    {
+      name: "Tests",
+      command: "test",
+      status: "failed",
+      commit: "abc",
+      durationMs: 10,
+      outputExcerpt: "failed",
+    },
+  ];
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(
@@ -734,10 +745,106 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
   expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
+  expect(within(conversation).getByText(/Tests · failed · Stale/)).toBeVisible();
   expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
   expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
   expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
   view.unmount();
   fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("automatic fix and re-review dividers identify the round", () => {
+  const base = { ...recoveryStint(), stage: "review", ticket: null };
+  const state = {
+    workflow: builtInWorkflows.feature,
+    agents: [],
+    t: en,
+    item: {},
+  } as unknown as DrawerState;
+  expect(
+    segmentLabel(
+      {
+        ...base,
+        kind: "fix",
+        findingIds: ["a", "b", "c"],
+        cause: {
+          stage: "review",
+          commit: "a",
+          automaticFix: { reviewStintId: "r", reportCommit: "a", reportDigest: "d" },
+        },
+      },
+      state,
+    ),
+  ).toBe("Automatic fix · Review · Codex · 3 findings");
+  expect(
+    segmentLabel(
+      { ...base, cause: { stage: "review", commit: "a", reReview: { fixStintId: "f" } } },
+      state,
+    ),
+  ).toBe("Re-review · Review · Codex");
+});
+
+test("a moved checkpoint offers one manual Review start in the footer", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const review = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abc",
+  };
+  const snapshot = recoverySnapshot(review);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.stints = [summarizeStint(review)];
+  item.activeStint = null;
+  item.reviewRound = { phase: "waiting", automatic: true, reason: "checkpoint-moved" };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ stint: review })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const main = screen.getByRole("main", { name: "Recovery 原文" });
+  expect(within(main).getByText(en.conversation.nextStart.checkpointMoved)).toBeVisible();
+  expect(within(main).getAllByRole("button", { name: "Start Review stint" })).toHaveLength(1);
+  expect(
+    within(screen.getByRole("region", { name: "Requests" })).queryByRole("button", {
+      name: "Start Review stint",
+    }),
+  ).toBeNull();
+  view.unmount();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  ["fixing", false],
+  ["checking", false],
+  ["re-reviewing", false],
+  ["waiting", true],
+] as const)("empty conversation manual Review start during %s: %s", async (phase, visible) => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.stints = [];
+  item.activeStint = null;
+  item.reviewRound = { phase, automatic: true };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(!!within(conversation).queryByRole("button", { name: "Start Review stint" })).toBe(
+    visible,
+  );
+  view.unmount();
   window.history.replaceState(null, "", "/");
 });

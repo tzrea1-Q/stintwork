@@ -19,6 +19,7 @@ import { Composer } from "../Composer";
 import { CloseStageCard } from "./CloseStageCard";
 import { NextStartBanner } from "./NextStartBanner";
 import { SequenceBanner } from "./SequenceBanner";
+import { ReviewRound } from "./ReviewRound";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
@@ -175,10 +176,13 @@ export function RequestArea({
         className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain"
       >
         <SequenceBanner state={state} />
-        {item.sequence?.state !== "paused" && (
-          <NextStartBanner key={item.nextStart?.startId} state={state} />
-        )}
-        {closeRequest && (
+        {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
+        {item.sequence?.state !== "paused" &&
+          item.reviewRound?.reason !== "checkpoint-moved" &&
+          (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+            <NextStartBanner key={item.nextStart?.startId} state={state} />
+          )}
+        {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
           <CloseStageCard
             key={closeRequest.id}
             state={state}

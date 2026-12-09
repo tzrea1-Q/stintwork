@@ -852,6 +852,18 @@ export const en = {
       noEligible: (tickets: string) => `No ticket is eligible: ${tickets}.`,
       resumeFailed: "Could not resume the sequence. Check the tracker and try again.",
     },
+    reviewRound: {
+      reviewing: (agent: string) => `Reviewing · ${agent}`,
+      fixing: (count: number, agent: string) =>
+        `Fixing ${count} ${count === 1 ? "finding" : "findings"} automatically · ${agent}`,
+      fixingManual: (count: number, agent: string) =>
+        `Fixing ${count} ${count === 1 ? "finding" : "findings"} · ${agent}`,
+      checking: "Running checks on the fix",
+      unresolved: "The fix left unresolved items.",
+      unrecorded: "The automatic fix could not be recorded.",
+      invalid: "The Review report is missing or invalid. Start Review again.",
+      reReviewing: (agent: string) => `Re-reviewing the fix · ${agent}`,
+    },
     nextStart: {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
@@ -861,6 +873,9 @@ export const en = {
       failedFix: (count: number, agent: string) =>
         `Could not start a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}`,
       fix: "Fix",
+      automaticFix: "Automatic fix",
+      reReview: "Re-review",
+      findingCount: (count: number) => `${count} ${count === 1 ? "finding" : "findings"}`,
       findingsSentBack: (count: number) =>
         `${count} ${count === 1 ? "finding" : "findings"} sent back`,
       starting: (stage: string, agent: string) => `Starting ${stage} · ${agent}…`,

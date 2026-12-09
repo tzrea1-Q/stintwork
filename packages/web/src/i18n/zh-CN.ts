@@ -850,10 +850,23 @@ export const zhCN: Catalog = {
       noEligible: (tickets) => `没有可执行的工单：${tickets}。`,
       resumeFailed: "无法继续执行，请检查工单后重试。",
     },
+    reviewRound: {
+      reviewing: (agent) => `正在审查 · ${agent}`,
+      fixing: (count, agent) => `正在自动修复 ${count} 项审查发现 · ${agent}`,
+      fixingManual: (count, agent) => `正在修复 ${count} 项审查发现 · ${agent}`,
+      checking: "正在对修复运行检查",
+      unresolved: "修复留下了未解决事项。",
+      unrecorded: "无法记录自动修复。",
+      invalid: "审查报告缺失或无效，请重新开始审查。",
+      reReviewing: (agent) => `正在重新审查修复 · ${agent}`,
+    },
     nextStart: {
       startingFix: (count, agent) => `正在启动修复 ${count} 项审查发现 · ${agent}…`,
       failedFix: (count, agent) => `无法启动修复 ${count} 项审查发现 · ${agent}`,
       fix: "修复",
+      automaticFix: "自动修复",
+      reReview: "重新审查",
+      findingCount: (count) => `${count} 项审查发现`,
       findingsSentBack: (count) => `${count} 项审查发现已退回`,
       approve: (stage, agent) => `批准并开始${stage} · ${agent}`,
       approveTicket: (ticket, agent) =>

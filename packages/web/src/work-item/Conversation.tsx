@@ -8,12 +8,13 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  evidenceStale,
   pendingStintPermissions,
   pendingStintQuestions,
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
 import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
@@ -51,13 +52,22 @@ export function conversationSegments(stints: StintSummary[], active: Stint | nul
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-export function segmentLabel(stint: StintSummary, state: DrawerState) {
+export function segmentLabel(stint: StintSummary & { cause?: Stint["cause"] }, state: DrawerState) {
   const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
   return [
-    stint.kind === "fix" ? state.t.conversation.nextStart.fix : null,
+    stint.cause?.automaticFix
+      ? state.t.conversation.nextStart.automaticFix
+      : stint.cause?.reReview
+        ? state.t.conversation.nextStart.reReview
+        : stint.kind === "fix"
+          ? state.t.conversation.nextStart.fix
+          : null,
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+    stint.cause?.automaticFix
+      ? state.t.conversation.nextStart.findingCount(stint.findingIds?.length ?? 0)
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -111,6 +121,7 @@ function Segment({
       ? reviewFindings([stint], state.item.reviewDecisions, state.item, state.reviewStageId)
       : null;
   const cause = recorded?.cause;
+  const label = segmentLabel({ ...stint, cause }, state);
   const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
     recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
@@ -133,8 +144,7 @@ function Segment({
         className="mb-3 border-b border-border pb-2 text-muted-foreground"
         label={
           <>
-            {segmentLabel(stint, state)} ·{" "}
-            <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+            {label} · <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
             {stint.kind === "fix" && (
               <span className="block text-sm font-normal">
                 {state.t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0)}
@@ -596,12 +606,23 @@ export function Conversation({
             {segments.length ? (
               <ol>
                 {segments.map((stint, index) => (
-                  <Segment
-                    key={stint.id}
-                    stint={stint}
-                    state={state}
-                    last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
-                  />
+                  <Fragment key={stint.id}>
+                    <Segment
+                      stint={stint}
+                      state={state}
+                      last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
+                    />
+                    {stint.kind === "fix" &&
+                      stint.checkpointCommit &&
+                      item.checks
+                        ?.filter((check) => check.commit === stint.checkpointCommit)
+                        .map((check) => (
+                          <li key={check.name} className="py-2 text-sm text-muted-foreground">
+                            {check.name} · {t.review.checks.statuses[check.status]}
+                            {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
+                          </li>
+                        ))}
+                  </Fragment>
                 ))}
               </ol>
             ) : (
@@ -610,7 +631,7 @@ export function Conversation({
                 {state.showStageAction &&
                   state.stage &&
                   !item.activeStint &&
-                  !nextStartPreventsManualStart(item.nextStart) && (
+                  !nextStartPreventsManualStart(item.nextStart, item.reviewRound) && (
                     <>
                       <StageBriefPreview
                         conversational

@@ -14,6 +14,17 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.nextStart.findingCount": [[1], [3]],
+  "conversation.reviewRound.reviewing": [["Codex"]],
+  "conversation.reviewRound.fixingManual": [
+    [1, "Codex"],
+    [3, "Codex"],
+  ],
+  "conversation.reviewRound.fixing": [
+    [1, "Codex"],
+    [3, "Codex"],
+  ],
+  "conversation.reviewRound.reReviewing": [["Claude"]],
   "planning.create.start": [["Clarify", "Codex"]],
   "timeline.tasks": [[1, 3]],
   "timeline.diffStats": [[2, 1]],

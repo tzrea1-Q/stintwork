@@ -54,7 +54,7 @@ export function Footer({
     (!!item.activeStint || requestsPending);
   const stageAction =
     showStageAction &&
-    !nextStartPreventsManualStart(item.nextStart) &&
+    !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&
     !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);

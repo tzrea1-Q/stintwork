@@ -52,3 +52,21 @@ test.each([
   );
   expect(!!screen.queryByRole("button", { name: "Manual stage start" })).toBe(visible);
 });
+
+test.each([
+  ["fixing", false],
+  ["checking", false],
+  ["re-reviewing", false],
+  ["waiting", true],
+] as const)("manual stage start during Review %s: %s", (phase, visible) => {
+  render(
+    <Footer
+      conversation
+      state={{
+        ...state,
+        item: { ...state.item, nextStart: undefined, reviewRound: { phase, automatic: true } },
+      }}
+    />,
+  );
+  expect(!!screen.queryByRole("button", { name: "Manual stage start" })).toBe(visible);
+});

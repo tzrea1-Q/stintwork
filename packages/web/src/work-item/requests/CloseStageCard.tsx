@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ReviewRound } from "./ReviewRound";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ShieldCheck,
@@ -731,6 +732,27 @@ export function CloseStageCard({
                 </span>
               )}
             </span>
+          )}
+          {isReview && item.reviewRound?.phase === "waiting" && <ReviewRound state={state} />}
+          {isReview && !active && item.reviewRound?.reason === "report-invalid" && (
+            <StageBriefPreview
+              item={item}
+              workflows={state.workflows}
+              agents={state.agents}
+              githubReadOnly={state.githubReadOnly}
+              conversational
+            />
+          )}
+          {isReview && item.reviewRound?.reason === "automatic-fix-unrecorded" && (
+            <InlineButton
+              tone="muted"
+              onClick={() => {
+                state.setReviewTarget?.("findings");
+                state.setReviewOpen(true);
+              }}
+            >
+              {t.review.diff.sendBack}
+            </InlineButton>
           )}
           {!recovery &&
             blockers.map((code) => {
