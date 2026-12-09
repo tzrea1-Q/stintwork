@@ -106,6 +106,8 @@ export {
 } from "./developer-notes.js";
 export {
   gateReadiness,
+  gateStints,
+  gateUnresolvedItems,
   githubGateIncludesTickets,
   workflowGate,
   type GateRecord,

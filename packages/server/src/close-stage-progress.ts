@@ -9,9 +9,11 @@ export type CloseProgress = {
   workItem: string;
   stage: string;
   stintId: string;
+  stintIds?: string[];
   previewHashes: Record<string, string>;
   decisions: Record<string, "accept" | "reject">;
   unresolvedConfirmed: boolean;
+  errorPath?: string;
   steps: { id: CloseStepId; status: "pending" | "done" | "failed"; error?: string }[];
   startedAt: string;
   updatedAt: string;
@@ -46,6 +48,12 @@ export function readCloseProgress(root: string, slug: string): CloseProgress | u
     value.workItem !== slug ||
     typeof value.stage !== "string" ||
     typeof value.stintId !== "string" ||
+    (value.stintIds !== undefined &&
+      (!Array.isArray(value.stintIds) ||
+        value.stintIds.length === 0 ||
+        value.stintIds.some((id) => typeof id !== "string") ||
+        new Set(value.stintIds).size !== value.stintIds.length ||
+        !value.stintIds.includes(value.stintId))) ||
     !isRecord(value.previewHashes) ||
     !isRecord(value.decisions) ||
     Object.values(value.previewHashes).some(
@@ -53,6 +61,7 @@ export function readCloseProgress(root: string, slug: string): CloseProgress | u
     ) ||
     Object.values(value.decisions).some((v) => v !== "accept" && v !== "reject") ||
     typeof value.unresolvedConfirmed !== "boolean" ||
+    (value.errorPath !== undefined && typeof value.errorPath !== "string") ||
     typeof value.startedAt !== "string" ||
     typeof value.updatedAt !== "string" ||
     !Array.isArray(value.steps) ||

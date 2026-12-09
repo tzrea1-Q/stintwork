@@ -829,6 +829,12 @@ export const en = {
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
     closeStage: {
+      groupCount: (count: number) => `${count} stints changed this file`,
+      groupWarning: "Rejecting removes every grouped change to this file.",
+      ticketLabel: (ticket: string) => `Ticket ${ticket}`,
+      stintLabel: (id: string) => `Stint ${id}`,
+      memoryConflict: (path: string) => `Reconcile ${path} by hand, then retry.`,
+      implementationReady: "Implement is done and waiting for your approval",
       ready: (stage: string) => `${stage} is ready for your approval`,
       title: (stage: string) => `Approve and move to ${stage}`,
       summary:

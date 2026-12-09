@@ -19,6 +19,7 @@ import type { Hono } from "hono";
 import { saveWorkItemReview } from "./review-writes.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
+import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 
 export function createMemoryProposalReader(root: string) {
   const changes = new Map<string, { path: string; diff: string }[]>();
@@ -73,6 +74,88 @@ export function addMemoryProposalRoutes(
   getSnapshot?: () => ProjectSnapshot,
 ) {
   const readProposals = createMemoryProposalReader(root);
+  app.post("/api/work-items/:slug/memory-proposals/group-decision", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("path" in body) ||
+      typeof body.path !== "string" ||
+      !("hash" in body) ||
+      typeof body.hash !== "string" ||
+      !("status" in body) ||
+      (body.status !== "accepted" && body.status !== "rejected")
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const slug = context.req.param("slug");
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, getSnapshot);
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    const worktree = project.worktreePaths.get(slug);
+    if (!item || !worktree || item.activeStint || isStintActive(slug) || writing.has(slug))
+      return context.json({ code: "memory-unavailable" }, 409);
+    const stints = indexStints(project.files).stints;
+    const closing = gateClosingSet(item, snapshot.workflows, stints, worktree);
+    const group = closing.groups.find((entry) => entry.path === body.path);
+    if (!group || group.proposals.length < 2 || group.hash !== body.hash)
+      return context.json({ code: "proposals-changed", path: body.path }, 409);
+    if (
+      body.status === "rejected" &&
+      memoryGroupConflict(
+        worktree,
+        item,
+        stints.filter((stint) => closing.stints.some(({ id }) => id === stint.id)),
+        group,
+      )
+    )
+      return context.json({ code: "memory-file-conflict", path: body.path }, 409);
+    const proposals = group.proposals.filter((proposal) => !proposal.decided);
+    if (!proposals.length) return context.json({ code: "proposals-changed", path: body.path }, 409);
+    writing.add(slug);
+    try {
+      let by = "Developer";
+      try {
+        by =
+          execFileSync("git", ["config", "--get", "user.name"], {
+            cwd: worktree,
+            encoding: "utf8",
+          }).trim() || by;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 1) throw error;
+      }
+      const at = new Date().toISOString();
+      const decisions: ReviewDecision[] = proposals.map((proposal) => ({
+        id: `memory-proposal:${JSON.stringify([proposal.stintId, proposal.path])}`,
+        kind: "memory-proposal",
+        status: body.status as "accepted" | "rejected",
+        reason: "",
+        by,
+        at,
+      }));
+      const first = stints.find((stint) => stint.id === group.proposals[0].stintId);
+      if (!first) return context.json({ code: "proposals-changed", path: body.path }, 409);
+      await saveWorkItemReview(
+        worktree,
+        slug,
+        decisions,
+        body.status === "rejected" ? { path: group.path, baseCommit: first.baseCommit } : undefined,
+      );
+      refresh();
+      return context.json({ decisions });
+    } catch (error) {
+      refresh();
+      return context.json({ code: "memory-failed", reason: String(error) }, 409);
+    } finally {
+      writing.delete(slug);
+    }
+  });
   app.post("/api/work-items/:slug/memory-proposals/decision", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)

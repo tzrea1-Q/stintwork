@@ -10,7 +10,6 @@ import {
   pendingStintPermissions,
   pendingStintQuestions,
   gateReadiness,
-  stageUnresolvedHandoff,
   questionsFromSchema,
   agentUnavailable,
   type BriefHandoff,
@@ -95,7 +94,7 @@ import { addShipRoutes } from "./ship.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
-import { closeStageProposals } from "./close-stage-proposals.js";
+import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 import {
   discardCloseProgress,
   readCloseProgress,
@@ -405,13 +404,22 @@ export function addStintRoutes(
     const stages = snapshot.workflows[item.workflow].stages;
     const position = stages.findIndex((stage) => stage.id === item.stage);
     const stage = stages[position];
-    const stint = indexStints(project.files).stints.find(
-      (entry) =>
-        entry.workItem === slug &&
-        entry.stage === item.stage &&
-        entry.ticket === null &&
-        entry.status !== "preparation-failed",
-    );
+    let closing: ReturnType<typeof gateClosingSet>;
+    try {
+      closing = gateClosingSet(
+        item,
+        snapshot.workflows,
+        indexStints(project.files).stints,
+        project.worktreePaths.get(slug),
+      );
+    } catch (error) {
+      return context.json({ code: "preview-failed", error: String(error) }, 409);
+    }
+    const selectedIds = new Set(closing.stints.map(({ id }) => id));
+    const selected = indexStints(project.files)
+      .stints.filter(({ id }) => selectedIds.has(id))
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+    const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
     const blockers: string[] = [];
     if (!stage || !stages[position + 1] || stage.gate === "evidence" || stage.gate === "merge")
       blockers.push("not-manual-gate");
@@ -437,6 +445,15 @@ export function addStintRoutes(
       if (!stint.checkpointCommit) blockers.push("checkpoint-missing");
       if (!stint.handoff) blockers.push("handoff-missing");
     }
+    if (selected.filter((entry) => entry.status === "running").length > 1)
+      blockers.push("multiple-running-stints");
+    const latest = selected.at(-1);
+    if (latest && latest !== stint && latest.status !== "running") {
+      if (latest.status !== "finished" && latest.status !== "stopped")
+        blockers.push("stint-not-ended");
+      if (!latest.checkpointCommit) blockers.push("checkpoint-missing");
+      if (!latest.handoff) blockers.push("handoff-missing");
+    }
     const requirements = gateReadiness(item, snapshot.workflows).conditions;
     if (requirements.some((condition) => condition.id !== "memory" && !condition.ready))
       blockers.push("gate-requirements-unmet");
@@ -444,13 +461,15 @@ export function addStintRoutes(
     const worktree = project.worktreePaths.get(slug);
     if (!worktree) blockers.push("worktree-unavailable");
     try {
-      const proposals = stint && worktree ? closeStageProposals(worktree, stint.baseCommit) : [];
+      const { proposals, unresolvedItems, groups } = closing;
       return context.json({
         stage: item.stage,
         nextStage: stages[position + 1]?.id ?? null,
         blockers,
         proposals,
-        unresolved: item.stage ? (stageUnresolvedHandoff(item, item.stage) ?? null) : null,
+        unresolved: unresolvedItems.length === 1 ? unresolvedItems[0].unresolved : null,
+        unresolvedItems,
+        groups,
         canClose: blockers.length === 0,
         ...(active.get(slug)?.cleanupReason && !active.get(slug)?.retryRecovery
           ? { cleanupReason: active.get(slug)?.cleanupReason }
@@ -484,6 +503,14 @@ export function addStintRoutes(
       !record(body.previewHashes) ||
       typeof body.unresolvedConfirmed !== "boolean" ||
       (body.confirmedUnresolved !== undefined && typeof body.confirmedUnresolved !== "string") ||
+      (body.confirmedUnresolvedItems !== undefined &&
+        (!Array.isArray(body.confirmedUnresolvedItems) ||
+          body.confirmedUnresolvedItems.some(
+            (entry) =>
+              !record(entry) ||
+              typeof entry.stintId !== "string" ||
+              typeof entry.unresolved !== "string",
+          ))) ||
       Object.values(body.decisions).some((value) => value !== "accept" && value !== "reject") ||
       Object.values(body.previewHashes).some(
         (value) => typeof value !== "string" || !/^[a-f\d]{64}$/.test(value),
@@ -522,6 +549,8 @@ export function addStintRoutes(
       save();
     };
     const fail = (id: CloseStepId, code: string, extra: Record<string, unknown> = {}) => {
+      if (progress && code === "memory-file-conflict" && typeof extra.path === "string")
+        progress.errorPath = extra.path;
       mark(id, "failed", code);
       return context.json({ code, progress, ...extra }, 409);
     };
@@ -546,20 +575,52 @@ export function addStintRoutes(
         blockers: string[];
       };
       const stints = indexStints(project.files).stints;
-      let stint = progress
-        ? stints.find(
-            (entry) =>
-              entry.id === progress?.stintId &&
-              entry.workItem === slug &&
-              entry.stage === progress?.stage,
-          )
-        : stints.find(
-            (entry) =>
-              entry.workItem === slug &&
-              entry.stage === preview.stage &&
-              entry.ticket === null &&
-              entry.status !== "preparation-failed",
+      const ids = gateClosingSet(item, snapshot.workflows).stints.map(({ id }) => id);
+      const savedIds = progress ? (progress.stintIds ?? [progress.stintId]) : ids;
+      if (progress && JSON.stringify(ids) !== JSON.stringify(savedIds)) {
+        if (!ids.length) {
+          discardCloseProgress(root, slug);
+          const fresh = await (
+            await request(`/api/work-items/${encodeURIComponent(slug)}/close-stage`)
+          ).json();
+          return context.json(
+            {
+              code: "stints-changed",
+              action: "Review the refreshed preview and confirm again.",
+              preview: fresh,
+            },
+            409,
           );
+        }
+        progress.stintIds = ids;
+        progress.stintId = ids.at(-1) ?? progress.stintId;
+        progress.previewHashes = {};
+        progress.decisions = {};
+        progress.unresolvedConfirmed = false;
+        delete progress.errorPath;
+        progress.steps = progress.steps.map((step) =>
+          step.id === "memory" || step.id === "approval"
+            ? { id: step.id, status: "pending" }
+            : step,
+        );
+        save();
+        const fresh = await (
+          await request(`/api/work-items/${encodeURIComponent(slug)}/close-stage`)
+        ).json();
+        return context.json(
+          {
+            code: "stints-changed",
+            action: "Review the refreshed preview and confirm again.",
+            progress,
+            preview: fresh,
+          },
+          409,
+        );
+      }
+      let selected = savedIds
+        .map((id) => stints.find((entry) => entry.id === id))
+        .filter((entry): entry is Stint => !!entry);
+      let stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
       if (!stint) return context.json({ code: "no-stage-stint" }, 409);
       const inFinish =
         stint.status === "running" && (stint.finishing || active.get(slug)?.finishing);
@@ -576,11 +637,19 @@ export function addStintRoutes(
       if (blocker) return context.json({ code: blocker, ...(progress ? { progress } : {}) }, 409);
       if (!["running", "finished", "stopped", "failed"].includes(stint.status))
         return context.json({ code: "stint-not-ended", ...(progress ? { progress } : {}) }, 409);
+      const latestBeforeFinish = selected.at(-1);
+      if (
+        latestBeforeFinish &&
+        latestBeforeFinish !== stint &&
+        !["finished", "stopped"].includes(latestBeforeFinish.status)
+      )
+        return context.json({ code: "stint-not-ended", ...(progress ? { progress } : {}) }, 409);
       const now = new Date().toISOString();
       progress ??= {
         workItem: slug,
         stage: preview.stage,
         stintId: stint.id,
+        stintIds: ids,
         previewHashes: {},
         decisions: {},
         unresolvedConfirmed: false,
@@ -626,10 +695,15 @@ export function addStintRoutes(
           return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
         project = readProjectFiles();
         stint = indexStints(project.files).stints.find((entry) => entry.id === progress?.stintId);
+        selected = savedIds
+          .map((id) => indexStints(project.files).stints.find((entry) => entry.id === id))
+          .filter((entry): entry is Stint => !!entry);
       }
       if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
+      const latest = selected.at(-1);
+      if (!stint.handoff || !latest?.handoff) return fail("handoff", "handoff-missing");
       mark("handoff", "done");
-      if (!stint.checkpointCommit)
+      if (!stint.checkpointCommit || !latest.checkpointCommit)
         return fail("checkpoint", "no-checkpoint", {
           reason:
             "The stint ended without a checkpoint. Use the available end-without-approving or recovery actions.",
@@ -638,29 +712,74 @@ export function addStintRoutes(
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return fail("approval", "work-item-not-found");
-      const unresolved = stageUnresolvedHandoff(item, progress.stage);
-      progress.unresolvedConfirmed = !!unresolved && body.confirmedUnresolved === unresolved;
+      const closing = gateClosingSet(
+        item,
+        snapshot.workflows,
+        selected,
+        project.worktreePaths.get(slug),
+      );
+      const { unresolvedItems, proposals, groups } = closing;
+      const unresolved = unresolvedItems.length === 1 ? unresolvedItems[0].unresolved : undefined;
+      const confirmedItems = body.confirmedUnresolvedItems as
+        | { stintId: string; unresolved: string }[]
+        | undefined;
+      progress.unresolvedConfirmed =
+        unresolvedItems.length > 0 &&
+        body.unresolvedConfirmed &&
+        ((confirmedItems?.length === unresolvedItems.length &&
+          unresolvedItems.every((entry) =>
+            confirmedItems.some(
+              (confirmed) =>
+                confirmed.stintId === entry.stintId && confirmed.unresolved === entry.unresolved,
+            ),
+          )) ||
+          (unresolvedItems.length === 1 && body.confirmedUnresolved === unresolved));
       save();
-      if (unresolved && !progress.unresolvedConfirmed)
-        return context.json({ code: "unresolved-unconfirmed", unresolved, progress }, 409);
+      if (unresolvedItems.length && !progress.unresolvedConfirmed)
+        return context.json(
+          { code: "unresolved-unconfirmed", unresolved, unresolvedItems, progress },
+          409,
+        );
       const worktree = project.worktreePaths.get(slug);
       if (!worktree) return fail("memory", "worktree-unavailable");
+      delete progress.errorPath;
       mark("memory", "pending");
-      const proposals = closeStageProposals(worktree, stint.baseCommit, stint.checkpointCommit);
-      if (
-        proposals.some(
-          ({ path, hash }) =>
-            !Object.hasOwn(progress?.previewHashes ?? {}, path) ||
-            progress?.previewHashes[path] !== hash,
+      for (const group of groups.filter((entry) =>
+        entry.proposals.some((proposal) => !proposal.decided),
+      )) {
+        if (progress.previewHashes[group.path] !== group.hash)
+          return fail("memory", "proposals-changed", { path: group.path, proposals, groups });
+        if (
+          group.proposals.length > 1 &&
+          progress.decisions[group.path] === "reject" &&
+          memoryGroupConflict(worktree, item, selected, group)
         )
-      )
-        return fail("memory", "proposals-changed", { proposals });
+          return fail("memory", "memory-file-conflict", { path: group.path });
+      }
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
       readCloseProposals(project.files, snapshot);
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item || item.memoryProposalError) return fail("memory", "proposals-unavailable");
-      for (const proposal of proposals) {
-        const id = `memory-proposal:${JSON.stringify([stint.id, proposal.path])}`;
+      for (const group of groups) {
+        const undecided = group.proposals.filter((proposal) => !proposal.decided);
+        if (!undecided.length) continue;
+        if (group.proposals.length > 1) {
+          const result = await request(
+            `/api/work-items/${encodeURIComponent(slug)}/memory-proposals/group-decision`,
+            {
+              path: group.path,
+              hash: group.hash,
+              status: progress.decisions[group.path] === "reject" ? "rejected" : "accepted",
+            },
+          );
+          if (!result.ok) {
+            const failure = (await result.json()) as { code?: string; path?: string };
+            return fail("memory", failure.code ?? "memory-failed", { path: group.path });
+          }
+          continue;
+        }
+        const proposal = undecided[0];
+        const id = `memory-proposal:${JSON.stringify([proposal.stintId, proposal.path])}`;
         if (
           item.reviewDecisions?.some(
             (entry) =>

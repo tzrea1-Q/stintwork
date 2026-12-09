@@ -4,6 +4,47 @@ import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 
+test("finished Implement ticket stints offer one close-stage request", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.activeStint = null;
+  item.stints = [1, 2, 3].map((ticket) => ({
+    ...recoveryStint(),
+    id: `s${ticket}`,
+    stage: "implement",
+    ticket,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abcdef",
+    handoff: {
+      stint: `s${ticket}`,
+      agent: "codex",
+      stoppedAt: "Done",
+      unresolved: "None",
+      nextStep: "Approve",
+    },
+  }));
+  expect(developerRequests(item, builtInWorkflows).map(({ kind }) => kind)).toEqual([
+    "close-stage",
+  ]);
+  snapshot.attentionItems = [
+    {
+      kind: "handoff-unresolved",
+      id: "ticket",
+      workItem: item.slug,
+      ticket: 2,
+      stintId: "s2",
+      agent: "codex",
+      title: "Unresolved",
+      details: "Question",
+      raisedAt: "2026-10-26T11:00:00Z",
+    },
+  ];
+  expect(conversationAttentionItems(snapshot)).toEqual([]);
+});
+
 test("an approved stage offers the next stint in Needs you", () => {
   const previous = {
     ...recoveryStint("resumed"),

@@ -830,6 +830,12 @@ export const zhCN: Catalog = {
     settingsEffort: "推理强度",
     settingsNextTurn: "从下一轮开始生效。",
     closeStage: {
+      groupCount: (count: number) => `${count} 个 Stint 修改了此文件`,
+      groupWarning: "拒绝会移除该文件的所有分组修改。",
+      ticketLabel: (ticket: string) => `工单 ${ticket}`,
+      stintLabel: (id: string) => `Stint：${id}`,
+      memoryConflict: (path: string) => `请手动协调 ${path}，然后重试。`,
+      implementationReady: "实施已完成，等待你批准",
       ready: (stage: string) => `${stage}已完成，等待你批准`,
       title: (stage: string) => `批准并进入${stage}`,
       summary: "结束未关闭的 Stint、收集交接、创建检查点、记录记忆决定并批准阶段。",

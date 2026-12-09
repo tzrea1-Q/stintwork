@@ -1,11 +1,155 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { questionsFromSchema, summarizeStint } from "@stintwork/core";
+import {
+  createMemoryRepoFiles,
+  indexProject,
+  questionsFromSchema,
+  summarizeStint,
+} from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 import { largeRequestFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390]) {
+    for (const scheme of width === 1440 || width === 390
+      ? (["light", "dark"] as const)
+      : (["light"] as const)) {
+      test(`finished ticket stints share an approval ${language} ${width} ${scheme}`, async ({
+        page,
+      }, info) => {
+        const t = language === "en" ? en : zhCN;
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
+        await stubLanguagePreference(page, language);
+        const { snapshot, active } = largeRequestFixture();
+        const item = snapshot.workItems[0];
+        item.workflow = "feature";
+        item.stage = "implement";
+        item.column = "implement";
+        item.activeStint = null;
+        item.stages = {};
+        item.tickets = indexProject(
+          createMemoryRepoFiles({
+            [`.scratch/${item.slug}/spec.md`]: "# Fixture",
+            ...Object.fromEntries(
+              [1, 2, 3].map((ticket) => [
+                `.scratch/${item.slug}/issues/0${ticket}-ticket.md`,
+                `# Ticket ${ticket}\nStatus: resolved\nBlocked by: none\n`,
+              ]),
+            ),
+          }),
+          { name: "" },
+        ).workItems[0].tickets;
+        item.stints = [1, 2, 3].map((ticket) =>
+          summarizeStint({
+            ...active,
+            id: `ticket-${ticket}`,
+            stage: "implement",
+            ticket,
+            status: "finished",
+            waiting: false,
+            startedAt: `2026-10-0${ticket}T00:00:00Z`,
+            endedAt: `2026-10-0${ticket}T01:00:00Z`,
+            checkpointCommit: "a".repeat(40),
+            events: [],
+            handoff: {
+              stint: `ticket-${ticket}`,
+              agent: active.agent,
+              stoppedAt: "Done",
+              unresolved: ticket < 3 ? `Question ${ticket}` : "None",
+              nextStep: "Approve",
+            },
+          }),
+        );
+        snapshot.attentionItems = [];
+        const longChange = `Final ${"long change ".repeat(80)}`;
+        const proposals = [1, 2].map((ticket) => ({
+          path: "GLOSSARY.md",
+          stintId: `ticket-${ticket}`,
+          kind: "modified",
+          before: ticket === 1 ? "Original" : "First",
+          after: ticket === 1 ? "First" : longChange,
+          hash: "a".repeat(64),
+          diff: `@@ -1 +1 @@\n-old\n+${"long change ".repeat(80)} ${ticket}`,
+        }));
+        const groups = [
+          {
+            path: "GLOSSARY.md",
+            before: "Original",
+            after: longChange,
+            hash: "b".repeat(64),
+            proposals,
+          },
+        ];
+        const unresolvedItems = [1, 2].map((ticket) => ({
+          stintId: `ticket-${ticket}`,
+          unresolved: `Question ${ticket}`,
+        }));
+        let posted: unknown;
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.route("**/api/work-items/*/close-stage", (route) => {
+          if (route.request().method() === "POST") {
+            posted = route.request().postDataJSON();
+            return route.fulfill({ json: { stage: "review" } });
+          }
+          return route.fulfill({
+            json: {
+              stage: "implement",
+              nextStage: "review",
+              canClose: true,
+              blockers: [],
+              proposals,
+              groups,
+              unresolved: null,
+              unresolvedItems,
+            },
+          });
+        });
+        await page.goto(`/?view=pipeline&item=${item.slug}`);
+        const area = page.getByRole("region", { name: t.conversation.requests });
+        const ready = area.getByRole("button", {
+          name: t.conversation.closeStage.implementationReady,
+        });
+        await expect(ready).toBeVisible();
+        await ready.click();
+        const card = area.getByRole("region", {
+          name: t.conversation.closeStage.title(t.workflows.feature.stages.review),
+        });
+        await expect(card.getByText(t.conversation.closeStage.groupCount(2))).toBeVisible();
+        const choice = card.getByRole("checkbox", { name: "GLOSSARY.md" });
+        await choice.focus();
+        await page.keyboard.press("Space");
+        await expect(card.getByText(t.conversation.closeStage.groupWarning)).toBeVisible();
+        await card.getByRole("button", { name: /GLOSSARY.md/ }).click();
+        const stint = card.getByRole("button", {
+          name: new RegExp(t.conversation.closeStage.ticketLabel("02")),
+        });
+        await expect(stint).toHaveAttribute("aria-expanded", "false");
+        await stint.click();
+        await expect(stint).toHaveAttribute("aria-expanded", "true");
+        const nestedDiff = stint.locator("..").locator(".review-hunk");
+        await expect(nestedDiff).toBeVisible();
+        expect(await nestedDiff.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+        await expect(card.getByText("Question 1")).toBeVisible();
+        await expect(card.getByText("Question 2")).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("ticket-stints-approval.png") });
+        await card.getByRole("button", { name: t.conversation.closeStage.confirmApprove }).click();
+        await expect
+          .poll(() => posted)
+          .toMatchObject({
+            decisions: { "GLOSSARY.md": "reject" },
+            previewHashes: { "GLOSSARY.md": "b".repeat(64) },
+            confirmedUnresolvedItems: unresolvedItems,
+          });
+      });
+    }
+  }
+}
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {

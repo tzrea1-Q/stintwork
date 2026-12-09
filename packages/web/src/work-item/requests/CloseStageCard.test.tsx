@@ -23,6 +23,297 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test("groups memory and confirms unresolved items by ticket", async () => {
+  const groups = [
+    {
+      path: "GLOSSARY.md",
+      before: "Old",
+      after: "Both",
+      hash: "b".repeat(64),
+      proposals: [
+        {
+          path: "GLOSSARY.md",
+          kind: "modified",
+          before: "Old",
+          after: "First",
+          stintId: "s1",
+          hash: "a".repeat(64),
+          diff: "first",
+        },
+        {
+          path: "GLOSSARY.md",
+          kind: "modified",
+          before: "First",
+          after: "Both",
+          stintId: "s2",
+          hash: "b".repeat(64),
+          diff: "second",
+        },
+      ],
+    },
+  ];
+  const unresolvedItems = [
+    { stintId: "s1", unresolved: "First question" },
+    { stintId: "s2", unresolved: "Second question" },
+  ];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({
+        blockers: [],
+        proposals: groups[0].proposals,
+        groups,
+        unresolved: null,
+        unresolvedItems,
+      }),
+    )
+    .mockResolvedValueOnce(response({ stage: "review" }));
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "s1", ticket: 1 },
+      { id: "s2", ticket: 2 },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  const user = userEvent.setup();
+  expect(await screen.findByText("2 stints changed this file")).toBeVisible();
+  expect(screen.getByText("First question")).toBeVisible();
+  expect(screen.getByText("Second question")).toBeVisible();
+  const unresolvedLabel = screen.getByText("Ticket 01");
+  expect(unresolvedLabel.tagName).toBe("SPAN");
+  expect(unresolvedLabel.parentElement).toHaveClass("space-y-2");
+  expect(unresolvedLabel.parentElement).toContainElement(screen.getByText("First question"));
+  const checkbox = screen.getByRole("checkbox", { name: "GLOSSARY.md" });
+  const file = screen.getByRole("button", { name: /GLOSSARY.md/ });
+  expect(within(file).getByText("2 stints changed this file")).toHaveAttribute(
+    "title",
+    "2 stints changed this file",
+  );
+  expect(within(file).getByText("2 stints changed this file")).toHaveAttribute("data-truncate");
+  expect(file.parentElement?.parentElement?.parentElement).toBe(checkbox.parentElement);
+  expect(screen.queryByText("Rejecting removes every grouped change to this file.")).toBeNull();
+  await user.click(checkbox);
+  expect(screen.getByText("Rejecting removes every grouped change to this file.")).toBeVisible();
+  await user.click(file);
+  const nested = screen.getByRole("button", { name: /Ticket 02/ });
+  expect(nested).toHaveAttribute("aria-expanded", "false");
+  nested.focus();
+  await user.keyboard("{Enter}");
+  expect(nested).toHaveAttribute("aria-expanded", "true");
+  const nestedDiff = nested.parentElement?.querySelector("[data-diff-path='GLOSSARY.md']");
+  expect(nestedDiff).toHaveTextContent("First");
+  expect(nestedDiff).toHaveTextContent("Both");
+  expect(nestedDiff?.querySelector(".review-hunk")).toHaveClass("overflow-x-auto");
+  expect(screen.queryByText("second", { exact: true })).toBeNull();
+  await user.click(checkbox);
+  expect(screen.queryByText("Rejecting removes every grouped change to this file.")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+    previewHashes: { "GLOSSARY.md": "b".repeat(64) },
+    confirmedUnresolvedItems: unresolvedItems,
+    unresolvedConfirmed: true,
+  });
+});
+
+test("a changed stint set refreshes the banner and asks again", async () => {
+  const next = { ...preview, unresolved: "A new question", blockers: [], canClose: true };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response({ code: "stints-changed", preview: next }, 409))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Confirm and approve" }));
+  expect(await screen.findByText("A new question")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body)).confirmedUnresolved).toBe(
+    "A new question",
+  );
+});
+
+test("a memory conflict names the file and explains how to retry", async () => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "done" },
+      { id: "checkpoint", status: "done" },
+      { id: "memory", status: "failed", error: "memory-file-conflict" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null }))
+    .mockResolvedValueOnce(
+      response({ code: "memory-file-conflict", path: "GLOSSARY.md", progress }, 409),
+    )
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress }));
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Approve and move to Spec" }));
+  expect(await screen.findByText("Reconcile GLOSSARY.md by hand, then retry.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("a restored memory conflict still names the file", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      progress: {
+        decisions: {},
+        unresolvedConfirmed: false,
+        errorPath: "GLOSSARY.md",
+        steps: [{ id: "memory", status: "failed", error: "memory-file-conflict" }],
+      },
+    }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByText("Reconcile GLOSSARY.md by hand, then retry.")).toBeVisible();
+});
+
+test("Chinese ticket approval names the stage and each unresolved stint", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      unresolvedItems: [
+        { stintId: "s1", unresolved: "问题一" },
+        { stintId: "s2", unresolved: "问题二" },
+      ],
+    }),
+  );
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "s1", stage: "implement", ticket: 1 },
+      { id: "s2", stage: "implement", ticket: 2 },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item, t: zhCN } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByText("实施已完成，等待你批准")).toBeVisible();
+  expect(screen.getByText("工单 01")).toBeVisible();
+  expect(screen.getByText("工单 02")).toBeVisible();
+  expect(screen.getByRole("button", { name: "已阅读，继续批准" })).toBeVisible();
+});
+
+test("one unresolved item among multiple stints retains its ticket attribution", async () => {
+  const unresolvedItems = [{ stintId: "s2", unresolved: "Only question" }];
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({ blockers: [], proposals: [], unresolved: "Only question", unresolvedItems }),
+    )
+    .mockResolvedValueOnce(response({ stage: "review" }));
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "s1", stage: "implement", ticket: 1, status: "finished" },
+      { id: "s2", stage: "implement", ticket: 2, status: "finished" },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByText("Ticket 02")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(
+    JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body)).confirmedUnresolvedItems,
+  ).toEqual(unresolvedItems);
+});
+
+test("a file changed by one of several stints identifies its ticket", async () => {
+  const entry = {
+    path: "AGENTS.md",
+    kind: "modified",
+    hash: "a".repeat(64),
+    before: "Old",
+    after: "New",
+    stintId: "s2",
+    diff: "-Old\n+New",
+  };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [entry],
+      groups: [{ ...entry, proposals: [entry] }],
+      unresolved: null,
+    }),
+  );
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "s1", stage: "implement", ticket: 1 },
+      { id: "s2", stage: "implement", ticket: 2 },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: /AGENTS.md/ }));
+  expect(screen.getByText("Ticket 02")).toBeVisible();
+});
+
+test("restored multi-stint progress asks to confirm the currently shown unresolved items", async () => {
+  const unresolvedItems = [
+    { stintId: "s1", unresolved: "Changed question" },
+    { stintId: "s2", unresolved: "Other question" },
+  ];
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      unresolvedItems,
+      progress: { decisions: {}, unresolvedConfirmed: true, steps: [] },
+    }),
+  );
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "s1", stage: "implement", ticket: 1 },
+      { id: "s2", stage: "implement", ticket: 2 },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Confirm and approve" })).toBeVisible();
+});
+
+test("changed group hash requires review of the refreshed group", async () => {
+  const entry = {
+    path: "GLOSSARY.md",
+    kind: "modified",
+    before: "Old",
+    after: "New",
+    hash: "a".repeat(64),
+    stintId: "s1",
+  };
+  const first = {
+    blockers: [],
+    unresolved: null,
+    proposals: [entry],
+    groups: [{ ...entry, proposals: [entry, { ...entry, stintId: "s2" }] }],
+  };
+  const next = { ...first, groups: [{ ...first.groups[0], hash: "b".repeat(64) }] };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(first))
+    .mockResolvedValueOnce(
+      response({ code: "proposals-changed", proposals: first.proposals, groups: next.groups }, 409),
+    )
+    .mockResolvedValueOnce(response(next));
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Approve and move to Spec" }));
+  expect(await screen.findByText(en.conversation.closeStage.changed)).toBeVisible();
+  expect(screen.getByText(en.conversation.closeStage.newProposal)).toBeVisible();
+});
+
 test("loads the first preview under StrictMode", async () => {
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) => {
     if (options?.signal)

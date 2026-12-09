@@ -12,6 +12,7 @@ import {
 } from "./workflows.js";
 import { reviewGateConditions } from "./review-evidence.js";
 import { outputGateConditions, type GateCondition } from "./gate-output.js";
+import { hasUnresolvedHandoff } from "./developer-notes.js";
 
 export type GateRecord = {
   by: string;
@@ -21,6 +22,41 @@ export type GateRecord = {
   remote?: { version: 1 | 2 | 3; parentId: string; digest: string };
 };
 export type GateWorkItem = ProjectSnapshot["workItems"][number];
+
+export function gateStints(item: GateWorkItem, workflows: WorkflowDefinitions = builtInWorkflows) {
+  const stages = workflows[item.workflow].stages;
+  const position = stages.findIndex(({ id }) => id === item.stage);
+  const boundary = [
+    item.stages[stages[position - 1]?.id ?? ""]?.approved,
+    item.stages[item.stage ?? ""]?.reopened,
+  ]
+    .flatMap((record) =>
+      record && typeof record === "object" && "at" in record && typeof record.at === "string"
+        ? [Date.parse(record.at)]
+        : [],
+    )
+    .filter(Number.isFinite);
+  return item.stints
+    .filter(
+      (stint) =>
+        stint.stage === item.stage &&
+        stint.status !== "preparation-failed" &&
+        boundary.every((at) => Date.parse(stint.startedAt) > at),
+    )
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+}
+
+export function gateUnresolvedItems(
+  item: GateWorkItem,
+  workflows: WorkflowDefinitions = builtInWorkflows,
+  stints = gateStints(item, workflows),
+) {
+  return stints.flatMap((stint) =>
+    stint.handoff?.unresolved && hasUnresolvedHandoff(stint.handoff.unresolved)
+      ? [{ stintId: stint.id, unresolved: stint.handoff.unresolved }]
+      : [],
+  );
+}
 
 export function approvalReopenState(
   records: GateWorkItem["stages"],

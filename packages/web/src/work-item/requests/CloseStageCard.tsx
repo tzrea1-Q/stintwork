@@ -25,14 +25,31 @@ type Proposal = {
   hash: string;
   before: string | null;
   after: string | null;
+  stintId?: string;
+  diff?: string;
 };
+type Group = {
+  path: string;
+  hash: string;
+  before: string | null;
+  after: string | null;
+  proposals: Proposal[];
+  kind?: Proposal["kind"];
+};
+type UnresolvedItem = { stintId: string; unresolved: string };
 
 function ProposalFile({
   proposal,
   labels,
+  children,
+  title,
+  secondary,
 }: {
   proposal: Proposal;
   labels: DrawerState["t"]["conversation"]["closeStage"];
+  children?: ReactNode;
+  title?: string;
+  secondary?: string;
 }) {
   const [view, setView] = useState<"diff" | "preview">("diff");
   const [open, setOpen] = useState(false);
@@ -85,15 +102,24 @@ function ProposalFile({
         <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span
           className="min-w-0 flex-1 truncate text-left font-mono"
-          dir="rtl"
+          dir={title ? undefined : "rtl"}
           data-truncate
-          title={proposal.path}
+          title={title ?? proposal.path}
         >
-          {proposal.path}
+          {title ?? proposal.path}
         </span>
         <span className="shrink-0 text-muted-foreground">{labels[proposal.kind]}</span>
         <span className="text-success-foreground">+{diff.files[0].additions}</span>
         <span className="text-destructive">−{diff.files[0].deletions}</span>
+        {secondary && (
+          <span
+            className="max-w-[40%] min-w-0 truncate text-muted-foreground"
+            title={secondary}
+            data-truncate
+          >
+            {secondary}
+          </span>
+        )}
         <ChevronDown className={`size-3 shrink-0 ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
@@ -127,6 +153,7 @@ function ProposalFile({
               <ReviewDiff diff={diff} bare />
             </div>
           )}
+          {children}
         </div>
       )}
     </div>
@@ -141,12 +168,15 @@ type Progress = {
   steps: Step[];
   decisions: Record<string, "accept" | "reject">;
   unresolvedConfirmed: boolean;
+  errorPath?: string;
 };
 type Preview = {
   canClose?: boolean;
   proposals: Proposal[];
   blockers: string[];
   unresolved: string | null;
+  unresolvedItems?: UnresolvedItem[];
+  groups?: Group[];
   progress?: Progress;
   cleanupReason?: string;
   recoveryCleanupReason?: string;
@@ -164,6 +194,10 @@ export function CloseStageCard({
   onJump: (kind: "permission" | "question" | "reply" | "working") => void;
 }) {
   const { item, workflow, t } = state;
+  const multipleStints =
+    (item.stints?.filter(
+      (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
+    ).length ?? 0) > 1;
   const labels = t.conversation.closeStage;
   const id = useId();
   const stageIndex = workflow.stages.findIndex((stage) => stage.id === item.stage);
@@ -192,6 +226,7 @@ export function CloseStageCard({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
+  const confirmedItemsRef = useRef<string>();
   const [changed, setChanged] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -260,16 +295,27 @@ export function CloseStageCard({
         clearTimeout(timer);
       }
       if (signal?.aborted || version !== loadVersion.current) return data;
+      const signature = JSON.stringify(data.unresolvedItems ?? data.unresolved);
+      const unresolvedChanged =
+        confirmedItemsRef.current !== undefined && confirmedItemsRef.current !== signature;
+      if (unresolvedChanged) setConfirmed(false);
+      confirmedItemsRef.current = signature;
       applied?.();
       setPreview((previous) => ({ ...data, progress: data.progress ?? previous?.progress }));
       if (data.progress) {
         setExpanded(true);
         setDecisions((previous) => ({ ...data.progress?.decisions, ...previous }));
-        setConfirmed((previous) => previous || !!data.progress?.unresolvedConfirmed);
+        if (!unresolvedChanged)
+          setConfirmed(
+            (previous) =>
+              previous ||
+              (!(multipleStints || (data.unresolvedItems?.length ?? 0) > 1) &&
+                !!data.progress?.unresolvedConfirmed),
+          );
       }
       return data;
     },
-    [url, labels.loadFailed],
+    [url, labels.loadFailed, multipleStints],
   );
   useEffect(() => {
     if (!expanded || busy || complete || lastRefreshKey.current === refreshKey) return;
@@ -344,9 +390,14 @@ export function CloseStageCard({
         body: JSON.stringify({
           decisions,
           previewHashes: Object.fromEntries(
-            current.proposals.map(({ path, hash }) => [path, hash]),
+            (current.groups ?? current.proposals).map(({ path, hash }) => [path, hash]),
           ),
           unresolvedConfirmed: confirmation,
+          ...(confirmation &&
+          current.unresolvedItems?.length &&
+          (multipleStints || current.unresolvedItems.length > 1)
+            ? { confirmedUnresolvedItems: current.unresolvedItems }
+            : {}),
           ...(confirmation && current.unresolved
             ? { confirmedUnresolved: current.unresolved }
             : {}),
@@ -360,22 +411,41 @@ export function CloseStageCard({
         setComplete(true);
         return;
       }
+      if (result.code === "stints-changed" && result.preview) {
+        setPreview(result.preview);
+        setDecisions({});
+        setConfirmed(false);
+        confirmedItemsRef.current = JSON.stringify(
+          result.preview.unresolvedItems ?? result.preview.unresolved,
+        );
+        setChanged([]);
+        setDetailsOpen(true);
+        setError("");
+        return;
+      }
       await load().catch(() => {});
       if (result.code === "proposals-changed" && Array.isArray(result.proposals)) {
         const proposals = result.proposals as Proposal[];
         setDetailsOpen(true);
         setChanged(
-          proposals
+          ((result.groups as Group[] | undefined) ?? proposals)
             .filter(
               (proposal) =>
-                !current.proposals.some(
+                !(current.groups ?? current.proposals).some(
                   (old) => old.path === proposal.path && old.hash === proposal.hash,
                 ),
             )
             .map(({ path }) => path),
         );
         setPreview((old) =>
-          old ? { ...old, proposals, progress: result.progress ?? old.progress } : old,
+          old
+            ? {
+                ...old,
+                proposals,
+                groups: result.groups ?? old.groups,
+                progress: result.progress ?? old.progress,
+              }
+            : old,
         );
         setError(labels.changed);
         return;
@@ -384,7 +454,12 @@ export function CloseStageCard({
         setDetailsOpen(true);
         setPreview((old) =>
           old
-            ? { ...old, unresolved: result.unresolved, progress: result.progress ?? old.progress }
+            ? {
+                ...old,
+                unresolved: result.unresolved,
+                unresolvedItems: result.unresolvedItems ?? old.unresolvedItems,
+                progress: result.progress ?? old.progress,
+              }
             : old,
         );
         setConfirmed(false);
@@ -403,6 +478,10 @@ export function CloseStageCard({
         return;
       }
       if (result.progress) setPreview((old) => (old ? { ...old, progress: result.progress } : old));
+      if (result.code === "memory-file-conflict") {
+        setError(labels.memoryConflict(String(result.path ?? "")));
+        return;
+      }
       setError(result.code === "no-checkpoint" ? labels.noCheckpoint : labels.failedClose);
     } catch {
       setError(labels.failedClose);
@@ -424,27 +503,48 @@ export function CloseStageCard({
   const recovery = !!preview?.recoveryCleanupReason;
   const stepMessage =
     failedStep &&
-    (failedStep.error === "cleanup-blocked"
-      ? labels.cleanupBlocked
-      : failedStep.error === "no-checkpoint"
-        ? labels.noCheckpoint
-        : failedStep.error === "proposals-changed"
-          ? labels.changed
-          : failedStep.id === "handoff"
-            ? labels.handoffFailed
-            : failedStep.id === "checkpoint"
-              ? labels.checkpointFailed
-              : failedStep.id === "memory"
-                ? labels.memoryFailed
-                : labels.approvalFailed);
+    (failedStep.error === "memory-file-conflict"
+      ? error || labels.memoryConflict(preview?.progress?.errorPath ?? "")
+      : failedStep.error === "cleanup-blocked"
+        ? labels.cleanupBlocked
+        : failedStep.error === "no-checkpoint"
+          ? labels.noCheckpoint
+          : failedStep.error === "proposals-changed"
+            ? labels.changed
+            : failedStep.id === "handoff"
+              ? labels.handoffFailed
+              : failedStep.id === "checkpoint"
+                ? labels.checkpointFailed
+                : failedStep.id === "memory"
+                  ? labels.memoryFailed
+                  : labels.approvalFailed);
   const stage = workflow.stages[stageIndex];
+  const readyTitle =
+    stage?.column === "implement" &&
+    item.stints?.some((stint) => stint.stage === item.stage && stint.ticket !== null)
+      ? labels.implementationReady
+      : labels.ready(stage ? stageName(workflow, stage, t) : "");
   const nextStep =
     item.activeStint?.handoff?.nextStep ??
     item.stints?.find((stint) => stint.stage === item.stage && stint.handoff)?.handoff?.nextStep;
   const blockers = preview?.blockers ?? [];
-  const showConfirmationReason = !!preview?.unresolved && !confirmed;
+  const unresolvedItems = preview?.unresolvedItems ?? [];
+  const multiUnresolved =
+    unresolvedItems.length > 1 ||
+    (unresolvedItems.length > 0 && (multipleStints || !preview?.unresolved));
+  const showConfirmationReason =
+    (!!preview?.unresolved || unresolvedItems.length > 0) && !confirmed;
+  const files: Group[] =
+    preview?.groups ??
+    (preview?.proposals ?? []).map((proposal) => ({ ...proposal, proposals: [proposal] }));
+  const stintLabel = (stintId: string) => {
+    const stint = item.stints?.find((entry) => entry.id === stintId);
+    return stint?.ticket != null
+      ? labels.ticketLabel(String(stint.ticket).padStart(2, "0"))
+      : labels.stintLabel(stintId);
+  };
   const hasDetails =
-    recovery || (!!preview && (!!preview.proposals.length || !!preview.unresolved));
+    recovery || (!!preview && (!!files.length || !!preview.unresolved || !!unresolvedItems.length));
   const description = recovery
     ? labels.recoveryCleanupBlocked
     : failed
@@ -468,6 +568,7 @@ export function CloseStageCard({
           data.recoveryCleanupReason ||
           data.blockers.length ||
           data.unresolved ||
+          data.unresolvedItems?.length ||
           data.proposals.length
         )
           setExpanded(true);
@@ -511,10 +612,10 @@ export function CloseStageCard({
               labels.approvalDidNotFinish
             ) : !expanded ? (
               <button type="button" aria-expanded="false" onClick={() => setExpanded(true)}>
-                {labels.ready(stage ? stageName(workflow, stage, t) : "")}
+                {readyTitle}
               </button>
             ) : (
-              labels.ready(stage ? stageName(workflow, stage, t) : "")
+              readyTitle
             )}
           </span>
           {(!blockers.length || recovery || failed || error || state.githubReadOnly) && (
@@ -581,8 +682,7 @@ export function CloseStageCard({
                 recovery ? setRecoveryDetails(!recoveryDetails) : setDetailsOpen(!detailsOpen)
               }
             >
-              {labels.recoveryDetails}{" "}
-              {!!preview?.proposals.length && !recovery && preview.proposals.length} <ChevronDown />
+              {labels.recoveryDetails} {!!files.length && !recovery && files.length} <ChevronDown />
             </Button>
           )}
           {!preview && error ? (
@@ -676,45 +776,91 @@ export function CloseStageCard({
       {recovery && error && <p role="alert">{error}</p>}
       {!recovery && preview && detailsOpen && hasDetails && (
         <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
-          {preview.proposals.length > 0 && (
+          {files.length > 0 && (
             <div>
               <h4 className="text-xs font-medium text-muted-foreground">{labels.proposals}</h4>
               <ul className="space-y-1">
-                {preview.proposals.map((proposal, index) => (
-                  <li key={proposal.path} className="min-w-0">
-                    <div className="flex min-w-0 items-start gap-2">
-                      <Checkbox
-                        id={`${id}-${index}`}
-                        checked={decisions[proposal.path] !== "reject"}
-                        disabled={busy}
-                        className="mt-1.5"
-                        onChange={(event) =>
-                          setDecisions((old) => ({
-                            ...old,
-                            [proposal.path]: event.target.checked ? "accept" : "reject",
-                          }))
-                        }
-                      />
-                      <label htmlFor={`${id}-${index}`} className="sr-only">
-                        {proposal.path}
-                      </label>
-                      <div className="min-w-0 flex-1">
-                        <ProposalFile proposal={proposal} labels={labels} />
-                        {changed.includes(proposal.path) && <strong>{labels.newProposal}</strong>}
+                {files.map((group, index) => {
+                  const proposal: Proposal = {
+                    ...group,
+                    kind:
+                      group.kind ??
+                      (group.before === null
+                        ? "added"
+                        : group.after === null
+                          ? "deleted"
+                          : "modified"),
+                  };
+                  return (
+                    <li key={proposal.path} className="min-w-0">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <Checkbox
+                          id={`${id}-${index}`}
+                          checked={decisions[proposal.path] !== "reject"}
+                          disabled={busy}
+                          className="mt-1.5"
+                          onChange={(event) =>
+                            setDecisions((old) => ({
+                              ...old,
+                              [proposal.path]: event.target.checked ? "accept" : "reject",
+                            }))
+                          }
+                        />
+                        <label htmlFor={`${id}-${index}`} className="sr-only">
+                          {proposal.path}
+                        </label>
+                        <div className="min-w-0 flex-1">
+                          <ProposalFile
+                            proposal={proposal}
+                            labels={labels}
+                            secondary={
+                              group.proposals.length > 1
+                                ? labels.groupCount(group.proposals.length)
+                                : undefined
+                            }
+                          >
+                            {(group.proposals.length > 1 ||
+                              (multipleStints && group.proposals[0]?.stintId)) &&
+                              group.proposals.map((entry) => (
+                                <ProposalFile
+                                  key={entry.stintId}
+                                  proposal={entry}
+                                  labels={labels}
+                                  title={stintLabel(entry.stintId ?? "")}
+                                />
+                              ))}
+                          </ProposalFile>
+                          {changed.includes(proposal.path) && <strong>{labels.newProposal}</strong>}
+                        </div>
                       </div>
-                    </div>
-                    {decisions[proposal.path] === "reject" && (
-                      <p className="pl-6">{labels.warning}</p>
-                    )}
-                  </li>
-                ))}
+                      {decisions[proposal.path] === "reject" && (
+                        <p className="pl-6">
+                          {group.proposals.length > 1 ? labels.groupWarning : labels.warning}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
-          {preview.unresolved && (
+          {(preview.unresolved || unresolvedItems.length > 0) && (
             <div className="space-y-2 pt-2">
               <h4 className="text-xs font-medium text-muted-foreground">{labels.confirmStep}</h4>
-              <Markdown className="text-foreground">{preview.unresolved}</Markdown>
+              {multiUnresolved ? (
+                unresolvedItems.map((entry) => (
+                  <div key={entry.stintId} className="space-y-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {stintLabel(entry.stintId)}
+                    </span>
+                    <Markdown className="text-foreground">{entry.unresolved}</Markdown>
+                  </div>
+                ))
+              ) : (
+                <Markdown className="text-foreground">
+                  {preview.unresolved ?? unresolvedItems[0]?.unresolved ?? ""}
+                </Markdown>
+              )}
             </div>
           )}
         </ComposerBanner.Scroll>

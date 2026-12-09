@@ -9,7 +9,6 @@ import {
   githubTicketsDependencyReady,
   orderTickets,
   gateReadiness,
-  stageUnresolvedHandoff,
   evidenceStale,
   workflowGate,
   readWorkflow,
@@ -35,6 +34,7 @@ import { saveGithubWorkflow } from "./workflow-writes.js";
 import { resolveGithubWorkflow } from "./github-snapshot.js";
 import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
+import { gateClosingSet } from "./close-stage-proposals.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 
 export async function verifyGithubGateIdentity(
@@ -320,7 +320,10 @@ export function addGithubGateRoutes(
               409,
             );
           }
-          unresolved = stageUnresolvedHandoff(workItem, stage.id);
+          unresolved =
+            gateClosingSet(workItem, workflows)
+              .unresolvedItems.map((entry) => entry.unresolved)
+              .join("\n") || undefined;
           if (unresolved && (!("confirmUnresolved" in body) || body.confirmUnresolved !== true))
             return context.json(
               { reason: unresolved, reasonCode: "unresolved-confirmation-required", unresolved },

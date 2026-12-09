@@ -4,7 +4,6 @@ import {
   errorText,
   coreText,
   gateReadiness,
-  stageUnresolvedHandoff,
   workflowGate,
   type GateRecord,
 } from "@stintwork/core";
@@ -18,6 +17,7 @@ import type { ProjectSnapshot } from "@stintwork/core";
 import { saveWorkItemWorkflow } from "./workflow-writes.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
+import { gateClosingSet } from "./close-stage-proposals.js";
 
 export function addGateRoutes(
   app: Hono,
@@ -113,7 +113,12 @@ export function addGateRoutes(
           409,
         );
       }
-      const unresolved = action === "approve" ? stageUnresolvedHandoff(item, stage.id) : undefined;
+      const unresolved =
+        action === "approve"
+          ? gateClosingSet(item, snapshot.workflows)
+              .unresolvedItems.map((entry) => entry.unresolved)
+              .join("\n") || undefined
+          : undefined;
       if (
         unresolved &&
         !(
