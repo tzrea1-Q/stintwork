@@ -565,3 +565,44 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
   view.unmount();
   fetcher.mockRestore();
 });
+
+test.each([en, (await import("../i18n/zh-CN")).zhCN])(
+  "the stint divider explains its approval and model fallback",
+  async (t) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { LanguageProvider } = await import("../i18n/language");
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "spec",
+      cause: { stage: "clarify", commit: "abc", modelFallback: "retired", model: "default" },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "spec";
+    snapshot.workItems[0].column = "spec";
+    const { vi } = await import("vitest");
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    localStorage.setItem("stintwork.language", t === en ? "en" : "zh-CN");
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    const conversation = screen.getByRole("region", { name: t.conversation.title });
+    expect(
+      within(conversation).getByText(t.conversation.nextStart.cause(t === en ? "Clarify" : "澄清")),
+    ).toBeVisible();
+    expect(
+      within(conversation).getByText(t.conversation.nextStart.fallback("retired", "default")),
+    ).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+    window.history.replaceState(null, "", "/");
+  },
+);

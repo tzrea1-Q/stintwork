@@ -17,6 +17,7 @@ import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
 import { CloseStageCard } from "./CloseStageCard";
+import { NextStartBanner } from "./NextStartBanner";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
@@ -172,6 +173,7 @@ export function RequestArea({
         aria-label={t.conversation.requests}
         className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain"
       >
+        <NextStartBanner key={item.nextStart?.startId} state={state} />
         {closeRequest && (
           <CloseStageCard
             key={closeRequest.id}

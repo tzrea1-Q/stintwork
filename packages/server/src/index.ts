@@ -30,6 +30,8 @@ import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
+import { readStartIntent } from "./next-start.js";
+import { nextStageChoice } from "./next-stage-choice.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
@@ -444,6 +446,12 @@ export function createProjectServer(
     projectLocalApprovals(snapshot, root, project);
     readReviewEvidence(project, snapshot);
     for (const item of snapshot.workItems) {
+      try {
+        item.nextStart = readStartIntent(root, item.slug);
+      } catch {
+        /* Keep the snapshot available if the intent is damaged. */
+      }
+      item.nextStageStart = nextStageChoice(item, snapshot.workflows, [...agentRegistry.values()]);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
@@ -1287,7 +1295,10 @@ export function createProjectServer(
           drainStintDetails();
         }),
         refreshAgentRegistry(agentRegistry),
-      ]).then(() => refresh());
+      ]).then(() => {
+        refresh();
+        stopStints.recoverNextStarts();
+      });
     }
     return initialization;
   }

@@ -10,6 +10,8 @@ import {
   FileText,
 } from "lucide-react";
 import { ComposerBanner } from "../ComposerBanner";
+import { AgentIcon } from "../../ui/AgentIcon";
+import { agentName } from "../../agent-name";
 import { stageName } from "../../i18n/workflow-names";
 import { Button, InlineButton } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -189,6 +191,7 @@ type Progress = {
 };
 type Preview = {
   canClose?: boolean;
+  next?: { stage: string; agent: string | null; willStart: boolean; reason?: string } | null;
   proposals: Proposal[];
   blockers: string[];
   unresolved: string | null;
@@ -220,7 +223,6 @@ export function CloseStageCard({
   const id = useId();
   const stageIndex = workflow.stages.findIndex((stage) => stage.id === item.stage);
   const next = stageIndex < 0 ? undefined : workflow.stages[stageIndex + 1];
-  const title = labels.title(next ? stageName(workflow, next, t) : "");
   const url = `/api/work-items/${encodeURIComponent(item.slug)}/close-stage`;
   const [expanded, setExpanded] = useState(
     openRequest || !!item.hasCloseStageProgress || !!item.activeStint?.finishing,
@@ -242,6 +244,12 @@ export function CloseStageCard({
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [recoveryDetails, setRecoveryDetails] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const nextName = next ? stageName(workflow, next, t) : "";
+  const nextChoice = preview?.next ?? item.nextStageStart;
+  const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
+  const title = nextAgent
+    ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
+    : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
   const confirmedItemsRef = useRef<string>();
@@ -792,13 +800,20 @@ export function CloseStageCard({
                 }
               }}
             >
-              {recovery
-                ? labels.retryRecovery
-                : failed
-                  ? labels.retry
-                  : showConfirmationReason
-                    ? labels.confirmApprove
-                    : title}
+              {recovery ? (
+                labels.retryRecovery
+              ) : failed ? (
+                labels.retry
+              ) : showConfirmationReason && !nextAgent ? (
+                labels.confirmApprove
+              ) : (
+                <>
+                  {nextAgent && (
+                    <AgentIcon agent={nextAgent} name={agentName(nextAgent, state.agents)} />
+                  )}
+                  {title}
+                </>
+              )}
             </Button>
           )}
         </ComposerBanner.Actions>

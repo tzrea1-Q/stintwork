@@ -103,6 +103,8 @@ function Segment({
     state.t.stints.staleHistory,
   ]);
   const recorded = active ?? replay;
+  const cause = recorded?.cause;
+  const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
     recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
   if (stint.status === "preparation-failed")
@@ -126,6 +128,18 @@ function Segment({
           <>
             {segmentLabel(stint, state)} ·{" "}
             <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+            {cause && (
+              <span className="block text-sm font-normal">
+                {state.t.conversation.nextStart.cause(
+                  causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                )}
+              </span>
+            )}
+            {cause?.modelFallback && cause.model && (
+              <span className="block text-sm font-normal">
+                {state.t.conversation.nextStart.fallback(cause.modelFallback, cause.model)}
+              </span>
+            )}
           </>
         }
       >
@@ -300,6 +314,23 @@ export function Conversation({
   const disclosureAnchor = useRef<{ summary: HTMLElement; offset: number } | null>(null);
   const touchY = useRef<number | null>(null);
   const [atEnd, setAtEnd] = useState(true);
+  const previousActive = useRef<string | undefined>();
+  useLayoutEffect(() => {
+    const intent = item.nextStart;
+    const attemptId = intent?.attempts.at(-1)?.id;
+    const activeId =
+      item.activeStint?.id === attemptId
+        ? attemptId
+        : item.stints.find(
+            (stint) => stint.id === attemptId && stint.status !== "preparation-failed",
+          )?.id;
+    if (activeId && activeId !== previousActive.current) {
+      following.current = true;
+      if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+      setAtEnd(true);
+    }
+    previousActive.current = activeId;
+  }, [item.activeStint?.id, item.nextStart, item.stints]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A different work item starts at its latest row.
   useLayoutEffect(() => {
     following.current = true;

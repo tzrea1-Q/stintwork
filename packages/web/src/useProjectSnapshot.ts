@@ -10,6 +10,7 @@ import {
   isRiskyPaths,
   isStintEvent,
   isStintLogEntry,
+  isPermissionLevel,
   type ProjectSnapshot,
   parseWorkflowDefinition,
   readCoreTextWire,
@@ -24,6 +25,37 @@ export type Connection = "connecting" | "live" | "reconnecting";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isNextStart(value: unknown) {
+  return (
+    isRecord(value) &&
+    ["workItem", "targetStage", "agent", "startId"].every(
+      (key) => typeof value[key] === "string",
+    ) &&
+    isRecord(value.cause) &&
+    typeof value.cause.stage === "string" &&
+    typeof value.cause.commit === "string" &&
+    isRecord(value.settings) &&
+    isPermissionLevel(value.settings.permissionLevel) &&
+    [
+      "close-pending",
+      "ready",
+      "starting",
+      "started",
+      "blocked",
+      "failed",
+      "uncertain",
+      "superseded",
+    ].includes(String(value.state)) &&
+    Array.isArray(value.attempts) &&
+    value.attempts.every(
+      (attempt: unknown) => isRecord(attempt) && typeof attempt.id === "string",
+    ) &&
+    (value.stintId === undefined || typeof value.stintId === "string") &&
+    (value.lastFailure === undefined ||
+      (isRecord(value.lastFailure) && typeof value.lastFailure.code === "string"))
+  );
 }
 
 function isStintSummary(value: unknown) {
@@ -178,6 +210,15 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
             (stage) => stage.id === item.stage && stage.column === item.column,
           )) &&
         (item.milestone === undefined || typeof item.milestone === "string") &&
+        (item.nextStart === undefined || isNextStart(item.nextStart)) &&
+        (item.nextStageStart === undefined ||
+          item.nextStageStart === null ||
+          (isRecord(item.nextStageStart) &&
+            typeof item.nextStageStart.stage === "string" &&
+            (item.nextStageStart.agent === null || typeof item.nextStageStart.agent === "string") &&
+            typeof item.nextStageStart.willStart === "boolean" &&
+            (item.nextStageStart.reason === undefined ||
+              typeof item.nextStageStart.reason === "string"))) &&
         (item.hasCloseStageProgress === undefined ||
           typeof item.hasCloseStageProgress === "boolean") &&
         (item.recoveryCleanupBlocked === undefined ||

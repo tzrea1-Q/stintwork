@@ -1496,3 +1496,35 @@ test("all step errors remain visible together", async () => {
     "error",
   );
 });
+
+test.each([en, zhCN])("approval button names the stage and agent when it starts", async (t) => {
+  const target = {
+    ...state,
+    t,
+    agents: [{ id: "codex", displayName: "Codex" }],
+    item: {
+      ...state.item,
+      activeStint: { ...state.item.activeStint, finishing: false, waiting: true },
+      nextStageStart: { stage: "spec", agent: "codex", willStart: true },
+    },
+  } as unknown as DrawerState;
+  render(<CloseStageCard state={target} onJump={() => {}} />);
+  expect(
+    screen.getByRole("button", {
+      name: t.conversation.nextStart.approve(t === en ? "Spec" : "规格", "Codex"),
+    }),
+  ).toBeVisible();
+});
+
+test("approval button keeps move wording when no stint starts", () => {
+  const target = {
+    ...state,
+    agents: [],
+    item: {
+      ...state.item,
+      nextStageStart: { stage: "spec", agent: null, willStart: false, reason: "no-skill" },
+    },
+  } as unknown as DrawerState;
+  render(<CloseStageCard state={target} onJump={() => {}} />);
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeVisible();
+});

@@ -87,6 +87,7 @@ export { selectAgentSource } from "./executable.js";
 export { adapterPins, adapterHost } from "./adapter-profiles.js";
 
 export type AgentStintOptions = {
+  attemptId?: string;
   preparedAgent?: PreparedAgent;
   nativeExecutable?: string;
   env?: NodeJS.ProcessEnv;
@@ -204,6 +205,7 @@ export function createAgentLauncher(
     pendingSettings = {},
     restoredSettings = {},
     questions = false,
+    attemptId: reservedAttemptId,
   }) => {
     let resolveReady: () => void = () => {};
     let rejectReady: (error: unknown) => void = () => {};
@@ -212,7 +214,7 @@ export function createAgentLauncher(
       rejectReady = reject;
     });
     void ready.catch(() => {});
-    const attemptId = randomUUID();
+    const attemptId = reservedAttemptId ?? randomUUID();
     let probingModels = false;
     const onEvent = (event: StintLogEvent) => {
       if (probingModels && event.type === "other" && event.kind === "config_option_update") return;

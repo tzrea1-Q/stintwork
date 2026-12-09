@@ -169,7 +169,7 @@ test.each([
     ];
     let launched = 0;
     server = createProjectServer(root, join(root, "web"), {
-      launchAgent: (options) => launchers[launched++](options),
+      launchAgent: (options) => (launchers[launched++] ?? createFakeAgentLauncher([]))(options),
       handoffTimeoutMs: 5000,
     });
     const project = server;
@@ -433,7 +433,9 @@ test.each([
         progress: { stintIds: ids },
       });
       await project.stop();
-      server = createProjectServer(root, join(root, "web"));
+      server = createProjectServer(root, join(root, "web"), {
+        launchAgent: createFakeAgentLauncher([]),
+      });
       const resumed = await server.app.request("/api/work-items/first/close-stage");
       expect(await resumed.json()).toMatchObject({
         progress: { stintIds: ids },
@@ -524,28 +526,29 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cl
           handoff(scenario === "unresolved" ? "Needs review" : "None"),
         ],
       );
+      let launches = 0;
+      const nextLauncher = createFakeAgentLauncher([]);
       server = createProjectServer(root, join(root, "web"), {
-        launchAgent:
-          scenario === "cleanup"
-            ? (options) => {
-                const stint = launcher({ ...options, onCleanup: undefined });
-                return {
-                  ...stint,
-                  done: stint.done.then(() => {
-                    const failure = new ProcessOwnershipError(
-                      "Cleanup budget expired; PID 123 (tool) remains live.",
-                    );
-                    failure.retryCleanup = async () => {
-                      if (!writerGone)
-                        throw new ProcessOwnershipError(
-                          "Live possible writer: PID 123 (tool). Stop it before retrying.",
-                        );
-                    };
-                    throw failure;
-                  }),
-                };
-              }
-            : launcher,
+        launchAgent: (options) => {
+          if (launches++ > 0) return nextLauncher(options);
+          if (scenario !== "cleanup") return launcher(options);
+          const stint = launcher({ ...options, onCleanup: undefined });
+          return {
+            ...stint,
+            done: stint.done.then(() => {
+              const failure = new ProcessOwnershipError(
+                "Cleanup budget expired; PID 123 (tool) remains live.",
+              );
+              failure.retryCleanup = async () => {
+                if (!writerGone)
+                  throw new ProcessOwnershipError(
+                    "Live possible writer: PID 123 (tool). Stop it before retrying.",
+                  );
+              };
+              throw failure;
+            }),
+          };
+        },
         handoffTimeoutMs: 5000,
       });
       const project = server;
@@ -647,6 +650,7 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cl
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         stage: "spec",
+        next: { state: "starting", stage: "spec", agent: "codex" },
         steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({
           id,
           status: "done",

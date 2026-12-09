@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+import { isPermissionLevel } from "@stintwork/core";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ensureLocalIgnore } from "./stint-repo-writes.js";
+
+export type { StartIntent } from "@stintwork/core";
+import type { StartIntent } from "@stintwork/core";
+
+type StartEvent =
+  | { type: "approved" }
+  | { type: "superseded"; stintId: string }
+  | { type: "found"; stintId: string }
+  | { type: "inactive" }
+  | { type: "reserve"; attemptId: string }
+  | { type: "started"; stintId: string }
+  | { type: "blocked" | "failed" | "uncertain"; code: string }
+  | { type: "retry"; inactive: boolean };
+
+export function transitionStartIntent(intent: StartIntent, event: StartEvent): StartIntent {
+  if (
+    event.type === "superseded" &&
+    (intent.state === "blocked" || intent.state === "failed") &&
+    event.stintId
+  )
+    return { ...intent, state: "superseded", stintId: event.stintId };
+  if (event.type === "found" && intent.state === "uncertain" && event.stintId)
+    return { ...intent, state: "started", stintId: event.stintId };
+  if (event.type === "inactive" && intent.state === "uncertain")
+    return { ...intent, state: "ready" };
+  if (event.type === "approved" && intent.state === "close-pending")
+    return { ...intent, state: "ready" };
+  if (
+    event.type === "reserve" &&
+    intent.state === "ready" &&
+    event.attemptId &&
+    !intent.attempts.some(({ id }) => id === event.attemptId)
+  )
+    return {
+      ...intent,
+      state: "starting",
+      attempts: [
+        ...intent.attempts,
+        { id: event.attemptId, marker: `stintwork-${event.attemptId}` },
+      ],
+    };
+  if (event.type === "started" && intent.state === "starting" && event.stintId)
+    return { ...intent, state: "started", stintId: event.stintId };
+  if (
+    (event.type === "blocked" || event.type === "failed") &&
+    (intent.state === "ready" || intent.state === "starting") &&
+    event.code
+  )
+    return { ...intent, state: event.type, lastFailure: { code: event.code } };
+  if (event.type === "uncertain" && intent.state === "starting" && event.code)
+    return { ...intent, state: "uncertain", lastFailure: { code: event.code } };
+  if (
+    event.type === "retry" &&
+    (intent.state === "blocked" || intent.state === "failed") &&
+    event.inactive
+  )
+    return { ...intent, state: "ready" };
+  throw new Error(`Invalid start intent transition: ${intent.state} -> ${event.type}`);
+}
+
+function pathFor(root: string, slug: string, create: boolean): string | undefined {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug)) throw new Error("Invalid work item");
+  if (create) ensureLocalIgnore(root);
+  let directory = root;
+  for (const part of [".stintwork", "local", "next-start"]) {
+    directory = join(directory, part);
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (!stat) {
+      if (!create) return;
+      mkdirSync(directory);
+    } else if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new Error("Invalid intent directory");
+  }
+  return join(directory, `${slug}.json`);
+}
+
+export function readStartIntent(root: string, slug: string): StartIntent | undefined {
+  const path = pathFor(root, slug, false);
+  if (!path) return;
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Invalid intent file");
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const record = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+  const string = (v: unknown) => typeof v === "string" && v.length > 0;
+  const safeId = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(v);
+  if (
+    !record(value) ||
+    value.workItem !== slug ||
+    !record(value.cause) ||
+    !string(value.cause.stage) ||
+    !string(value.cause.commit) ||
+    !string(value.targetStage) ||
+    !string(value.agent) ||
+    !record(value.settings) ||
+    !isPermissionLevel(value.settings.permissionLevel) ||
+    ["model", "reasoning_effort", "speed", "modelFallback"].some(
+      (key) =>
+        value.settings &&
+        record(value.settings) &&
+        value.settings[key] !== undefined &&
+        !string(value.settings[key]),
+    ) ||
+    !safeId(value.startId) ||
+    ![
+      "close-pending",
+      "ready",
+      "starting",
+      "started",
+      "blocked",
+      "failed",
+      "uncertain",
+      "superseded",
+    ].includes(String(value.state)) ||
+    !Array.isArray(value.attempts) ||
+    value.attempts.some(
+      (attempt) =>
+        !record(attempt) ||
+        !safeId(attempt.id) ||
+        (attempt.marker !== undefined && attempt.marker !== `stintwork-${attempt.id}`),
+    ) ||
+    new Set(value.attempts.map((attempt) => attempt.id)).size !== value.attempts.length ||
+    (["started", "superseded"].includes(String(value.state))
+      ? !string(value.stintId)
+      : value.stintId !== undefined) ||
+    (value.lastFailure !== undefined &&
+      (!record(value.lastFailure) || !string(value.lastFailure.code)))
+  )
+    throw new Error("Invalid start intent");
+  return value as StartIntent;
+}
+
+export function writeStartIntent(root: string, intent: StartIntent): void {
+  const path = pathFor(root, intent.workItem, true);
+  if (!path) throw new Error("Missing intent path");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error("Invalid intent file");
+  const temporary = `${path}-${randomUUID()}`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(intent)}\n`, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}

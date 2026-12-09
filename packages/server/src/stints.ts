@@ -23,6 +23,8 @@ import {
   stintSettings,
   stintConfigOptions,
   settingOption,
+  defaultPermissionLevel,
+  approvalReopenState,
   type PermissionLevel,
   type AgentPreparationProgress,
   type AgentSelection,
@@ -57,6 +59,7 @@ import {
   adapterHost,
   stopStintProcesses,
   ProcessOwnershipError,
+  systemProcesses,
 } from "@stintwork/agents";
 
 import {
@@ -67,7 +70,7 @@ import {
   installWorktreeDependencies,
   worktreeGitDirectories,
 } from "@stintwork/git";
-import type { Hono } from "hono";
+import { Context, type Hono } from "hono";
 import { stream } from "hono/streaming";
 import { prepareStintBrief, type GithubBriefSource } from "./brief-preview.js";
 import { saveGithubWorkflow } from "./workflow-writes.js";
@@ -94,6 +97,15 @@ import { addShipRoutes } from "./ship.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
+import {
+  readStartIntent,
+  writeStartIntent,
+  transitionStartIntent,
+  type StartIntent,
+} from "./next-start.js";
+import { nextStartSettings } from "./next-start-settings.js";
+import { nextStageChoice } from "./next-stage-choice.js";
+import { projectLocalApprovals } from "./approval-head.js";
 import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 import {
   discardCloseProgress,
@@ -385,6 +397,13 @@ export function addStintRoutes(
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
   const active = new Map<string, ActiveStint>();
   const stintFiles = createNodeRepoFiles(root);
+  app.get("/api/work-items/:slug/next-start", (context) => {
+    try {
+      return context.json(readStartIntent(root, context.req.param("slug")) ?? null);
+    } catch {
+      return context.json({ code: "next-start-unavailable" }, 503);
+    }
+  });
   app.get("/api/work-items/:slug/close-stage", (context) => {
     const slug = context.req.param("slug");
     const project = readProjectFiles();
@@ -469,6 +488,7 @@ export function addStintRoutes(
       return context.json({
         stage: item.stage,
         nextStage: stages[position + 1]?.id ?? null,
+        next: nextStageChoice(item, snapshot.workflows, [...registry.values()]),
         blockers,
         proposals,
         unresolved: unresolvedItems.length === 1 ? unresolvedItems[0].unresolved : null,
@@ -488,6 +508,266 @@ export function addStintRoutes(
       return context.json({ code: "preview-failed", error: String(error) }, 409);
     }
   });
+  function intentResponse(intent: StartIntent) {
+    return {
+      state: intent.state,
+      stage: intent.targetStage,
+      agent: intent.agent,
+      ...(intent.stintId ? { stintId: intent.stintId } : {}),
+      ...(intent.lastFailure ? { reason: intent.lastFailure.code } : {}),
+    };
+  }
+  function approvalCurrent(intent: StartIntent): boolean {
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    projectLocalApprovals(snapshot, root, project);
+    const item = snapshot.workItems.find((candidate) => candidate.slug === intent.workItem);
+    if (!item || item.stage !== intent.targetStage || item.merged) return false;
+    const approval = item.stages[intent.cause.stage]?.approved;
+    if (
+      !approval ||
+      typeof approval !== "object" ||
+      !("commit" in approval) ||
+      approval.commit !== intent.cause.commit ||
+      ("state" in approval && approval.state !== "current")
+    )
+      return false;
+    const stages = snapshot.workflows[item.workflow]?.stages;
+    if (!stages || approvalReopenState(item.stages, stages, intent.cause.stage) !== "current")
+      return false;
+    if (
+      item.github &&
+      (item.github.stale ||
+        snapshot.attentionItems.some(
+          (entry) => entry.workItem === item.slug && entry.kind === "approval-stale",
+        ))
+    )
+      return false;
+    return true;
+  }
+  function attemptInactive(intent: StartIntent): boolean {
+    if (active.has(intent.workItem) || startingIntents.has(intent.workItem)) return false;
+    let release: (() => void) | undefined;
+    try {
+      release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, intent.workItem);
+      const attempt = intent.attempts.at(-1);
+      const id = attempt?.id;
+      if (!id) return true;
+      if (attempt.marker !== `stintwork-${id}`) return false;
+      const path = `.stintwork/local/stints/${id}.jsonl`;
+      const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.isSymbolicLink())) return false;
+      const raw = stintFiles.read(path);
+      if (stat && raw === undefined) return false;
+      if (raw !== undefined) {
+        const parsed = readStint(stintFiles, id);
+        if (!parsed || parsed.status === "running") return false;
+      }
+      return !systemProcesses.read().some((row) => row.command.includes(attempt.marker as string));
+    } catch {
+      return false;
+    } finally {
+      release?.();
+    }
+  }
+  function reserveAndDispatch(intent: StartIntent, expectedState = intent.state) {
+    const release = reserveStintWorkItem(
+      prepareLogs(root, "stint-owners").directory,
+      intent.workItem,
+    );
+    let reserved: StartIntent;
+    try {
+      const current = readStartIntent(root, intent.workItem);
+      if (!current || current.startId !== intent.startId || current.state !== expectedState)
+        throw new Error("Start intent changed while reserving");
+      reserved = transitionStartIntent(intent, { type: "reserve", attemptId: randomUUID() });
+      writeStartIntent(root, reserved);
+    } finally {
+      release();
+    }
+    refresh();
+    dispatchStart(reserved);
+    return reserved;
+  }
+  app.post("/api/work-items/:slug/next-start/retry", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-retry" }, 400);
+    const intent = readStartIntent(root, context.req.param("slug"));
+    if (!intent) return context.json({ code: "intent-not-found" }, 404);
+    if (
+      !["blocked", "failed", "uncertain"].includes(intent.state) ||
+      startingIntents.has(intent.workItem)
+    )
+      return context.json({ code: "intent-not-retryable" }, 409);
+    if (!approvalCurrent(intent)) return context.json({ code: "approval-stale" }, 409);
+    if (intent.state === "uncertain") {
+      const id = intent.attempts.at(-1)?.id;
+      if (id && stintFiles.read(`.stintwork/local/stints/${id}.jsonl`) !== undefined) {
+        const stint = readStint(stintFiles, id);
+        if (
+          stint &&
+          stint.workItem === intent.workItem &&
+          stint.stage === intent.targetStage &&
+          stint.cause?.stage === intent.cause.stage &&
+          stint.cause.commit === intent.cause.commit
+        ) {
+          writeStartIntent(root, transitionStartIntent(intent, { type: "found", stintId: id }));
+          refresh();
+          return context.json({ code: "stint-already-started", stintId: id }, 409);
+        }
+        return context.json({ code: "stint-log-unverifiable" }, 409);
+      }
+    }
+    if (!attemptInactive(intent)) return context.json({ code: "attempt-active-or-unknown" }, 409);
+    const ready =
+      intent.state === "uncertain"
+        ? transitionStartIntent(intent, { type: "inactive" })
+        : transitionStartIntent(intent, { type: "retry", inactive: true });
+    try {
+      return context.json(intentResponse(reserveAndDispatch(ready, intent.state)), 202);
+    } catch {
+      return context.json({ code: "intent-changed-or-owned" }, 409);
+    }
+  });
+  const startingIntents = new Map<string, Promise<void>>();
+  function dispatchStart(reserved: StartIntent) {
+    if (startingIntents.has(reserved.workItem)) return;
+    const task = Promise.resolve()
+      .then(async () => {
+        let intent = reserved;
+        const slug = intent.workItem;
+        const agent = intent.agent;
+        const detached = new Context(
+          new Request("http://localhost/api/stints", { method: "POST" }),
+        );
+        try {
+          if (!approvalCurrent(intent)) {
+            intent = transitionStartIntent(intent, { type: "failed", code: "approval-stale" });
+            if (readStartIntent(root, slug)?.startId === intent.startId)
+              writeStartIntent(root, intent);
+            refresh();
+            return;
+          }
+          const started = await startStint(
+            detached,
+            { workItem: slug, ticket: null, agent, ...intent.settings, conversational: true },
+            intent.cause,
+            intent.attempts.at(-1)?.id,
+          );
+          if (started.ok)
+            intent = transitionStartIntent(intent, {
+              type: "started",
+              stintId: intent.attempts.at(-1)?.id ?? intent.startId,
+            });
+          else if (!approvalCurrent(intent))
+            intent = transitionStartIntent(intent, { type: "failed", code: "approval-stale" });
+          else if (active.get(slug)?.recoveryBlocked || active.get(slug)?.cleanupReason)
+            intent = transitionStartIntent(intent, {
+              type: "uncertain",
+              code: "process-ownership-unknown",
+            });
+          else {
+            const kind = registry.get(agent)?.availability?.kind;
+            const code = !registry.has(agent)
+              ? "agent-unavailable"
+              : kind === "login-required"
+                ? "login-required"
+                : kind === "not-prepared" || kind === "incompatible"
+                  ? "agent-not-prepared"
+                  : kind === "preparation-failed"
+                    ? "preparation-failed"
+                    : started.status === 409
+                      ? "agent-unavailable"
+                      : "start-failed";
+            intent = transitionStartIntent(intent, {
+              type: ["login-required", "agent-not-prepared", "agent-unavailable"].includes(code)
+                ? "blocked"
+                : "failed",
+              code,
+            });
+          }
+        } catch {
+          intent = transitionStartIntent(intent, {
+            type: "uncertain",
+            code: "start-outcome-unknown",
+          });
+        }
+        if (readStartIntent(root, slug)?.startId === intent.startId) writeStartIntent(root, intent);
+        refresh();
+      })
+      .catch((error) => console.error("Could not dispatch next stint:", error))
+      .finally(() => startingIntents.delete(reserved.workItem));
+    startingIntents.set(reserved.workItem, task);
+  }
+  function recoverNextStarts() {
+    for (const path of stintFiles.list(".stintwork/local/next-start/")) {
+      if (!path.endsWith(".json")) continue;
+      const slug = path.slice(".stintwork/local/next-start/".length, -5);
+      try {
+        let intent = readStartIntent(root, slug);
+        const recordedState = intent?.state;
+        if (!intent || !["ready", "starting", "uncertain"].includes(intent.state)) continue;
+        if (intent.state === "starting" || intent.state === "uncertain") {
+          const id = intent.attempts.at(-1)?.id;
+          const logPath = id && `.stintwork/local/stints/${id}.jsonl`;
+          const stat = logPath && lstatSync(join(root, logPath), { throwIfNoEntry: false });
+          const raw = logPath && stintFiles.read(logPath);
+          if (stat && (!stat.isFile() || stat.isSymbolicLink() || raw === undefined)) {
+            if (intent.state === "starting")
+              intent = transitionStartIntent(intent, {
+                type: "uncertain",
+                code: "stint-log-unverifiable",
+              });
+            writeStartIntent(root, intent);
+            continue;
+          }
+          if (raw && id) {
+            const stint = readStint(stintFiles, id);
+            if (
+              stint &&
+              stint.workItem === slug &&
+              stint.stage === intent.targetStage &&
+              stint.cause?.stage === intent.cause.stage &&
+              stint.cause.commit === intent.cause.commit
+            ) {
+              intent =
+                intent.state === "starting"
+                  ? transitionStartIntent(intent, { type: "started", stintId: id })
+                  : transitionStartIntent(intent, { type: "found", stintId: id });
+              writeStartIntent(root, intent);
+              continue;
+            }
+            if (intent.state === "starting")
+              intent = transitionStartIntent(intent, {
+                type: "uncertain",
+                code: "stint-log-unverifiable",
+              });
+            writeStartIntent(root, intent);
+            continue;
+          }
+          if (intent.state === "starting")
+            intent = transitionStartIntent(intent, {
+              type: "uncertain",
+              code: "attempt-unverified",
+            });
+          if (!attemptInactive(intent)) {
+            writeStartIntent(root, intent);
+            continue;
+          }
+          intent = transitionStartIntent(intent, { type: "inactive" });
+        }
+        reserveAndDispatch(intent, recordedState);
+      } catch (error) {
+        warn({ path, message: `Cannot reconcile start intent: ${String(error)}` });
+      }
+    }
+    refresh();
+  }
   const closingStages = new Set<string>();
   const readCloseProposals = createMemoryProposalReader(root);
   app.post("/api/work-items/:slug/close-stage", async (context) => {
@@ -567,7 +847,12 @@ export function addStintRoutes(
       if (progress && item.stage !== progress.stage) {
         const steps = progress.steps.map((step) => ({ id: step.id, status: "done" as const }));
         discardCloseProgress(root, slug);
-        return context.json({ steps, stage: item.stage });
+        const previous = readStartIntent(root, slug);
+        return context.json({
+          steps,
+          stage: item.stage,
+          ...(previous?.cause.stage === progress.stage ? { next: intentResponse(previous) } : {}),
+        });
       }
       const previewResponse = await request(
         `/api/work-items/${encodeURIComponent(slug)}/close-stage`,
@@ -808,6 +1093,46 @@ export function addStintRoutes(
       if (progress.steps.find((step) => step.id === "memory")?.status !== "done")
         mark("memory", "done");
       mark("approval", "pending");
+      let pendingIntent = readStartIntent(root, slug);
+      if (
+        pendingIntent &&
+        (pendingIntent.state === "starting" || pendingIntent.state === "uncertain") &&
+        !startingIntents.has(slug)
+      ) {
+        const id = pendingIntent.attempts.at(-1)?.id;
+        const log = id ? readStint(stintFiles, id) : undefined;
+        if (
+          id &&
+          log &&
+          log.workItem === slug &&
+          log.stage === pendingIntent.targetStage &&
+          log.cause?.stage === pendingIntent.cause.stage &&
+          log.cause.commit === pendingIntent.cause.commit
+        ) {
+          pendingIntent =
+            pendingIntent.state === "starting"
+              ? transitionStartIntent(pendingIntent, { type: "started", stintId: id })
+              : transitionStartIntent(pendingIntent, { type: "found", stintId: id });
+          writeStartIntent(root, pendingIntent);
+        } else if (!log && attemptInactive(pendingIntent)) {
+          if (pendingIntent.state === "starting")
+            pendingIntent = transitionStartIntent(pendingIntent, {
+              type: "uncertain",
+              code: "attempt-unverified",
+            });
+          pendingIntent = transitionStartIntent(pendingIntent, { type: "inactive" });
+          pendingIntent = transitionStartIntent(pendingIntent, {
+            type: "failed",
+            code: "attempt-inactive",
+          });
+          writeStartIntent(root, pendingIntent);
+        }
+      }
+      if (
+        pendingIntent &&
+        (pendingIntent.state === "starting" || pendingIntent.state === "uncertain")
+      )
+        return fail("approval", "next-start-unresolved");
       project = readProjectFiles();
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
       item = snapshot.workItems.find((entry) => entry.slug === slug);
@@ -844,14 +1169,74 @@ export function addStintRoutes(
           ...(refusal.reason ? { reason: refusal.reason } : {}),
         });
       }
-      const result = (await approved.json()) as { stage: string; approval?: string };
+      const result = (await approved.json()) as {
+        stage: string;
+        approval?: string;
+        record?: { commit: string };
+      };
       if (result.approval === "stale") return fail("approval", "approval-stale");
       if (githubNumber && result.approval !== "current")
         return fail("approval", "approval-unverified");
       mark("approval", "done");
+      const choice = nextStageChoice(item, snapshot.workflows, [...registry.values()]);
+      const target = snapshot.workflows[item.workflow].stages.find(
+        (stage) => stage.id === choice?.stage,
+      );
+      if (!choice?.willStart || !target || !choice.agent) {
+        return context.json({
+          steps: progress.steps,
+          stage: preview.nextStage,
+          next: {
+            state: "not-started",
+            stage: preview.nextStage,
+            reason: choice?.reason ?? "no-skill",
+          },
+        });
+      }
+      const commit =
+        result.record?.commit ?? ("reviewedHead" in gateBody ? gateBody.reviewedHead : undefined);
+      if (!commit) throw new Error("Approval did not return its commit");
+      const prior = readStartIntent(root, slug);
+      if (
+        prior &&
+        ((prior.cause.stage === progress.stage && prior.cause.commit === commit) ||
+          prior.state === "starting" ||
+          prior.state === "uncertain")
+      ) {
+        return context.json({
+          steps: progress.steps,
+          stage: preview.nextStage,
+          next: intentResponse(prior),
+        });
+      }
+      const history = indexStints(readProjectFiles().files).stints;
+      const agent = choice.agent;
+      const settings = nextStartSettings(
+        history.filter((stint) => stint.workItem === slug),
+        history,
+        agent,
+        snapshot.permissionLevel ?? defaultPermissionLevel,
+        catalog.entries[agent]?.options,
+      );
+      let intent: StartIntent = {
+        workItem: slug,
+        cause: { stage: progress.stage, commit },
+        targetStage: target.id,
+        agent,
+        settings,
+        startId: randomUUID(),
+        state: "ready",
+        attempts: [],
+      };
+      writeStartIntent(root, intent);
+      intent = transitionStartIntent(intent, { type: "reserve", attemptId: intent.startId });
+      writeStartIntent(root, intent);
+      refresh();
+      dispatchStart(intent);
       return context.json({
         steps: progress.steps,
-        stage: githubNumber ? preview.nextStage : result.stage,
+        stage: preview.nextStage,
+        next: intentResponse(intent),
       });
     } catch (error) {
       if (progress) {
@@ -1554,6 +1939,7 @@ export function addStintRoutes(
       let firstConfigAdvertisement = !recovery;
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
+        ...(started.stint.cause ? { attemptId: started.stint.id } : {}),
         cwd: worktree.path,
         ...(preparedAgent
           ? { preparedAgent }
@@ -2312,9 +2698,30 @@ export function addStintRoutes(
         }),
         400,
       );
+    return startStint(context, body as StartBody);
+  });
+  type StartBody = {
+    workItem: string;
+    ticket?: number | null;
+    agent?: string;
+    permissionLevel?: PermissionLevel;
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+    modelFallback?: string;
+    conversational?: boolean;
+  };
+  async function startStint(
+    context: Context,
+    body: StartBody,
+    cause?: { stage: string; commit: string },
+    startId?: string,
+  ) {
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
+    if (!cause && startingIntents.has(slug))
+      return context.json(coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }), 409);
     const githubStart = /^github-\d+$/.test(slug);
     if (githubStart && active.has(slug))
       return context.json(coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }), 409);
@@ -2355,6 +2762,25 @@ export function addStintRoutes(
         await quietLoad.done;
       }
       await refreshAgentAvailability(agent, true);
+      if (
+        cause &&
+        agent.availability?.available === false &&
+        ["login-required", "not-prepared", "incompatible"].includes(agent.availability.kind ?? "")
+      )
+        return context.json(
+          coreTextWire({
+            reason:
+              agent.availability.reason ??
+              coreText({
+                code: "agent.unavailable",
+                params: {
+                  agent: agent.displayName,
+                  command: agent.capabilities.authenticationRequired.loginCommand,
+                },
+              }),
+          }),
+          409,
+        );
       const unavailable = agentUnavailable(agent);
       if (unavailable) return context.json(coreTextWire({ reason: unavailable }), 409);
       if (isChecking(workItem.slug))
@@ -2376,8 +2802,10 @@ export function addStintRoutes(
           coreTextWire({ reason: coreText({ code: "stint.stageChanged" }) }),
           409,
         );
+      if (closing)
+        return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
       const state: ActiveStint = {
-        id: randomUUID(),
+        id: startId ?? randomUUID(),
         setupCancellation: new AbortController(),
         conversational: "conversational" in body && body.conversational === true,
       };
@@ -2389,14 +2817,14 @@ export function addStintRoutes(
       } catch (error) {
         return context.json(coreTextWire({ reason: errorText(error) }), 409);
       }
-      const streaming = context.req.header("accept") === "application/x-ndjson";
+      const streaming = !cause && context.req.header("accept") === "application/x-ndjson";
       const cancelSetup = () => {
         if (state.stopRequested || state.ending || state.suspending || state.startReady) return;
         state.setupCancellation?.abort(
           new CoreTextError({ code: "agent.preparationConnectionClosed" }),
         );
       };
-      const requestSignal = context.req.raw.signal;
+      const requestSignal = cause ? new AbortController().signal : context.req.raw.signal;
       requestSignal.addEventListener("abort", cancelSetup, { once: true });
       if (requestSignal.aborted) cancelSetup();
       let send: (message: unknown) => void = () => {};
@@ -2434,6 +2862,16 @@ export function addStintRoutes(
               })
             ).stdout.trim(),
             brief: { ...initialBrief, agent: initialAgent.id },
+            ...(cause
+              ? {
+                  cause: {
+                    ...cause,
+                    ...(body.modelFallback
+                      ? { modelFallback: body.modelFallback, model: body.model }
+                      : {}),
+                  },
+                }
+              : {}),
           },
         };
         const ended: StintLogEntry = {
@@ -2766,6 +3204,18 @@ export function addStintRoutes(
             };
           }
           state.setupCancellation?.signal.throwIfAborted();
+          if (cause) {
+            const authorized = readStartIntent(root, workItem.slug);
+            if (
+              authorized?.state !== "starting" ||
+              authorized.attempts.at(-1)?.id !== id ||
+              authorized.targetStage !== stage.id ||
+              authorized.cause.stage !== cause.stage ||
+              authorized.cause.commit !== cause.commit ||
+              !approvalCurrent(authorized)
+            )
+              throw new Error("approval-stale");
+          }
           const path = join(logs.directory, `${id}.jsonl`);
           const started: StintLogEntry = {
             type: "started",
@@ -2779,11 +3229,34 @@ export function addStintRoutes(
               worktree,
               baseCommit,
               brief,
+              ...(cause
+                ? {
+                    cause: {
+                      ...cause,
+                      ...(body.modelFallback
+                        ? { modelFallback: body.modelFallback, model: body.model }
+                        : {}),
+                    },
+                  }
+                : {}),
               conversational: state.conversational,
             },
           };
           writeFileSync(path, `${JSON.stringify(coreTextWire(started))}\n`, { flag: "wx" });
           logCreated = true;
+          if (!cause) {
+            const previous = readStartIntent(root, workItem.slug);
+            if (
+              previous &&
+              previous.targetStage === stage.id &&
+              (previous.state === "blocked" || previous.state === "failed")
+            ) {
+              writeStartIntent(
+                root,
+                transitionStartIntent(previous, { type: "superseded", stintId: id }),
+              );
+            }
+          }
           activeStintIds.add(id);
           let sequence = 1;
           broadcast(
@@ -2853,6 +3326,18 @@ export function addStintRoutes(
                   state.setupCancellation?.signal,
                 );
                 if (closing) throw new CoreTextError({ code: "server.stopping" });
+                if (cause) {
+                  const authorized = readStartIntent(root, workItem.slug);
+                  if (
+                    authorized?.state !== "starting" ||
+                    authorized.attempts.at(-1)?.id !== id ||
+                    authorized.targetStage !== stage.id ||
+                    authorized.cause.stage !== cause.stage ||
+                    authorized.cause.commit !== cause.commit ||
+                    !approvalCurrent(authorized)
+                  )
+                    throw new Error("approval-stale");
+                }
               },
               send,
             },
@@ -2901,7 +3386,8 @@ export function addStintRoutes(
     } finally {
       if (githubStart) workflowWrites.delete(slug);
     }
-  });
+  }
+
   function verifyRecoveryWorktree(
     stint: Pick<Stint, "id" | "workItem" | "stage" | "ticket" | "worktree" | "baseCommit">,
     finalizing = false,
@@ -3303,6 +3789,7 @@ export function addStintRoutes(
             activeStintIds.delete(state.id);
         }),
       );
+      await Promise.allSettled(startingIntents.values());
       clearQuestions();
       permissions.clear();
     },
@@ -3314,6 +3801,7 @@ export function addStintRoutes(
       hasQuestionBinding: (stintId: string, requestId: string) =>
         questions.get(stintId)?.has(requestId) ?? false,
       recover,
+      recoverNextStarts,
     },
   );
 }

@@ -1025,3 +1025,33 @@ test("message chunk timestamps track the last update in live and replay", () => 
   ]);
   expect(replay?.events).toEqual(live?.events);
 });
+
+test("a started log retains and validates its approval cause", () => {
+  if (started.type !== "started") throw new Error("Expected started fixture");
+  const entry = {
+    ...started,
+    stint: { ...started.stint, cause: { stage: "clarify", commit: "abc" } },
+  };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(foldStintLog([entry])?.cause).toEqual({ stage: "clarify", commit: "abc" });
+  const fallback = {
+    ...entry,
+    stint: { ...entry.stint, cause: { ...entry.stint.cause, modelFallback: "old", model: "new" } },
+  };
+  expect(isStintLogEntry(fallback)).toBe(true);
+  expect(foldStintLog([fallback])?.cause).toEqual({
+    stage: "clarify",
+    commit: "abc",
+    modelFallback: "old",
+    model: "new",
+  });
+  expect(
+    isStintLogEntry({
+      ...fallback,
+      stint: { ...fallback.stint, cause: { ...fallback.stint.cause, model: 4 } },
+    }),
+  ).toBe(false);
+  expect(
+    isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { stage: "clarify" } } }),
+  ).toBe(false);
+});

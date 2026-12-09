@@ -1,6 +1,6 @@
 # 03 — Approving starts the next stage
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 02
 
 ## What to build
@@ -20,9 +20,23 @@ Until 05 adds ticket selection, entering an implementation stage with tickets re
 
 ## Acceptance criteria
 
-- [ ] One approval names the next stage and agent and starts it without a brief preview; the brief and cause remain readable. A no-skill Ship displays reviewed commit and destination and performs no push, PR or merge. Existing and GitHub-discovered items remain inert until their first developer-started stint.
-- [ ] Use the chosen stage agent. Model, effort and speed use that agent's latest stint in the work item, then project, then defaults; permission uses this work item's latest stint with any agent, else the project setting, including composer changes. Persist effective settings server-side. An unavailable model falls back to the agent default and says so; permission never rises automatically.
-- [ ] Public-action fake ACP tests crash before/after intent, approval, launch and recording the start; repeat approval, race two windows and Retry against a failing start. Exactly one authorized stint results, approval stands on failure, and login/preparation or uncertainty has an actionable explanation. A stale approval never starts work.
-- [ ] Browser specs cover label, brief, transition record, failure, login and Retry at 1440, 1024, 768 and 390 px in en and zh-CN, both colour schemes at 1440 and 390, with screenshots and keyboard access. Apply the [frontend guide](../../../docs/agents/frontend.md).
+- [x] One approval names the next stage and agent and starts it without a brief preview; the brief and cause remain readable. A no-skill Ship displays reviewed commit and destination and performs no push, PR or merge. Existing and GitHub-discovered items remain inert until their first developer-started stint.
+- [x] Use the chosen stage agent. Model, effort and speed use that agent's latest stint in the work item, then project, then defaults; permission uses this work item's latest stint with any agent, else the project setting, including composer changes. Persist effective settings server-side. An unavailable model falls back to the agent default and says so; permission never rises automatically.
+- [x] Public-action fake ACP tests crash before/after intent, approval, launch and recording the start; repeat approval, race two windows and Retry against a failing start. Exactly one authorized stint results, approval stands on failure, and login/preparation or uncertainty has an actionable explanation. A stale approval never starts work.
+- [x] Browser specs cover label, brief, transition record, failure, login and Retry at 1440, 1024, 768 and 390 px in en and zh-CN, both colour schemes at 1440 and 390, with screenshots and keyboard access. Apply the [frontend guide](../../../docs/agents/frontend.md).
 
 ## Comments
+
+- 2026-12-08: Started the server work with a tested intent transition function and atomic local storage. Approval/start integration, settings resolution, recovery, endpoints and public-action coverage remain to be implemented; this ticket is not complete.
+- 2026-12-08: Added uncertain-intent reconciliation transitions, server-side settings selection, shared start path, automatic next-stage start after approval, cause logging, and intent snapshot/GET exposure. Fake ACP coverage includes settings, concurrent close, login, Ship and ticketed Implement; close-stage tests pass. Restart intent recovery and Retry remain for the next slice. Three existing HTTP tests require a TCP listener; eight selected-launch cases also fail against an archived HEAD in this sandbox.
+- 2026-12-08: Approval now reserves and dispatches the next stint in the background. Added manual-start supersession, cause-bound stale checks, startup reconciliation and Retry with attempt ownership/marker checks. Server tests cover delayed readiness, duplicate/retry races, manual continuation, restart with and without logs, live markers, stale/reopened gates, Ship and inert existing items. Banner UI remains for the next round.
+- 2026-12-08: Added the shared next-stage preview choice, agent-labelled approval, start and failure banners with Retry and copyable login command, and approval/model-fallback text in the stint divider. Added unit coverage and a 12-case bilingual/responsive Playwright matrix with per-state screenshots. Browser execution and screenshot review remain pending: this sandbox rejects the fixture server's TCP listener with EPERM.
+- 2026-12-08: Web units pass (1,371 tests); the close-stage and next-start server suites pass (43 tests). Typecheck, lint and format checks were run. Playwright lists all 12 requested width/language/theme cases, but the run stops before browser launch with `listen EPERM` on 127.0.0.1:4178. No screenshots or coordinator visual review were produced in this sandbox.
+
+2026-12-08 — Claude: Verified outside the sandbox.
+- Server: `stints.test.ts`, close-stage, next-start (transitions, settings, flow, restart recovery, Retry), core, the agent conversation and stint-history suites pass, 1,341 tests.
+- Browser: `next-start`, `close-stage`, `review-close-stage` and `conversation-start` pass, 112 tests. `next-start.spec.ts` covers approve-with-start, starting, each failure, Retry and the divider at four widths, two languages and both schemes.
+- I reviewed the zh-CN screenshots at 1440 light and 390 dark. The button names the stage and agent. Starting is a quiet row. Needs-login shows a copyable `codex login`. Approval-stale has no Retry. The divider says why the stint started and names a model fallback.
+- Typecheck, lint (14 warnings) and format pass.
+- Not yet tried: an approval that starts a real agent. Ticket 10's walkthrough covers it.
+

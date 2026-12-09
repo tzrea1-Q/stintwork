@@ -210,6 +210,7 @@ export type Stint = {
   ticket: number | null;
   agent: string;
   conversational?: boolean;
+  cause?: { stage: string; commit: string; modelFallback?: string; model?: string };
   status: StintStatus;
   startedAt: string;
   endedAt: string | null;
@@ -272,6 +273,7 @@ export type StintLogEntry =
         | "baseCommit"
         | "brief"
         | "conversational"
+        | "cause"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
@@ -821,6 +823,16 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (key) => typeof stint[key] === "string",
     ) &&
     (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
+    (stint.cause === undefined ||
+      (!!stint.cause &&
+        typeof stint.cause === "object" &&
+        typeof (stint.cause as Record<string, unknown>).stage === "string" &&
+        typeof (stint.cause as Record<string, unknown>).commit === "string" &&
+        ["modelFallback", "model"].every(
+          (key) =>
+            (stint.cause as Record<string, unknown>)[key] === undefined ||
+            typeof (stint.cause as Record<string, unknown>)[key] === "string",
+        ))) &&
     (stint.ticket === null ||
       (Number.isSafeInteger(stint.ticket) && (stint.ticket as number) > 0)) &&
     typeof worktree?.path === "string" &&

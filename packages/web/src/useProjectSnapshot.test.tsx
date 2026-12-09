@@ -1260,3 +1260,10 @@ test("accepts a stale approval with an invalid timestamp over HTTP and live snap
   expect(result.current.snapshot).toEqual(next);
   expect(result.current.connection).toBe("live");
 });
+
+test("snapshot rejects malformed next-start status instead of rendering it", async () => {
+  const { readSnapshot } = await import("./useProjectSnapshot");
+  const damaged = structuredClone(snapshot) as ProjectSnapshot;
+  damaged.workItems[0].nextStart = { state: "starting" } as never;
+  expect(() => readSnapshot(damaged)).toThrow();
+});

@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { builtInWorkflows, type StartIntent } from "@stintwork/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { en } from "../../i18n/en";
+import { zhCN } from "../../i18n/zh-CN";
+import type { DrawerState } from "../useDrawerState";
+import { NextStartBanner } from "./NextStartBanner";
+
+const intent: StartIntent = {
+  workItem: "first",
+  cause: { stage: "clarify", commit: "abc" },
+  targetStage: "spec",
+  agent: "codex",
+  settings: { permissionLevel: "ask" },
+  startId: "start",
+  state: "starting",
+  attempts: [{ id: "attempt" }],
+};
+const state = {
+  item: { slug: "first", activeStint: null, nextStart: intent },
+  workflow: builtInWorkflows.feature,
+  agents: [
+    {
+      id: "codex",
+      displayName: "Codex",
+      capabilities: { authenticationRequired: { loginCommand: "codex login" } },
+    },
+  ],
+  t: en,
+} as unknown as DrawerState;
+afterEach(() => vi.restoreAllMocks());
+
+test.each([en, zhCN])("starting is quiet and hides when its stint appears", (t) => {
+  const view = render(<NextStartBanner state={{ ...state, t }} />);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    t.conversation.nextStart.starting(t === en ? "Spec" : "规格", "Codex"),
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  view.rerender(
+    <NextStartBanner
+      state={{ ...state, t, item: { ...state.item, activeStint: { id: "attempt" } as never } }}
+    />,
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test.each([
+  ["login-required", "login"],
+  ["agent-not-prepared", "notPrepared"],
+  ["agent-unavailable", "unavailable"],
+  ["preparation-failed", "preparationFailed"],
+  ["start-failed", "startFailed"],
+  ["approval-stale", "stale"],
+] as const)("shows %s failure and its action", (code, key) => {
+  const item = {
+    ...state.item,
+    nextStart: { ...intent, state: "failed" as const, lastFailure: { code } },
+  };
+  render(<NextStartBanner state={{ ...state, item }} />);
+  expect(screen.getByText(en.conversation.nextStart[key])).toBeVisible();
+  expect(!!screen.queryByRole("button", { name: "Retry" })).toBe(code !== "approval-stale");
+  if (code === "login-required") expect(screen.getByText("codex login")).toBeVisible();
+});
+
+test("uncertain retry shows the server refusal and succeeds on retry", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "attempt-active-or-unknown" }), { status: 409 }),
+    )
+    .mockResolvedValueOnce(new Response("{}", { status: 202 }));
+  const item = {
+    ...state.item,
+    nextStart: { ...intent, state: "uncertain" as const, lastFailure: { code: "unknown" } },
+  };
+  render(<NextStartBanner state={{ ...state, item }} />);
+  expect(screen.getByText(en.conversation.nextStart.uncertain)).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.nextStart.retryActive);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect(screen.getByText(en.conversation.nextStart.starting("Spec", "Codex"))).toBeVisible();
+});
+
+test("the work item footer shows a failed start without an active stint", async () => {
+  const { Board } = await import("../../Board");
+  const { recoverySnapshot } = await import("../../recovery-test-fixtures");
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "spec";
+  item.column = "spec";
+  item.activeStint = null;
+  item.nextStart = { ...intent, state: "failed", lastFailure: { code: "start-failed" } };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  const view = render(<Board snapshot={snapshot} />);
+  expect(await screen.findByText(en.conversation.nextStart.startFailed)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("ready without attempts stays visible, and an already-recorded stint hides progress", () => {
+  const item = {
+    ...state.item,
+    stints: [],
+    nextStart: { ...intent, state: "ready" as const, attempts: [] },
+  };
+  const view = render(<NextStartBanner state={{ ...state, item }} />);
+  expect(screen.getByText(en.conversation.nextStart.starting("Spec", "Codex"))).toBeVisible();
+  view.rerender(
+    <NextStartBanner
+      state={{
+        ...state,
+        item: {
+          ...item,
+          stints: [{ id: "attempt", status: "finished" } as never],
+          nextStart: intent,
+        },
+      }}
+    />,
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("a retry refused as stale explains why and removes Retry", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ code: "approval-stale" }), { status: 409 }),
+  );
+  const item = {
+    ...state.item,
+    nextStart: { ...intent, state: "blocked" as const, lastFailure: { code: "login-required" } },
+  };
+  render(<NextStartBanner state={{ ...state, item }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.nextStart.retryStale);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("the login command can be copied", async () => {
+  const item = {
+    ...state.item,
+    nextStart: { ...intent, state: "blocked" as const, lastFailure: { code: "login-required" } },
+  };
+  const user = userEvent.setup();
+  render(<NextStartBanner state={{ ...state, item }} />);
+  await user.click(screen.getByRole("button", { name: en.conversation.nextStart.copy }));
+  expect(await navigator.clipboard.readText()).toBe("codex login");
+  expect(screen.getByRole("button", { name: en.conversation.nextStart.copied })).toBeVisible();
+});

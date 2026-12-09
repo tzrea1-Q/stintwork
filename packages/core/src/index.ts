@@ -234,3 +234,5 @@ export {
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
 export { questionContent } from "./question-answers.js";
 export { pendingStintQuestions } from "./stint-questions.js";
+
+export type { StartIntent } from "./start-intent.js";

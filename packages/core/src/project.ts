@@ -19,6 +19,7 @@ import {
   type PermissionLevel,
 } from "./permission-levels.js";
 import type { RiskyPath } from "./stints.js";
+import type { StartIntent } from "./start-intent.js";
 
 export type GithubDiscovery = {
   repository: string;
@@ -88,6 +89,13 @@ export type ProjectSnapshot = {
     milestone?: string;
     stints: StintSummary[];
     activeStint: Stint | null;
+    nextStart?: StartIntent;
+    nextStageStart?: {
+      stage: string;
+      agent: string | null;
+      willStart: boolean;
+      reason?: string;
+    } | null;
     gateWriteActive?: boolean;
     hasCloseStageProgress?: boolean;
     recoveryCleanupBlocked?: boolean;

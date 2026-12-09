@@ -37,7 +37,12 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
-  const requestsPending = conversation && developerRequests(item, workflows).length > 0;
+  const nextPending =
+    !!item.nextStart &&
+    ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
+  const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
+  const requestsPending =
+    conversation && (developerRequests(item, workflows).length > 0 || nextPending);
   const composer =
     conversation &&
     (!starting || item.hasCloseStageProgress) &&
@@ -134,12 +139,13 @@ export function Footer({
       {gateAction.confirmationDialog}
       <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
         {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
-        {((requestsPending && !item.activeStint) ||
-          ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
-          <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>
-            {secondaryActions}
-          </div>
-        )}
+        {!nextWorking &&
+          ((requestsPending && !item.activeStint) ||
+            ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
+            <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>
+              {secondaryActions}
+            </div>
+          )}
       </div>
     </m.footer>
   );
