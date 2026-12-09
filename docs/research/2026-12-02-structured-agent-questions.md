@@ -23,11 +23,11 @@ node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-va
 
 ## Installed Codex 0.172.0 follow-up
 
-The coordinator reran with `CODEX_PATH=/Users/tzrea1/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex` (the executable version output was `codex-cli 0.172.0`), retaining codex-acp 2.1.1. The commands were:
+The coordinator reran with `CODEX_PATH=~/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex` (the executable version output was `codex-cli 0.172.0`), retaining codex-acp 2.1.1. The commands were:
 
 ```sh
-CODEX_PATH=/Users/tzrea1/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant default --timeout-sec 240
-CODEX_PATH=/Users/tzrea1/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant plan --timeout-sec 240
+CODEX_PATH=~/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant default --timeout-sec 240
+CODEX_PATH=~/.codex/packages/standalone/releases/0.172.0-aarch64-apple-darwin/bin/codex node spikes/acp-probe/probe.mjs --agent codex --scenario questions --question-variant plan --timeout-sec 240
 ```
 
 - `2026-12-02T10-12-23-870Z-codex`: default timed out after 240 seconds without a question; this does not establish a completed-turn behavior.
