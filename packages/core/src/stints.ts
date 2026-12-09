@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { StructuredQuestion } from "./structured-questions.js";
 import type { Brief, BriefHandoff } from "./brief.js";
 import { isReviewFindings, type ReviewFindings } from "./findings.js";
 import type { RepoFiles, Warning } from "./work-items.js";
@@ -45,9 +46,10 @@ export type StintProcessAttempt = {
   identity?: string;
   processGroup?: boolean;
 };
-export type StintPhase = "work" | "handoff" | "findings" | "finalization";
+export type StintPhase = "work" | "waiting" | "handoff" | "findings" | "finalization";
 export type StintProgress = {
   phase: StintPhase;
+  reply?: string;
   status?: Exclude<StintStatus, "running" | "preparation-failed">;
   error?: string;
   errorMessage?: CoreTextMessage;
@@ -63,6 +65,7 @@ export type StintRecovery = {
   sessionId?: string;
   progress?: StintProgress;
   stopRequestedAt?: string;
+  interruptRequestedAt?: string;
   state?: "resuming" | "resumed" | "fallback" | "suspended" | "suspending";
   reason?: string;
 };
@@ -73,6 +76,7 @@ export type StintRecoveryData =
   | { kind: "phase"; attemptId: string; progress: StintProgress }
   | { kind: "cleanup"; attemptId: string }
   | { kind: "stop_requested" }
+  | { kind: "interrupt_requested" | "interrupt_failed" }
   | {
       kind: "resume";
       state: "resuming" | "resumed" | "fallback" | "suspended" | "suspending";
@@ -143,8 +147,37 @@ export function isCheckpointWarnings(value: unknown): value is CheckpointWarning
   );
 }
 export type StintEvent =
+  | {
+      type: "question_request";
+      requestId: string;
+      message: string;
+      questions: StructuredQuestion[];
+      schema: Record<string, unknown>;
+      automatic?: false;
+    }
+  | {
+      type: "question_answer";
+      requestId: string;
+      answers: Record<string, string | number | boolean | string[]>;
+      outcome: "accept" | "decline" | "cancel" | "expired";
+    }
+  | { type: "collaboration"; mode: "plan" | "default"; reason: string }
   | RichStintEvent
-  | { type: "message"; id: string; text: string; message?: CoreTextMessage }
+  | {
+      type: "developer_message";
+      id: string;
+      text: string;
+      priority?: "plan-revision";
+      delivery?: "queued" | "delivered" | "undelivered" | "uncertain" | "withdrawn";
+    }
+  | {
+      type: "reply_delivery";
+      id: string;
+      delivery: "delivered" | "undelivered" | "uncertain" | "withdrawn";
+    }
+  | { type: "reply_edit"; id: string; text: string }
+  | { type: "conversation_state"; state: "working" | "waiting" | "finishing"; at?: string }
+  | { type: "message"; id: string; text: string; message?: CoreTextMessage; at?: string }
   | { type: "thought"; id: string; text: string }
   | {
       type: "permission";
@@ -168,7 +201,7 @@ export type StintEvent =
   | { type: "other"; kind: string; update: Record<string, unknown> };
 export type StintLogEvent =
   | StintToolUpdate
-  | { type: "message_delta" | "thought_delta"; id: string; text: string }
+  | { type: "message_delta" | "thought_delta"; id: string; text: string; at?: string }
   | StintEvent;
 export type Stint = {
   id: string;
@@ -176,6 +209,7 @@ export type Stint = {
   stage: string;
   ticket: number | null;
   agent: string;
+  conversational?: boolean;
   status: StintStatus;
   startedAt: string;
   endedAt: string | null;
@@ -186,6 +220,10 @@ export type Stint = {
   dependencySetupStarted?: boolean;
   brief: Brief;
   events: StintEvent[];
+  firstAgentTurnAt?: string;
+  currentTurnStartedAt?: string;
+  waiting?: boolean;
+  finishing?: boolean;
   handoff: BriefHandoff | null;
   handoffAnswer?: { at: string; note: string | null };
   handoffError?: string;
@@ -219,12 +257,21 @@ export type StintSummary = Pick<
 > & { lastHandoffStintId?: string; worktree?: Stint["worktree"] };
 export type StintLogEntry =
   | StintRecoveryEntry
+  | { type: "interrupted"; at: string }
   | {
       type: "started";
       at: string;
       stint: Pick<
         Stint,
-        "id" | "workItem" | "stage" | "ticket" | "agent" | "worktree" | "baseCommit" | "brief"
+        | "id"
+        | "workItem"
+        | "stage"
+        | "ticket"
+        | "agent"
+        | "worktree"
+        | "baseCommit"
+        | "brief"
+        | "conversational"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
@@ -254,7 +301,34 @@ export type StintLiveMessage = {
 
 export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEvent): StintEvent[] {
   if (
+    event.type === "question_answer" &&
+    events.some(
+      (previous) =>
+        previous.type === "question_answer" &&
+        previous.requestId === event.requestId &&
+        previous.outcome === event.outcome,
+    )
+  )
+    return [...events];
+  if (event.type === "reply_delivery")
+    return events.map((entry) =>
+      entry.type === "developer_message" && entry.id === event.id
+        ? { ...entry, delivery: event.delivery }
+        : entry,
+    );
+  if (event.type === "reply_edit")
+    return events.map((entry) =>
+      entry.type === "developer_message" && entry.id === event.id && entry.delivery === "queued"
+        ? { ...entry, text: event.text }
+        : entry,
+    );
+  if (
+    event.type === "question_request" ||
+    event.type === "question_answer" ||
+    event.type === "collaboration" ||
     event.type === "other" ||
+    event.type === "developer_message" ||
+    event.type === "conversation_state" ||
     event.type === "permission" ||
     event.type === "permission_request" ||
     event.type === "permission_delivery"
@@ -295,6 +369,9 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
     id: event.id,
     text: event.text,
     ...(event.type === "message" && event.message ? { message: event.message } : {}),
+    ...((event.type === "message" || event.type === "message_delta") && event.at
+      ? { at: event.at }
+      : {}),
   };
   const index = events.findIndex(
     (previous) => previous.type === type && "id" in previous && previous.id === event.id,
@@ -305,10 +382,61 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
         position === index
           ? {
               ...message,
+              ...(previous.type === "message" && previous.at && !("at" in message)
+                ? { at: previous.at }
+                : {}),
               text: delta && "text" in previous ? previous.text + event.text : event.text,
             }
           : previous,
       );
+}
+
+/** Reconstruct only replies that may still need a delivery decision. */
+export function reconstructReplies(entries: StintLogEntry[], progress?: StintProgress) {
+  let events: StintEvent[] = [];
+  for (const entry of entries)
+    if (entry.type === "event") events = mergeStintEvent(events, entry.event);
+  const messages = events.filter(
+    (event): event is Extract<StintEvent, { type: "developer_message" }> =>
+      event.type === "developer_message",
+  );
+  const reverseEntries = [...entries].reverse();
+  const lastWaiting = reverseEntries.findIndex(
+    (entry) =>
+      entry.type === "recovery" && entry.kind === "phase" && entry.progress.phase === "waiting",
+  );
+  const legacyDelivery =
+    lastWaiting < 0
+      ? undefined
+      : reverseEntries
+          .slice(0, lastWaiting)
+          .find(
+            (entry) =>
+              entry.type === "event" &&
+              entry.event.type === "reply_delivery" &&
+              entry.event.delivery === "delivered",
+          );
+  const reply =
+    progress?.reply ??
+    (legacyDelivery?.type === "event" && legacyDelivery.event.type === "reply_delivery"
+      ? legacyDelivery.event.id
+      : undefined);
+  const uncertain = messages.filter(
+    (message) =>
+      (progress?.phase === "work" || (progress?.phase === "waiting" && !!legacyDelivery)) &&
+      reply === message.id &&
+      message.delivery !== "uncertain",
+  );
+  const queued = messages.filter(
+    (message) => message.delivery === "queued" && !uncertain.includes(message),
+  );
+  return {
+    queued: [
+      ...queued.filter((message) => message.priority === "plan-revision").reverse(),
+      ...queued.filter((message) => message.priority !== "plan-revision"),
+    ].map(({ id, text }) => ({ id, text })),
+    uncertain: uncertain.map(({ id }) => id),
+  };
 }
 
 export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): Stint | null {
@@ -331,7 +459,33 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       ? { ...stint, handoffAnswer: { at: entry.at, note: entry.note } }
       : stint;
   if (stint?.status !== "running") return stint;
+  if (entry.type === "interrupted")
+    return {
+      ...stint,
+      waiting: true,
+      finishing: false,
+      recovery: {
+        ...stint.recovery,
+        version: 1,
+        interruptRequestedAt: undefined,
+        ...(stint.recovery?.progress
+          ? { progress: { ...stint.recovery.progress, phase: "waiting", reply: undefined } }
+          : {}),
+      },
+    };
   if (entry.type === "recovery") {
+    const pendingQuestions = new Set<string>();
+    for (const event of stint.events) {
+      if (event.type === "question_request") pendingQuestions.add(event.requestId);
+      if (event.type === "question_answer") pendingQuestions.delete(event.requestId);
+    }
+    const questionOutcome =
+      entry.kind === "stop_requested"
+        ? ("cancel" as const)
+        : entry.kind === "resume" &&
+            ["resuming", "suspending", "suspended", "fallback"].includes(entry.state)
+          ? ("expired" as const)
+          : null;
     const recovery: StintRecovery = { ...stint.recovery, version: 1 };
     if (entry.kind === "resume") {
       recovery.state = entry.state;
@@ -340,22 +494,64 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     if (entry.kind === "launch") recovery.launch = entry.launch;
     if (entry.kind === "attempt") recovery.attempt = entry.attempt;
     if (entry.kind === "session") recovery.sessionId = entry.sessionId;
-    if (entry.kind === "phase") recovery.progress = { ...recovery.progress, ...entry.progress };
+    if (entry.kind === "phase")
+      recovery.progress = { ...recovery.progress, ...entry.progress, reply: entry.progress.reply };
     if (entry.kind === "stop_requested") recovery.stopRequestedAt ??= entry.at;
+    if (entry.kind === "interrupt_requested") recovery.interruptRequestedAt = entry.at;
+    if (entry.kind === "interrupt_failed") recovery.interruptRequestedAt = undefined;
     return {
       ...stint,
       recovery,
+      ...(entry.kind === "attempt" &&
+      stint.recovery?.attempt &&
+      stint.recovery.attempt.id !== entry.attempt.id
+        ? {
+            events: [
+              ...stint.events,
+              { type: "other" as const, kind: "attempt_boundary", update: {} },
+            ],
+          }
+        : {}),
+      ...(entry.kind === "phase" && entry.progress.phase === "work" && !stint.firstAgentTurnAt
+        ? { firstAgentTurnAt: entry.at }
+        : {}),
       ...((entry.kind === "resume" &&
         ["resuming", "suspending", "suspended"].includes(entry.state)) ||
       entry.kind === "stop_requested"
         ? {
-            events: stint.events.map((event) =>
-              event.type === "permission_request"
-                ? { ...event, binding: "reconnecting" as const }
-                : event,
-            ),
+            events: [
+              ...stint.events.map((event) =>
+                event.type === "permission_request"
+                  ? { ...event, binding: "reconnecting" as const }
+                  : event,
+              ),
+              ...(questionOutcome
+                ? [...pendingQuestions].map(
+                    (requestId): StintEvent => ({
+                      type: "question_answer",
+                      requestId,
+                      answers: {},
+                      outcome: questionOutcome,
+                    }),
+                  )
+                : []),
+            ],
           }
-        : {}),
+        : questionOutcome
+          ? {
+              events: [
+                ...stint.events,
+                ...[...pendingQuestions].map(
+                  (requestId): StintEvent => ({
+                    type: "question_answer",
+                    requestId,
+                    answers: {},
+                    outcome: questionOutcome,
+                  }),
+                ),
+              ],
+            }
+          : {}),
       ...(entry.kind === "phase"
         ? {
             ...(entry.progress.handoff === undefined ? {} : { handoff: entry.progress.handoff }),
@@ -370,11 +566,50 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
   if (entry.type === "event")
     return {
       ...stint,
+      ...(!stint.firstAgentTurnAt &&
+      ((entry.event.type === "conversation_state" && entry.event.state === "working") ||
+        entry.event.type === "message_delta" ||
+        entry.event.type === "thought_delta" ||
+        entry.event.type === "thought" ||
+        entry.event.type === "tool_call" ||
+        entry.event.type === "tool_call_update" ||
+        entry.event.type === "plan" ||
+        (entry.event.type === "message" &&
+          !entry.event.id.startsWith("agent-preparation-") &&
+          !entry.event.id.startsWith("setup-") &&
+          !entry.event.message?.code.startsWith("agent.source.") &&
+          !entry.event.message?.code.startsWith("agent.reason.") &&
+          ![
+            "agent.executableDetails",
+            "stream.wroteWorkflow",
+            "stream.installDependencies",
+            "stream.dependenciesReady",
+          ].includes(entry.event.message?.code ?? "")))
+        ? { firstAgentTurnAt: entry.at }
+        : {}),
+      ...((entry.event.type === "conversation_state" && entry.event.state === "working") ||
+      (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
+      (entry.event.type === "developer_message" && entry.event.delivery === undefined)
+        ? {
+            currentTurnStartedAt:
+              entry.event.type === "conversation_state" ? (entry.event.at ?? entry.at) : entry.at,
+          }
+        : {}),
+      ...(entry.event.type === "conversation_state"
+        ? { waiting: entry.event.state === "waiting", finishing: entry.event.state === "finishing" }
+        : (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
+            (entry.event.type === "developer_message" && entry.event.delivery === undefined)
+          ? { waiting: false }
+          : {}),
       events: mergeStintEvent(
         stint.events,
         entry.event.type === "permission_request"
           ? { ...entry.event, raisedAt: entry.event.raisedAt ?? entry.at }
-          : entry.event,
+          : entry.event.type === "conversation_state" ||
+              entry.event.type === "message" ||
+              entry.event.type === "message_delta"
+            ? { ...entry.event, at: entry.event.at ?? entry.at }
+            : entry.event,
       ),
     };
   return {
@@ -391,7 +626,15 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     ...(entry.handoffError ? { handoffError: entry.handoffError } : {}),
     ...(entry.handoffErrorMessage ? { handoffErrorMessage: entry.handoffErrorMessage } : {}),
     ...(entry.error ? { error: entry.error } : {}),
-    ...(entry.errorMessage ? { errorMessage: entry.errorMessage } : {}),
+    ...(entry.errorMessage
+      ? { errorMessage: entry.errorMessage }
+      : entry.status === "preparation-failed" &&
+          entry.error === "Start connection closed during preparation."
+        ? { errorMessage: { code: "agent.preparationConnectionClosed" as const } }
+        : entry.status === "preparation-failed" &&
+            entry.error === "Agent source must be selected before launch."
+          ? { errorMessage: { code: "agent.preparationSourceRequired" as const } }
+          : {}),
   };
 }
 
@@ -431,6 +674,73 @@ export function isStintEvent(value: unknown): value is StintEvent {
   if (!value || typeof value !== "object") return false;
   const event = value as Record<string, unknown>;
   if (isRichStintEvent(event)) return true;
+  if (event.type === "developer_message")
+    return (
+      typeof event.id === "string" &&
+      typeof event.text === "string" &&
+      (event.priority === undefined || event.priority === "plan-revision") &&
+      (event.delivery === undefined ||
+        ["queued", "delivered", "undelivered", "uncertain", "withdrawn"].includes(
+          String(event.delivery),
+        ))
+    );
+  if (event.type === "reply_delivery")
+    return (
+      typeof event.id === "string" &&
+      ["delivered", "undelivered", "uncertain", "withdrawn"].includes(String(event.delivery))
+    );
+  if (event.type === "reply_edit")
+    return typeof event.id === "string" && typeof event.text === "string";
+  if (event.type === "conversation_state")
+    return (
+      ["working", "waiting", "finishing"].includes(String(event.state)) &&
+      (event.at === undefined || typeof event.at === "string")
+    );
+  if (event.type === "collaboration")
+    return (event.mode === "plan" || event.mode === "default") && typeof event.reason === "string";
+  if (event.type === "question_request")
+    return (
+      typeof event.requestId === "string" &&
+      typeof event.message === "string" &&
+      !!event.schema &&
+      typeof event.schema === "object" &&
+      !Array.isArray(event.schema) &&
+      (event.automatic === undefined || event.automatic === false) &&
+      Array.isArray(event.questions) &&
+      event.questions.every(
+        (question: Record<string, unknown>) =>
+          question &&
+          typeof question.id === "string" &&
+          typeof question.title === "string" &&
+          typeof question.prompt === "string" &&
+          typeof question.multiSelect === "boolean" &&
+          typeof question.allowOther === "boolean" &&
+          typeof question.required === "boolean" &&
+          Array.isArray(question.options) &&
+          question.options.every(
+            (option: Record<string, unknown>) =>
+              option &&
+              (typeof option.value === "string" || typeof option.value === "boolean") &&
+              typeof option.label === "string" &&
+              (option.description === undefined || typeof option.description === "string"),
+          ),
+      )
+    );
+  if (event.type === "question_answer")
+    return (
+      typeof event.requestId === "string" &&
+      ["accept", "decline", "cancel", "expired"].includes(String(event.outcome)) &&
+      !!event.answers &&
+      typeof event.answers === "object" &&
+      !Array.isArray(event.answers) &&
+      Object.values(event.answers as Record<string, unknown>).every(
+        (value) =>
+          typeof value === "string" ||
+          typeof value === "boolean" ||
+          (typeof value === "number" && Number.isFinite(value)) ||
+          (Array.isArray(value) && value.every((item) => typeof item === "string")),
+      )
+    );
   if (event.type === "permission_delivery")
     return (
       typeof event.requestId === "string" &&
@@ -461,13 +771,15 @@ export function isStintEvent(value: unknown): value is StintEvent {
         !Array.isArray(event.update)
     : (event.type === "message" || event.type === "thought") &&
         typeof event.id === "string" &&
-        typeof event.text === "string";
+        typeof event.text === "string" &&
+        (event.type !== "message" || event.at === undefined || typeof event.at === "string");
 }
 
 export function isStintLogEntry(value: unknown): value is StintLogEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   if (typeof entry.at !== "string") return false;
+  if (entry.type === "interrupted") return !Number.isNaN(Date.parse(entry.at));
   if (entry.type === "recovery") return isStintRecoveryEntry(entry);
   if (entry.type === "handoff_answered")
     return (
@@ -482,7 +794,8 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     return (
       (event.type === "message_delta" || event.type === "thought_delta") &&
       typeof event.id === "string" &&
-      typeof event.text === "string"
+      typeof event.text === "string" &&
+      (event.at === undefined || typeof event.at === "string")
     );
   }
   if (entry.type === "ended")
@@ -507,12 +820,15 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     ["id", "workItem", "stage", "agent", "baseCommit"].every(
       (key) => typeof stint[key] === "string",
     ) &&
+    (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
     (stint.ticket === null ||
       (Number.isSafeInteger(stint.ticket) && (stint.ticket as number) > 0)) &&
     typeof worktree?.path === "string" &&
     typeof worktree.branch === "string" &&
     typeof brief?.prompt === "string" &&
     (brief.permissionLevel === undefined || isPermissionLevel(brief.permissionLevel)) &&
+    (brief.language === undefined || brief.language === "en" || brief.language === "zh-CN") &&
+    (brief.questions === undefined || typeof brief.questions === "boolean") &&
     (brief.developerNotes === undefined ||
       (Array.isArray(brief.developerNotes) &&
         brief.developerNotes.every(
@@ -564,7 +880,8 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
   const date = (value: unknown) => text(value) && !Number.isNaN(Date.parse(value));
   const common = ["type", "version", "at", "kind"];
   if (entry.version !== 1 || !date(entry.at)) return false;
-  if (entry.kind === "stop_requested") return keys(entry, common);
+  if (["stop_requested", "interrupt_requested", "interrupt_failed"].includes(String(entry.kind)))
+    return keys(entry, common);
   if (entry.kind === "resume")
     return (
       keys(entry, [...common, "state", "reason"]) &&
@@ -607,6 +924,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
       record(progress) &&
       keys(progress, [
         "phase",
+        "reply",
         "status",
         "error",
         "errorMessage",
@@ -615,7 +933,8 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         "handoffError",
         "findings",
       ]) &&
-      ["work", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
+      ["work", "waiting", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
+      (progress.reply === undefined || text(progress.reply)) &&
       (progress.status === undefined ||
         (progress.phase === "finalization" &&
           ["finished", "stopped", "failed", "interrupted"].includes(String(progress.status)))) &&

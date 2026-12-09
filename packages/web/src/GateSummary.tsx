@@ -19,7 +19,7 @@ export function GateSummary({
   onSuccess?: () => void;
 }) {
   const { t } = useLanguage();
-  const { saving, message, error, refreshNeeded, act } = useGateAction(
+  const { saving, message, error, refreshNeeded, act, confirmationDialog } = useGateAction(
     item,
     workflows,
     false,
@@ -69,6 +69,7 @@ export function GateSummary({
         )}
         <Button onClick={onOpen}>{t.needsYou.openGate}</Button>
       </div>
+      {confirmationDialog}
       {message && <p role="status">{message}</p>}
       {error && (
         <p role="alert" className="text-attention-foreground">

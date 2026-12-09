@@ -38,6 +38,49 @@ function DrawerExample({ worktree = false }: { worktree?: boolean }) {
   );
 }
 
+test("picker and permission Escape stay inside the work item", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const fetcher = vi.fn(
+    async (_url: RequestInfo | URL) =>
+      new Response(JSON.stringify({ agents: {} }), { status: 200 }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const item = indexProject(createMemoryRepoFiles({ ".scratch/first/spec.md": "# First" }), {
+    name: "Project",
+  }).workItems[0];
+  const stint = { ...recoveryStint("resumed"), workItem: item.slug, waiting: false, events: [] };
+  item.activeStint = stint;
+  item.stints = [summarizeStint(stint)];
+  const onClose = vi.fn();
+  const user = userEvent.setup();
+  render(<WorkItemDrawer item={item} agents={[codexProfile]} onClose={onClose} conversation />);
+  const model = await screen.findByRole("button", { name: "Model" });
+  await user.click(model);
+  const search = screen.getByRole("searchbox", { name: "Search models" });
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  expect(screen.getByRole("menu")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(search).toBeVisible();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(search).not.toBeInTheDocument());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  const reply = screen.getByRole("textbox", { name: "Reply to the agent" });
+  reply.focus();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(true),
+  );
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 test("the drawer is portalled, contains keyboard focus and returns it after dismissal", async () => {
   const user = userEvent.setup();
   const { container } = render(<DrawerExample />);
@@ -111,6 +154,7 @@ test("Escape immediately after the close tooltip disappears dismisses the drawer
   await user.click(opener);
   const drawer = screen.getByRole("dialog", { name: "First" });
   await user.tab({ shift: true });
+  await user.tab();
   await user.tab();
   const close = screen.getByRole("button", { name: "Close work item" });
   expect(close).toHaveFocus();
@@ -435,7 +479,7 @@ test("wide screens dock the detail, focus its close button and restore the opene
 });
 
 test.each([
-  ["stage", "spec", false, false, false, "Start stint", 1],
+  ["stage", "spec", false, false, false, "Start Spec stint", 1],
   ["ticket", "implement", true, false, false, "Start stint", 1],
   ["review", "review", false, false, true, "Open review", 1],
   ["read-only", "spec", false, true, true, "Start stint", 0],
@@ -478,7 +522,7 @@ test.each([
 );
 
 test.each([false, true])(
-  "permission banner appears only in the Sheet (docked=%s)",
+  "permission banner is absent inside the work item (docked=%s)",
   async (docked) => {
     vi.stubGlobal("matchMedia", () => ({
       matches: docked,
@@ -504,12 +548,8 @@ test.each([false, true])(
     const banner = screen.queryByRole("button", {
       name: "Permission requests need your attention",
     });
-    if (docked) expect(banner).not.toBeInTheDocument();
-    else {
-      expect(banner).toBeInTheDocument();
-      if (banner) await userEvent.setup().click(banner);
-      expect(openNeedsYou).toHaveBeenCalledOnce();
-    }
+    expect(banner).not.toBeInTheDocument();
+    expect(openNeedsYou).not.toHaveBeenCalled();
   },
 );
 
@@ -543,7 +583,7 @@ test("the disabled stage action retains its full accessible reason beside review
   item.activeStint = active;
   item.worktreePath = "/tree";
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
-  const start = screen.getByRole("button", { name: "Start stint" });
+  const start = screen.getByRole("button", { name: /^Start(?: .+)? stint$/ });
   const reason = "A stint is already active for this work item.";
   expect(start).toBeDisabled();
   expect(start).toHaveAccessibleDescription(reason);
@@ -686,14 +726,16 @@ test("mark as shipped supports keyboard, cancellation, coded errors and confirma
   });
   vi.stubGlobal("fetch", fetcher);
   const view = render(<WorkItemDrawer item={item} mainHead="abcdef123" onClose={() => {}} />);
-  const trigger = screen.getByRole("button", { name: "Mark as shipped" });
+  const trigger = screen.getByRole("button", { name: "More actions" });
   trigger.focus();
   await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "Mark as shipped" }));
   let dialog = screen.getByRole("dialog", { name: "Mark as shipped" });
   expect(within(dialog).getByLabelText("Merge commit")).toHaveValue("abcdef123");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(trigger).toHaveFocus();
   await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("menuitem", { name: "Mark as shipped" }));
   dialog = screen
     .getAllByRole("dialog", { name: "Mark as shipped" })
     .find((entry) => entry.getAttribute("data-state") === "open") as HTMLElement;
@@ -786,10 +828,10 @@ test("tabs navigate by keyboard, show contents and select startable tickets", as
   expect(screen.queryByText("Ready body")).not.toBeInTheDocument();
   await user.click(screen.getByText("02 · Ready"));
   expect(screen.getByText("Ready body")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Start stint" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveLength(2);
   for (const name of ["01 · Next", "03 · Blocked", "04 · Done"]) {
     await user.click(tickets.getByText(name));
-    expect(screen.getAllByRole("button", { name: "Start stint" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Start(?: .+)? stint$/ })).toHaveLength(1);
   }
 });
 
@@ -1140,5 +1182,62 @@ test("overview defers gate details and agents while keeping summary and footer",
     });
   } finally {
     MotionGlobalConfig.skipAnimations = true;
+  }
+});
+
+test("mark shipped is in the header only for eligible local items and the empty footer is omitted", async () => {
+  const user = userEvent.setup();
+  const item = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: clarify\n",
+    }),
+    { name: "Project" },
+  ).workItems[0];
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  expect(document.querySelector(".drawer-footer")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.getByRole("menuitem", { name: "Mark as shipped" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  const cases = [
+    { item, localTracker: false },
+    {
+      item: { ...item, github: { number: 1 } as NonNullable<typeof item.github> },
+      localTracker: true,
+    },
+    { item: { ...item, worktreePath: "/worktree" }, localTracker: true },
+    {
+      item: { ...item, merged: { at: "2026-01-01", commit: "abc", outside: true as const } },
+      localTracker: true,
+    },
+    {
+      item: { ...item, activeStint: { ...recoveryStint(), status: "running" as const } },
+      localTracker: true,
+    },
+    {
+      item: {
+        ...item,
+        stints: [{ ...summarizeStint(recoveryStint()), status: "running" as const }],
+      },
+      localTracker: true,
+    },
+  ];
+  for (const entry of cases) {
+    view.rerender(
+      <WorkItemDrawer
+        item={entry.item}
+        localTracker={entry.localTracker}
+        onClose={() => {}}
+        conversation
+      />,
+    );
+    const more = screen.queryByRole("button", { name: "More actions" });
+    if (more) {
+      await user.click(more);
+      expect(screen.queryByRole("menuitem", { name: "Mark as shipped" })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+    }
+    expect(document.querySelector(".drawer-footer")?.textContent ?? "").not.toContain(
+      "Mark as shipped",
+    );
   }
 });

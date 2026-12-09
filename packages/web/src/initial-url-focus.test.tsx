@@ -21,6 +21,6 @@ test("an initial URL-opened panel leaves focus alone", () => {
     { name: "Project" },
   );
   render(<Board snapshot={snapshot} />);
-  expect(screen.getByRole("complementary", { name: "First work item" })).toBeInTheDocument();
+  expect(screen.getByRole("main", { name: "First work item" })).toBeInTheDocument();
   expect(document.body).toHaveFocus();
 });

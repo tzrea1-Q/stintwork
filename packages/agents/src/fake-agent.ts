@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type SessionUpdate,
+  type ElicitationSchema,
 } from "@agentclientprotocol/sdk";
 import type { FakeAgentStep } from "./testing.js";
 import { toAcpReadable } from "./stdio.js";
@@ -24,7 +25,55 @@ if (options.ignoreSigterm) {
   setInterval(() => {}, 1000);
 }
 const profile = fakeAgentProfiles[(options.profile ?? "codex") as keyof typeof fakeAgentProfiles];
-const briefs = new Map<string, { cwd: string; prompts: number; mode: string | null }>();
+const briefs = new Map<
+  string,
+  {
+    cwd: string;
+    prompts: number;
+    mode: string | null;
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+  }
+>();
+const settings = (brief: {
+  mode: string | null;
+  model?: string;
+  reasoning_effort?: string;
+  speed?: string;
+}) => [
+  {
+    id: options.settingsCategories ? "vendor-mode" : "mode",
+    ...(options.settingsCategories ? { category: "mode" } : {}),
+    name: "Mode",
+    type: "select" as const,
+    currentValue: brief.mode ?? "workspace-write",
+    options: ["read-only", "workspace-write", "agent"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: options.settingsCategories ? "vendor-model" : "model",
+    ...(options.settingsCategories ? { category: "model" } : {}),
+    name: "Model",
+    type: "select" as const,
+    currentValue: brief.model ?? "model-a",
+    options: ["model-a", "model-b"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: options.settingsCategories ? "vendor-effort" : "reasoning_effort",
+    ...(options.settingsCategories ? { category: "thought_level" } : {}),
+    name: "Effort",
+    type: "select" as const,
+    currentValue: brief.reasoning_effort ?? "low",
+    options: ["low", "high"].map((value) => ({ value, name: value })),
+  },
+  {
+    id: "fast-mode",
+    name: "Speed",
+    type: "select" as const,
+    currentValue: brief.speed ?? "off",
+    options: ["off", "on"].map((value) => ({ value, name: value })),
+  },
+];
 const turns = new Map<string, AbortController>();
 const modes =
   profile.capabilities.defaultMode === null
@@ -38,6 +87,8 @@ new AgentSideConnection(
   (client) => ({
     async initialize(request) {
       assert.equal(request.protocolVersion, PROTOCOL_VERSION);
+      if (options.expectElicitation)
+        assert.deepEqual(request.clientCapabilities?.elicitation, { form: {} });
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: !(
@@ -69,18 +120,67 @@ new AgentSideConnection(
         assert.ok(additionalDirectories?.every(isAbsolute));
       }
       const id = randomUUID();
-      briefs.set(id, { cwd, prompts: 0, mode: profile.capabilities.defaultMode });
+      briefs.set(id, {
+        cwd,
+        prompts: 0,
+        mode: profile.capabilities.defaultMode,
+        ...(options.settingsControls
+          ? { model: "model-a", reasoning_effort: "low", speed: "off" }
+          : {}),
+      });
       return {
         sessionId: id,
         ...(modes ? { modes } : {}),
-        configOptions: profile.capabilities.configOptions.map((id) => ({
-          id,
-          name: id,
-          type: "select" as const,
-          currentValue: "fake",
-          options: [{ value: "fake", name: "Fake value" }],
-        })),
+        configOptions: [
+          ...(options.settingsControls ? settings({ mode: profile.capabilities.defaultMode }) : []),
+          ...(options.collaborationMode
+            ? [
+                {
+                  id: "collaboration_mode",
+                  name: "Collaboration mode",
+                  type: "select" as const,
+                  currentValue: "default",
+                  options: [
+                    { value: "default", name: "Default" },
+                    { value: "plan", name: "Plan" },
+                  ],
+                },
+              ]
+            : []),
+        ],
       };
+    },
+    async setSessionConfigOption({ sessionId, configId, value }) {
+      if ((configId === "model" || configId === "vendor-model") && options.modelProbeDelayMs)
+        await delay(options.modelProbeDelayMs);
+      if (
+        options.settingsControls &&
+        [
+          "mode",
+          "model",
+          "reasoning_effort",
+          "fast-mode",
+          "vendor-mode",
+          "vendor-model",
+          "vendor-effort",
+        ].includes(configId)
+      ) {
+        const brief = briefs.get(sessionId);
+        assert.ok(brief);
+        assert.equal(typeof value, "string");
+        if (configId === "mode" || configId === "vendor-mode") brief.mode = value as string;
+        else if (configId === "model" || configId === "vendor-model") brief.model = value as string;
+        else if (configId === "reasoning_effort" || configId === "vendor-effort")
+          brief.reasoning_effort = value as string;
+        else brief.speed = value as string;
+        return { configOptions: settings(brief) };
+      }
+      assert.equal(configId, "collaboration_mode");
+      assert.equal(value, "plan");
+      const brief = briefs.get(sessionId);
+      assert.ok(brief);
+      brief.mode = "plan";
+      return { configOptions: [] };
     },
     async setSessionMode({ sessionId, modeId }) {
       assert.ok(profile.capabilities.modes.includes(modeId), "Agent must offer the selected mode.");
@@ -120,6 +220,7 @@ new AgentSideConnection(
                 controller.signal.addEventListener("abort", () => resolveHang(), { once: true });
             });
           else if (step.type === "expect-mode") assert.equal(brief.mode, step.mode);
+          else if (step.type === "expect-setting") assert.equal(brief[step.setting], step.value);
           else if (step.type === "expect-prompt")
             assert.ok(
               prompt.some(
@@ -154,6 +255,35 @@ new AgentSideConnection(
               ],
               { cwd: brief.cwd },
             );
+          } else if (step.type === "question") {
+            if (step.crashAfterMs) setTimeout(() => process.exit(23), step.crashAfterMs);
+            const response = await client.createElicitation(
+              step.mode === "form"
+                ? {
+                    sessionId,
+                    mode: "form",
+                    message: "Choose",
+                    requestedSchema: (step.schema as ElicitationSchema | undefined) ?? {
+                      type: "object",
+                      properties: { choice: { type: "string", enum: ["one", "two"] } },
+                      required: ["choice"],
+                    },
+                    _meta: { test: true },
+                  }
+                : {
+                    sessionId,
+                    mode: "url",
+                    message: "Visit",
+                    url: "https://example.invalid",
+                    elicitationId: "url-1",
+                  },
+            );
+            if (step.resultPath) {
+              const { writeFile } = await import("node:fs/promises");
+              await writeFile(resolve(brief.cwd, step.resultPath), JSON.stringify(response));
+            }
+            assert.deepEqual(response, step.expected);
+            if (response.action === "cancel") return { stopReason: "cancelled" };
           } else if (step.type === "permission") {
             const permissionOptions = step.options ?? profile.capabilities.permissionOptions;
             assert.ok(permissionOptions?.length, "This profile needs explicit permission options.");

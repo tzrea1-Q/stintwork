@@ -11,6 +11,7 @@ const execute = promisify(execFile);
 const mode = process.env.FAKE_MODE ?? 'normal';
 const sessions = new Map();
 const pending = new Map();
+let clientCapabilities;
 const options = [
   { optionId: 'allow-once-id', kind: 'allow_once', name: 'Allow once' },
   { optionId: 'reject-once-id', kind: 'reject_once', name: 'Reject once' },
@@ -41,6 +42,7 @@ new AgentSideConnection((client) => {
   };
   return {
     initialize(request) {
+      clientCapabilities = request.clientCapabilities;
       assert.equal(request.protocolVersion, PROTOCOL_VERSION);
       assert.deepEqual(request.clientCapabilities.fs, { readTextFile: true, writeTextFile: true });
       assert.equal(request.clientCapabilities.terminal, false);
@@ -71,17 +73,25 @@ new AgentSideConnection((client) => {
         sessionId,
         modes: { currentModeId: 'default', availableModes: [
           { id: 'default', name: 'Default' },
+          ...(['plan_config', 'reject_default', 'no_plan'].includes(mode) ? [] : [{ id: 'plan', name: 'Plan' }]),
           ...(mode === 'no_ask_mode' ? [] : [{ id: 'read-only', name: 'Read only' }]),
         ] },
         models: { currentModelId: 'fake-model', availableModels: [{ modelId: 'fake-model', name: 'Fake model' }] },
-        configOptions: [],
+        configOptions: ['plan_config', 'reject_default'].includes(mode) ? [{ id: 'collaboration_mode', name: 'Collaboration mode', category: 'mode', type: 'select', currentValue: 'default', options: [{ group: 'modes', name: 'Modes', options: [{ value: 'plan', name: 'Plan' }, { value: 'default', name: 'Default' }] }] }] : [],
       };
     },
     async setSessionMode({ sessionId, modeId }) {
-      assert.ok(['default', 'read-only'].includes(modeId));
+      assert.ok(['default', 'read-only', 'plan'].includes(modeId));
       assert.notEqual(mode, 'no_ask_mode');
       sessions.get(sessionId).modeId = modeId;
       return {};
+    },
+    async setSessionConfigOption({ sessionId, configId, value }) {
+      assert.equal(configId, 'collaboration_mode');
+      assert.ok(['plan', 'default'].includes(value));
+      if (mode === 'reject_default' && value === 'default') throw new Error('fake default switch rejected');
+      sessions.get(sessionId).modeId = value;
+      return { configOptions: [] };
     },
     loadSession: (request) => restore(request, 'load'),
     resumeSession: (request) => restore(request, 'resume'),
@@ -113,7 +123,19 @@ new AgentSideConnection((client) => {
           pending.set(sessionId, { timer, resolvePrompt });
         });
       }
-      if (text.includes('README.md')) {
+      if (text.includes('structured question tool')) {
+        assert.deepEqual(clientCapabilities.elicitation, { form: {} });
+        const request = { sessionId, mode: 'form', message: 'Choose and explain', requestedSchema: { type: 'object', properties: { choice: { type: 'string', enum: ['first', 'second'] }, other: { type: 'string', oneOf: [{ const: 'alpha', title: 'Alpha' }, { const: 'beta', title: 'Beta' }] }, note: { type: 'string' }, picks: { type: 'array', items: { type: 'string', enum: ['one', 'two'] } } } }, _meta: { probe: true } };
+        const response = await client.createElicitation(request);
+        assert.deepEqual(response, { action: 'accept', content: { choice: 'first', other: 'alpha', note: 'probe answer', picks: ['one'] } });
+        await client.completeElicitation({ elicitationId: 'fake-question' });
+        await message(sessionId, 'Answered');
+      } else if (text.includes('probe-plan-edit.txt')) {
+        const toolCall = { toolCallId: 'edit-tool', title: 'Create probe file', kind: 'edit', status: 'pending' };
+        await client.requestPermission({ sessionId, toolCall, options });
+        if (session.modeId === 'default') await writeFile(join(session.cwd, 'probe-plan-edit.txt'), 'ok');
+        await message(sessionId, session.modeId === 'default' ? 'Created' : 'Plan mode did not edit');
+      } else if (text.includes('README.md')) {
         const full = await client.readTextFile({ sessionId, path: join(session.cwd, 'README.md') });
         assert.equal(full.content.split('\n').length, 3);
         const line = await client.readTextFile({ sessionId, path: join(session.cwd, 'README.md'), line: 2, limit: 1 });

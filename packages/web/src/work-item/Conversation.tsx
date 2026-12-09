@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/ChatView.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/timelineViewport.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineSystemDivider.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineUserMessageRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+
+import {
+  pendingStintPermissions,
+  pendingStintQuestions,
+  type Stint,
+  type StintSummary,
+} from "@stintwork/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RefObject, UIEvent } from "react";
+import { Shield } from "lucide-react";
+import { agentName } from "../agent-name";
+import { StageBriefPreview } from "../BriefPreview";
+import { HandoffCard } from "../HandoffCard";
+import {
+  CoreTextError,
+  readResponseJson,
+  renderCoreText,
+  useErrorText,
+  useLanguage,
+} from "../i18n/language";
+import { stageName } from "../i18n/workflow-names";
+import { StintStream } from "../StintStream";
+import { fullTime } from "../time";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
+import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
+import {
+  deriveTimelineRows,
+  followAfterDisclosureScroll,
+  followAfterScroll,
+  resolveDisclosureScrollTop,
+  resolveTimelineIsAtEnd,
+} from "./timeline/rows";
+import { formatDuration } from "./timeline/duration";
+import { InspectionPanel } from "./InspectionPanel";
+import type { DrawerState } from "./useDrawerState";
+
+export function conversationSegments(stints: StintSummary[], active: Stint | null) {
+  const byId = new Map(stints.map((stint) => [stint.id, stint]));
+  if (active) byId.set(active.id, active);
+  return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+export function segmentLabel(stint: StintSummary, state: DrawerState) {
+  const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+  return [
+    stage ? stageName(state.workflow, stage, state.t) : stint.stage,
+    agentName(stint.agent, state.agents),
+    stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function Segment({
+  stint,
+  state,
+  last,
+}: {
+  stint: StintSummary;
+  state: DrawerState;
+  last: boolean;
+}) {
+  const { language } = useLanguage();
+  const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
+  const [replay, setReplay] = useState<Stint | null>(null);
+  const [error, setError] = useErrorText();
+  useEffect(() => {
+    if (active || stint.status === "preparation-failed") return;
+    const controller = new AbortController();
+    setReplay(null);
+    setError("");
+    void (async () => {
+      try {
+        const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}`, {
+          signal: controller.signal,
+        });
+        const body = await readResponseJson(response);
+        if (!response.ok) throw new CoreTextError(body, state.t.stints.readHistoryFailed);
+        if (stint.status !== "running" && body.stint.status === "running")
+          throw new Error(state.t.stints.staleHistory);
+        if (!controller.signal.aborted) setReplay(body.stint);
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          setError(cause instanceof Error ? cause : state.t.stints.readHistoryFailed);
+      }
+    })();
+    return () => controller.abort();
+  }, [
+    active,
+    stint.id,
+    stint.status,
+    setError,
+    state.t.stints.readHistoryFailed,
+    state.t.stints.staleHistory,
+  ]);
+  const recorded = active ?? replay;
+  const preparation =
+    recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
+  if (stint.status === "preparation-failed")
+    return (
+      <li className="min-w-0 border-t border-border py-2 text-muted-foreground">
+        <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
+        <AnimatedDisclosure
+          label={`${segmentLabel(stint, state)} · ${state.t.stints.statuses[stint.status]}`}
+        >
+          <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+          {stint.error && <p>{renderCoreText(stint.errorMessage, stint.error, state.t)}</p>}
+        </AnimatedDisclosure>
+      </li>
+    );
+  return (
+    <li className="min-w-0 border-t border-border py-5">
+      <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
+      <AnimatedDisclosure
+        className="mb-3 border-b border-border pb-2 text-muted-foreground"
+        label={
+          <>
+            {segmentLabel(stint, state)} ·{" "}
+            <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+          </>
+        }
+      >
+        <Badge variant="secondary">
+          {active && pendingStintPermissions(active).length
+            ? state.t.conversation.permissionPending
+            : active && pendingStintQuestions(active).length
+              ? state.t.conversation.inputRequested
+              : active?.finishing
+                ? state.t.conversation.collectingHandoff
+                : active?.waiting
+                  ? state.t.conversation.waiting
+                  : state.t.stints.statuses[stint.status]}
+        </Badge>
+        {recorded?.brief?.language && (
+          <p>
+            {state.t.conversation.agentLanguage}:{" "}
+            {recorded.brief.language === "en" ? "English" : "简体中文"}
+          </p>
+        )}
+        {preparation?.kind === "worktree-setup" && (
+          <div>
+            <p>
+              {state.t.timeline.ready(agentName(stint.agent, state.agents))}
+              {preparation.duration === undefined
+                ? ""
+                : ` · ${formatDuration(preparation.duration, state.t)}`}
+            </p>
+            {preparation.events.map((event) =>
+              event.type === "message" ? (
+                <p key={event.id}>{renderCoreText(event.message, event.text, state.t)}</p>
+              ) : null,
+            )}
+          </div>
+        )}
+      </AnimatedDisclosure>
+      {recorded && (
+        <StintStream
+          stint={recorded}
+          replay={!active}
+          conversation
+          briefStage={(() => {
+            const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+            return stage ? stageName(state.workflow, stage, state.t) : stint.stage;
+          })()}
+          briefIntent={state.item.intent}
+          profile={state.agents.find((agent) => agent.id === stint.agent)}
+        />
+      )}
+      {error && <p role="alert">{error}</p>}
+      {!active && <HandoffCard stint={stint} compact />}
+      {state.item.reviewDecisions
+        ?.filter(
+          (decision) =>
+            decision.kind === "memory-proposal" &&
+            (decision.status === "accepted" || decision.status === "rejected"),
+        )
+        .map((decision) => {
+          try {
+            const identity: unknown = JSON.parse(decision.id.slice("memory-proposal:".length));
+            if (!Array.isArray(identity)) return null;
+            const [stintId, path] = identity;
+            return stintId === stint.id && typeof path === "string" ? (
+              <p key={decision.id} className="py-2 text-sm text-muted-foreground">
+                {decision.status === "accepted"
+                  ? state.t.conversation.acceptedMemory
+                  : state.t.conversation.rejectedMemory}{" "}
+                {path}
+              </p>
+            ) : null;
+          } catch {
+            return null;
+          }
+        })}
+      {state.item.memoryProposals
+        ?.filter((proposal) => proposal.stintId === stint.id)
+        .map((proposal) => (
+          <p key={proposal.id} className="py-2 text-sm text-muted-foreground">
+            {proposal.path} · <Shield className="inline size-3 text-attention-foreground" />{" "}
+            <span className="text-xs text-attention-foreground">
+              {state.t.conversation.waitingApproval}
+            </span>
+          </p>
+        ))}
+
+      {last &&
+        !state.item.activeStint &&
+        stint.stage === state.item.stage &&
+        stint.status === "finished" &&
+        state.gate.nextStage && (
+          <p className="py-2 text-sm text-muted-foreground">
+            {state.t.stints.conversationGate(
+              state.stage ? stageName(state.workflow, state.stage, state.t) : stint.stage,
+            )}{" "}
+            · <Shield className="inline size-3 text-attention-foreground" />{" "}
+            <span className="text-xs text-attention-foreground">
+              {state.t.conversation.waitingApproval}
+            </span>
+          </p>
+        )}
+      {last &&
+        (() => {
+          const approval = state.item.stages[stint.stage]?.approved;
+          const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
+          const next =
+            state.workflow.stages[
+              state.workflow.stages.findIndex((entry) => entry.id === stint.stage) + 1
+            ];
+          if (
+            !stage ||
+            !approval ||
+            typeof approval !== "object" ||
+            !("by" in approval) ||
+            !("at" in approval) ||
+            !("commit" in approval) ||
+            typeof approval.by !== "string" ||
+            typeof approval.at !== "string" ||
+            typeof approval.commit !== "string"
+          )
+            return null;
+          return (
+            <div className="my-6 space-y-2 text-center text-sm text-muted-foreground">
+              {next && (
+                <>
+                  <h3 className="flex items-center gap-3 text-base font-semibold text-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                    <span className="rounded-full bg-muted px-3 py-1">
+                      {stageName(state.workflow, next, state.t)}
+                    </span>
+                  </h3>
+                  <p>{state.t.conversation.stageOutput[next.column]}</p>
+                </>
+              )}
+              <p>
+                <span>
+                  {state.t.conversation.closeStage.approved(
+                    stageName(state.workflow, stage, state.t),
+                    next ? stageName(state.workflow, next, state.t) : "",
+                  )}
+                </span>{" "}
+                · {approval.by} ·{" "}
+                <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
+                <code>{approval.commit.slice(0, 7)}</code>
+              </p>
+            </div>
+          );
+        })()}
+    </li>
+  );
+}
+
+export function Conversation({
+  state,
+  docked,
+  inspectionOpen,
+  setInspectionOpen,
+  inspectionButton,
+}: {
+  state: DrawerState;
+  docked: boolean;
+  inspectionOpen: boolean;
+  setInspectionOpen: (open: boolean) => void;
+  inspectionButton: RefObject<HTMLButtonElement>;
+}) {
+  const { item, t } = state;
+  const segments = conversationSegments(item.stints, item.activeStint);
+  const viewport = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const scrollbarNavigation = useRef(false);
+  const disclosureSuspended = useRef(false);
+  const navigatingToEnd = useRef<number | null>(null);
+  const disclosureAnchor = useRef<{ summary: HTMLElement; offset: number } | null>(null);
+  const touchY = useRef<number | null>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A different work item starts at its latest row.
+  useLayoutEffect(() => {
+    following.current = true;
+    disclosureSuspended.current = false;
+    navigatingToEnd.current = null;
+    disclosureAnchor.current = null;
+    setAtEnd(true);
+    const element = viewport.current;
+    const body = content.current;
+    if (!element || !body) return;
+    body.style.paddingBottom = "";
+    const follow = () => {
+      if (following.current) {
+        element.scrollTop = element.scrollHeight;
+        setAtEnd(true);
+      } else if (disclosureAnchor.current && element.contains(disclosureAnchor.current.summary)) {
+        const { summary, offset } = disclosureAnchor.current;
+        const target = resolveDisclosureScrollTop(
+          element.scrollTop,
+          summary.getBoundingClientRect().top - element.getBoundingClientRect().top,
+          offset,
+        );
+        const extra = target - Math.max(0, element.scrollHeight - element.clientHeight);
+        if (extra > 0.5)
+          body.style.paddingBottom = `${(Number.parseFloat(getComputedStyle(body).paddingBottom) || 0) + extra}px`;
+        element.scrollTop = target;
+      }
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(body);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      body.style.paddingBottom = "";
+    };
+  }, [item.slug]);
+  useLayoutEffect(() => {
+    if (following.current && viewport.current)
+      viewport.current.scrollTop = viewport.current.scrollHeight;
+  });
+  useEffect(() => {
+    const release = () => {
+      scrollbarNavigation.current = false;
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, []);
+  const onScroll = (event: UIEvent<HTMLElement>) => {
+    const element = viewport.current;
+    if (!element) return;
+    const reachedEnd = resolveTimelineIsAtEnd(
+      element.scrollHeight,
+      element.scrollTop,
+      element.clientHeight,
+    );
+    if (disclosureSuspended.current) {
+      if (
+        scrollbarNavigation.current &&
+        navigatingToEnd.current !== null &&
+        element.scrollTop < navigatingToEnd.current
+      )
+        navigatingToEnd.current = element.scrollTop;
+      const resumed = followAfterDisclosureScroll(
+        reachedEnd,
+        (navigatingToEnd.current !== null && element.scrollTop > navigatingToEnd.current) ||
+          !event.isTrusted,
+      );
+      if (resumed) {
+        following.current = true;
+        disclosureSuspended.current = false;
+        navigatingToEnd.current = null;
+        disclosureAnchor.current = null;
+        if (content.current) content.current.style.paddingBottom = "";
+        element.scrollTop = element.scrollHeight;
+      }
+      setAtEnd(resumed);
+      return;
+    }
+    following.current = followAfterScroll(
+      following.current,
+      reachedEnd,
+      scrollbarNavigation.current || !event.isTrusted,
+    );
+    setAtEnd(following.current);
+  };
+  const releaseFollowing = () => {
+    following.current = false;
+    setAtEnd(false);
+  };
+  const captureDisclosure = (target: EventTarget | null) => {
+    const element = viewport.current;
+    const summary = target instanceof Element ? target.closest("summary") : null;
+    if (!(summary instanceof HTMLElement) || !element?.contains(summary)) return;
+    disclosureAnchor.current = {
+      summary,
+      offset: summary.getBoundingClientRect().top - element.getBoundingClientRect().top,
+    };
+    disclosureSuspended.current = true;
+    navigatingToEnd.current = null;
+    releaseFollowing();
+  };
+  const nestedCanScroll = (
+    target: EventTarget | null,
+    container: HTMLElement,
+    direction: "up" | "down",
+  ) => {
+    let node = target instanceof HTMLElement ? target : null;
+    while (node && node !== container) {
+      if (
+        node.scrollHeight > node.clientHeight &&
+        (direction === "up"
+          ? node.scrollTop > 0
+          : node.scrollTop < node.scrollHeight - node.clientHeight) &&
+        /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)
+      )
+        return true;
+      node = node.parentElement;
+    }
+    return false;
+  };
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <section
+          ref={viewport}
+          onScroll={onScroll}
+          onClickCapture={(event) => captureDisclosure(event.target)}
+          onWheel={(event) => {
+            const element = event.currentTarget;
+            const direction = event.deltaY < 0 ? "up" : "down";
+            if (
+              event.ctrlKey ||
+              event.deltaY === 0 ||
+              nestedCanScroll(event.target, element, direction)
+            )
+              return;
+            disclosureAnchor.current = null;
+            navigatingToEnd.current =
+              direction === "down" &&
+              element.scrollTop < element.scrollHeight - element.clientHeight
+                ? element.scrollTop
+                : null;
+            if (direction === "up" && element.scrollTop > 0) releaseFollowing();
+          }}
+          onPointerDown={(event) => {
+            const element = event.currentTarget;
+            if (
+              event.target === element &&
+              element.getBoundingClientRect().right - event.clientX <=
+                Math.max(16, element.offsetWidth - element.clientWidth)
+            ) {
+              scrollbarNavigation.current = true;
+              navigatingToEnd.current = element.scrollTop;
+              disclosureAnchor.current = null;
+              if (element.scrollTop > 0) releaseFollowing();
+            }
+          }}
+          onTouchStart={(event) => {
+            touchY.current = event.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(event) => {
+            const next = event.touches[0]?.clientY;
+            if (next !== undefined && touchY.current !== null && next !== touchY.current) {
+              const element = event.currentTarget;
+              const direction = next > touchY.current ? "up" : "down";
+              if (!nestedCanScroll(event.target, element, direction)) {
+                disclosureAnchor.current = null;
+                navigatingToEnd.current =
+                  direction === "down" &&
+                  element.scrollTop < element.scrollHeight - element.clientHeight
+                    ? element.scrollTop
+                    : null;
+                if (direction === "up" && element.scrollTop > 0) releaseFollowing();
+              }
+            }
+            touchY.current = next ?? null;
+          }}
+          onKeyDownCapture={(event) => {
+            if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+              captureDisclosure(event.target);
+              if (event.target instanceof Element && event.target.closest("summary")) return;
+            }
+            const element = event.currentTarget;
+            const editable =
+              event.target instanceof HTMLElement &&
+              event.target.closest("input, textarea, select, [contenteditable='true']");
+            const spaceScroll =
+              event.key === " " &&
+              !(
+                event.target instanceof Element &&
+                event.target.closest("button, a, [role='button']")
+              );
+            if (
+              !editable &&
+              (["ArrowDown", "PageDown", "End"].includes(event.key) ||
+                (spaceScroll && !event.shiftKey)) &&
+              !nestedCanScroll(event.target, element, "down")
+            ) {
+              disclosureAnchor.current = null;
+              navigatingToEnd.current =
+                element.scrollTop < element.scrollHeight - element.clientHeight
+                  ? element.scrollTop
+                  : null;
+            }
+            if (
+              (["ArrowUp", "PageUp", "Home"].includes(event.key) ||
+                (spaceScroll && event.shiftKey)) &&
+              element.scrollTop > 0 &&
+              !editable &&
+              !nestedCanScroll(event.target, element, "up")
+            ) {
+              disclosureAnchor.current = null;
+              navigatingToEnd.current = null;
+              releaseFollowing();
+            }
+          }}
+          aria-label={t.conversation.title}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7"
+        >
+          <div
+            ref={content}
+            className={`mx-auto w-full max-w-4xl shrink-0 ${segments.length ? "" : "flex min-h-full flex-1 flex-col items-center justify-center text-center"}`}
+          >
+            <h2 className="sr-only">{t.conversation.title}</h2>
+            {segments.length ? (
+              <ol>
+                {segments.map((stint, index) => (
+                  <Segment
+                    key={stint.id}
+                    stint={stint}
+                    state={state}
+                    last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
+                  />
+                ))}
+              </ol>
+            ) : (
+              <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
+                <p>{t.stints.noStints}</p>
+                {state.showStageAction && state.stage && !item.activeStint && (
+                  <>
+                    <StageBriefPreview
+                      conversational
+                      item={item}
+                      agents={state.agents}
+                      workflows={state.workflows}
+                      githubReadOnly={state.githubReadOnly}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+        {!atEnd && (
+          <Button
+            className="absolute bottom-4 left-1/2 -translate-x-1/2"
+            onClick={() => {
+              following.current = true;
+              disclosureSuspended.current = false;
+              navigatingToEnd.current = null;
+              disclosureAnchor.current = null;
+              if (content.current) content.current.style.paddingBottom = "";
+              setAtEnd(true);
+              if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+            }}
+          >
+            {t.timeline.latest}
+          </Button>
+        )}
+      </div>
+      {/* Composer slot: ticket 02. The existing footer supplies the brief and actions. */}
+      <InspectionPanel
+        state={state}
+        docked={docked}
+        open={inspectionOpen}
+        onOpenChange={setInspectionOpen}
+        trigger={inspectionButton}
+      />
+    </div>
+  );
+}

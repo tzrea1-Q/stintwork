@@ -10,6 +10,7 @@ import {
   createAgentRegistry,
   describeAgents,
   refreshAgentAvailability,
+  type AgentLauncher,
 } from "./index.js";
 import { grokPermissionWarning, readGrokConfig } from "./grok-config.js";
 import { sourceNodeArgs } from "./testing.js";
@@ -104,6 +105,29 @@ test("Grok availability and refresh never await its long native readiness path",
   await writeFile(configPath, 'permission_mode = "manual"');
   expect(agent.capabilities.permissionMode).toBe("manual");
   expect(agent.warnings).toEqual([]);
+});
+
+test("the native preparation handshake forwards the bounded model probe", async () => {
+  const { cwd, configPath } = await fixture();
+  const executable = join(cwd, "grok");
+  await writeFile(executable, "#!/bin/sh\necho 1.0\n");
+  await chmod(executable, 0o755);
+  const seen: string[] = [];
+  const launch = vi.fn<AgentLauncher>((request) => {
+    expect(request.probeModelOptions).toBe(true);
+    expect(request.probeModelOptionsTimeoutMs).toBe(3000);
+    request.onEvent({
+      type: "other",
+      kind: "model_options_probe",
+      update: { model: "a", configOptions: [] },
+    });
+    return { done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} };
+  });
+  await createGrokAgent({ cwd, configPath, env: { ...process.env, PATH: cwd }, launch }).prepare?.({
+    cwd,
+    onModelOptionsProbe: (model) => seen.push(model),
+  });
+  expect(seen).toEqual(["a"]);
 });
 
 test("the native launcher invokes grok agent stdio using the developer's PATH and reports missing installation", async () => {

@@ -221,7 +221,7 @@ export function addShipRoutes(
               { ...github, complete: false, items: [remote] },
             );
             if (action === "merge-local" || action === "merge-pr")
-              assertWorkflowUnchanged(root, initial.workflowPath);
+              await assertWorkflowUnchanged(root, initial.workflowPath);
             const stages = initial.workflows[initial.item.workflow].stages;
             const priorStages =
               action === "send-back"

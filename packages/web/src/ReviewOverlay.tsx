@@ -58,7 +58,8 @@ export function ReviewDiff({
   outsideDiff = [],
   pane = "diff",
   onSelectFile,
-}: { diff: WorkItemDiff; pane?: ReviewPane; onSelectFile?: () => void } & Pick<
+  bare = false,
+}: { bare?: boolean; diff: WorkItemDiff; pane?: ReviewPane; onSelectFile?: () => void } & Pick<
   ReviewSlots,
   "lineFindings" | "fileFindings" | "outsideDiff"
 >) {
@@ -75,51 +76,53 @@ export function ReviewDiff({
     );
   return (
     <>
-      <nav
-        className={cn(
-          "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-w-0 overflow-auto border-b border-border md:border-b-0 md:border-r",
-          pane !== "files" && "hidden md:block",
-        )}
-        aria-label={t.review.diff.changedFiles}
-      >
-        <h3>
-          {t.review.diff.changedFiles}{" "}
-          <span className="count min-w-5 rounded-sm bg-muted px-1 text-center text-xs text-muted-foreground">
-            {diff.files.length}
-          </span>
-        </h3>
-        <ul>
-          {diff.files.map((file, index) => (
-            <li key={file.path}>
-              <a href={`#${id}-file-${index}`} onClick={onSelectFile}>
-                <code
-                  title={file.path}
-                  data-truncate
-                  className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
-                >
-                  {file.path}
-                </code>
-                <small>{t.review.diff.fileStatuses[file.status]}</small>
-                <Counts file={file} />
-              </a>
-            </li>
-          ))}
-          {outsideDiff.map((file, index) => (
-            <li key={file.path}>
-              <a href={`#${id}-outside-${index}`} onClick={onSelectFile}>
-                <code
-                  title={file.path}
-                  data-truncate
-                  className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
-                >
-                  {file.path}
-                </code>
-                <small>{t.review.diff.outside}</small>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      {!bare && (
+        <nav
+          className={cn(
+            "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-w-0 overflow-auto border-b border-border md:border-b-0 md:border-r",
+            pane !== "files" && "hidden md:block",
+          )}
+          aria-label={t.review.diff.changedFiles}
+        >
+          <h3>
+            {t.review.diff.changedFiles}{" "}
+            <span className="count min-w-5 rounded-sm bg-muted px-1 text-center text-xs text-muted-foreground">
+              {diff.files.length}
+            </span>
+          </h3>
+          <ul>
+            {diff.files.map((file, index) => (
+              <li key={file.path}>
+                <a href={`#${id}-file-${index}`} onClick={onSelectFile}>
+                  <code
+                    title={file.path}
+                    data-truncate
+                    className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
+                  >
+                    {file.path}
+                  </code>
+                  <small>{t.review.diff.fileStatuses[file.status]}</small>
+                  <Counts file={file} />
+                </a>
+              </li>
+            ))}
+            {outsideDiff.map((file, index) => (
+              <li key={file.path}>
+                <a href={`#${id}-outside-${index}`} onClick={onSelectFile}>
+                  <code
+                    title={file.path}
+                    data-truncate
+                    className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
+                  >
+                    {file.path}
+                  </code>
+                  <small>{t.review.diff.outside}</small>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       <section
         className={cn("review-diff min-w-0 overflow-auto", pane !== "diff" && "hidden md:block")}
         aria-label={t.review.diff.workItemDiff}
@@ -131,15 +134,23 @@ export function ReviewDiff({
             data-diff-path={file.path}
             tabIndex={-1}
           >
-            <header className="review-file-header flex flex-wrap items-center gap-3 bg-muted p-4 [&_h3]:m-0 [&_h3]:min-w-0 [&_h3]:flex-1 [&_h3]:text-sm [&_h3]:[overflow-wrap:anywhere]">
-              <h3>
-                <code>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</code>
-              </h3>
-              <span className="muted text-muted-foreground">
-                {t.review.diff.fileStatuses[file.status]}
-              </span>
-              <Counts file={file} />
-            </header>
+            {!bare && (
+              <header className="review-file-header flex min-w-0 items-center gap-3 bg-muted p-4 [&_h3]:m-0 [&_h3]:min-w-0 [&_h3]:flex-1 [&_h3]:text-sm">
+                <h3>
+                  <code
+                    title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                    data-truncate
+                    className="block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis [direction:rtl] [text-align:left]"
+                  >
+                    {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                  </code>
+                </h3>
+                <span className="muted shrink-0 whitespace-nowrap text-muted-foreground">
+                  {t.review.diff.fileStatuses[file.status]}
+                </span>
+                <Counts file={file} />
+              </header>
+            )}
             {fileFindings?.(file)}
             {file.status === "renamed" && (
               <p className="review-file-note m-0 px-4 py-5 text-muted-foreground">

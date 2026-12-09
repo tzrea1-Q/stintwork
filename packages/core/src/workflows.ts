@@ -15,6 +15,7 @@ export type WorkflowStage = {
   skill: string | null;
   gate: GateKind;
   agent?: string;
+  questions?: boolean;
 };
 export type WorkflowDefinition = {
   id: WorkflowId;
@@ -68,6 +69,8 @@ export function parseWorkflowDefinition(text: string): WorkflowDefinition {
       throw new Error("Stage skill must be a slash command or null");
     if (stage.agent !== undefined && !nonempty(stage.agent))
       throw new Error("Stage agent must be a nonempty string");
+    if (stage.questions !== undefined && typeof stage.questions !== "boolean")
+      throw new Error("Stage questions must be a boolean");
     return {
       id: stage.id,
       name: stage.name,
@@ -75,6 +78,7 @@ export function parseWorkflowDefinition(text: string): WorkflowDefinition {
       skill: stage.skill,
       gate: stage.gate as GateKind,
       ...(stage.agent === undefined ? {} : { agent: stage.agent }),
+      ...(stage.questions === undefined ? {} : { questions: stage.questions }),
     };
   });
   const last = stages.at(-1);

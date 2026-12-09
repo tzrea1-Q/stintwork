@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type ComponentPropsWithoutRef, useEffect, useRef } from "react";
+import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useRef } from "react";
 import { cn } from "./cn";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
@@ -9,11 +9,13 @@ export function SelectField({
   options,
   disabled,
   className,
+  leadingIcon,
   ...props
 }: {
   value: string;
   onValueChange: (value: string) => void;
   options: readonly { value: string; label: string; disabled?: boolean }[];
+  leadingIcon?: ReactNode;
 } & Omit<ComponentPropsWithoutRef<typeof SelectTrigger>, "value" | "onChange" | "children">) {
   const selected = options.findIndex((option) => option.value === value);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -31,6 +33,7 @@ export function SelectField({
       onValueChange={(index) => onValueChange(options[Number(index)].value)}
     >
       <SelectTrigger {...props} ref={trigger} className={cn("w-full max-w-full", className)}>
+        {leadingIcon}
         <SelectValue data-truncate title={options[selected]?.label}>
           {options[selected]?.label}
         </SelectValue>

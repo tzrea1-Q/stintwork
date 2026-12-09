@@ -219,7 +219,15 @@ async function setup(
     { parentId: "I_1", body: "Spec", tickets: [] },
     false,
   );
-  const request = (body = { stage: "clarify", reviewedDigest, reviewedHead }, action = "approve") =>
+  const request = (
+    body: {
+      stage: string;
+      reviewedDigest: string;
+      reviewedHead: string;
+      confirmUnresolved?: boolean;
+    } = { stage: "clarify", reviewedDigest, reviewedHead },
+    action = "approve",
+  ) =>
     app.request(`/api/github/items/1/gates/${action}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1605,4 +1613,27 @@ test("HTTP approve reopen reapprove retains the reopen and makes approval curren
   const result = parse(readFileSync(join(root, path), "utf8"));
   expect(result.stages.clarify.reopened).toBeDefined();
   expect(result.stages.clarify.approved.at > result.stages.clarify.reopened.at).toBe(true);
+});
+
+test("GitHub approval requires and records unresolved handoff confirmation", async () => {
+  const { request, snapshot, git, root, reviewedDigest, reviewedHead } = await setup();
+  const handoff = snapshot.workItems[0].stints[0].handoff;
+  if (!handoff) throw new Error("Missing handoff");
+  handoff.unresolved = "Which format?";
+  const body = { stage: "clarify", reviewedDigest, reviewedHead };
+  const refused = await request(body);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    reasonCode: "unresolved-confirmation-required",
+    unresolved: "Which format?",
+  });
+  expect(git("rev-list", "--count", "HEAD")).toBe("1");
+  const approved = await request({ ...body, confirmUnresolved: true });
+  expect(approved.status).toBe(200);
+  expect(parse(readFileSync(join(root, path), "utf8")).stages.clarify.approved).toMatchObject({
+    unresolvedConfirmed: true,
+    by: "Test",
+    commit: reviewedHead,
+    at: expect.any(String),
+  });
 });

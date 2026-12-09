@@ -63,3 +63,23 @@ test("layout helper rejects clipped text and incomplete markers but allows local
   expect(await page.locator("pre").evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   await assertLayout(page);
 });
+
+test("visually hidden descendants do not mask real ancestor clipping", async ({ page }) => {
+  await page.setContent(`
+    <style>.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }</style>
+    <main style="position:relative;width:100px;height:100px;overflow:hidden">
+      <h3 class="sr-only" style="top:150px">Hidden heading</h3><p>Visible</p>
+    </main>`);
+  await assertLayout(page, { region: "main", checkDocument: false });
+  await page.locator("main").evaluate((main) => {
+    const text = document.createElement("p");
+    text.textContent = "Real clipped content";
+    text.style.cssText = "position:absolute;top:200px";
+    main.append(text);
+  });
+  const issues = await page.evaluate(collectLayoutIssues, { region: "main", checkDocument: false });
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatch(
+    /^Clipped text without full-text truncation marker: .*Real clipped content/,
+  );
+});

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AttentionItem, ProjectSnapshot } from "@stintwork/core";
+import { stageAgent, type AttentionItem, type ProjectSnapshot } from "@stintwork/core";
+import { PermissionAnswer } from "./PermissionAnswer";
 import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react";
 import { m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { kinds } from "./attention-kinds";
+import { kinds, requestKinds } from "./attention-kinds";
 import { CheckpointWarnings } from "./CheckpointWarnings";
 import { formatDuration } from "./duration";
 import { GateSummary } from "./GateSummary";
@@ -19,7 +20,6 @@ import {
 } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { MemoryProposal } from "./MemoryProposal";
-import { PermissionAnswer } from "./PermissionAnswer";
 import { StintRecovery } from "./StintRecovery";
 import { Button } from "./ui/Button";
 import { Eyebrow } from "./ui/Card";
@@ -30,8 +30,18 @@ import { Sheet, SheetClose, SheetContent, SheetTitle } from "./ui/Sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { WarningCallout } from "./ui/WarningCallout";
 import { attentionTitle, type useAttentionAlerts } from "./useAttentionAlerts";
+import { additionalRequests, conversationAttentionItems } from "./work-item/requests/queue";
+import { agentName } from "./agent-name";
 
-const kindOrder = Object.keys(kinds) as AttentionItem["kind"][];
+const kindOrder: AttentionItem["kind"][] = [
+  "permission",
+  "memory-proposal",
+  "gate-ready",
+  "login-required",
+  "handoff-unresolved",
+  "checkpoint-warning",
+  "approval-stale",
+];
 export function sortAttentionItems(items: readonly AttentionItem[]): AttentionItem[] {
   return [...items].sort(
     (a, b) =>
@@ -59,6 +69,14 @@ export function NeedsYouQueue({
   focusAttentionId?: string | null;
 }) {
   const { t, language } = useLanguage();
+  const conversationRequests = additionalRequests(snapshot);
+  const attentionItems = conversationAttentionItems(snapshot);
+  function selectRequest(id: string) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("request", id);
+    window.history.replaceState(window.history.state, "", url);
+    window.dispatchEvent(new CustomEvent("stintwork:request", { detail: id }));
+  }
   const [internalOpen, setInternalOpen] = useState(true);
   const close = () => {
     setInternalOpen(false);
@@ -76,20 +94,20 @@ export function NeedsYouQueue({
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const answered = useRef(new Map<string, string>());
-  const presentIds = useRef(new Set(snapshot.attentionItems.map(({ id }) => id)));
-  presentIds.current = new Set(snapshot.attentionItems.map(({ id }) => id));
+  const presentIds = useRef(new Set(attentionItems.map(({ id }) => id)));
+  presentIds.current = new Set(attentionItems.map(({ id }) => id));
   function answeredItem(id: string, message: string) {
     if (presentIds.current.has(id)) answered.current.set(id, message);
     else toast.success(message);
   }
   useEffect(() => {
     for (const [id, message] of answered.current) {
-      if (!snapshot.attentionItems.some((item) => item.id === id)) {
+      if (!attentionItems.some((item) => item.id === id)) {
         toast.success(message);
         answered.current.delete(id);
       }
     }
-  }, [snapshot.attentionItems]);
+  }, [attentionItems]);
 
   async function reopen(item: Extract<AttentionItem, { kind: "approval-stale" }>) {
     setSaving(item.id);
@@ -123,7 +141,7 @@ export function NeedsYouQueue({
       if (!response.ok) throw new Error(t.needsYou.refreshFailed);
     } catch {
       setAnswerError(t.needsYou.refreshRetry);
-      setAnswerItem(snapshot.attentionItems.find((item) => item.kind === "login-required") ?? null);
+      setAnswerItem(attentionItems.find((item) => item.kind === "login-required") ?? null);
     } finally {
       setRefreshing(false);
     }
@@ -169,7 +187,22 @@ export function NeedsYouQueue({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (!navigating.current && opener.current?.isConnected) opener.current.focus();
+            const request = new URL(window.location.href).searchParams.get("request");
+            const reply =
+              request?.startsWith("reply:") &&
+              document.querySelector<HTMLTextAreaElement>("[data-composer-reply]");
+            const permission =
+              request?.startsWith("permission:") &&
+              [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
+                (row) => row.dataset.permissionId === request,
+              );
+            if (reply) reply.focus();
+            else if (permission) {
+              permission.scrollIntoView?.({ block: "nearest" });
+              permission
+                .querySelector<HTMLButtonElement>("[data-permission-primary]")
+                ?.focus({ preventScroll: true });
+            } else if (!navigating.current && opener.current?.isConnected) opener.current.focus();
           }}
         >
           <header className="needs-you-heading flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card p-4 sm:p-6">
@@ -179,7 +212,7 @@ export function NeedsYouQueue({
                 <Inbox className="size-icon-md shrink-0" aria-hidden="true" />
                 {t.needsYou.heading}{" "}
                 <span className="count min-w-5 rounded-sm bg-muted px-1 text-center text-xs text-muted-foreground">
-                  {snapshot.attentionItems.length}
+                  {attentionItems.length + conversationRequests.length}
                 </span>
               </SheetTitle>
             </div>
@@ -245,195 +278,321 @@ export function NeedsYouQueue({
             ref={contentRef}
             className="needs-you-content min-h-0 flex-1 overflow-auto overscroll-contain p-4 sm:p-6"
           >
-            {snapshot.attentionItems.length === 0 && (
+            {attentionItems.length + conversationRequests.length === 0 && (
               <p role="status" className="needs-you-empty py-4 text-center text-muted-foreground">
                 {t.needsYou.empty}
               </p>
             )}
-            {sortAttentionItems(snapshot.attentionItems).map((item) => {
-              const profile = snapshot.agents.find((agent) => agent.id === item.agent);
-              const workItem = snapshot.workItems.find((entry) => entry.slug === item.workItem);
-              const stint =
-                workItem?.activeStint?.id === item.stintId
-                  ? workItem.activeStint
-                  : workItem?.stints.find((entry) => entry.id === item.stintId);
-              const workflow = workItem && snapshot.workflows[workItem.workflow];
-              const stage =
-                (item.kind === "gate-ready" || item.kind === "approval-stale") && workflow
-                  ? workflow.stages.find((stage) => stage.id === item.stage)
-                  : undefined;
-              const title = attentionTitle(
-                item,
-                t,
-                language,
-                profile?.displayName ?? item.agent ?? "",
-                workflow && stage ? stageName(workflow, stage, t) : undefined,
-              );
-              const presentation = kinds[item.kind] ?? {
-                icon: CircleHelp,
-                tone: "attention" as const,
-              };
-              const minutes = Math.max(0, Math.floor((now - Date.parse(item.raisedAt)) / 60_000));
-              return (
-                <m.article
-                  key={item.id}
-                  data-attention-kind={item.kind}
-                  ref={(node) => {
-                    if (node) itemRefs.current.set(item.id, node);
-                    else itemRefs.current.delete(item.id);
-                  }}
-                  tabIndex={-1}
-                  initial={
-                    !reduced && focusAttentionId === item.id
-                      ? { backgroundColor: "var(--attention-soft)" }
-                      : false
-                  }
-                  animate={{ backgroundColor: "transparent" }}
-                  transition={tween.overlay}
-                  className="attention-item relative min-w-0 focus:outline focus:outline-2 focus:outline-ring border-b border-border py-3 pl-12 text-xs [overflow-wrap:anywhere] [&_h3]:my-1 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:my-1 [&_textarea]:mt-2 [&_textarea]:block [&_textarea]:min-h-24 [&_textarea]:w-full [&_textarea]:resize-y [&_textarea]:border [&_textarea]:border-input [&_textarea]:bg-card [&_textarea]:p-3 [&_textarea]:text-foreground"
-                  aria-label={title}
-                >
-                  <span className="absolute left-0 top-3">
-                    <IconChip icon={presentation.icon} tone={presentation.tone} />
-                  </span>
-                  <h3>{title}</h3>
-                  <p className="muted text-muted-foreground" data-queue-metadata>
-                    {item.agent && item.kind !== "login-required" && (
-                      <>{profile?.displayName ?? item.agent} · </>
+            {[
+              ...sortAttentionItems(attentionItems).map((item) => ({ item })),
+              ...conversationRequests.map((request) => ({ request })),
+            ]
+              .sort((a, b) => {
+                const rank = (entry: typeof a) => {
+                  if ("request" in entry)
+                    return entry.request.request.kind === "question"
+                      ? 1
+                      : entry.request.request.kind === "close-stage"
+                        ? 4
+                        : 3;
+                  const item = entry.item;
+                  if (item.kind === "permission")
+                    return snapshot.workItems
+                      .find((workItem) => workItem.slug === item.workItem)
+                      ?.activeStint?.events.some(
+                        (event) =>
+                          event.type === "permission_request" &&
+                          event.requestId === item.requestId &&
+                          event.kind === "switch_mode",
+                      )
+                      ? 2
+                      : 0;
+                  return item.kind === "memory-proposal" ? 5 : item.kind === "gate-ready" ? 6 : 7;
+                };
+                return rank(a) - rank(b);
+              })
+              .map((entry) => {
+                if ("request" in entry) {
+                  const { workItem, request } = entry.request;
+                  const workflow = snapshot.workflows[workItem.workflow];
+                  const next =
+                    request.kind === "close-stage"
+                      ? workflow.stages.find((stage) => stage.id === request.gate.nextStage)
+                      : undefined;
+                  return (
+                    <article
+                      key={request.id}
+                      data-attention-kind={request.kind}
+                      ref={(node) => {
+                        if (node) itemRefs.current.set(request.id, node);
+                        else itemRefs.current.delete(request.id);
+                      }}
+                      tabIndex={-1}
+                      className="attention-item border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
+                    >
+                      {(request.kind === "question" || request.kind === "close-stage") &&
+                        (() => {
+                          const status = requestKinds[request.kind];
+                          const Icon = status.icon;
+                          return (
+                            <p className="inline-flex items-center gap-1 text-xs text-attention-foreground">
+                              <Icon className="size-3" aria-hidden="true" />
+                              {t.conversation[status.text]}
+                            </p>
+                          );
+                        })()}
+                      <h3>
+                        {request.kind === "question"
+                          ? t.conversation.inputRequested
+                          : request.kind === "start-stage"
+                            ? t.conversation.startStage(
+                                ((stage) =>
+                                  stage ? stageName(workflow, stage, t) : request.stage)(
+                                  workflow.stages.find((stage) => stage.id === request.stage),
+                                ),
+                              )
+                            : request.kind === "close-stage"
+                              ? t.conversation.closeStage.title(
+                                  next ? stageName(workflow, next, t) : "",
+                                )
+                              : t.conversation.agentWaiting(
+                                  agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                                )}
+                      </h3>
+                      {request.kind === "start-stage" &&
+                        (() => {
+                          const stage = workflow.stages.find((entry) => entry.id === request.stage);
+                          return stage ? (
+                            <p>
+                              {agentName(
+                                stageAgent(workItem, stage.id, snapshot.agents, snapshot.workflows),
+                                snapshot.agents,
+                              )}{" "}
+                              · {t.conversation.stageOutput[stage.column]}
+                            </p>
+                          ) : null;
+                        })()}
+                      <Button
+                        variant="ghost"
+                        className="h-auto min-h-8 whitespace-normal text-left"
+                        onClick={() => {
+                          selectRequest(request.id);
+                          navigating.current = workItem.slug !== openSlug;
+                          close();
+                          onOpenItem(workItem.slug);
+                        }}
+                      >
+                        {workItem.title} · {workItem.slug}
+                      </Button>
+                    </article>
+                  );
+                }
+                const item = entry.item;
+                const profile = snapshot.agents.find((agent) => agent.id === item.agent);
+                const workItem = snapshot.workItems.find((entry) => entry.slug === item.workItem);
+                const stint =
+                  workItem?.activeStint?.id === item.stintId
+                    ? workItem.activeStint
+                    : workItem?.stints.find((entry) => entry.id === item.stintId);
+                const workflow = workItem && snapshot.workflows[workItem.workflow];
+                const stage =
+                  (item.kind === "gate-ready" || item.kind === "approval-stale") && workflow
+                    ? workflow.stages.find((stage) => stage.id === item.stage)
+                    : undefined;
+                const title = attentionTitle(
+                  item,
+                  t,
+                  language,
+                  profile?.displayName ?? item.agent ?? "",
+                  workflow && stage ? stageName(workflow, stage, t) : undefined,
+                );
+                const presentation = kinds[item.kind] ?? {
+                  icon: CircleHelp,
+                  tone: "attention" as const,
+                };
+                const minutes = Math.max(0, Math.floor((now - Date.parse(item.raisedAt)) / 60_000));
+                return (
+                  <m.article
+                    key={item.id}
+                    data-attention-kind={item.kind}
+                    ref={(node) => {
+                      if (node) itemRefs.current.set(item.id, node);
+                      else itemRefs.current.delete(item.id);
+                    }}
+                    tabIndex={-1}
+                    initial={
+                      !reduced && focusAttentionId === item.id
+                        ? { backgroundColor: "var(--attention-soft)" }
+                        : false
+                    }
+                    animate={{ backgroundColor: "transparent" }}
+                    transition={tween.overlay}
+                    className="attention-item relative min-w-0 focus:outline focus:outline-2 focus:outline-ring border-b border-border py-3 pl-12 text-xs [overflow-wrap:anywhere] [&_h3]:my-1 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:my-1 [&_textarea]:mt-2 [&_textarea]:block [&_textarea]:min-h-24 [&_textarea]:w-full [&_textarea]:resize-y [&_textarea]:border [&_textarea]:border-input [&_textarea]:bg-card [&_textarea]:p-3 [&_textarea]:text-foreground"
+                    aria-label={title}
+                  >
+                    <span className="absolute left-0 top-3">
+                      <IconChip icon={presentation.icon} tone={presentation.tone} />
+                    </span>
+                    {(item.kind === "permission" ||
+                      item.kind === "gate-ready" ||
+                      item.kind === "memory-proposal") &&
+                      (() => {
+                        const status =
+                          requestKinds[item.kind === "gate-ready" ? "close-stage" : item.kind];
+                        const Icon = status.icon;
+                        return (
+                          <p className="inline-flex items-center gap-1 text-xs text-attention-foreground">
+                            <Icon className="size-3" aria-hidden="true" />
+                            {t.conversation[status.text]}
+                          </p>
+                        );
+                      })()}
+                    <h3>{title}</h3>
+                    <p className="muted text-muted-foreground" data-queue-metadata>
+                      {item.agent && item.kind !== "login-required" && (
+                        <>{profile?.displayName ?? item.agent} · </>
+                      )}
+                      {item.ticket !== null && (
+                        <>{t.needsYou.ticket(item.ticket, !!workItem?.github)} · </>
+                      )}
+                      {item.stintId && (
+                        <>
+                          {t.needsYou.stint} <code>{item.stintId}</code> ·{" "}
+                        </>
+                      )}
+                      <time dateTime={item.raisedAt} title={item.raisedAt}>
+                        {item.raisedAt === "1970-01-01T00:00:00.000Z"
+                          ? t.needsYou.noReadinessTime
+                          : t.needsYou.waiting(formatDuration(minutes, t))}
+                      </time>
+                    </p>
+                    {item.kind !== "login-required" && (
+                      <Button
+                        variant="ghost"
+                        className="attention-work-item h-auto min-h-8 max-w-full justify-start whitespace-normal py-1 text-left wrap-anywhere"
+                        onClick={() => {
+                          navigating.current = item.workItem !== openSlug;
+                          selectRequest(item.id);
+                          close();
+                          onOpenItem(item.workItem);
+                        }}
+                      >
+                        {workItem?.title ?? item.workItem} · {item.workItem}
+                        <ChevronRight aria-hidden="true" />
+                      </Button>
                     )}
-                    {item.ticket !== null && (
-                      <>{t.needsYou.ticket(item.ticket, !!workItem?.github)} · </>
-                    )}
-                    {item.stintId && (
+                    {item.kind === "login-required" && (
                       <>
-                        {t.needsYou.stint} <code>{item.stintId}</code> ·{" "}
+                        <p>
+                          {language === "en"
+                            ? item.details
+                            : t.needsYou.loginInstructions(item.loginCommand)}
+                        </p>
+                        {language !== "en" &&
+                          profile?.availability?.reason?.code &&
+                          profile.availability.reason.text === item.details && (
+                            <p>{renderCoreText(profile.availability.reason, item.details, t)}</p>
+                          )}
+                        <CodeBlock className="max-w-full overflow-x-auto whitespace-pre rounded-sm bg-background p-3 font-mono text-xs [overflow-wrap:normal]">
+                          <code>{item.loginCommand}</code>
+                        </CodeBlock>
+                        <Button
+                          className="h-auto min-h-8 whitespace-normal py-1"
+                          disabled={refreshing}
+                          onClick={() => void refreshAvailability()}
+                        >
+                          {refreshing ? t.needsYou.checkingLogin : t.needsYou.refreshAvailability}
+                        </Button>
                       </>
                     )}
-                    <time dateTime={item.raisedAt} title={item.raisedAt}>
-                      {item.raisedAt === "1970-01-01T00:00:00.000Z"
-                        ? t.needsYou.noReadinessTime
-                        : t.needsYou.waiting(formatDuration(minutes, t))}
-                    </time>
-                  </p>
-                  {item.kind !== "login-required" && (
-                    <Button
-                      variant="ghost"
-                      className="attention-work-item h-auto min-h-8 max-w-full justify-start whitespace-normal py-1 text-left wrap-anywhere"
-                      onClick={() => {
-                        navigating.current = item.workItem !== openSlug;
-                        close();
-                        onOpenItem(item.workItem);
-                      }}
-                    >
-                      {workItem?.title ?? item.workItem} · {item.workItem}
-                      <ChevronRight aria-hidden="true" />
-                    </Button>
-                  )}
-                  {item.kind === "login-required" && (
-                    <>
+                    {item.kind === "approval-stale" && (
                       <p>
-                        {language === "en"
-                          ? item.details
-                          : t.needsYou.loginInstructions(item.loginCommand)}
-                      </p>
-                      {language !== "en" &&
-                        profile?.availability?.reason?.code &&
-                        profile.availability.reason.text === item.details && (
-                          <p>{renderCoreText(profile.availability.reason, item.details, t)}</p>
+                        {t.needsYou.staleApprovalDetails(
+                          workflow && stage ? stageName(workflow, stage, t) : item.stage,
                         )}
-                      <CodeBlock className="max-w-full overflow-x-auto whitespace-pre rounded-sm bg-background p-3 font-mono text-xs [overflow-wrap:normal]">
-                        <code>{item.loginCommand}</code>
-                      </CodeBlock>
+                      </p>
+                    )}
+                    {item.kind === "permission" && stint && (
+                      <StintRecovery stint={stint} variant="inline" />
+                    )}
+                    {item.kind === "checkpoint-warning" && (
+                      <CheckpointWarnings warnings={item.warnings} variant="inline" />
+                    )}
+                    {item.kind === "approval-stale" && (
                       <Button
-                        className="h-auto min-h-8 whitespace-normal py-1"
-                        disabled={refreshing}
-                        onClick={() => void refreshAvailability()}
+                        variant="secondary"
+                        disabled={saving !== null}
+                        onClick={() => void reopen(item)}
                       >
-                        {refreshing ? t.needsYou.checkingLogin : t.needsYou.refreshAvailability}
+                        {t.needsYou.reopenStage(
+                          workflow && stage ? stageName(workflow, stage, t) : item.stage,
+                        )}
                       </Button>
-                    </>
-                  )}
-                  {item.kind === "approval-stale" && (
-                    <p>
-                      {t.needsYou.staleApprovalDetails(
-                        workflow && stage ? stageName(workflow, stage, t) : item.stage,
+                    )}
+                    {item.kind === "permission" &&
+                      !workItem?.activeStint?.events.some(
+                        (event) =>
+                          event.type === "permission_request" &&
+                          event.requestId === item.requestId &&
+                          event.kind === "switch_mode",
+                      ) && (
+                        <PermissionAnswer
+                          onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}
+                          showContext={false}
+                          stintId={item.stintId}
+                          request={item}
+                          profile={profile}
+                          onError={(reason) => {
+                            setAnswerError(reason);
+                            setAnswerItem(reason ? item : null);
+                          }}
+                        />
                       )}
-                    </p>
-                  )}
-                  {item.kind === "permission" && stint && (
-                    <StintRecovery stint={stint} variant="inline" />
-                  )}
-                  {item.kind === "checkpoint-warning" && (
-                    <CheckpointWarnings warnings={item.warnings} variant="inline" />
-                  )}
-                  {item.kind === "approval-stale" && (
-                    <Button
-                      variant="secondary"
-                      disabled={saving !== null}
-                      onClick={() => void reopen(item)}
-                    >
-                      {t.needsYou.reopenStage(
-                        workflow && stage ? stageName(workflow, stage, t) : item.stage,
-                      )}
-                    </Button>
-                  )}
-                  {item.kind === "permission" && (
-                    <PermissionAnswer
-                      onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}
-                      showContext={false}
-                      stintId={item.stintId}
-                      request={item}
-                      profile={profile}
-                      onError={(reason) => {
-                        setAnswerError(reason);
-                        setAnswerItem(reason ? item : null);
-                      }}
-                    />
-                  )}
-                  {item.kind === "handoff-unresolved" && (
-                    <HandoffAnswer
-                      item={item}
-                      onSuccess={() => answeredItem(item.id, t.needsYou.handoffAnswered)}
-                      onError={(reason) => {
-                        setAnswerError(reason);
-                        setAnswerItem(reason ? item : null);
-                      }}
-                    />
-                  )}
-                  {item.kind === "memory-proposal" && (
-                    <MemoryProposal
-                      variant="inline"
-                      item={item}
-                      onSuccess={() => answeredItem(item.id, t.review.memory.recorded)}
-                      onError={(reason) => {
-                        setAnswerError(reason);
-                        setAnswerItem(reason ? item : null);
-                      }}
-                    />
-                  )}
-                  {item.kind === "gate-ready" && workItem && (
-                    <GateSummary
-                      item={workItem}
-                      onSuccess={() => answeredItem(item.id, t.actionToast.gateChanged)}
-                      workflows={snapshot.workflows}
-                      onOpen={() => {
-                        navigating.current = item.workItem !== openSlug;
-                        close();
-                        onOpenItem(item.workItem, true);
-                      }}
-                    />
-                  )}
-                  {answerError && answerItem?.id === item.id && (
-                    <p role="alert" className="text-attention-foreground">
-                      {answerError}
-                    </p>
-                  )}
-                </m.article>
-              );
-            })}
+                    {item.kind === "handoff-unresolved" && (
+                      <HandoffAnswer
+                        item={item}
+                        onSuccess={() => answeredItem(item.id, t.needsYou.handoffAnswered)}
+                        onError={(reason) => {
+                          setAnswerError(reason);
+                          setAnswerItem(reason ? item : null);
+                        }}
+                      />
+                    )}
+                    {item.kind === "memory-proposal" && (
+                      <MemoryProposal
+                        variant="inline"
+                        item={item}
+                        onSuccess={() => answeredItem(item.id, t.review.memory.recorded)}
+                        onError={(reason) => {
+                          setAnswerError(reason);
+                          setAnswerItem(reason ? item : null);
+                        }}
+                      />
+                    )}
+                    {item.kind === "gate-ready" && workItem && (
+                      <GateSummary
+                        item={workItem}
+                        onSuccess={() => answeredItem(item.id, t.actionToast.gateChanged)}
+                        workflows={snapshot.workflows}
+                        onOpen={() => {
+                          navigating.current = item.workItem !== openSlug;
+                          selectRequest(item.id);
+                          close();
+                          onOpenItem(item.workItem);
+                        }}
+                      />
+                    )}
+                    {answerError && answerItem?.id === item.id && (
+                      <p role="alert" className="text-attention-foreground">
+                        {answerError}
+                      </p>
+                    )}
+                  </m.article>
+                );
+              })}
             {answerError &&
               answerItem &&
-              !snapshot.attentionItems.some(({ id }) => id === answerItem.id) && (
+              !attentionItems.some(({ id }) => id === answerItem.id) && (
                 <article
                   aria-label={attentionTitle(answerItem, t, language)}
                   className="attention-item py-3"
@@ -447,9 +606,7 @@ export function NeedsYouQueue({
             {snapshot.warnings.length > 0 && (
               <section
                 aria-labelledby="project-warnings-heading"
-                className={
-                  snapshot.attentionItems.length ? "mt-6 border-t border-border pt-4" : "mt-4"
-                }
+                className={attentionItems.length ? "mt-6 border-t border-border pt-4" : "mt-4"}
               >
                 <h3 id="project-warnings-heading" className="mb-3 text-sm font-medium">
                   {t.topBar.projectWarnings}

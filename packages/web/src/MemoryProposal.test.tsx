@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { attentionSnapshot } from "./attention-test-fixtures";
 import { Board } from "./Board";
+import { MemoryProposal } from "./MemoryProposal";
 
 const proposal: MemoryProposalAttentionItem = {
   kind: "memory-proposal",
@@ -64,7 +65,15 @@ test.each(["accepted", "rejected"] as const)(
     expect(article.getByRole("status")).toHaveTextContent("Memory proposal decision recorded.");
     expect(article.getByRole("button", { name: "Accept memory proposal" })).toBeDisabled();
     expect(article.getByRole("button", { name: "Reject memory proposal" })).toBeDisabled();
-    rerender(<Board snapshot={{ ...snapshot, attentionItems: [] }} />);
+    rerender(
+      <Board
+        snapshot={{
+          ...snapshot,
+          attentionItems: [],
+          workItems: snapshot.workItems.map((item) => ({ ...item, memoryProposals: [] })),
+        }}
+      />,
+    );
     expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
   },
 );
@@ -108,4 +117,35 @@ test("a pending decision disables both actions so rejection cannot race acceptan
   expect(
     await within(screen.getByRole("article", { name: proposal.title })).findByRole("status"),
   ).toHaveTextContent("Memory proposal decision recorded.");
+});
+
+test("proposal card labels the path and styles hunk lines without changing diff text", async () => {
+  const { MemoryProposal } = await import("./MemoryProposal");
+  const diff =
+    "diff --git a/GLOSSARY.md b/GLOSSARY.md\n--- a/GLOSSARY.md\n+++ b/GLOSSARY.md\n@@ -1 +1 @@\n---old\n+++new\n";
+  render(<MemoryProposal item={{ ...proposal, diff }} onError={() => {}} />);
+  expect(screen.getByText("Memory proposal")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "GLOSSARY.md" })).toBeVisible();
+  const code = screen.getByLabelText("Diff for GLOSSARY.md");
+  expect(code).toHaveTextContent("---old +++new");
+  expect(code.textContent).toBe(diff);
+  expect(code.querySelector('[data-diff-kind="removed"]')).toHaveClass("bg-destructive/10");
+  expect(code.querySelector('[data-diff-kind="added"]')).toHaveClass("bg-success-soft");
+  expect(code.querySelectorAll("[data-diff-kind]")).toHaveLength(2);
+  expect(code.querySelector("pre")).toHaveClass("overflow-auto");
+});
+
+test("request panel keeps decisions in the banner and shows only diff hunks", async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", fetcher);
+  render(<MemoryProposal item={proposal} onError={() => {}} requestPanel />);
+  const diff = screen.getByRole("region", { name: "Diff for GLOSSARY.md" });
+  expect(diff).toHaveTextContent("@@ -1 +1 @@");
+  expect(diff).not.toHaveTextContent("diff --git");
+  const accept = screen.getByRole("button", { name: "Accept memory proposal" });
+  expect(accept.closest("[data-request-actions]")).toContainElement(
+    screen.getByRole("button", { name: "Reject memory proposal" }),
+  );
+  await userEvent.setup().click(accept);
+  expect(fetcher).toHaveBeenCalledOnce();
 });

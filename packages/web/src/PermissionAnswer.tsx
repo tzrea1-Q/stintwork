@@ -1,14 +1,29 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelinePendingApprovalRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ApprovalText.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingApprovalActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, StintEvent } from "@stintwork/core";
 import { useState } from "react";
+import { Shield } from "lucide-react";
 import { toast } from "sonner";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { PermissionDetails } from "./PermissionDetails";
-import { Button } from "./ui/Button";
+import { Button, InlineButton } from "./ui/Button";
+import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/DropdownMenu";
 
 type PermissionAnswerProps = {
+  composer?: boolean;
+  timeline?: boolean;
   showContext?: boolean;
+  inline?: boolean;
   notify?: boolean;
   stintId: string;
   request: Pick<
@@ -40,12 +55,16 @@ function PermissionAnswerBinding({
   profile,
   onError,
   onSuccess,
+  composer = false,
+  timeline = false,
   showContext = true,
+  inline = false,
   notify = showContext,
 }: PermissionAnswerProps) {
   const { t } = useLanguage();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const [error, setError] = useErrorText();
 
   async function answer(optionId: string) {
@@ -68,7 +87,7 @@ function PermissionAnswerBinding({
         const body = await readResponseJson(response);
         throw new CoreTextError(body, t.needsYou.permissionFailed);
       }
-      setSubmitted(true);
+      setSubmitted(optionId);
       onSuccess?.();
       if (notify) toast.success(t.actionToast.permissionAnswered);
     } catch (cause) {
@@ -84,6 +103,108 @@ function PermissionAnswerBinding({
     } finally {
       setSending(false);
     }
+  }
+
+  if (timeline) {
+    const disabled =
+      request.binding === "reconnecting" || request.answering || sending || !!submitted;
+    const label = (option: (typeof request.options)[number]) => {
+      const labels: Record<string, string> = {
+        allow_once: t.conversation.approvalApprove,
+        allow_always: t.conversation.approvalAlwaysApprove,
+        reject_once: t.conversation.approvalDecline,
+        reject_always: t.conversation.approvalAlwaysDecline,
+      };
+      return labels[option.kind] ?? option.name;
+    };
+    const once = request.options.filter(
+      (option) => option.kind !== "allow_always" && option.kind !== "reject_always",
+    );
+    const primary = once.length
+      ? once.sort((a, b) => Number(b.kind === "reject_once") - Number(a.kind === "reject_once"))
+      : request.options.slice(0, 1);
+    const secondary = request.options.filter((option) => !primary.includes(option));
+    const focusOption = primary.find((option) => option.kind === "allow_once") ?? primary[0];
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-5">
+        {submitted ? (
+          <p role="status">
+            {t.stints.permissionAnswered}{" "}
+            {request.options.find((option) => option.optionId === submitted)?.name ?? submitted}
+          </p>
+        ) : (
+          <>
+            <span
+              role="status"
+              className="inline-flex items-center gap-1 text-attention-foreground"
+            >
+              <Shield className="size-3" aria-hidden="true" />
+              {request.binding === "reconnecting"
+                ? t.needsYou.reconnectingPermission
+                : t.conversation.waitingApproval}
+            </span>
+            <span aria-hidden="true">·</span>
+            {primary.map((option) => (
+              <InlineButton
+                key={option.optionId}
+                tone={option.kind === "reject_once" ? "muted" : "default"}
+                data-permission-primary={option === focusOption ? "" : undefined}
+                disabled={disabled}
+                aria-disabled={disabled || undefined}
+                title={
+                  option.kind === "reject_once" && profile?.capabilities.declineEndsTurn
+                    ? t.needsYou.declineEndsCurrentTurn
+                    : option.name
+                }
+                aria-description={
+                  option.kind === "reject_once" && profile?.capabilities.declineEndsTurn
+                    ? t.needsYou.declineEndsCurrentTurn
+                    : option.name
+                }
+                onClick={() => void answer(option.optionId)}
+              >
+                {label(option)}
+              </InlineButton>
+            ))}
+          </>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InlineButton tone="muted">{t.conversation.approvalMore}</InlineButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="end">
+            {!submitted &&
+              secondary.map((option) => (
+                <DropdownMenuItem
+                  key={option.optionId}
+                  disabled={disabled}
+                  aria-description={option.name}
+                  onSelect={() => void answer(option.optionId)}
+                >
+                  {label(option)}
+                </DropdownMenuItem>
+              ))}
+            <DropdownMenuItem onSelect={() => setMoreOpen(true)}>
+              {t.conversation.approvalShowDetails}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
+          <DialogContent onKeyDown={(event) => event.stopPropagation()}>
+            <DialogTitle>{t.conversation.approvalShowDetails}</DialogTitle>
+            <PermissionDetails details={request.details} />
+            {profile?.capabilities.declineEndsTurn && (
+              <p className="text-attention-foreground">{t.needsYou.declineEndsCurrentTurn}</p>
+            )}
+          </DialogContent>
+        </Dialog>
+        {error && (
+          <p role="alert" className="warning text-attention-foreground">
+            {error}
+          </p>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -116,30 +237,109 @@ function PermissionAnswerBinding({
             : t.needsYou.declineEndsCurrentTurn}
         </p>
       )}
-      <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
-        {request.options.map((option) => (
-          <Button
-            type="button"
-            variant={option.kind === "allow_once" ? "primary" : "secondary"}
-            className="h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
-            key={option.optionId}
-            disabled={
-              request.binding === "reconnecting" || request.answering || sending || submitted
-            }
-            onClick={() => void answer(option.optionId)}
-          >
-            <strong>
-              {option.kind === "allow_once"
-                ? t.needsYou.allowOnce
-                : option.kind === "allow_always"
-                  ? t.needsYou.allowAlways
-                  : t.needsYou.deny}
-            </strong>
-            <span>{option.name}</span>
-          </Button>
+      {!inline || !submitted ? (
+        <div
+          data-request-actions={composer ? "" : undefined}
+          className={`stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs ${composer ? "sticky bottom-0 z-10 border-t border-border bg-card py-2" : ""}`}
+        >
+          {request.options
+            .filter(
+              (option) =>
+                !composer || option.kind === "allow_once" || option.kind === "reject_once",
+            )
+            .map((option, index) => {
+              const kind =
+                option.kind === "allow_once"
+                  ? t.needsYou.allowOnce
+                  : option.kind === "allow_always"
+                    ? t.needsYou.allowAlways
+                    : t.needsYou.deny;
+              const firstAllow = request.options.findIndex(
+                (entry) => entry.kind === "allow_once" || entry.kind === "allow_always",
+              );
+              return (
+                <Button
+                  type="button"
+                  variant={
+                    !inline
+                      ? option.kind === "allow_once"
+                        ? "primary"
+                        : "secondary"
+                      : index === firstAllow
+                        ? "primary"
+                        : "outline"
+                  }
+                  className={
+                    !inline
+                      ? "h-auto min-h-8 flex-col items-start whitespace-normal py-2 text-left"
+                      : undefined
+                  }
+                  key={option.optionId}
+                  title={inline ? kind : undefined}
+                  disabled={
+                    request.binding === "reconnecting" ||
+                    request.answering ||
+                    sending ||
+                    !!submitted
+                  }
+                  onClick={() => void answer(option.optionId)}
+                >
+                  {!inline ? (
+                    <>
+                      {option.name.trim().toLocaleLowerCase() !==
+                        kind.trim().toLocaleLowerCase() && <strong>{kind}</strong>}
+                      <span>{option.name}</span>
+                    </>
+                  ) : (
+                    option.name
+                  )}
+                </Button>
+              );
+            })}
+          {composer &&
+            request.options.some(
+              (option) => option.kind !== "allow_once" && option.kind !== "reject_once",
+            ) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    disabled={
+                      request.binding === "reconnecting" ||
+                      request.answering ||
+                      sending ||
+                      !!submitted
+                    }
+                  >
+                    {t.conversation.moreOptions}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top">
+                  {request.options
+                    .filter(
+                      (option) => option.kind !== "allow_once" && option.kind !== "reject_once",
+                    )
+                    .map((option) => (
+                      <DropdownMenuItem
+                        key={option.optionId}
+                        onSelect={() => void answer(option.optionId)}
+                      >
+                        {option.name}
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+        </div>
+      ) : null}
+      {submitted &&
+        (!inline ? (
+          <p role="status">{t.needsYou.answerSent}</p>
+        ) : (
+          <p role="status">
+            <span className="text-muted-foreground">{t.stints.permissionAnswered}</span>{" "}
+            {request.options.find((option) => option.optionId === submitted)?.name ?? submitted}
+          </p>
         ))}
-      </div>
-      {submitted && <p role="status">{t.needsYou.answerSent}</p>}
       {error && (
         <p role="alert" className="warning text-attention-foreground">
           {error}

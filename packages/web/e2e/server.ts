@@ -32,6 +32,7 @@ try {
   await cp(fileURLToPath(new URL(`./fixtures/${fixture}/`, import.meta.url)), root, {
     recursive: true,
   });
+  await rm(join(root, ".stintwork/local/language.json"), { force: true });
   const git = (args: string[]) =>
     execFileSync("git", args, {
       cwd: root,

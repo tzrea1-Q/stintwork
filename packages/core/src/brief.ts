@@ -14,7 +14,15 @@ export type BriefHandoff = {
   unresolved: string;
   nextStep: string;
 };
+export type Language = "en" | "zh-CN";
+export function languageInstruction(language: Language = "en") {
+  return `Write to the developer in ${language === "zh-CN" ? "Simplified Chinese" : "English"}. Code, identifiers, commit messages and repository documents follow project conventions.`;
+}
+export const stageCloseInstruction =
+  "For a stage with a developer approval gate, the developer closes the stage using Stintwork's approval card. Never tell the developer to click buttons or name Stintwork controls. During a work or reply turn, when you believe the stage's work is done, say so in one sentence and stop. When asked for a handoff, follow the handoff format. Unresolved means questions the developer must answer before the next stage; leave it empty if there are none. Progress notes such as awaiting approval do not belong there.";
 export type Brief = {
+  language?: Language;
+  questions?: boolean;
   permissionLevel?: PermissionLevel;
   agent?: string;
   warnings?: readonly CoreText[];
@@ -27,6 +35,7 @@ export type Brief = {
   prompt: string;
 };
 export type BriefInput = {
+  language?: Language;
   files: RepoFiles;
   workItem: Pick<WorkItem, "slug" | "spec"> & { intent?: string };
   stage: WorkflowStage;
@@ -82,6 +91,7 @@ export function compileBrief({
   files,
   workItem,
   stage,
+  language = "en",
   ticket = null,
   lastHandoff = null,
   developerNotes = [],
@@ -207,8 +217,17 @@ export function compileBrief({
           ? ["- Leave gate approval to the developer."]
           : []),
       ].join("\n"),
+      ...(stage.questions
+        ? [
+            "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
+          ]
+        : []),
+      stageCloseInstruction,
+      languageInstruction(language),
     ].join("\n\n");
     return {
+      language,
+      ...(stage.questions ? { questions: true } : {}),
       skill: stage.skill,
       pointers,
       lastHandoff: handoff,
@@ -302,8 +321,17 @@ export function compileBrief({
           ]),
       "- Record only checks actually run, with their results.",
     ].join("\n"),
+    ...(stage.questions
+      ? [
+          "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
+        ]
+      : []),
+    stageCloseInstruction,
+    languageInstruction(language),
   ].join("\n\n");
   return {
+    language,
+    ...(stage.questions ? { questions: true } : {}),
     skill: stage.skill,
     pointers,
     lastHandoff: handoff,

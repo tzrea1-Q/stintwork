@@ -5,6 +5,7 @@ import type { Catalog } from "./i18n/en";
 import { renderCoreText, translateCoreText, useLanguage } from "./i18n/language";
 import { Card, CardContent, CardHeader } from "./ui/Card";
 import { Disclosure } from "./ui/Disclosure";
+import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { IconChip } from "./ui/IconChip";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
 import { StatusChip } from "./ui/StatusChip";
@@ -35,7 +36,7 @@ export function StintRecovery({
   variant = "card",
 }: {
   stint: StintSummary;
-  variant?: "card" | "inline";
+  variant?: "card" | "inline" | "history";
 }) {
   const { t } = useLanguage();
   const recovery = stint.recovery;
@@ -53,6 +54,7 @@ export function StintRecovery({
       )}
     </>
   );
+  const RecoveryDisclosure = variant === "history" ? AnimatedDisclosure : Disclosure;
   const content = (
     <>
       {fallback && (
@@ -71,7 +73,7 @@ export function StintRecovery({
                   )}
         </p>
       )}
-      <Disclosure label={t.stints.recovery.details}>
+      <RecoveryDisclosure label={t.stints.recovery.details}>
         <PropertyList className="mt-2 px-2 pb-2">
           {reason && (
             <PropertyRow
@@ -141,13 +143,24 @@ export function StintRecovery({
             </>
           )}
         </PropertyList>
-      </Disclosure>
+      </RecoveryDisclosure>
     </>
   );
   if (variant === "inline")
     return (
       <div className="my-3">
         {status}
+        {content}
+      </div>
+    );
+  if (variant === "history")
+    return (
+      <div className="my-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground [&_summary]:py-0 [&_summary]:text-xs">
+        {recoveryStatus(stint, t) && (
+          <span>
+            {t.review.visualRefresh07.recovery} · <span>{recoveryStatus(stint, t)}</span>
+          </span>
+        )}
         {content}
       </div>
     );

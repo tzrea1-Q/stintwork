@@ -15,6 +15,39 @@ import {
   type StintLogEvent,
 } from "./stints.js";
 
+test("replayed attempts preserve a hidden work-group boundary", () => {
+  const attempt = (id: string): StintLogEntry => ({
+    type: "recovery",
+    version: 1,
+    at: "2026-12-03T00:00:00Z",
+    kind: "attempt",
+    attempt: { id, owner: { pid: 41, startedAt: "2026-12-03T00:00:00Z" }, pid: 42, marker: null },
+  });
+  const result = foldStintLog([started, attempt("first"), attempt("second")]);
+  expect(result?.events).toEqual([{ type: "other", kind: "attempt_boundary", update: {} }]);
+});
+
+test("an interrupted log entry atomically restores waiting recovery state", () => {
+  const entries: StintLogEntry[] = [
+    started,
+    {
+      type: "recovery",
+      version: 1,
+      at: "2026-12-02T00:00:00Z",
+      kind: "phase",
+      attemptId: "attempt",
+      progress: { phase: "work", reply: "reply" },
+    },
+    { type: "recovery", version: 1, at: "2026-12-02T00:00:01Z", kind: "interrupt_requested" },
+    { type: "interrupted", at: "2026-12-02T00:00:02Z" },
+  ];
+  expect(entries.every(isStintLogEntry)).toBe(true);
+  expect(foldStintLog(entries)).toMatchObject({
+    waiting: true,
+    recovery: { progress: { phase: "waiting", reply: undefined }, interruptRequestedAt: undefined },
+  });
+});
+
 test("stint log folding retains structured notes, old English and future message codes", () => {
   const entries = [
     {
@@ -41,7 +74,9 @@ test("stint log folding retains structured notes, old English and future message
   ];
   const recorded = JSON.parse(JSON.stringify([started, ...entries]));
   expect(recorded.every(isStintLogEntry)).toBe(true);
-  expect(foldStintLog(recorded)?.events).toEqual(entries.map(({ event }) => event));
+  expect(foldStintLog(recorded)?.events).toEqual(
+    entries.map(({ event, at }) => ({ ...event, at })),
+  );
 });
 
 test("ended stint diagnostics retain message metadata in replay and summaries without annotating old logs", () => {
@@ -69,6 +104,27 @@ test("ended stint diagnostics retain message metadata in replay and summaries wi
       started,
       { type: "ended", at: "now", status: "failed", error: "Handoff timed out." },
     ])?.errorMessage,
+  ).toBeUndefined();
+});
+
+test("legacy disconnected preparation is localized on replay without changing other errors", () => {
+  const ended = {
+    type: "ended" as const,
+    at: "now",
+    status: "preparation-failed" as const,
+    error: "Start connection closed during preparation.",
+  };
+  const stint = foldStintLog([started, ended]);
+  expect(stint?.errorMessage).toEqual({ code: "agent.preparationConnectionClosed" });
+  expect(
+    foldStintLog([started, { ...ended, error: "Agent source must be selected before launch." }])
+      ?.errorMessage,
+  ).toEqual({ code: "agent.preparationSourceRequired" });
+  expect(stint && summarizeStint(stint).errorMessage).toEqual({
+    code: "agent.preparationConnectionClosed",
+  });
+  expect(
+    foldStintLog([started, { ...ended, error: "Unknown failure" }])?.errorMessage,
   ).toBeUndefined();
 });
 
@@ -400,7 +456,12 @@ test.each(["message", "thought"] as const)(
       entries.every((entry) => isStintLogEntry(entry) && JSON.stringify(entry).length < 130),
     ).toBe(true);
     expect(foldStintLog([started, ...entries])?.events).toEqual([
-      { type, id: "1", text: "chunk ".repeat(count) },
+      {
+        type,
+        id: "1",
+        text: "chunk ".repeat(count),
+        ...(type === "message" ? { at: started.at } : {}),
+      },
     ]);
     expect(isStintEvent(entries[0].type === "event" && entries[0].event)).toBe(false);
   },
@@ -418,7 +479,7 @@ test("existing cumulative logs remain readable without doubling text", () => {
         }),
       ),
     ])?.events,
-  ).toEqual([{ type: "message", id: "1", text: "Hello world" }]);
+  ).toEqual([{ type: "message", id: "1", text: "Hello world", at: started.at }]);
 });
 
 test("deltas concatenate by kind and ID, retaining the original event order", () => {
@@ -430,9 +491,9 @@ test("deltas concatenate by kind and ID, retaining the original event order", ()
     { type: "event", at: started.at, event: { type: "thought_delta", id: "1", text: " more" } },
   ];
   expect(foldStintLog([started, ...entries])?.events).toEqual([
-    { type: "message", id: "1", text: "Hello world" },
+    { type: "message", id: "1", text: "Hello world", at: started.at },
     { type: "thought", id: "1", text: "Thinking more" },
-    { type: "message", id: "2", text: "Other" },
+    { type: "message", id: "2", text: "Other", at: started.at },
   ]);
 });
 
@@ -868,4 +929,99 @@ test("attempt cleanup proof validates without changing recovery state or saved f
     },
   ];
   expect(foldStintLog([...entries, cleanup])).toEqual(foldStintLog(entries));
+});
+
+test("conversation state keeps its log timestamp for turn duration in replay", () => {
+  const stint = foldStintLog([
+    started,
+    {
+      type: "event",
+      at: "2026-01-01T00:00:14Z",
+      event: { type: "conversation_state", state: "waiting" },
+    },
+  ]);
+  expect(stint?.events).toContainEqual({
+    type: "conversation_state",
+    state: "waiting",
+    at: "2026-01-01T00:00:14Z",
+  });
+  expect(isStintEvent({ type: "conversation_state", state: "waiting", at: 42 })).toBe(false);
+});
+
+test("preparation timing uses the first work phase or agent event, in live and replay", () => {
+  const preparation: StintLogEntry = {
+    type: "event",
+    at: "2026-01-01T00:00:05Z",
+    event: { type: "message", id: "setup-1", text: "Preparing" },
+  };
+  const work: StintLogEntry = {
+    type: "recovery",
+    version: 1,
+    at: "2026-01-01T00:00:14Z",
+    kind: "phase",
+    attemptId: "attempt",
+    progress: { phase: "work" },
+  };
+  const output: StintLogEntry = {
+    type: "event",
+    at: "2026-01-01T00:00:17Z",
+    event: { type: "message_delta", id: "agent", text: "Hello" },
+  };
+  const initial = applyStintLogEntry(null, started);
+  const prepared = applyStintLogEntry(initial, preparation);
+  expect(prepared?.firstAgentTurnAt).toBeUndefined();
+  const startedWork = applyStintLogEntry(prepared, work);
+  expect(startedWork?.firstAgentTurnAt).toBe(work.at);
+  expect(applyStintLogEntry(startedWork, output)?.firstAgentTurnAt).toBe(work.at);
+  expect(foldStintLog([started, preparation, work, output])?.firstAgentTurnAt).toBe(work.at);
+  expect(foldStintLog([started, preparation, output])?.firstAgentTurnAt).toBe(output.at);
+});
+
+test.each([
+  ["Finished.", "None", "Review."],
+  ["已完成。", "需确认范围。", "检查结果。"],
+])(
+  "old and new handoff logs preserve machine headings and content",
+  (stoppedAt, unresolved, nextStep) => {
+    const handoff = { stint: "first", agent: "codex", stoppedAt, unresolved, nextStep };
+    const text = `## Where I stopped\n${stoppedAt}\n## Unresolved\n${unresolved}\n## Suggested next\n${nextStep}`;
+    const event: StintLogEntry = {
+      type: "event",
+      at: "2026-10-09T10:01:00Z",
+      event: { type: "message", id: "handoff", text },
+    };
+    const ended: StintLogEntry = {
+      type: "ended",
+      at: "2026-10-09T10:01:01Z",
+      status: "finished",
+      checkpointCommit: "checkpoint",
+      handoff,
+    };
+    expect(isStintLogEntry(event)).toBe(true);
+    const saved = foldStintLog(JSON.parse(JSON.stringify([started, event, ended])));
+    expect(saved?.handoff).toEqual(handoff);
+    expect(saved?.events).toContainEqual({ type: "message", id: "handoff", text, at: event.at });
+  },
+);
+
+test("message chunk timestamps track the last update in live and replay", () => {
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "2026-10-09T10:00:01Z",
+      event: { type: "message_delta", id: "1", text: "Hello " },
+    },
+    {
+      type: "event",
+      at: "2026-10-09T10:00:02Z",
+      event: { type: "message_delta", id: "1", text: "world" },
+    },
+  ];
+  const initial = applyStintLogEntry(null, started);
+  const live = entries.reduce(applyStintLogEntry, initial);
+  const replay = foldStintLog([started, ...entries]);
+  expect(live?.events).toEqual([
+    { type: "message", id: "1", text: "Hello world", at: "2026-10-09T10:00:02Z" },
+  ]);
+  expect(replay?.events).toEqual(live?.events);
 });

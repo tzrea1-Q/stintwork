@@ -31,6 +31,11 @@ function normalizeToolCall(
 ): StintLogEvent[] {
   const fields: StintToolFields = {};
   if (update.title != null) fields.title = update.title;
+  const input =
+    update.rawInput && typeof update.rawInput === "object" && !Array.isArray(update.rawInput)
+      ? (update.rawInput as Record<string, unknown>)
+      : undefined;
+  if (kind === "execute" && typeof input?.command === "string") fields.command = input.command;
   if (update.kind != null) fields.kind = update.kind;
   if (update.status != null) fields.status = update.status;
   if (update.rawOutput != null)
@@ -56,6 +61,10 @@ function normalizeToolCall(
       path,
       ...(line != null ? { line } : {}),
     }));
+  if (update.locations == null && ["read", "edit", "delete", "move"].includes(kind ?? "")) {
+    const path = input?.path ?? input?.file_path;
+    if (typeof path === "string" && path) fields.locations = [{ path }];
+  }
   const events: StintLogEvent[] = [{ type, toolCallId: update.toolCallId, ...fields }];
   for (const content of fields.content ?? [])
     if (content.type === "diff")

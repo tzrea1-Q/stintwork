@@ -1,14 +1,26 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 AND MIT
+ * SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+ * Adapted from pingdotgg/t3code apps/web/src/index.css @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+ */
 :root {
+  --conversation-row-height: 24px;
+  --conversation-row-font-size: 14px;
+  --conversation-row-line-height: 1.625;
+  --conversation-row-gap: 4px;
+  --conversation-block-gap: 6px;
+  --conversation-message-padding: 2px;
+  --conversation-list-gap: 4px;
   --detail-small-text: 11px;
   --detail-tiny-text: 10px;
   --detail-heading-tracking: -0.03em;
   --detail-spec-columns: 220px minmax(0, 1fr);
   --detail-sheet-min-width: min(600px, calc(100vw - 32px));
+  --model-picker-width: min(596px, calc(100vw - 34px));
   --motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --motion-ease-soft: cubic-bezier(0.215, 0.61, 0.355, 1);
   --motion-ease-away: cubic-bezier(0.33, 0.17, 0.67, 0.5);
   --motion-ease-color: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --motion-duration-shimmer: 2200ms;
   --motion-duration-color: 150ms;
   --motion-duration-fade: 200ms;
   --motion-duration-menu: 180ms;
@@ -323,4 +335,141 @@
   .board-toolbar-actions button {
     padding-inline: var(--space-unit);
   }
+}
+
+/* The live shimmer uses a moving gradient, which utilities cannot express.
+ * SPDX-License-Identifier: Apache-2.0 AND MIT
+ * SPDX-FileCopyrightText: 2026 T3 Tools Inc.
+ * Adapted from pingdotgg/t3code apps/web/src/index.css @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+ */
+@keyframes live-activity-focus {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.live-activity-focus {
+  --live-activity-focus-width: 4.5rem;
+  left: calc(-1 * var(--live-activity-focus-width));
+  width: calc(100% + 2 * var(--live-activity-focus-width));
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--background) 2.25rem,
+    transparent 4.5rem,
+    transparent
+  );
+  opacity: 0.35;
+  animation: live-activity-focus var(--motion-duration-shimmer) steps(30) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+}
+:root[data-motion="reduced"] .live-activity-focus {
+  animation: none;
+  display: none;
+}
+@media (forced-colors: active) {
+  .live-activity-focus {
+    display: none;
+  }
+}
+
+/* Approval banners wrap their actions when the surface is narrow. */
+@container (max-width: 35rem) {
+  [data-composer-banner-layout="approval"] .approval-content {
+    grid-column-end: 4;
+  }
+  [data-composer-banner-layout="approval"] .approval-actions {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+}
+:root {
+  --composer-request-max-height: min(32rem, 55dvh);
+}
+
+:root {
+  --banner-overlap: calc(1rem + 1px);
+  --composer-banner-outline-width: 1px;
+  --chat-composer-drawer-inset: 1.375rem;
+}
+
+[data-variant="error"] [data-slot="composer-banner-icon"] {
+  color: var(--destructive);
+}
+
+/* Sticky controls share the exact card and tint layers of their banner. */
+[data-composer-banner-row],
+[data-composer-banner-revise],
+[data-composer-question-header] {
+  z-index: 20;
+  background-color: var(--card);
+  background-image: linear-gradient(
+    var(--chat-composer-attached-tint, transparent),
+    var(--chat-composer-attached-tint, transparent)
+  );
+}
+
+[data-composer-banner-row],
+[data-composer-question-header] {
+  position: sticky;
+  top: var(--composer-banner-outline-width);
+}
+
+[data-composer-banner-row] {
+  width: auto;
+  margin-inline: calc(var(--composer-banner-outline-width) - var(--composer-banner-padding-inline));
+  padding-inline: calc(
+    var(--composer-banner-padding-inline) -
+    var(--composer-banner-outline-width)
+  );
+  margin-block-start: calc(
+    var(--composer-banner-outline-width) -
+    var(--composer-banner-padding-block)
+  );
+  padding-block-start: calc(
+    var(--composer-banner-padding-block) -
+    var(--composer-banner-outline-width)
+  );
+}
+
+[data-composer-banner-row],
+[data-composer-question-header],
+[data-composer-question-header]::before {
+  border-start-start-radius: calc(1rem - var(--composer-banner-outline-width));
+  border-start-end-radius: calc(1rem - var(--composer-banner-outline-width));
+}
+
+[data-composer-banner-revise] {
+  position: relative;
+  isolation: isolate;
+}
+
+@media (min-width: 40rem) {
+  [data-composer-banner-revise] {
+    position: sticky;
+    bottom: 0;
+  }
+}
+
+[data-composer-banner-revise]::before,
+[data-composer-question-header]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(var(--composer-banner-outline-width) - var(--composer-banner-padding-inline));
+  background-color: var(--card);
+  background-image: linear-gradient(
+    var(--chat-composer-attached-tint, transparent),
+    var(--chat-composer-attached-tint, transparent)
+  );
+}
+
+[data-composer-question-header="padded"]::before {
+  inset-inline: calc(
+    var(--composer-banner-outline-width) -
+    var(--composer-banner-padding-inline) -
+    var(--spacing)
+  );
 }

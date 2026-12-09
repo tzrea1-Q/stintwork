@@ -239,7 +239,7 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
       outputExcerpt: "passed output",
     },
   ];
-  const fetch = vi.fn();
+  const fetch = vi.fn(async (_url: string, _options?: RequestInit) => new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   const shippedBoard = render(<Board snapshot={snapshot} />);
   expect(
@@ -262,7 +262,7 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
   expect(screen.queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Run checks" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Reopen Review/ })).not.toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
 });
 
 test("a finished Review stint predating reopen asks for a new Review stint, not a finish", () => {

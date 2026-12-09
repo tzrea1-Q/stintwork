@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
 import { compileBrief } from "./brief.js";
-import { pendingDeveloperNotes } from "./developer-notes.js";
+import { pendingDeveloperNotes, stageUnresolvedHandoff } from "./developer-notes.js";
 import { foldStintLog, isStintLogEntry, type StintLogEntry } from "./stints.js";
 import { createMemoryRepoFiles } from "./work-items.js";
 import { builtInWorkflows } from "./workflows.js";
@@ -155,4 +155,22 @@ test("review notes share preview and start consumption with developer handoff no
   const next = stint([{ ...started, stint: { ...started.stint, id: "next", brief } }]);
   expect(isStintLogEntry({ ...started, stint: { ...started.stint, brief } })).toBe(true);
   expect(pendingDeveloperNotes([previous, next], [reviewNote])).toEqual([]);
+});
+
+test("stage unresolved handoff uses the latest ended stint, including an empty handoff", () => {
+  const first = stint([started, ended]);
+  if (!first.handoff) throw new Error("Missing handoff");
+  const newer = {
+    ...first,
+    id: "newer",
+    endedAt: "2026-10-10T11:00:00Z",
+    handoff: { ...first.handoff, unresolved: "Later question?" },
+  };
+  const none = { ...newer, handoff: { ...newer.handoff, unresolved: "None" } };
+  expect(stageUnresolvedHandoff({ stints: [] }, "implement")).toBeUndefined();
+  expect(stageUnresolvedHandoff({ stints: [none] }, "implement")).toBeUndefined();
+  expect(stageUnresolvedHandoff({ stints: [first] }, "implement")).toBe("Which format?");
+  expect(stageUnresolvedHandoff({ stints: [newer, first] }, "implement")).toBe("Later question?");
+  expect(stageUnresolvedHandoff({ stints: [first, none] }, "implement")).toBeUndefined();
+  expect(stageUnresolvedHandoff({ stints: [newer] }, "clarify")).toBeUndefined();
 });

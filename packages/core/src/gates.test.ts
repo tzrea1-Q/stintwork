@@ -220,7 +220,6 @@ test.each([
       ],
     });
     for (const overrides of [
-      { status: "stopped" },
       { status: "failed" },
       { status: "interrupted" },
       { handoff: null },
@@ -229,6 +228,10 @@ test.each([
       workItem.stints = [stint(stage, overrides)];
       expect(gateReadiness(workItem).ready).toBe(false);
     }
+    workItem.stints = [stint(stage, { status: "stopped" })];
+    expect(gateReadiness(workItem).ready).toBe(true);
+    workItem.stints = [stint(stage, { status: "stopped", checkpointCommit: undefined })];
+    expect(gateReadiness(workItem).ready).toBe(false);
     workItem.stints = [stint(stage, { status: "failed" }), stint(stage)];
     expect(gateReadiness(workItem).ready).toBe(false);
     workItem.stints = [stint(stage)];
@@ -251,7 +254,6 @@ test.each(["clarify", "spec", "tickets", "diagnose"] as const)(
     workItem.stints = [stint(stage)];
     expect(gateReadiness(workItem).ready).toBe(true);
     for (const overrides of [
-      { status: "stopped" },
       { status: "failed" },
       { status: "interrupted" },
       { handoff: null },
@@ -260,6 +262,10 @@ test.each(["clarify", "spec", "tickets", "diagnose"] as const)(
       workItem.stints = [stint(stage, overrides)];
       expect(gateReadiness(workItem).ready).toBe(false);
     }
+    workItem.stints = [stint(stage, { status: "stopped" })];
+    expect(gateReadiness(workItem).ready).toBe(true);
+    workItem.stints = [stint(stage, { status: "stopped", handoff: null })];
+    expect(gateReadiness(workItem).ready).toBe(false);
     workItem.stints = [stint(stage, { status: "failed" }), stint(stage)];
     expect(gateReadiness(workItem).ready).toBe(false);
   },

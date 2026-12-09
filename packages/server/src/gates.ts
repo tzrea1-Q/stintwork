@@ -4,6 +4,7 @@ import {
   errorText,
   coreText,
   gateReadiness,
+  stageUnresolvedHandoff,
   workflowGate,
   type GateRecord,
 } from "@stintwork/core";
@@ -42,8 +43,9 @@ export function addGateRoutes(
         "application/json"
       )
         return context.json(coreTextWire({ reason: coreText({ code: "server.jsonGate" }) }), 400);
+      let body: unknown;
       try {
-        const body: unknown = await context.req.json();
+        body = await context.req.json();
         if (!body || typeof body !== "object" || Array.isArray(body))
           return context.json(coreTextWire({ reason: coreText({ code: "server.jsonGate" }) }), 400);
       } catch {
@@ -111,6 +113,20 @@ export function addGateRoutes(
           409,
         );
       }
+      const unresolved = action === "approve" ? stageUnresolvedHandoff(item, stage.id) : undefined;
+      if (
+        unresolved &&
+        !(
+          body &&
+          typeof body === "object" &&
+          "confirmUnresolved" in body &&
+          body.confirmUnresolved === true
+        )
+      )
+        return context.json(
+          { reason: unresolved, reasonCode: "unresolved-confirmation-required", unresolved },
+          409,
+        );
       if (
         action === "reopen" &&
         (position >= stages.findIndex(({ id }) => id === item.stage) ||
@@ -137,7 +153,12 @@ export function addGateRoutes(
         } catch (error) {
           if ((error as { status?: number }).status !== 1) throw error;
         }
-        const record: GateRecord = { by: by || "Developer", at: new Date().toISOString(), commit };
+        const record: GateRecord = {
+          by: by || "Developer",
+          at: new Date().toISOString(),
+          commit,
+          ...(unresolved ? { unresolvedConfirmed: true } : {}),
+        };
         const workflowCommit = await saveWorkItemWorkflow(
           directory,
           slug,

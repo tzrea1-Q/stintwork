@@ -3,6 +3,7 @@ import {
   coreTextWire,
   coreText,
   indexStints,
+  pendingStintQuestions,
   type RepoFiles,
   type StintLogEntry,
   type Stint,
@@ -31,6 +32,17 @@ import {
 import type { Hono } from "hono";
 
 export const activeStintIds = new Set<string>();
+
+/** Read one log without indexing the project's worktrees or unrelated logs. */
+export function readStint(files: RepoFiles, id: string): Stint | undefined {
+  if (!id || id.includes("/") || id.includes("\\") || id.includes("\0")) return undefined;
+  const path = `.stintwork/local/stints/${id}.jsonl`;
+  const text = files.read(path);
+  if (text === undefined) return undefined;
+  return indexStints({ list: () => [path], read: () => text }).stints.find(
+    (stint) => stint.id === id,
+  );
+}
 
 /** Keep a torn last line as evidence and separate every new append from it. */
 export function appendStintLog(path: string, entry: StintLogEntry) {
@@ -136,19 +148,48 @@ export function projectStintPermissions(
     : stint;
 }
 
+export function projectStintQuestions(
+  stint: Stint,
+  hasQuestionBinding: (stintId: string, requestId: string) => boolean,
+): Stint {
+  const expired = pendingStintQuestions(stint).filter(
+    ({ requestId }) => !hasQuestionBinding(stint.id, requestId),
+  );
+  return expired.length
+    ? {
+        ...stint,
+        events: [
+          ...stint.events,
+          ...expired.map(({ requestId }) => ({
+            type: "question_answer" as const,
+            requestId,
+            answers: {},
+            outcome: "expired" as const,
+          })),
+        ],
+      }
+    : stint;
+}
+
 export function addStintHistoryRoute(
   app: Hono,
   files: RepoFiles,
   hasPermissionBinding: (stintId: string, requestId: string, attemptId?: string) => boolean = () =>
     false,
+  hasQuestionBinding: (stintId: string, requestId: string) => boolean = () => false,
 ) {
   app.get("/api/stints/:stintId", (context) => {
     context.header("Cache-Control", "no-store");
-    const stint = indexStints(files).stints.find(
-      (candidate) => candidate.id === context.req.param("stintId"),
-    );
+    const stint = readStint(files, context.req.param("stintId"));
     return stint
-      ? context.json(coreTextWire({ stint: projectStintPermissions(stint, hasPermissionBinding) }))
+      ? context.json(
+          coreTextWire({
+            stint: projectStintQuestions(
+              projectStintPermissions(stint, hasPermissionBinding),
+              hasQuestionBinding,
+            ),
+          }),
+        )
       : context.json(coreTextWire({ reason: coreText({ code: "server.stintNotFound" }) }), 404);
   });
 }

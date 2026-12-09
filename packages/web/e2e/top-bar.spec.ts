@@ -4,6 +4,12 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 
+import { stubLanguagePreference } from "./support/language-preference";
+
+test.beforeEach(async ({ page }) => {
+  await stubLanguagePreference(page);
+});
+
 const projectName = "Stintwork 项目 — a deliberately long developer-authored project name "
   .repeat(4)
   .trim();

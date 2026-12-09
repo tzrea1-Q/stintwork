@@ -1,0 +1,933 @@
+// SPDX-License-Identifier: Apache-2.0
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import userEvent from "@testing-library/user-event";
+import { builtInWorkflows } from "@stintwork/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { en } from "../../i18n/en";
+import { zhCN } from "../../i18n/zh-CN";
+import type { DrawerState } from "../useDrawerState";
+import { CloseStageCard } from "./CloseStageCard";
+
+const state = {
+  item: { slug: "first", stage: "clarify", activeStint: { finishing: true, waiting: false } },
+  workflow: builtInWorkflows.feature,
+  t: en,
+  githubReadOnly: false,
+} as unknown as DrawerState;
+const preview = {
+  blockers: [],
+  unresolved: "Question?",
+  proposals: [{ path: "GLOSSARY.md", kind: "modified", hash: "a".repeat(64) }],
+};
+const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+afterEach(() => vi.restoreAllMocks());
+
+test("loads the first preview under StrictMode", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) => {
+    if (options?.signal)
+      return new Promise<Response>((resolve, reject) => {
+        options.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+        queueMicrotask(() => {
+          if (!options.signal?.aborted) resolve(response({ ...preview, unresolved: null }));
+        });
+      });
+    return Promise.resolve(response(preview));
+  });
+  render(
+    <StrictMode>
+      <CloseStageCard state={state} onJump={() => {}} />
+    </StrictMode>,
+  );
+  expect(await screen.findByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+test("polls approval progress without letting a late poll overwrite the close result", async () => {
+  const progress = (handoff: "pending" | "done", checkpoint: "pending" | "failed" = "pending") => ({
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: handoff },
+      {
+        id: "checkpoint",
+        status: checkpoint,
+        ...(checkpoint === "failed" ? { error: "no-checkpoint" } : {}),
+      },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  });
+  let finish!: (result: Response) => void;
+  let latePoll!: (result: Response) => void;
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({ ...preview, unresolved: null, progress: progress("pending") }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress: progress("done") }))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          latePoll = resolve;
+        }),
+    )
+    .mockResolvedValue(response({ ...preview, unresolved: null, progress: progress("done") }));
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await screen.findByRole("button", { name: "Approve and move to Spec" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText("Handoff").closest("li")).toHaveTextContent("Handoff Done");
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    await act(async () =>
+      finish(response({ code: "no-checkpoint", progress: progress("done", "failed") }, 409)),
+    );
+    expect(screen.getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+    await act(async () =>
+      latePoll(response({ ...preview, unresolved: null, progress: progress("pending") })),
+    );
+    expect(screen.getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("retries a snapshot reload aborted by an in-flight close", async () => {
+  let finish!: (result: Response) => void;
+  let aborted = false;
+  const ready = { ...preview, unresolved: null, blockers: [] };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(ready))
+    .mockImplementationOnce(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => {
+              aborted = true;
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(response(ready));
+  const initial = {
+    ...state,
+    item: {
+      ...state.item,
+      activeStint: { ...state.item.activeStint, id: "a", status: "running", events: [] },
+    },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={initial} onJump={() => {}} />);
+  await screen.findByRole("button", { name: "Approve and move to Spec" });
+  view.rerender(
+    <CloseStageCard
+      state={{ ...initial, item: { ...initial.item, activeStint: null } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+  expect(aborted).toBe(true);
+  await act(async () => finish(response({ code: "close-failed" }, 409)));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
+});
+
+test.each([
+  [en, "Approve and move to Spec"],
+  [zhCN, "批准并进入规格"],
+] as const)("shows the cleanup reason and retries in the selected language", async (t, title) => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "failed", error: "cleanup-blocked" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const cleanupReason = "Live possible writer: PID 123 (tool). Stop it before retrying.";
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress, cleanupReason }))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            hasCloseStageProgress: true,
+            activeStint: { ...state.item.activeStint, finishing: false },
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  const card = await screen.findByRole("region", { name: title });
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    t.conversation.closeStage.cleanupBlocked,
+  );
+  expect(within(card).getByRole("alert")).toHaveTextContent("PID 123 (tool)");
+  await user.click(within(card).getByRole("button", { name: t.conversation.closeStage.retry }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("region", { name: title })).toBeNull();
+});
+
+test.each([en, zhCN])("startup cleanup exposes its reason before retry", async (t) => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "failed", error: "finish-in-progress" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({
+        ...preview,
+        unresolved: null,
+        blockers: ["gate-requirements-unmet"],
+        recoveryCleanupReason: "PID 123",
+        progress,
+      }),
+    )
+    .mockResolvedValueOnce(response({ status: "recovering" }, 202))
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, blockers: [] }));
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            hasCloseStageProgress: true,
+            activeStint: { ...state.item.activeStint, id: "stint-1", finishing: false },
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    t.conversation.closeStage.recoveryCleanupBlocked,
+  );
+  expect(screen.getByText("PID 123")).not.toBeVisible();
+  await userEvent.setup().click(screen.getByText(t.conversation.closeStage.recoveryDetails));
+  expect(screen.getByText("PID 123")).toBeVisible();
+  expect(document.querySelector("[data-close-progress]")).toBeNull();
+  expect(screen.queryByText(t.conversation.closeStage.handoffFailed)).toBeNull();
+  expect(screen.queryByText(t.conversation.closeStage.summary)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: t.conversation.closeStage.retryRecovery }));
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[1][0]).toBe("/api/stints/stint-1/recovery/retry");
+  expect(
+    fetcher.mock.calls.filter(
+      ([url, options]) => String(url).includes("close-stage") && options?.method === "POST",
+    ),
+  ).toHaveLength(0);
+});
+
+test.each([en, zhCN])("saved close progress still requires a separate approval", async (t) => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({ id, status: "pending" })),
+  };
+  const ready = { ...preview, unresolved: null, progress };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...ready, recoveryCleanupReason: "Inspection failed" }))
+    .mockResolvedValueOnce(response({ status: "recovering" }, 202))
+    .mockResolvedValueOnce(response(ready))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            hasCloseStageProgress: true,
+            activeStint: { ...state.item.activeStint, id: "stint-1", finishing: false },
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  await screen.findByText(t.conversation.closeStage.recoveryCleanupBlocked);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: t.conversation.closeStage.retryRecovery }));
+  expect(fetcher.mock.calls[1][0]).toBe("/api/stints/stint-1/recovery/retry");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await user.click(
+    screen.getByRole("button", {
+      name: t.conversation.closeStage.title(t === en ? "Spec" : "规格"),
+    }),
+  );
+  expect(fetcher.mock.calls[3][0]).toBe("/api/work-items/first/close-stage");
+});
+
+test.each(
+  [en, zhCN].flatMap((t) => ["unavailable", "cleanup-blocked"].map((code) => ({ t, code }))),
+)("reports a recovery retry failure in its own words: $code", async ({ t, code }) => {
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, recoveryCleanupReason: "Inspection failed" }))
+    .mockResolvedValueOnce(response({ code }, 409))
+    .mockResolvedValueOnce(response({ ...preview, recoveryCleanupReason: "Inspection failed" }));
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: { ...state.item, activeStint: { ...state.item.activeStint, id: "s" } },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  await screen.findByText(t.conversation.closeStage.recoveryCleanupBlocked);
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: t.conversation.closeStage.retryRecovery }));
+  expect(await screen.findByText(t.conversation.closeStage.recoveryFailed)).toBeVisible();
+  expect(screen.queryByText(t.conversation.closeStage.failedClose)).toBeNull();
+});
+
+test("refreshes on lifecycle changes, ignores streaming text, and keeps decisions", async () => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [
+      { id: "handoff", status: "failed", error: "finish-in-progress" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({
+        ...preview,
+        unresolved: null,
+        progress,
+        blockers: ["agent-working"],
+        canClose: false,
+      }),
+    )
+    .mockResolvedValueOnce(
+      response({ ...preview, unresolved: null, progress, blockers: [], canClose: true }),
+    );
+  const initial = {
+    ...state,
+    item: {
+      ...state.item,
+      hasCloseStageProgress: true,
+      activeStint: { ...state.item.activeStint, id: "a", status: "running", events: [] },
+      stints: [],
+    },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={initial} onJump={() => {}} />);
+  const user = userEvent.setup();
+  const choice = await screen.findByRole("checkbox", { name: /GLOSSARY/ });
+  await user.click(choice);
+  expect(screen.getByRole("button", { name: en.conversation.closeStage.retry })).toBeDisabled();
+  view.rerender(
+    <CloseStageCard
+      state={
+        {
+          ...initial,
+          item: {
+            ...initial.item,
+            activeStint: {
+              ...initial.item.activeStint,
+              events: [{ type: "message", id: "stream", text: "new token" }],
+            },
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <CloseStageCard
+      state={
+        {
+          ...initial,
+          item: {
+            ...initial.item,
+            activeStint: null,
+            stints: [{ id: "a", stage: "clarify", status: "finished", checkpointCommit: "abc" }],
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+  expect(screen.queryByText(en.conversation.closeStage.handoffFailed)).toBeNull();
+  expect(screen.getByRole("checkbox", { name: /GLOSSARY/ })).not.toBeChecked();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+test("ignores an older preview that arrives after a newer snapshot", async () => {
+  let resolveOld!: (response: Response) => void;
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveOld = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(
+      response({ ...preview, unresolved: null, blockers: [], canClose: true }),
+    );
+  const initial = {
+    ...state,
+    item: {
+      ...state.item,
+      hasCloseStageProgress: true,
+      activeStint: { ...state.item.activeStint, id: "a", status: "running", events: [] },
+      stints: [],
+    },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={initial} onJump={() => {}} />);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  view.rerender(
+    <CloseStageCard
+      state={{ ...initial, item: { ...initial.item, activeStint: null } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+  await act(async () =>
+    resolveOld(
+      response({ ...preview, unresolved: null, blockers: ["agent-working"], canClose: false }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("keeps confirmation across refreshes and defers refresh while closing", async () => {
+  let finish!: (response: Response) => void;
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: true,
+    steps: [
+      { id: "handoff", status: "pending" },
+      { id: "checkpoint", status: "pending" },
+      { id: "memory", status: "pending" },
+      { id: "approval", status: "pending" },
+    ],
+  };
+  const ready = { ...preview, canClose: true, progress };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(ready))
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue(
+      response({ ...ready, progress: { ...progress, unresolvedConfirmed: false } }),
+    );
+  const initial = {
+    ...state,
+    item: {
+      ...state.item,
+      hasCloseStageProgress: true,
+      activeStint: { ...state.item.activeStint, id: "a", status: "running", events: [] },
+      stints: [],
+    },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={initial} onJump={() => {}} />);
+  const approve = await screen.findByRole("button", { name: "Approve and move to Spec" });
+  await userEvent.setup().click(approve);
+  view.rerender(
+    <CloseStageCard
+      state={{ ...initial, item: { ...initial.item, activeStint: null } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(async () => finish(response({ code: "close-failed", progress }, 409)));
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThan(2));
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("the resting card exposes approval and closes after a clear preview", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({
+        stage: "clarify",
+        nextStage: "spec",
+        canClose: true,
+        blockers: [],
+        unresolved: null,
+        proposals: [],
+      }),
+    )
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const resting = {
+    ...state,
+    item: {
+      ...state.item,
+      stints: [],
+      activeStint: {
+        ...(state.item.activeStint as NonNullable<typeof state.item.activeStint>),
+        finishing: false,
+      },
+    },
+  } as DrawerState;
+  render(<CloseStageCard state={resting} onJump={() => {}} />);
+  expect(fetcher).not.toHaveBeenCalled();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][1]).toMatchObject({ method: "POST" });
+});
+
+test("Chinese labels and keyboard choices are available", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(response(preview));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={{ ...state, t: zhCN }} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "批准并进入规格" });
+  const checkbox = within(card).getByRole("checkbox", { name: /GLOSSARY/ });
+  checkbox.focus();
+  await user.keyboard(" ");
+  expect(checkbox).not.toBeChecked();
+  expect(within(card).getByText(zhCN.conversation.closeStage.warning)).toBeVisible();
+});
+
+test.each([
+  ["added", null, "# New ADR"],
+  ["modified", "# Old", "# Updated"],
+  ["deleted", "# Removed", null],
+] as const)("opens a %s proposal and preserves its decision", async (kind, before, after) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      proposals: [{ path: "GLOSSARY.md", kind, before, after, hash: "a".repeat(64) }],
+    }),
+  );
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  const checkbox = within(card).getByRole("checkbox", { name: "GLOSSARY.md" });
+  await user.click(checkbox);
+  const file = within(card).getByRole("button", {
+    name: new RegExp(`GLOSSARY.md.*${en.conversation.closeStage[kind]}`),
+  });
+  await user.click(file);
+  expect(card.querySelector("[data-diff-path='GLOSSARY.md']")).not.toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Preview" }));
+  expect(within(card).getByRole("heading", { name: (after ?? before)?.slice(2) })).toBeVisible();
+  await user.click(file);
+  expect(checkbox).not.toBeChecked();
+});
+
+test("preview collects choices and confirms unresolved before closing", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  const proposal = within(card).getByRole("checkbox", { name: /GLOSSARY/ });
+  expect(proposal).toBeChecked();
+  await user.click(proposal);
+  expect(within(card).getByText(en.conversation.closeStage.warning)).toBeVisible();
+  const button = within(card).getByRole("button", { name: "Confirm and approve" });
+  await user.click(button);
+  expect(fetcher).toHaveBeenLastCalledWith(
+    "/api/work-items/first/close-stage",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        decisions: { "GLOSSARY.md": "reject" },
+        previewHashes: { "GLOSSARY.md": "a".repeat(64) },
+        unresolvedConfirmed: true,
+        confirmedUnresolved: preview.unresolved,
+      }),
+    }),
+  );
+  expect(screen.queryByRole("region", { name: "Approve and move to Spec" })).toBeNull();
+});
+
+test("a new handoff requires confirmation of the new text before resuming", async () => {
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({ id, status: "pending" })),
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(
+      response({ code: "unresolved-unconfirmed", unresolved: "New question?", progress }, 409),
+    )
+    .mockResolvedValueOnce(response({ ...preview, unresolved: "New question?", progress }))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await user.click(await screen.findByRole("button", { name: "Confirm and approve" }));
+  expect(await screen.findByText("New question?")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(String(posts[0][1]?.body)).confirmedUnresolved).toBe("Question?");
+  expect(JSON.parse(String(posts[1][1]?.body)).confirmedUnresolved).toBe("New question?");
+});
+
+test("blockers jump to their request and disable approval", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ ...preview, unresolved: null, blockers: ["permission-pending"] }),
+  );
+  const jump = vi.fn();
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={jump} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+  await user.click(within(card).getByRole("button", { name: en.conversation.closeStage.jump }));
+  expect(jump).toHaveBeenCalledWith("permission");
+});
+
+test("failed progress can retry, and newly discovered proposals require review", async () => {
+  const failed = {
+    steps: [
+      { id: "handoff", status: "done" },
+      { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+    ],
+    decisions: {},
+    unresolvedConfirmed: false,
+  };
+  const added = { path: "AGENTS.md", kind: "added", hash: "b".repeat(64) };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress: failed }))
+    .mockResolvedValueOnce(
+      response(
+        { code: "proposals-changed", proposals: [preview.proposals[0], added], progress: failed },
+        409,
+      ),
+    )
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, progress: failed }))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: "Retry" }));
+  expect(await within(card).findByRole("checkbox", { name: /AGENTS/ })).toBeChecked();
+  expect(within(card).getByText(en.conversation.closeStage.newProposal)).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: "Approve and move to Spec" }));
+  expect(fetcher).toHaveBeenLastCalledWith(
+    expect.any(String),
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(screen.queryByRole("region", { name: "Approve and move to Spec" })).toBeNull();
+});
+
+test("shows pending steps while the close request runs", async () => {
+  let finish: (value: Response) => void = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null }))
+    .mockReturnValueOnce(pending);
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  await user.click(within(card).getByRole("button", { name: "Approve and move to Spec" }));
+  expect(within(card).getAllByText(/Pending/)).toHaveLength(4);
+  expect(within(card).getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+  finish(response({ stage: "spec" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Approve and move to Spec" })).toBeNull(),
+  );
+});
+
+test("keeps failed progress, disabled retry and its reasons before the checklist", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      blockers: ["agent-working"],
+      progress: {
+        steps: [
+          { id: "handoff", status: "done" },
+          { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+          { id: "memory", status: "pending" },
+          { id: "approval", status: "pending" },
+        ],
+        decisions: {},
+        unresolvedConfirmed: false,
+      },
+    }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  const progress = card.querySelector<HTMLElement>("[data-close-progress]");
+  if (!progress) throw new Error("Progress panel missing");
+  expect(within(progress).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(card).getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  expect(within(card).getByText(en.conversation.closeStage.working)).toBeVisible();
+  expect(within(card).getByRole("button", { name: "Retry" })).toBeDisabled();
+  expect(
+    progress.compareDocumentPosition(within(card).getByRole("checkbox", { name: /GLOSSARY/ })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("waiting stage accepts the real preview and opens its compact bar", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      stage: "clarify",
+      nextStage: "spec",
+      canClose: true,
+      requirements: [{ id: "spec", ready: true }],
+      proposals: [],
+      unresolved: null,
+      blockers: [],
+    }),
+  );
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  const bar = await screen.findByRole("button", {
+    name: /Clarify is ready for your approval/,
+  });
+  expect(bar).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(en.conversation.closeStage.loading)).toBeNull();
+  await user.click(bar);
+  const card = await screen.findByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("preview failure offers a retry that loads the card", async () => {
+  vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(response(preview));
+  const user = userEvent.setup();
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("an unresponsive preview times out and offers retry", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise(() => {}));
+  const { act } = await import("@testing-library/react");
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10000);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  vi.useRealTimers();
+});
+
+test("collapsed waiting card does not fetch or show failure until opened", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(response(preview));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  const bar = screen.getByRole("button", { name: /Clarify is ready for your approval/ });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(bar);
+  expect(await screen.findByRole("alert")).toHaveTextContent(en.conversation.closeStage.loadFailed);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("a finished stint starts with the compact bar and no preview request", () => {
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  const finished = { ...state, item: { ...state.item, activeStint: null } } as DrawerState;
+  render(<CloseStageCard state={finished} onJump={() => {}} />);
+  expect(screen.getByRole("button", { name: /Clarify is ready for your approval/ })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+test("a close already starting opens the collapsed card", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(response(preview));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { waiting: true } },
+  } as DrawerState;
+  const view = render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  expect(fetcher).not.toHaveBeenCalled();
+  view.rerender(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("region", { name: "Approve and move to Spec" })).toBeVisible();
+});
+
+test("ready banner shows the full handoff in a truncated description and detaches without a composer", () => {
+  const finished = {
+    ...state,
+    item: {
+      ...state.item,
+      activeStint: null,
+      stints: [{ stage: "clarify", handoff: { nextStep: "A long next step" } }],
+    },
+  } as unknown as DrawerState;
+  render(<CloseStageCard state={finished} onJump={() => {}} />);
+  const card = screen.getByRole("region", { name: "Approve and move to Spec" });
+  expect(card).toHaveAttribute("data-composer-banner-surface", "detached");
+  expect(within(card).getByText("A long next step")).toHaveAttribute("title", "A long next step");
+  expect(within(card).getByText("A long next step")).toHaveAttribute("data-truncate");
+  expect(within(card).queryByRole("button", { name: /Details/ })).toBeNull();
+});
+
+test("the first approval opens proposals without posting, then the second approves", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response(preview))
+    .mockResolvedValueOnce(response({ stage: "spec" }));
+  const waiting = {
+    ...state,
+    item: { ...state.item, activeStint: { finishing: false } },
+  } as DrawerState;
+  const user = userEvent.setup();
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  await user.click(screen.getByRole("button", { name: "Approve and move to Spec" }));
+  expect(await screen.findByRole("checkbox", { name: "GLOSSARY.md" })).toBeVisible();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+test("loading and failed previews keep the banner and offer retry", async () => {
+  let reject!: (error: Error) => void;
+  vi.spyOn(globalThis, "fetch")
+    .mockReturnValueOnce(
+      new Promise((_resolve, fail) => {
+        reject = fail;
+      }),
+    )
+    .mockResolvedValueOnce(response(preview));
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  const card = screen.getByRole("region", { name: "Approve and move to Spec" });
+  expect(within(card).getByText(en.conversation.closeStage.loading)).toBeVisible();
+  expect(card.querySelector(".animate-spin")).not.toBeNull();
+  await act(async () => reject(new Error("offline")));
+  expect(card).toHaveAttribute("data-variant", "error");
+  await userEvent.setup().click(within(card).getByRole("button", { name: "Retry" }));
+  expect(await within(card).findByRole("checkbox", { name: "GLOSSARY.md" })).toBeVisible();
+});
+
+test.each([
+  ["permission-pending", "permission"],
+  ["question-pending", "question"],
+  ["reply-queued", "reply"],
+  ["agent-working", "working"],
+] as const)("%s explains the blocker and jumps to it", async (code, kind) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ ...preview, blockers: [code], unresolved: null }),
+  );
+  const jump = vi.fn();
+  render(<CloseStageCard state={state} onJump={jump} />);
+  await screen.findByText(en.conversation.closeStage[kind === "reply" ? "queued" : kind]);
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Show request" }));
+  expect(jump).toHaveBeenCalledWith(kind);
+});
+
+test("read-only approval explains why it is disabled", () => {
+  const waiting = {
+    ...state,
+    githubReadOnly: true,
+    item: { ...state.item, activeStint: { finishing: false } },
+  } as DrawerState;
+  render(<CloseStageCard state={waiting} onJump={() => {}} />);
+  expect(screen.getByText(en.conversation.closeStage.readOnly)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve and move to Spec" })).toBeDisabled();
+});
+
+test("canClose false alone does not disable approval", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ ...preview, canClose: false, unresolved: null }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Approve and move to Spec" })).toBeEnabled();
+});
+
+test("all step errors remain visible together", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      progress: {
+        decisions: {},
+        unresolvedConfirmed: false,
+        steps: [
+          { id: "handoff", status: "failed", error: "handoff-failed" },
+          { id: "checkpoint", status: "failed", error: "no-checkpoint" },
+        ],
+      },
+    }),
+  );
+  render(<CloseStageCard state={state} onJump={() => {}} />);
+  expect(await screen.findByText(en.conversation.closeStage.handoffFailed)).toBeVisible();
+  expect(screen.getByText(en.conversation.closeStage.noCheckpoint)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Approve and move to Spec" })).toHaveAttribute(
+    "data-variant",
+    "error",
+  );
+});
