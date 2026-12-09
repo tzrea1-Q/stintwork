@@ -635,6 +635,122 @@ test("restart starts a committed pending creation once and does not start anothe
   ).toMatchObject({ state: "started", stintId: intent.stintId });
 });
 
+test("create and start prepares an agent when no source confirmation is needed", async () => {
+  const { project, agent } = fixture();
+  agent.availability = { available: false, canStart: true, kind: "not-prepared" };
+  const prepare = vi.fn(async () => ({
+    source: "installed" as const,
+    reason: "compatible" as const,
+  }));
+  agent.prepare = prepare;
+  expect(
+    (
+      await action(project, {
+        title: "New Idea",
+        workflow: "feature",
+        intent: "Keep the current look.",
+        start: { agent: "codex", startId: "prepare-create" },
+      })
+    ).status,
+  ).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+      { timeout: 10000 },
+    )
+    .toBe("started");
+  expect(prepare).toHaveBeenCalledTimes(1);
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
+});
+
+test("create and start waits for source confirmation before preparation", async () => {
+  const { project, agent } = fixture();
+  agent.availability = { available: false, canStart: true, kind: "not-prepared" };
+  const download = vi.fn();
+  let releasePreparation!: () => void;
+  const preparationGate = new Promise<void>((resolve) => {
+    releasePreparation = resolve;
+  });
+  agent.prepare = async (options) => {
+    const selection = { source: "bundled" as const, reason: "missing" as const };
+    await options.beforePrepare?.(
+      { ...selection, agent: "codex", adapterVersion: "1.0.0", phase: "selected" },
+      options.signal as AbortSignal,
+    );
+    download();
+    await preparationGate;
+    return selection;
+  };
+  expect(
+    (
+      await action(project, {
+        title: "New Idea",
+        workflow: "feature",
+        intent: "Keep the current look.",
+        start: { agent: "codex", startId: "confirm-create" },
+      })
+    ).status,
+  ).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())
+          ?.lastFailure?.code,
+      { timeout: 10000 },
+    )
+    .toBe("agent-not-prepared");
+  expect(download).not.toHaveBeenCalled();
+  const original = await (await project.app.request("/api/work-items/new-idea/next-start")).json();
+  vi.spyOn(systemProcesses, "read").mockReturnValue([]);
+  const retry = (body: unknown) =>
+    project.app.request("/api/work-items/new-idea/next-start/retry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const preview = await retry({});
+  expect(preview.status).toBe(409);
+  const { preparation } = await preview.json();
+  expect(preparation).toMatchObject({
+    source: "bundled",
+    reason: "missing",
+    agent: "codex",
+    adapterVersion: "1.0.0",
+  });
+  expect(download).not.toHaveBeenCalled();
+  const responses = await Promise.all([
+    retry({ confirm: true, preparation }),
+    retry({ confirm: true, preparation }),
+  ]);
+  expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+  expect(await responses.find((response) => response.status === 409)?.json()).toEqual({
+    code: "intent-not-retryable",
+  });
+  releasePreparation();
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+      { timeout: 10000 },
+    )
+    .toBe("started");
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(
+    await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+  ).toMatchObject({
+    startId: original.startId,
+    state: "started",
+  });
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(
+    snapshot.workItems
+      .find(({ slug }) => slug === "new-idea")
+      ?.stints.filter(({ status }) => status !== "preparation-failed"),
+  ).toHaveLength(1);
+});
+
 test.each(["login-required", "start-failed"] as const)(
   "a %s create start can be retried",
   async (kind) => {

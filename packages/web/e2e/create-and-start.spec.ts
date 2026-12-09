@@ -51,6 +51,13 @@ for (const language of ["en", "zh-CN"] as const) {
             attempts: [{ id: "attempt" }],
             state: "starting",
           };
+          const preparation = {
+            agent: "codex",
+            source: "installed",
+            reason: "compatible",
+            phase: "selected",
+            adapterVersion: "2.1.1",
+          };
           let socket: WebSocketRoute | undefined;
           await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
           await page.addInitScript(
@@ -67,6 +74,17 @@ for (const language of ["en", "zh-CN"] as const) {
             route.fulfill({ json: { slug: "new-item" } }),
           );
           await page.route("**/api/work-items/new-item/next-start/retry", (route) => {
+            const body = route.request().postDataJSON();
+            if (item.nextStart?.lastFailure?.code === "agent-not-prepared") {
+              if (!body.confirm) {
+                expect(body).toEqual({});
+                return route.fulfill({
+                  status: 409,
+                  json: { code: "agent-not-prepared", preparation },
+                });
+              }
+              expect(body).toEqual({ confirm: true, preparation });
+            }
             item.nextStart = { ...intent, attempts: [...intent.attempts, { id: "retry" }] };
             socket?.send(JSON.stringify(snapshot));
             return route.fulfill({ status: 202, json: { state: "starting" } });
@@ -135,6 +153,39 @@ for (const language of ["en", "zh-CN"] as const) {
             await page
               .getByRole("button", { name: t.conversation.nextStart.retry, exact: true })
               .click();
+            await expect(
+              page.getByText(t.conversation.nextStart.starting(stage, "Codex")),
+            ).toBeVisible();
+            item.nextStart = {
+              ...intent,
+              state: "failed",
+              lastFailure: { code: "agent-not-prepared" },
+            };
+            socket?.send(JSON.stringify(snapshot));
+            await expect(page.getByText(t.conversation.nextStart.notPrepared)).toBeVisible();
+            await assertLayout(page);
+            await page.screenshot({ path: info.outputPath("not-prepared.png") });
+            const prepare = page.getByRole("button", {
+              name: t.stints.preparation.confirm,
+              exact: true,
+            });
+            for (
+              let i = 0;
+              i < 60 && !(await prepare.evaluate((element) => element === document.activeElement));
+              i++
+            )
+              await page.keyboard.press("Tab");
+            await expect(prepare).toBeFocused();
+            await page.keyboard.press("Enter");
+            await expect(page.getByText(t.stints.preparation.installedNotice)).toBeVisible();
+            await expect(
+              page.getByText(`${t.stints.preparation.source}: ${t.stints.preparation.installed}`),
+            ).toBeVisible();
+            await expect(page.getByText(/2\.1\.1/)).toBeVisible();
+            await assertLayout(page);
+            await page.screenshot({ path: info.outputPath("preparation-confirm.png") });
+            await expect(prepare).toBeFocused();
+            await page.keyboard.press("Enter");
             await expect(
               page.getByText(t.conversation.nextStart.starting(stage, "Codex")),
             ).toBeVisible();

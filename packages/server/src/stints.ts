@@ -45,7 +45,7 @@ import {
 } from "@stintwork/core";
 
 import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -745,6 +745,7 @@ export function addStintRoutes(
     intent: StartIntent,
     expectedState = intent.state,
     replace?: StartIntent | null,
+    preparation?: unknown,
   ) {
     const release = reserveStintWorkItem(
       prepareLogs(root, "stint-owners").directory,
@@ -769,7 +770,7 @@ export function addStintRoutes(
       release();
     }
     refresh();
-    dispatchStart(reserved);
+    dispatchStart(reserved, preparation);
     return reserved;
   }
   app.post("/api/work-items/:slug/next-start/retry", async (context) => {
@@ -810,6 +811,51 @@ export function addStintRoutes(
       }
     }
     if (!attemptInactive(intent)) return context.json({ code: "attempt-active-or-unknown" }, 409);
+    let preparation: unknown;
+    if (intent.lastFailure?.code === "agent-not-prepared") {
+      let body: unknown;
+      try {
+        body = await context.req.json();
+      } catch {
+        return context.json({ code: "invalid-retry" }, 400);
+      }
+      if (
+        body &&
+        typeof body === "object" &&
+        "confirm" in body &&
+        body.confirm === true &&
+        "preparation" in body &&
+        body.preparation &&
+        typeof body.preparation === "object"
+      ) {
+        preparation = body.preparation;
+      } else {
+        const agent = registry.get(intent.agent);
+        const prepareAgent = options.prepareAgent;
+        const prepare =
+          prepareAgent && (intent.agent === "codex" || intent.agent === "claude")
+            ? (input: Omit<AgentPreparationOptions, "agent">) =>
+                prepareAgent({ ...input, agent: intent.agent as "codex" | "claude" })
+            : options.launchAgent
+              ? undefined
+              : agent?.prepare;
+        if (!prepare) return context.json({ code: "agent-unavailable" }, 409);
+        let selection: unknown;
+        try {
+          selection = await prepare({
+            cwd: root,
+            beforePrepare: async (event) => {
+              throw { preparation: event };
+            },
+          });
+        } catch (error) {
+          if (!error || typeof error !== "object" || !("preparation" in error))
+            return context.json({ code: "preparation-failed", reason: errorText(error).text }, 409);
+          selection = error.preparation;
+        }
+        return context.json({ code: "agent-not-prepared", preparation: selection }, 409);
+      }
+    }
     const ready =
       intent.state === "uncertain"
         ? transitionStartIntent(intent, { type: "inactive" })
@@ -819,8 +865,13 @@ export function addStintRoutes(
         ? { ...ready, cause: { ...ready.cause, resume: true as const } }
         : ready;
     try {
-      return context.json(intentResponse(reserveAndDispatch(authorized, intent.state)), 202);
+      return context.json(
+        intentResponse(reserveAndDispatch(authorized, intent.state, undefined, preparation)),
+        202,
+      );
     } catch {
+      if (startingIntents.has(intent.workItem))
+        return context.json({ code: "intent-not-retryable" }, 409);
       return context.json({ code: "intent-changed-or-owned" }, 409);
     }
   });
@@ -934,7 +985,7 @@ export function addStintRoutes(
       .finally(() => checkingIntents.delete(intent.workItem));
     checkingIntents.set(intent.workItem, task);
   }
-  function dispatchStart(reserved: StartIntent) {
+  function dispatchStart(reserved: StartIntent, preparation?: unknown) {
     if (startingIntents.has(reserved.workItem)) return;
     const task = Promise.resolve()
       .then(async () => {
@@ -966,6 +1017,7 @@ export function addStintRoutes(
             },
             intent.cause,
             intent.attempts.at(-1)?.id,
+            preparation,
           );
           if (started.ok)
             intent = transitionStartIntent(intent, {
@@ -3541,6 +3593,7 @@ export function addStintRoutes(
     body: StartBody,
     cause?: StartIntent["cause"],
     startId?: string,
+    confirmedPreparation?: unknown,
   ) {
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
@@ -3599,7 +3652,10 @@ export function addStintRoutes(
       if (
         cause &&
         agent.availability?.available === false &&
-        ["login-required", "not-prepared", "incompatible"].includes(agent.availability.kind ?? "")
+        (agent.availability.kind === "login-required" ||
+          (!cause.create &&
+            !confirmedPreparation &&
+            ["not-prepared", "incompatible"].includes(agent.availability.kind ?? "")))
       )
         return context.json(
           coreTextWire({
@@ -3819,7 +3875,19 @@ export function addStintRoutes(
                         });
                       },
                     }
-                  : {}),
+                  : confirmedPreparation || cause?.create
+                    ? {
+                        beforePrepare: async (event) => {
+                          if (
+                            !isDeepStrictEqual(
+                              JSON.parse(JSON.stringify(event)),
+                              confirmedPreparation,
+                            )
+                          )
+                            throw new Error("source-confirmation-required");
+                        },
+                      }
+                    : {}),
               });
               if ("adapterEntry" in selected) preparedAgent = selected;
               agent.availability = {
@@ -3843,11 +3911,14 @@ export function addStintRoutes(
                 ...agent.availability,
                 available: false,
                 canStart: true,
-                kind: auth
-                  ? "login-required"
-                  : state.stopRequested
+                kind:
+                  error instanceof Error && error.message === "source-confirmation-required"
                     ? "not-prepared"
-                    : "preparation-failed",
+                    : auth
+                      ? "login-required"
+                      : state.stopRequested
+                        ? "not-prepared"
+                        : "preparation-failed",
                 reason: auth ? auth.coreText : errorText(error),
                 checkedAt: new Date().toISOString(),
               };

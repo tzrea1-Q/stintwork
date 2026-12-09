@@ -3,6 +3,7 @@
 import {
   type AgentPreparationProgress,
   type AgentProfile,
+  type AgentSelection,
   agentUnavailable,
   type Brief,
   briefAvailability,
@@ -32,6 +33,7 @@ import {
   useErrorText,
   useLanguage,
 } from "./i18n/language";
+import type { Catalog } from "./i18n/en";
 import { stageName as translatedStageName } from "./i18n/workflow-names";
 import { AgentAvatar } from "./ui/AgentAvatar";
 import { Badge } from "./ui/Badge";
@@ -45,6 +47,59 @@ import { ModelPicker, PermissionMenu, recentModelChoice } from "./work-item/Mode
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
 import { agentName } from "./agent-name";
+
+export function PreparationDetails({
+  selection,
+  agent,
+  t,
+}: {
+  selection: AgentSelection;
+  agent: { id: string; displayName: string };
+  t: Catalog;
+}) {
+  const prepCopy = t.stints.preparation;
+  return (
+    <>
+      {selection.source !== "pending" && (
+        <Badge variant="secondary">
+          {prepCopy.source}: {prepCopy[selection.source]}
+        </Badge>
+      )}
+      <p className="font-medium">
+        {agent.displayName}
+        {selection.executable?.version && ` ${selection.executable.version}`}
+        {selection.adapterVersion && ` · ${prepCopy.adapter} ${selection.adapterVersion}`}
+      </p>
+      {!selection.executable?.version && (
+        <p className="text-muted-foreground">
+          {prepCopy.version}: {prepCopy.unchecked}
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        {selection.reason === "native"
+          ? prepCopy.reasons.native(agent.displayName)
+          : prepCopy.reasons[selection.reason]}
+      </p>
+      {agent.id !== "antigravity" &&
+        selection.reason !== "native" &&
+        selection.source !== "pending" && (
+          <p className="text-muted-foreground">
+            {selection.source === "bundled"
+              ? selection.downloadBytes
+                ? prepCopy.bundledNotice(Math.round(selection.downloadBytes / 1_000_000))
+                : prepCopy.bundledSizePending
+              : prepCopy.installedNotice}
+          </p>
+        )}
+      {selection.executable?.path && (
+        <Disclosure label={prepCopy.details}>
+          <span className="text-muted-foreground">{prepCopy.executable}</span>
+          <CodeBlock>{selection.executable.path}</CodeBlock>
+        </Disclosure>
+      )}
+    </>
+  );
+}
 
 const PreviewContext = createContext<{
   open: (ticket: number | null, conversational: boolean) => void;
@@ -365,45 +420,7 @@ function BriefPreviewSheet({
       : (unavailable ??
         (state === "not-prepared" && !starting ? t.stints.notPreparedExplanation : ""));
   const selectionDetails = selectedAgent && selection && (
-    <>
-      {selection.source !== "pending" && (
-        <Badge variant="secondary">
-          {prepCopy.source}: {prepCopy[selection.source]}
-        </Badge>
-      )}
-      <p className="font-medium">
-        {selectedAgent.displayName}
-        {selection.executable?.version && ` ${selection.executable.version}`}
-        {selection.adapterVersion && ` · ${prepCopy.adapter} ${selection.adapterVersion}`}
-      </p>
-      {!selection.executable?.version && (
-        <p className="text-muted-foreground">
-          {prepCopy.version}: {prepCopy.unchecked}
-        </p>
-      )}
-      <p className="text-muted-foreground">
-        {selection.reason === "native"
-          ? prepCopy.reasons.native(selectedAgent.displayName)
-          : prepCopy.reasons[selection.reason]}
-      </p>
-      {selectedAgent.id !== "antigravity" &&
-        selection.reason !== "native" &&
-        selection.source !== "pending" && (
-          <p className="text-muted-foreground">
-            {selection.source === "bundled"
-              ? selection.downloadBytes
-                ? prepCopy.bundledNotice(Math.round(selection.downloadBytes / 1_000_000))
-                : prepCopy.bundledSizePending
-              : prepCopy.installedNotice}
-          </p>
-        )}
-      {selection.executable?.path && (
-        <Disclosure label={prepCopy.details}>
-          <span className="text-muted-foreground">{prepCopy.executable}</span>
-          <CodeBlock>{selection.executable.path}</CodeBlock>
-        </Disclosure>
-      )}
-    </>
+    <PreparationDetails selection={selection} agent={selectedAgent} t={t} />
   );
 
   useEffect(() => {

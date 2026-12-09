@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import type { AgentSelection } from "@stintwork/core";
+import { PreparationDetails } from "../../BriefPreview";
+import { useEffect, useRef, useState } from "react";
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { stageName } from "../../i18n/workflow-names";
@@ -11,13 +13,19 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
   const { item, workflow, t } = state;
   const intent = item.nextStart;
   const [retrying, setRetrying] = useState(false);
+  const [preparation, setPreparation] = useState<AgentSelection | null>(null);
+  const action = useRef<HTMLButtonElement>(null);
   const [refusal, setRefusal] = useState("");
   const [copied, setCopied] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Clear retry feedback when the server records a new state or attempt.
   useEffect(() => {
     setRetrying(false);
     setRefusal("");
+    setPreparation(null);
   }, [intent?.state, intent?.attempts.length]);
+  useEffect(() => {
+    if (preparation && !retrying) action.current?.focus();
+  }, [preparation, retrying]);
   if (!intent || !["starting", "ready", "blocked", "failed", "uncertain"].includes(intent.state))
     return null;
   const attempt = intent.attempts.at(-1)?.id;
@@ -61,10 +69,24 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
     try {
       const response = await fetch(
         `/api/work-items/${encodeURIComponent(item.slug)}/next-start/retry`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(preparation ? { confirm: true, preparation } : {}),
+        },
       );
       if (!response.ok) {
         const body = await response.json();
+        if (
+          response.status === 409 &&
+          body.code === "agent-not-prepared" &&
+          body.preparation &&
+          typeof body.preparation === "object"
+        ) {
+          setPreparation(body.preparation);
+          setRetrying(false);
+          return;
+        }
         setRefusal(
           body.code === "approval-stale"
             ? labels.retryStale
@@ -138,12 +160,21 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
           code !== "checkpoint-moved" &&
           refusal !== labels.retryStale && (
             <ComposerBanner.Actions>
-              <Button size="sm" variant="primary" onClick={() => void retry()}>
-                {labels.retry}
+              <Button ref={action} size="sm" variant="primary" onClick={() => void retry()}>
+                {code === "agent-not-prepared" ? t.stints.preparation.confirm : labels.retry}
               </Button>
             </ComposerBanner.Actions>
           )}
       </ComposerBanner.Row>
+      {!working && preparation && (
+        <div className="mt-3 space-y-2">
+          <PreparationDetails
+            selection={preparation}
+            agent={{ id: intent.agent, displayName: agent }}
+            t={t}
+          />
+        </div>
+      )}
     </ComposerBanner.Root>
   );
   return item.activeStint ? (
