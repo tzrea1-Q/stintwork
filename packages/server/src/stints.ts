@@ -2559,6 +2559,7 @@ export function addStintRoutes(
     let attempt: StintProcessAttempt | undefined = recovery?.attempt;
     let cleanedAttemptId: string | undefined;
     let resumeEstablished = false;
+    let newTurn = !recovery;
     let fallback = recovery?.state === "fallback";
     let setupError: unknown;
     let savedProgress: StintProgress = recovery?.progress ?? { phase: "work" };
@@ -2570,6 +2571,7 @@ export function addStintRoutes(
       if (
         (ticket !== null || started.stint.kind === "fix" || evidence) &&
         (!recovery || resumeEstablished) &&
+        newTurn &&
         state.waiter &&
         !state.queue?.length &&
         !interruptedTurn &&
@@ -2593,7 +2595,7 @@ export function addStintRoutes(
           !pendingStintPermissions(current).length &&
           !pendingStintQuestions(current).length &&
           !current.events.some(
-            (event) => event.type === "reply_delivery" && event.delivery === "uncertain",
+            (event) => event.type === "developer_message" && event.delivery === "uncertain",
           ) &&
           !(plan?.type === "plan" && plan.entries.some((entry) => entry.status !== "completed"))
         ) {
@@ -2900,6 +2902,7 @@ export function addStintRoutes(
           if (state.ending || state.suspending || (state.stopRequested && phase === "work")) return;
           if (!attempt) throw new Error("Agent phase has no recorded process attempt.");
           if (phase === "work") {
+            newTurn = true;
             state.turnWorking = true;
             interruptedTurn = false;
           }

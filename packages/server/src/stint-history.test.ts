@@ -5076,13 +5076,13 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
           body: JSON.stringify({ id: "new", text: "Next answer" }),
         });
         expect(response.status).toBe(202);
-        await expect
-          .poll(
-            async () => (await calls()).filter((call) => call.method === "session/prompt").length,
-          )
-          .toBe(1);
-        const prompt = (await calls()).filter((call) => call.method === "session/prompt").at(-1);
+        await expect.poll(() => read().recovery?.progress?.phase).toBe("finalization");
+        const prompts = (await calls()).filter((call) => call.method === "session/prompt");
+        expect(prompts).toHaveLength(3); // Reply, handoff, findings.
+        const prompt = prompts[0];
+        expect(prompt.params.prompt[0].text).toContain("Next answer");
         expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
+        expect(read().findings?.findings).toEqual([]);
       } else {
         if (scenario === "interrupt")
           await expect
@@ -5107,8 +5107,10 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
           }),
         );
       }
-      expect(read().status).toBe("running");
-      expect(read().checkpointCommit).toBeNull();
+      if (scenario !== "waiting") {
+        expect(read().status).toBe("running");
+        expect(read().checkpointCommit).toBeNull();
+      }
     }
   },
 );
