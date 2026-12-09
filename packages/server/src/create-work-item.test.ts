@@ -13,7 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentRegistry, systemProcesses, type RegisteredAgent } from "@stintwork/agents";
+import {
+  createAgentRegistry,
+  readExecutableIdentity,
+  systemProcesses,
+  type RegisteredAgent,
+} from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
 import { type ProjectSnapshot, parseRoadmap } from "@stintwork/core";
 import { ensureWorktree } from "@stintwork/git";
@@ -673,8 +678,18 @@ test("create and start waits for source confirmation before preparation", async 
   const preparationGate = new Promise<void>((resolve) => {
     releasePreparation = resolve;
   });
+  let elapsedMs = 0;
   agent.prepare = async (options) => {
-    const selection = { source: "bundled" as const, reason: "missing" as const };
+    const selection = {
+      source: "installed" as const,
+      reason: "missing" as const,
+      executable: {
+        path: process.execPath,
+        version: "1.0.0",
+        identity: readExecutableIdentity(process.execPath)?.identity,
+        elapsedMs: ++elapsedMs,
+      },
+    };
     await options.beforePrepare?.(
       { ...selection, agent: "codex", adapterVersion: "1.0.0", phase: "selected" },
       options.signal as AbortSignal,
@@ -702,6 +717,9 @@ test("create and start waits for source confirmation before preparation", async 
     )
     .toBe("agent-not-prepared");
   expect(download).not.toHaveBeenCalled();
+  const blockedSnapshot = (await (
+    await project.app.request("/api/project")
+  ).json()) as ProjectSnapshot;
   const original = await (await project.app.request("/api/work-items/new-idea/next-start")).json();
   vi.spyOn(systemProcesses, "read").mockReturnValue([]);
   const retry = (body: unknown) =>
@@ -714,7 +732,7 @@ test("create and start waits for source confirmation before preparation", async 
   expect(preview.status).toBe(409);
   const { preparation } = await preview.json();
   expect(preparation).toMatchObject({
-    source: "bundled",
+    source: "installed",
     reason: "missing",
     agent: "codex",
     adapterVersion: "1.0.0",
@@ -736,6 +754,7 @@ test("create and start waits for source confirmation before preparation", async 
       { timeout: 10000 },
     )
     .toBe("started");
+  expect(blockedSnapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(0);
   expect(download).toHaveBeenCalledTimes(1);
   expect(
     await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
@@ -744,11 +763,7 @@ test("create and start waits for source confirmation before preparation", async 
     state: "started",
   });
   const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
-  expect(
-    snapshot.workItems
-      .find(({ slug }) => slug === "new-idea")
-      ?.stints.filter(({ status }) => status !== "preparation-failed"),
-  ).toHaveLength(1);
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
 });
 
 test.each(["login-required", "start-failed"] as const)(

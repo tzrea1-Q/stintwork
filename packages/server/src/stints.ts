@@ -45,7 +45,7 @@ import {
 } from "@stintwork/core";
 
 import { execFile, execFileSync } from "node:child_process";
-import { isDeepStrictEqual, promisify } from "node:util";
+import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -62,6 +62,7 @@ import {
   readExecutableIdentity,
   type PreparedAgent,
   type AgentPreparationOptions,
+  type AgentPreparationEvent,
   type AgentStintResult,
   type RegisteredAgent,
   adapterHost,
@@ -127,6 +128,23 @@ import {
   type CloseStepId,
 } from "./close-stage-progress.js";
 import { createModelCatalog } from "./model-catalog.js";
+
+function preparationIdentity(event: AgentPreparationEvent) {
+  return JSON.stringify([
+    event.agent,
+    event.adapterVersion,
+    event.source,
+    event.executable?.path,
+    event.executable?.version,
+    event.executable?.identity,
+  ]);
+}
+
+class SourceConfirmationRequired extends Error {
+  constructor() {
+    super("source-confirmation-required");
+  }
+}
 
 export type StintServerOptions = {
   launchAgent?: AgentLauncher;
@@ -3725,7 +3743,6 @@ export function addStintRoutes(
       const initialStage = result.stage;
       const initialBrief = result.brief;
       const initialAgent = agent;
-      let preparationRecorded = false;
       let logCreated = false;
       async function recordPreparationFailure(preparationError: unknown) {
         const reason =
@@ -3783,7 +3800,6 @@ export function addStintRoutes(
           { flag: "wx" },
         );
         refresh([path]);
-        preparationRecorded = true;
       }
       const runStart = async () => {
         let prepared: () => void = () => {};
@@ -3846,14 +3862,7 @@ export function addStintRoutes(
                 ...(streaming
                   ? {
                       beforePrepare: (event, signal) => {
-                        const key = JSON.stringify([
-                          event.agent,
-                          event.adapterVersion,
-                          event.source,
-                          event.executable?.path,
-                          event.executable?.version,
-                          event.executable?.identity,
-                        ]);
+                        const key = preparationIdentity(event);
                         if (confirmedSources.has(key)) return Promise.resolve();
                         return new Promise<void>((resolve, reject) => {
                           const abort = () => {
@@ -3879,12 +3888,11 @@ export function addStintRoutes(
                     ? {
                         beforePrepare: async (event) => {
                           if (
-                            !isDeepStrictEqual(
-                              JSON.parse(JSON.stringify(event)),
-                              confirmedPreparation,
-                            )
+                            !confirmedPreparation ||
+                            preparationIdentity(event) !==
+                              preparationIdentity(confirmedPreparation as AgentPreparationEvent)
                           )
-                            throw new Error("source-confirmation-required");
+                            throw new SourceConfirmationRequired();
                         },
                       }
                     : {}),
@@ -3912,7 +3920,7 @@ export function addStintRoutes(
                 available: false,
                 canStart: true,
                 kind:
-                  error instanceof Error && error.message === "source-confirmation-required"
+                  error instanceof SourceConfirmationRequired
                     ? "not-prepared"
                     : auth
                       ? "login-required"
@@ -3931,7 +3939,6 @@ export function addStintRoutes(
             ? state.setupCancellation.signal.reason
             : undefined;
           if (preparationError) {
-            await recordPreparationFailure(preparationError);
             throw preparationError;
           }
           if (selected?.source === "pending")
@@ -4265,7 +4272,7 @@ export function addStintRoutes(
           if (reason) return context.json(coreTextWire({ reason }), 503);
           return context.json(coreTextWire({ stint: foldStintLog([started]) }), 201);
         } catch (error) {
-          if (!preparationRecorded && !logCreated) {
+          if (!logCreated && !(error instanceof SourceConfirmationRequired)) {
             try {
               await recordPreparationFailure(error);
             } catch (recordError) {
