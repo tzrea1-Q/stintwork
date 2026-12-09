@@ -5019,10 +5019,6 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
       registered.verifyRecovery = async () => {
         throw new Error("Session unavailable");
       };
-    const head = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: logged.worktree.path,
-      encoding: "utf8",
-    }).trim();
     const server = project({
       agentRegistry: createAgentRegistry([registered]),
       handoffTimeoutMs: 3000,
@@ -5061,29 +5057,16 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
         ]),
       );
     } else {
-      await expect.poll(() => read().waiting).toBe(true);
       if (scenario === "waiting") {
-        expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
-        expect(
-          execFileSync("git", ["rev-parse", "HEAD"], {
-            cwd: logged.worktree.path,
-            encoding: "utf8",
-          }).trim(),
-        ).toBe(head);
-        const response = await server.app.request(`/api/stints/${started.stint.id}/replies`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: "new", text: "Next answer" }),
-        });
-        expect(response.status).toBe(202);
         await expect.poll(() => read().recovery?.progress?.phase).toBe("finalization");
         const prompts = (await calls()).filter((call) => call.method === "session/prompt");
-        expect(prompts).toHaveLength(3); // Reply, handoff, findings.
-        const prompt = prompts[0];
-        expect(prompt.params.prompt[0].text).toContain("Next answer");
-        expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
+        expect(prompts).toHaveLength(2); // Handoff and findings, with no new work turn.
+        expect(read().handoff?.stoppedAt).toBe("Recovered work.");
         expect(read().findings?.findings).toEqual([]);
+        await expect.poll(() => read().status).toBe("finished");
+        expect(read().checkpointCommit).toBeTruthy();
       } else {
+        await expect.poll(() => read().waiting).toBe(true);
         if (scenario === "interrupt")
           await expect
             .poll(
