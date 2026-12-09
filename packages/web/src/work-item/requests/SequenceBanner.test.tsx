@@ -84,9 +84,8 @@ test.each([
       }
     />,
   );
-  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.getByText(`${message}修改工单状态或依赖后继续。`)).toBeVisible();
   expect(screen.getByText("工单序列已暂停")).toBeVisible();
-  expect(screen.getByText("修改工单状态或依赖后继续。")).toBeVisible();
   expect(screen.getByRole("button", { name: "继续" })).toBeVisible();
 });
 
@@ -135,8 +134,11 @@ test("blocked tickets include instructions in English", () => {
       }
     />,
   );
-  expect(screen.getByText("Ticket 03 is blocked by ticket 02.")).toBeVisible();
-  expect(screen.getByText("Fix the tickets' status or dependencies, then resume.")).toBeVisible();
+  expect(
+    screen.getByText(
+      "Ticket 03 is blocked by ticket 02. Fix the tickets' status or dependencies, then resume.",
+    ),
+  ).toBeVisible();
 });
 
 test("an uncertain start explains that the prior attempt may still be running", () => {

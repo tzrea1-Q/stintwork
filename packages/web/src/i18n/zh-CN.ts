@@ -832,8 +832,7 @@ export const zhCN: Catalog = {
     sequence: {
       pausedTitle: "工单序列已暂停",
       waitingTitle: "等待你的回复",
-      fixTickets: "修改工单状态或依赖后继续。",
-      sentenceGap: "",
+      withFix: (reason: string) => `${reason}修改工单状态或依赖后继续。`,
       resume: "继续",
       waiting: (ticket) => `工单 ${ticket} 等待回复，回复后继续当前 Stint。`,
       ended: (ticket) => `工单 ${ticket} 未经批准即结束。`,

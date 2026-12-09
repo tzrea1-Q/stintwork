@@ -831,8 +831,8 @@ export const en = {
     sequence: {
       pausedTitle: "Ticket sequence paused",
       waitingTitle: "Waiting for your reply",
-      fixTickets: "Fix the tickets' status or dependencies, then resume.",
-      sentenceGap: " ",
+      withFix: (reason: string) =>
+        `${reason} Fix the tickets' status or dependencies, then resume.`,
       resume: "Resume",
       waiting: (ticket: string) => `Ticket ${ticket} is waiting. Reply to continue this stint.`,
       ended: (ticket: string) => `Ticket ${ticket} ended without approval.`,

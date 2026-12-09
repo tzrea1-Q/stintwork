@@ -691,7 +691,7 @@ export function addStintRoutes(
       if (indexed.warnings.length) return context.json({ code: "stint-history-unavailable" }, 409);
       const history = indexed.stints;
       const status = itemSequence(item, snapshot, history);
-      if (!status || status.state !== "paused" || active.has(slug) || startingIntents.has(slug))
+      if (status?.state !== "paused" || active.has(slug) || startingIntents.has(slug))
         return context.json({ code: "sequence-not-paused" }, 409);
       if (!project.worktreePaths.has(slug))
         return context.json({ state: "paused", reason: "tracker-unavailable" }, 409);
@@ -1907,7 +1907,7 @@ export function addStintRoutes(
       if (
         ticket !== null &&
         (!recovery || resumeEstablished) &&
-        !!state.waiter &&
+        state.waiter &&
         !state.queue?.length &&
         !interruptedTurn &&
         !state.turnInterrupt &&
@@ -3113,7 +3113,7 @@ export function addStintRoutes(
         };
         writeFileSync(
           path,
-          [started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n") + "\n",
+          `${[started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n")}\n`,
           { flag: "wx" },
         );
         refresh([path]);

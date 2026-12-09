@@ -66,15 +66,11 @@ export function SequenceBanner({ state }: { state: DrawerState }) {
             {sequence.state === "waiting" ? labels.waitingTitle : labels.pausedTitle}
           </span>
           <span className="text-muted-foreground">
-            <span>{message}</span>
             {sequence.state === "paused" &&
-              (sequence.reason === "tracker-unavailable" ||
-                (sequence.reason === "no-eligible" && sequence.selection !== "ready")) && (
-                <>
-                  {labels.sentenceGap}
-                  <span>{labels.fixTickets}</span>
-                </>
-              )}
+            (sequence.reason === "tracker-unavailable" ||
+              (sequence.reason === "no-eligible" && sequence.selection !== "ready"))
+              ? labels.withFix(message)
+              : message}
           </span>
           {error && <span role="alert">{labels.resumeFailed}</span>}
         </ComposerBanner.Content>

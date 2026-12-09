@@ -57,6 +57,7 @@ const samples: Record<string, unknown[][]> = {
   "conversation.sequence.unknown": [["05", "9"]],
   "conversation.sequence.ready": [["02"]],
   "conversation.sequence.noEligible": [["02"]],
+  "conversation.sequence.withFix": [["Ticket 03 is blocked by ticket 02."]],
   "conversation.nextStart.approve": [["Spec", "Codex"]],
   "conversation.nextStart.approveTicket": [[1, "Codex"]],
   "conversation.nextStart.starting": [["Spec", "Codex"]],

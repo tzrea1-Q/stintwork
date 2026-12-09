@@ -114,11 +114,11 @@ for (const language of ["en", "zh-CN"] as const) {
         for (const [name, sequence, message] of cases) {
           item.sequence = sequence;
           socket?.send(JSON.stringify(snapshot));
-          await expect(page.getByText(message, { exact: true })).toBeVisible();
+          const shown = ["blocked", "cycle", "unknown", "unavailable"].includes(name)
+            ? t.conversation.sequence.withFix(message)
+            : message;
+          await expect(page.getByText(shown, { exact: true })).toBeVisible();
           await expect(page.getByText(t.conversation.sequence.pausedTitle)).toBeVisible();
-          if (["blocked", "cycle", "unknown", "unavailable"].includes(name)) {
-            await expect(page.getByText(t.conversation.sequence.fixTickets)).toBeVisible();
-          }
           const button = page.getByRole("button", {
             name: t.conversation.sequence.resume,
             exact: true,
