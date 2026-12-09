@@ -23,6 +23,280 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test("Review evidence rows show reasons and open the existing review", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "findings",
+          ready: false,
+          label: { text: "Every finding resolved or accepted", code: "gate.findingsDecided" },
+          action: { text: "Resolve or accept each current finding.", code: "gate.decideFindings" },
+        },
+        {
+          id: "checks",
+          ready: true,
+          label: { text: "Every configured check passing", code: "gate.checksPassing" },
+          action: { text: "Run checks", code: "gate.runChecks" },
+        },
+      ],
+    }),
+  );
+  const openReview = vi.fn();
+  const targetReview = vi.fn();
+  const item = { ...state.item, stage: "review" };
+  render(
+    <CloseStageCard
+      state={
+        { ...state, item, setReviewOpen: openReview, setReviewTarget: targetReview } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Every finding resolved or accepted")).toBeVisible();
+  expect(screen.getByText("Resolve or accept each current finding.")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Open review" }));
+  expect(openReview).toHaveBeenCalledWith(true);
+  expect(targetReview).toHaveBeenCalledWith("findings");
+});
+
+test("Review memory rejection warns about fresh evidence", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      proposals: [
+        {
+          path: "GLOSSARY.md",
+          kind: "modified",
+          before: "Old",
+          after: "New",
+          hash: "a".repeat(64),
+        },
+      ],
+      requirements: [],
+    }),
+  );
+  render(
+    <CloseStageCard
+      state={{ ...state, item: { ...state.item, stage: "review" } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  await userEvent.setup().click(await screen.findByRole("checkbox", { name: "GLOSSARY.md" }));
+  expect(screen.getByText(en.conversation.closeStage.reviewStaleAfterReject)).toBeVisible();
+});
+
+test("Review memory action focuses the proposal decision", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      requirements: [
+        {
+          id: "memory",
+          ready: false,
+          label: { text: "Memory" },
+          action: { text: "Decide memory" },
+        },
+      ],
+    }),
+  );
+  render(
+    <CloseStageCard
+      state={{ ...state, item: { ...state.item, stage: "review" } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: en.conversation.closeStage.proposals }));
+  expect(screen.getByRole("checkbox", { name: "GLOSSARY.md" })).toHaveFocus();
+});
+
+test("Review warns when rejecting a mode-only memory change", async () => {
+  const entry = {
+    path: "GLOSSARY.md",
+    kind: "modified",
+    before: "Same",
+    after: "Same",
+    hash: "a".repeat(64),
+  };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [entry],
+      groups: [{ ...entry, proposals: [entry], rejectionChangesContent: true }],
+      unresolved: null,
+      requirements: [],
+    }),
+  );
+  render(
+    <CloseStageCard
+      state={{ ...state, item: { ...state.item, stage: "review" } } as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  await userEvent.setup().click(await screen.findByRole("checkbox", { name: "GLOSSARY.md" }));
+  expect(screen.getByText(en.conversation.closeStage.reviewStaleAfterReject)).toBeVisible();
+});
+
+test("Review checks can be run from the evidence row", async () => {
+  const ready = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "checks",
+        ready: false,
+        label: { text: "Every configured check passing", code: "gate.checksPassing" },
+        action: { text: "Run all configured checks", code: "gate.runChecks" },
+      },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(ready))
+    .mockResolvedValueOnce(response({ execution: {} }, 202))
+    .mockResolvedValueOnce(response(ready));
+  render(
+    <CloseStageCard
+      state={
+        { ...state, item: { ...state.item, stage: "review", activeStint: null } } as DrawerState
+      }
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Run checks" }));
+  expect(screen.queryByText("Run all configured checks")).not.toBeInTheDocument();
+  expect(
+    fetcher.mock.calls.some(
+      ([url, options]) =>
+        String(url) === "/api/work-items/first/checks" && options?.method === "POST",
+    ),
+  ).toBe(true);
+});
+
+test("Review approval refusal names the failed condition and its reason", async () => {
+  const ready = { blockers: [], proposals: [], unresolved: null, requirements: [] };
+  const progress = {
+    decisions: {},
+    unresolvedConfirmed: false,
+    steps: [{ id: "approval", status: "failed", error: "approval-failed" }],
+  };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response(ready))
+    .mockResolvedValueOnce(
+      response(
+        {
+          code: "approval-failed",
+          progress,
+          reason: "Evidence changed while approving.",
+          conditions: [
+            { id: "checks", ready: false, label: "Check condition", action: "Check reason" },
+          ],
+        },
+        409,
+      ),
+    )
+    .mockResolvedValue(response(ready));
+  render(
+    <CloseStageCard
+      state={
+        { ...state, item: { ...state.item, stage: "review", activeStint: null } } as DrawerState
+      }
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Approve and move to Ship" }));
+  expect(await screen.findByText(/Check condition/)).toHaveTextContent("Check reason");
+  expect(screen.getByText(/Evidence changed while approving/)).toBeVisible();
+});
+
+test("Review evidence actions support keyboard checks and target risky paths", async () => {
+  const data = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      { id: "checks", ready: false, label: { text: "Checks" }, action: { text: "Run checks" } },
+      {
+        id: "risky-paths",
+        ready: false,
+        label: { text: "Risky paths" },
+        action: { text: "Handle risks" },
+      },
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(response(data));
+  const target = vi.fn();
+  const open = vi.fn();
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item: { ...state.item, stage: "review", activeStint: null },
+          setReviewTarget: target,
+          setReviewOpen: open,
+        } as DrawerState
+      }
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  const user = userEvent.setup();
+  const checks = await screen.findByRole("button", { name: "Run checks" });
+  checks.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith("/api/work-items/first/checks", { method: "POST" }),
+  );
+  const review = screen.getByRole("button", { name: "Open review" });
+  review.focus();
+  await user.keyboard("{Enter}");
+  expect(target).toHaveBeenCalledWith("risky-paths");
+  expect(open).toHaveBeenCalledWith(true);
+});
+
+test("Review evidence explains missing and failing checks", async () => {
+  const ready = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "checks",
+        ready: false,
+        label: { text: "Every configured check passing", code: "gate.checksPassing" },
+        action: { text: "Run all configured checks", code: "gate.runChecks" },
+      },
+    ],
+  };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(response(ready));
+  const item = { ...state.item, stage: "review", activeStint: null, checks: [] };
+  const view = render(
+    <CloseStageCard state={{ ...state, item } as DrawerState} openRequest onJump={() => {}} />,
+  );
+  expect(await screen.findByText("Checks have not run.")).toBeVisible();
+  view.rerender(
+    <CloseStageCard
+      state={{ ...state, item: { ...item, checks: [{ status: "failed" }] } } as DrawerState}
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText("A check failed.")).toBeVisible();
+});
+
 test("groups memory and confirms unresolved items by ticket", async () => {
   const groups = [
     {

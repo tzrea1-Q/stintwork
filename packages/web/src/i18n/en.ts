@@ -829,6 +829,11 @@ export const en = {
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
     closeStage: {
+      reviewEvidence: "Review evidence",
+      checksMissing: "Checks have not run.",
+      checksFailed: "A check failed.",
+      reviewStaleAfterReject:
+        "Rejecting this change will make the review and checks stale; collect fresh evidence before approval.",
       groupCount: (count: number) => `${count} stints changed this file`,
       groupWarning: "Rejecting removes every grouped change to this file.",
       ticketLabel: (ticket: string) => `Ticket ${ticket}`,

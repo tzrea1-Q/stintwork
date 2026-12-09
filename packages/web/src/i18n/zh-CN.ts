@@ -830,6 +830,10 @@ export const zhCN: Catalog = {
     settingsEffort: "推理强度",
     settingsNextTurn: "从下一轮开始生效。",
     closeStage: {
+      reviewEvidence: "审查证据",
+      checksMissing: "检查尚未运行。",
+      checksFailed: "检查未通过。",
+      reviewStaleAfterReject: "拒绝此修改会使审查和检查证据过期；批准前需要重新收集证据。",
       groupCount: (count: number) => `${count} 个 Stint 修改了此文件`,
       groupWarning: "拒绝会移除该文件的所有分组修改。",
       ticketLabel: (ticket: string) => `工单 ${ticket}`,

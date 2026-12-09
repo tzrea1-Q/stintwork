@@ -68,6 +68,7 @@ export function gateClosingSet(
   workflows: WorkflowDefinitions,
   stints: readonly Stint[] = [],
   worktree?: string,
+  review = false,
 ) {
   const selected = gateStints(item, workflows);
   const unresolvedItems = gateUnresolvedItems(item, workflows, selected);
@@ -109,12 +110,21 @@ export function gateClosingSet(
   const groups = [...new Set(proposals.map(({ path }) => path))].map((path) => {
     const entries = allProposals.filter((proposal) => proposal.path === path);
     const first = full.find((stint) => stint.id === entries[0].stintId);
-    if (entries.length === 1 || !worktree || !first) return { ...entries[0], proposals: entries };
+    const reviewWarning =
+      review && worktree && first
+        ? {
+            rejectionChangesContent:
+              hash(committed(worktree, first.baseCommit, path)) !== hash(current(worktree, path)),
+          }
+        : {};
+    if (entries.length === 1 || !worktree || !first)
+      return { ...entries[0], proposals: entries, ...reviewWarning };
     const after = current(worktree, path);
     return {
       path,
       before: entries[0].before,
       after: after?.bytes.toString("utf8") ?? null,
+      ...reviewWarning,
       hash: createHash("sha256")
         .update(
           JSON.stringify({

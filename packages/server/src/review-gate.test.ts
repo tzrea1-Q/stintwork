@@ -132,6 +132,211 @@ async function refused(project: ReturnType<typeof createProjectServer>) {
   return response.json();
 }
 
+test("close-stage exposes Review evidence and approves only after findings and checks are settled", async () => {
+  const { project } = await fixture();
+  const review = await stint(project);
+  const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+  expect(preview.blockers).not.toContain("not-manual-gate");
+  expect(preview.requirements).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "findings", ready: false }),
+      expect.objectContaining({ id: "checks", ready: false }),
+    ]),
+  );
+  const close = () =>
+    post(project, `${endpoint}/close-stage`, {
+      decisions: {},
+      previewHashes: {},
+      unresolvedConfirmed: false,
+    });
+  expect((await close()).status).toBe(409);
+  await checks(project);
+  expect(
+    (
+      await post(project, `${endpoint}/findings/decision`, {
+        id: review.findings?.findings?.[0].id,
+        status: "accepted",
+        reason: "Intentional",
+      })
+    ).status,
+  ).toBe(200);
+  const approved = await close();
+  expect(await approved.json()).toMatchObject({ stage: "ship" });
+  expect(approved.status).toBe(200);
+}, 30_000);
+
+test.each([
+  "missing-check",
+  "failed-check",
+  "stale",
+  "invalid-report",
+  "missing-report",
+  "risky",
+] as const)(
+  "close-stage reports the %s evidence blocker",
+  async (scenario) => {
+    const { project, root } = await fixture([
+      scenario === "invalid-report" ? "Invalid findings" : "No findings",
+    ]);
+    const review = await stint(project);
+    if (scenario === "missing-report") {
+      const path = join(root, ".stintwork/local/stints", `${review.id}.jsonl`);
+      const entries = (await readFile(path, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      delete entries.find((entry) => entry.type === "ended").findings;
+      for (const entry of entries) if (entry.progress) delete entry.progress.findings;
+      await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      expect(
+        (await (await project.app.request(`/api/stints/${review.id}`)).json()).stint.findings,
+      ).toBeUndefined();
+    }
+    if (scenario !== "missing-check") await checks(project);
+    if (scenario === "failed-check") {
+      await write(
+        root,
+        ".stintwork/config",
+        "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+      );
+      expect((await post(project, `${endpoint}/checks`)).status).toBe(202);
+      await expect.poll(async () => (await item(project)).checks?.[0].status).toBe("failed");
+    }
+    if (scenario === "stale" || scenario === "risky") {
+      const path = scenario === "stale" ? "src/example.ts" : ".env";
+      await write(review.worktree.path, path, "changed\n");
+      git(review.worktree.path, "add", "--", path);
+      git(review.worktree.path, "commit", "-qm", "Change reviewed content");
+    }
+    const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+    const id =
+      scenario === "invalid-report" || scenario === "missing-report"
+        ? "review"
+        : scenario === "stale"
+          ? "freshness"
+          : scenario === "risky"
+            ? "risky-paths"
+            : "checks";
+    expect(preview.requirements).toContainEqual(expect.objectContaining({ id, ready: false }));
+    const response = await post(project, `${endpoint}/close-stage`, {
+      decisions: {},
+      previewHashes: {},
+      unresolvedConfirmed: false,
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "approval-failed",
+      conditions: expect.arrayContaining([expect.objectContaining({ id, ready: false })]),
+    });
+    expect((await item(project)).stage).toBe("review");
+  },
+  30_000,
+);
+
+test("a changed Review condition fails at approval and retry resumes after checks pass", async () => {
+  const { project, root } = await fixture(["No findings"]);
+  const review = await stint(project);
+  await checks(project);
+  const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+  expect(preview.requirements.every((condition: { ready: boolean }) => condition.ready)).toBe(true);
+  await write(
+    root,
+    ".stintwork/config",
+    "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+  );
+  const close = () =>
+    post(project, `${endpoint}/close-stage`, {
+      decisions: {},
+      previewHashes: {},
+      unresolvedConfirmed: false,
+    });
+  const failed = await close();
+  expect(await failed.json()).toMatchObject({
+    code: "approval-failed",
+    conditions: expect.arrayContaining([expect.objectContaining({ id: "checks", ready: false })]),
+    progress: {
+      steps: expect.arrayContaining([
+        { id: "handoff", status: "done" },
+        { id: "checkpoint", status: "done" },
+      ]),
+    },
+  });
+  await write(root, ".stintwork/config", "checks:\n  - name: Test\n    command: node check.cjs\n");
+  await checks(project);
+  expect((await close()).status).toBe(200);
+  const log = await readFile(join(root, ".stintwork/local/stints", `${review.id}.jsonl`), "utf8");
+  expect(log.split("\n").filter((line) => line.includes('"type":"ended"'))).toHaveLength(1);
+}, 30_000);
+
+test("an open Review is finished before checking evidence", async () => {
+  const { project } = await fixture(["No findings"]);
+  const start = await post(project, "/api/stints", { workItem: "first", conversational: true });
+  expect(start.status).toBe(201);
+  const { stint: started } = await start.json();
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request(`/api/stints/${started.id}`)).json()).stint.waiting,
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+  expect(preview.blockers).not.toContain("not-manual-gate");
+  const result = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+  });
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({
+    code: "approval-failed",
+    conditions: expect.arrayContaining([expect.objectContaining({ id: "checks", ready: false })]),
+  });
+  const ended = (await (await project.app.request(`/api/stints/${started.id}`)).json()).stint;
+  expect(ended).toMatchObject({ status: "finished", findings: { findings: [] } });
+  await checks(project);
+  expect(
+    (
+      await post(project, `${endpoint}/close-stage`, {
+        decisions: {},
+        previewHashes: {},
+        unresolvedConfirmed: false,
+      })
+    ).status,
+  ).toBe(200);
+}, 30_000);
+
+test("rejecting Review memory changes makes reviewed evidence stale", async () => {
+  const { project } = await fixture(
+    ["No findings", "No findings"],
+    [{ type: "write", path: "GLOSSARY.md", content: "Proposed glossary\n" }],
+  );
+  await stint(project);
+  await stint(project);
+  await checks(project);
+  const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+  expect(preview.groups).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "GLOSSARY.md", rejectionChangesContent: true }),
+    ]),
+  );
+  const response = await post(project, `${endpoint}/close-stage`, {
+    decisions: { "GLOSSARY.md": "reject" },
+    previewHashes: Object.fromEntries(
+      preview.groups.map((group: { path: string; hash: string }) => [group.path, group.hash]),
+    ),
+    unresolvedConfirmed: false,
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    code: "approval-failed",
+    conditions: expect.arrayContaining([
+      expect.objectContaining({ id: "freshness", ready: false }),
+    ]),
+  });
+  expect((await item(project)).stage).toBe("review");
+}, 30_000);
+
 test("server refuses missing evidence, keeps decisions and gate-agent commits fresh, and requires fresh evidence after code changes", async () => {
   const { project } = await fixture();
   await refused(project);

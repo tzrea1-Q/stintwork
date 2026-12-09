@@ -274,6 +274,7 @@ export function ReviewOverlay({
   fileFindings,
   outsideDiff,
   reviewStageId = "review",
+  target,
 }: {
   item: EvidenceContext & {
     slug: string;
@@ -288,6 +289,7 @@ export function ReviewOverlay({
   open?: boolean;
   onExitComplete?: () => void;
   reviewStageId?: string;
+  target?: "findings" | "checks" | "risky-paths";
 } & ReviewSlots) {
   const { t } = useLanguage();
   const [internalOpen, setInternalOpen] = useState(true);
@@ -299,6 +301,16 @@ export function ReviewOverlay({
   const [closeTip, setCloseTip] = useState(false);
   const findingId = useId();
   const [pane, setPane] = useState<ReviewPane>("diff");
+  useEffect(() => {
+    if (!target || open === false) return;
+    setPane("findings");
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`[data-review-target="${target}"]`)
+        ?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, open]);
   const [diff, setDiff] = useState<WorkItemDiff | null>(null);
   const [error, setError] = useErrorText();
   const [decisions, setDecisions] = useState<ReviewDecision[]>(item.reviewDecisions ?? []);
@@ -645,14 +657,16 @@ export function ReviewOverlay({
             aria-label={t.review.diff.evidence}
           >
             {item.riskyPaths && (
-              <RiskyPaths
-                risks={item.riskyPaths}
-                decisions={decisions}
-                saving={saving || stintActive}
-                onAccept={(risk, reason) =>
-                  act("accept-risky-path", { id: risk.path, blob: risk.blob, reason })
-                }
-              />
+              <div data-review-target="risky-paths">
+                <RiskyPaths
+                  risks={item.riskyPaths}
+                  decisions={decisions}
+                  saving={saving || stintActive}
+                  onAccept={(risk, reason) =>
+                    act("accept-risky-path", { id: risk.path, blob: risk.blob, reason })
+                  }
+                />
+              </div>
             )}
             {item.stints
               ?.filter((stint) => stint.checkpointWarnings?.length)
@@ -664,7 +678,7 @@ export function ReviewOverlay({
                   <CheckpointWarnings warnings={stint.checkpointWarnings} />
                 </div>
               ))}
-            <section aria-label={t.review.diff.findings}>
+            <section aria-label={t.review.diff.findings} data-review-target="findings">
               <h3>{t.review.diff.findings}</h3>
               {findings ?? (
                 <FindingsRail
@@ -674,7 +688,7 @@ export function ReviewOverlay({
                 />
               )}
             </section>
-            <section aria-label={t.review.diff.checks}>
+            <section aria-label={t.review.diff.checks} data-review-target="checks">
               <h3>{t.review.diff.checks}</h3>
               {checks ?? (
                 <p className="muted text-muted-foreground">{t.review.diff.checksPlaceholder}</p>

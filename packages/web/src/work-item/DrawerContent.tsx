@@ -57,8 +57,12 @@ export function DrawerContent({ state }: { state: DrawerState }) {
           open={reviewOpen}
           onExitComplete={() => setReviewMounted(false)}
           reviewStageId={reviewStageId}
+          target={state.reviewTarget}
           item={item}
-          onClose={() => setReviewOpen(false)}
+          onClose={() => {
+            setReviewOpen(false);
+            state.setReviewTarget(undefined);
+          }}
           checks={<ChecksPanel item={item} shipPaused={shipPaused} />}
         />
       )}

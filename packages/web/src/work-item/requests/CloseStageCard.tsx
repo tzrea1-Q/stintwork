@@ -14,8 +14,10 @@ import { stageName } from "../../i18n/workflow-names";
 import { Button, InlineButton } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
 import { Markdown } from "../../ui/Markdown";
-import { unifiedLineDiff } from "@stintwork/core";
+import { unifiedLineDiff, type CoreText } from "@stintwork/core";
+import { renderCoreText } from "../../i18n/language";
 import { ReviewDiff } from "../../ReviewOverlay";
+import { StageBriefPreview } from "../../BriefPreview";
 import type { WorkItemDiff } from "@stintwork/git";
 import type { DrawerState } from "../useDrawerState";
 
@@ -35,8 +37,23 @@ type Group = {
   after: string | null;
   proposals: Proposal[];
   kind?: Proposal["kind"];
+  rejectionChangesContent?: boolean;
 };
 type UnresolvedItem = { stintId: string; unresolved: string };
+type RefusalCondition = {
+  id: string;
+  ready: boolean;
+  label: string | CoreText;
+  labelMessage?: unknown;
+  action: string | CoreText;
+  actionMessage?: unknown;
+};
+
+function conditionText(value: string | CoreText, message: unknown, t: DrawerState["t"]) {
+  return typeof value === "string"
+    ? renderCoreText(message, value, t)
+    : renderCoreText(value, value.text, t);
+}
 
 function ProposalFile({
   proposal,
@@ -177,6 +194,7 @@ type Preview = {
   unresolved: string | null;
   unresolvedItems?: UnresolvedItem[];
   groups?: Group[];
+  requirements?: { id: string; ready: boolean; label: CoreText; action: CoreText }[];
   progress?: Progress;
   cleanupReason?: string;
   recoveryCleanupReason?: string;
@@ -229,6 +247,11 @@ export function CloseStageCard({
   const confirmedItemsRef = useRef<string>();
   const [changed, setChanged] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{
+    reason?: string;
+    conditions?: RefusalCondition[];
+  }>();
+  const proposalsRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
@@ -260,6 +283,11 @@ export function CloseStageCard({
       proposal.path,
       proposal.checkpointCommit,
     ]),
+    checks: item.checks,
+    checkExecution: item.checkExecution,
+    reviewDecisions: item.reviewDecisions,
+    evidenceChangedPaths: item.evidenceChangedPaths,
+    headCommit: item.headCommit,
     requests: active?.events
       ?.filter(
         (event) =>
@@ -362,6 +390,21 @@ export function CloseStageCard({
       setBusy(false);
     }
   }
+  async function runChecks() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/work-items/${encodeURIComponent(item.slug)}/checks`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error(labels.failedClose);
+      await load();
+    } catch {
+      setError(labels.failedClose);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function close(current = preview, confirmation = confirmed) {
     if (!current || busy) return;
     loadVersion.current++;
@@ -369,6 +412,7 @@ export function CloseStageCard({
     setClosing(true);
     setBusy(true);
     setError("");
+    setRefusal(undefined);
     setPreview(
       (previous) =>
         previous && {
@@ -478,6 +522,8 @@ export function CloseStageCard({
         return;
       }
       if (result.progress) setPreview((old) => (old ? { ...old, progress: result.progress } : old));
+      if (result.code === "approval-failed")
+        setRefusal({ reason: result.reason, conditions: result.conditions });
       if (result.code === "memory-file-conflict") {
         setError(labels.memoryConflict(String(result.path ?? "")));
         return;
@@ -500,6 +546,12 @@ export function CloseStageCard({
   );
   const failedStep = steps?.find((step) => step.status === "failed");
   const failed = !!failedStep && !changed.length;
+  const reasonCondition = refusal?.conditions?.find(
+    (condition) =>
+      !condition.ready &&
+      (typeof condition.action === "string" ? condition.action : condition.action.text) ===
+        refusal.reason,
+  );
   const recovery = !!preview?.recoveryCleanupReason;
   const stepMessage =
     failedStep &&
@@ -519,6 +571,9 @@ export function CloseStageCard({
                   ? labels.memoryFailed
                   : labels.approvalFailed);
   const stage = workflow.stages[stageIndex];
+  const isReview = stage?.gate === "evidence";
+  const requirements = isReview ? (preview?.requirements ?? []) : [];
+  const unmet = requirements.some((condition) => !condition.ready && condition.id !== "memory");
   const readyTitle =
     stage?.column === "implement" &&
     item.stints?.some((stint) => stint.stage === item.stage && stint.ticket !== null)
@@ -544,7 +599,12 @@ export function CloseStageCard({
       : labels.stintLabel(stintId);
   };
   const hasDetails =
-    recovery || (!!preview && (!!files.length || !!preview.unresolved || !!unresolvedItems.length));
+    recovery ||
+    (!!preview &&
+      (!!files.length ||
+        !!preview.unresolved ||
+        !!unresolvedItems.length ||
+        !!requirements.length));
   const description = recovery
     ? labels.recoveryCleanupBlocked
     : failed
@@ -569,6 +629,7 @@ export function CloseStageCard({
           data.blockers.length ||
           data.unresolved ||
           data.unresolvedItems?.length ||
+          (isReview && data.requirements?.length) ||
           data.proposals.length
         )
           setExpanded(true);
@@ -630,6 +691,21 @@ export function CloseStageCard({
               data-truncate={description && !failed && !recovery && !error ? "" : undefined}
             >
               {description}
+              {failedStep?.error === "approval-failed" && refusal && (
+                <span className="block">
+                  {refusal.reason && !reasonCondition && (
+                    <span className="block">{refusal.reason}</span>
+                  )}
+                  {refusal.conditions
+                    ?.filter((condition) => !condition.ready)
+                    .map((condition) => (
+                      <span key={condition.id} className="block">
+                        {conditionText(condition.label, condition.labelMessage, t)}:{" "}
+                        {conditionText(condition.action, condition.actionMessage, t)}
+                      </span>
+                    ))}
+                </span>
+              )}
               {failedStep?.error === "cleanup-blocked" && preview?.cleanupReason && (
                 <span className="block whitespace-pre-wrap break-words">
                   {preview.cleanupReason}
@@ -704,6 +780,7 @@ export function CloseStageCard({
                 busy ||
                 (!preview && expanded) ||
                 (!recovery && blockers.length > 0) ||
+                (isReview && !active && unmet) ||
                 state.githubReadOnly
               }
               onClick={() => {
@@ -776,8 +853,83 @@ export function CloseStageCard({
       {recovery && error && <p role="alert">{error}</p>}
       {!recovery && preview && detailsOpen && hasDetails && (
         <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
+          {isReview && requirements.length > 0 && (
+            <div className="space-y-1">
+              <h4 className="text-xs font-medium text-muted-foreground">{labels.reviewEvidence}</h4>
+              <ul className="space-y-2">
+                {requirements.map((condition) => (
+                  <li key={condition.id} className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      {condition.ready ? (
+                        <CircleCheck className="size-3.5 text-success-foreground" />
+                      ) : (
+                        <CircleAlert className="size-3.5 text-attention-foreground" />
+                      )}
+                      <span>{renderCoreText(condition.label, condition.label.text, t)}</span>
+                      <span className="sr-only">
+                        {condition.ready ? labels.done : labels.pending}
+                      </span>
+                    </div>
+                    {!condition.ready && (
+                      <div className="pl-5">
+                        {condition.id === "checks" && (
+                          <p className="text-muted-foreground">
+                            {item.checks?.some((check) => check.status === "failed")
+                              ? labels.checksFailed
+                              : !item.checks?.length
+                                ? labels.checksMissing
+                                : renderCoreText(condition.action, condition.action.text, t)}
+                          </p>
+                        )}
+                        {condition.id !== "checks" && (
+                          <p className="text-muted-foreground">
+                            {renderCoreText(condition.action, condition.action.text, t)}
+                          </p>
+                        )}
+                        {(condition.id === "review" || condition.id === "freshness") &&
+                          !active &&
+                          state.workflows && (
+                            <StageBriefPreview
+                              item={item}
+                              workflows={state.workflows}
+                              agents={state.agents}
+                              githubReadOnly={state.githubReadOnly}
+                              conversational
+                            />
+                          )}
+                        <InlineButton
+                          tone="muted"
+                          disabled={busy || (condition.id === "checks" && !!active)}
+                          onClick={() => {
+                            if (condition.id === "memory") {
+                              proposalsRef.current
+                                ?.querySelector<HTMLInputElement>("input[type=checkbox]")
+                                ?.focus();
+                            } else if (condition.id === "checks") {
+                              void runChecks();
+                            } else {
+                              state.setReviewTarget?.(
+                                condition.id === "risky-paths" ? "risky-paths" : "findings",
+                              );
+                              state.setReviewOpen(true);
+                            }
+                          }}
+                        >
+                          {condition.id === "checks"
+                            ? t.review.checks.run
+                            : condition.id === "memory"
+                              ? labels.proposals
+                              : t.stints.openReview}
+                        </InlineButton>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {files.length > 0 && (
-            <div>
+            <div ref={proposalsRef}>
               <h4 className="text-xs font-medium text-muted-foreground">{labels.proposals}</h4>
               <ul className="space-y-1">
                 {files.map((group, index) => {
@@ -834,9 +986,13 @@ export function CloseStageCard({
                         </div>
                       </div>
                       {decisions[proposal.path] === "reject" && (
-                        <p className="pl-6">
-                          {group.proposals.length > 1 ? labels.groupWarning : labels.warning}
-                        </p>
+                        <div className="pl-6">
+                          <p>{group.proposals.length > 1 ? labels.groupWarning : labels.warning}</p>
+                          {isReview &&
+                            (group.rejectionChangesContent ?? group.before !== group.after) && (
+                              <p>{labels.reviewStaleAfterReject}</p>
+                            )}
+                        </div>
                       )}
                     </li>
                   );

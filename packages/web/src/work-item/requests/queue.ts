@@ -82,7 +82,6 @@ export function developerRequests(
       (!item.merged &&
         stage &&
         stage.gate !== "merge" &&
-        stage.gate !== "evidence" &&
         gate.nextStage &&
         (finishedTickets || closableStageStint)));
   if (close)

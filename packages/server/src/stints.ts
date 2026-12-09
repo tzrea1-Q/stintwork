@@ -404,6 +404,7 @@ export function addStintRoutes(
     const stages = snapshot.workflows[item.workflow].stages;
     const position = stages.findIndex((stage) => stage.id === item.stage);
     const stage = stages[position];
+    if (stage?.gate === "evidence") readReviewEvidence?.(project, snapshot);
     let closing: ReturnType<typeof gateClosingSet>;
     try {
       closing = gateClosingSet(
@@ -411,6 +412,7 @@ export function addStintRoutes(
         snapshot.workflows,
         indexStints(project.files).stints,
         project.worktreePaths.get(slug),
+        stage?.gate === "evidence",
       );
     } catch (error) {
       return context.json({ code: "preview-failed", error: String(error) }, 409);
@@ -421,8 +423,7 @@ export function addStintRoutes(
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
     const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
     const blockers: string[] = [];
-    if (!stage || !stages[position + 1] || stage.gate === "evidence" || stage.gate === "merge")
-      blockers.push("not-manual-gate");
+    if (!stage || !stages[position + 1] || stage.gate === "merge") blockers.push("not-manual-gate");
     if (!stint) blockers.push("no-stage-stint");
     else if (stint.status === "running") {
       const state = active.get(slug);
@@ -455,7 +456,10 @@ export function addStintRoutes(
       if (!latest.handoff) blockers.push("handoff-missing");
     }
     const requirements = gateReadiness(item, snapshot.workflows).conditions;
-    if (requirements.some((condition) => condition.id !== "memory" && !condition.ready))
+    if (
+      stage?.gate !== "evidence" &&
+      requirements.some((condition) => condition.id !== "memory" && !condition.ready)
+    )
       blockers.push("gate-requirements-unmet");
     if (item.merged) blockers.push("work-item-shipped");
     const worktree = project.worktreePaths.get(slug);
@@ -670,8 +674,10 @@ export function addStintRoutes(
       >;
       save();
       refresh();
-      mark("handoff", "pending");
-      mark("checkpoint", "pending");
+      if (progress.steps.find((step) => step.id === "handoff")?.status !== "done")
+        mark("handoff", "pending");
+      if (progress.steps.find((step) => step.id === "checkpoint")?.status !== "done")
+        mark("checkpoint", "pending");
       if (stint.status === "running") {
         const running = active.get(slug);
         const completion = running?.completion;
@@ -702,13 +708,15 @@ export function addStintRoutes(
       if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
       const latest = selected.at(-1);
       if (!stint.handoff || !latest?.handoff) return fail("handoff", "handoff-missing");
-      mark("handoff", "done");
+      if (progress.steps.find((step) => step.id === "handoff")?.status !== "done")
+        mark("handoff", "done");
       if (!stint.checkpointCommit || !latest.checkpointCommit)
         return fail("checkpoint", "no-checkpoint", {
           reason:
             "The stint ended without a checkpoint. Use the available end-without-approving or recovery actions.",
         });
-      mark("checkpoint", "done");
+      if (progress.steps.find((step) => step.id === "checkpoint")?.status !== "done")
+        mark("checkpoint", "done");
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return fail("approval", "work-item-not-found");
@@ -743,7 +751,8 @@ export function addStintRoutes(
       const worktree = project.worktreePaths.get(slug);
       if (!worktree) return fail("memory", "worktree-unavailable");
       delete progress.errorPath;
-      mark("memory", "pending");
+      if (progress.steps.find((step) => step.id === "memory")?.status !== "done")
+        mark("memory", "pending");
       for (const group of groups.filter((entry) =>
         entry.proposals.some((proposal) => !proposal.decided),
       )) {
@@ -796,7 +805,8 @@ export function addStintRoutes(
         if (!result.ok) return fail("memory", "memory-failed");
         save();
       }
-      mark("memory", "done");
+      if (progress.steps.find((step) => step.id === "memory")?.status !== "done")
+        mark("memory", "done");
       mark("approval", "pending");
       project = readProjectFiles();
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
@@ -824,7 +834,16 @@ export function addStintRoutes(
           }
         : { confirmUnresolved: progress.unresolvedConfirmed };
       const approved = await request(gatePath, gateBody);
-      if (!approved.ok) return fail("approval", "approval-failed");
+      if (!approved.ok) {
+        const refusal = (await approved.json().catch(() => ({}))) as {
+          conditions?: unknown;
+          reason?: unknown;
+        };
+        return fail("approval", "approval-failed", {
+          ...(refusal.conditions ? { conditions: refusal.conditions } : {}),
+          ...(refusal.reason ? { reason: refusal.reason } : {}),
+        });
+      }
       const result = (await approved.json()) as { stage: string; approval?: string };
       if (result.approval === "stale") return fail("approval", "approval-stale");
       if (githubNumber && result.approval !== "current")

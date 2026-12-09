@@ -4,6 +4,28 @@ import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 
+test("a finished Review stint offers the shared approval banner", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.activeStint = null;
+  item.stints = [
+    {
+      ...recoveryStint(),
+      id: "review",
+      stage: "review",
+      ticket: null,
+      status: "finished",
+      endedAt: "2026-10-26T11:00:00Z",
+      checkpointCommit: "abcdef",
+    },
+  ];
+  expect(developerRequests(item, builtInWorkflows).map(({ kind }) => kind)).toContain(
+    "close-stage",
+  );
+});
+
 test("finished Implement ticket stints offer one close-stage request", () => {
   const snapshot = recoverySnapshot(recoveryStint());
   const item = snapshot.workItems[0];

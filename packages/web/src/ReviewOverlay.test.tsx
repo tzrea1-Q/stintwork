@@ -62,6 +62,23 @@ const diff: WorkItemDiff = {
 };
 const item = { slug: "first", title: "First work item" };
 
+test("opening a Review evidence target selects and reveals its section", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(diff)));
+  const scroll = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { value: scroll, configurable: true });
+  try {
+    render(<ReviewOverlay item={item} onClose={() => {}} target="checks" />);
+    expect(screen.getByRole("button", { name: "Findings" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+  } finally {
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+  }
+});
+
 test("review defaults to Diff and file navigation returns to it without losing findings", async () => {
   const user = userEvent.setup();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(diff)));

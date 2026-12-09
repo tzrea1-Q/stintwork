@@ -212,6 +212,7 @@ export function useDrawerState({
     }
   }, [isPresent, docked]);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<"findings" | "checks" | "risky-paths">();
   const [reviewMounted, setReviewMounted] = useState(false);
   useEffect(() => {
     if (reviewOpen) setReviewMounted(true);
@@ -401,6 +402,8 @@ export function useDrawerState({
     setDocked,
     reviewOpen,
     setReviewOpen,
+    reviewTarget,
+    setReviewTarget,
     reviewMounted,
     setReviewMounted,
     shipPaused,

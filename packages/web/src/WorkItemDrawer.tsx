@@ -257,8 +257,12 @@ export function WorkItemDrawer({
                   open={state.reviewOpen}
                   onExitComplete={() => state.setReviewMounted(false)}
                   reviewStageId={state.reviewStageId}
+                  target={state.reviewTarget}
                   item={item}
-                  onClose={() => state.setReviewOpen(false)}
+                  onClose={() => {
+                    state.setReviewOpen(false);
+                    state.setReviewTarget(undefined);
+                  }}
                   checks={<ChecksPanel item={item} shipPaused={state.shipPaused} />}
                 />
               )}
