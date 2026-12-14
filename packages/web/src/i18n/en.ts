@@ -612,6 +612,8 @@ export const en = {
       allStatuses: "All statuses",
       empty: "No review findings recorded yet.",
       rawReply: "Raw findings reply",
+      firstReply: "First reply",
+      correctedReply: "Corrected reply",
       none: "No findings",
       noMatches: "No findings match these filters.",
       stale: " · Stale",

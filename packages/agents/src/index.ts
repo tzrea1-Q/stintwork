@@ -148,6 +148,8 @@ export type AgentStintResult = {
   findings?: Omit<ReviewFinding, "id">[] | null;
   findingsError?: string;
   findingsRawReply?: string;
+  findingsFirstRawReply?: string;
+  findingsRepairFirstRawReply?: string;
   [field: string]: unknown;
 };
 export type AgentStint = {
@@ -848,8 +850,16 @@ export function createAgentLauncher(
                     findings: saved.findings.findings,
                     findingsError: saved.findings.error,
                     findingsRawReply: saved.findings.rawReply,
+                    findingsFirstRawReply: saved.findings.firstRawReply,
                   }
-                : {}),
+                : saved.findingsRepairFirstRawReply !== undefined
+                  ? {
+                      findings: null,
+                      findingsError: "stint.findingsRepairFailed",
+                      findingsRawReply: saved.findingsRepairFirstRawReply,
+                      findingsFirstRawReply: saved.findingsRepairFirstRawReply,
+                    }
+                  : {}),
             }
           : {};
         let result: AgentStintResult = {
@@ -1012,6 +1022,10 @@ export function createAgentLauncher(
             onRequest(request, results) {
               if (request.resultField === "handoff" || request.resultField === "findings")
                 onPhase?.(request.resultField, { ...result, ...results });
+            },
+            onRepair(request, rawReply) {
+              if (request.resultField === "findings")
+                onPhase?.("findings", { ...result, findingsRepairFirstRawReply: rawReply });
             },
             onResult(request, results) {
               if (!suspended) retirePermissions();

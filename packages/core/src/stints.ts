@@ -57,6 +57,7 @@ export type StintProgress = {
   handoff?: BriefHandoff | null;
   handoffError?: string;
   findings?: ReviewFindings;
+  findingsRepairFirstRawReply?: string;
 };
 export type StintRecovery = {
   version: 1;
@@ -1003,6 +1004,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         "handoff",
         "handoffError",
         "findings",
+        "findingsRepairFirstRawReply",
       ]) &&
       ["work", "waiting", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
       (progress.reply === undefined || text(progress.reply)) &&
@@ -1017,7 +1019,9 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         progress.handoff === null ||
         isBriefHandoff(progress.handoff)) &&
       (progress.handoffError === undefined || text(progress.handoffError)) &&
-      (progress.findings === undefined || isReviewFindings(progress.findings))
+      (progress.findings === undefined || isReviewFindings(progress.findings)) &&
+      (progress.findingsRepairFirstRawReply === undefined ||
+        typeof progress.findingsRepairFirstRawReply === "string")
     );
   }
   if (entry.kind !== "launch" || !keys(entry, [...common, "launch"]) || !record(entry.launch))

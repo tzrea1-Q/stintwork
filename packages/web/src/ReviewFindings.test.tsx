@@ -499,3 +499,23 @@ test("the no implementation stage refusal is explained", async () => {
     "This workflow has no implementation stage to fix findings.",
   );
 });
+
+test("localizes a failed repair and keeps both replies in the disclosure", async () => {
+  const user = userEvent.setup();
+  show([
+    {
+      commit: "reviewed",
+      findings: null,
+      error: "stint.findingsRepairFailed",
+      firstRawReply: "first reply",
+      rawReply: "second reply",
+    },
+  ]);
+  const rail = within(screen.getByRole("region", { name: "Findings" }));
+  expect(rail.getByRole("alert")).toHaveTextContent(
+    "The corrected findings report could not be read.",
+  );
+  await user.click(rail.getByText("Raw findings reply"));
+  expect(rail.getByText("first reply")).toBeVisible();
+  expect(rail.getByText("second reply")).toBeVisible();
+});

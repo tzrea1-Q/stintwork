@@ -25,7 +25,12 @@ function git(root: string, ...args: string[]) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
 
-async function fixture(reply: string, findingsSteps?: FakeAgentStep[], noImplementation = false) {
+async function fixture(
+  reply: string,
+  findingsSteps?: FakeAgentStep[],
+  noImplementation = false,
+  repairReply = reply,
+) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-review-findings-"));
   const root = join(parent, "project");
   git(parent, "init", "--quiet", "--initial-branch=main", root);
@@ -74,6 +79,11 @@ async function fixture(reply: string, findingsSteps?: FakeAgentStep[], noImpleme
             { type: "expect-prompt", includes: findingsRequest.prompt },
             ...(findingsSteps ?? [{ type: "message" as const, text: reply }]),
           ],
+          [
+            { type: "expect-prompt", includes: findingsFormat },
+            { type: "expect-prompt", includes: "no Finding block or explicit No findings" },
+            { type: "message", text: repairReply },
+          ],
         ],
       },
     ),
@@ -81,6 +91,20 @@ async function fixture(reply: string, findingsSteps?: FakeAgentStep[], noImpleme
   fixtures.push({ parent, project });
   return { root, project, main };
 }
+
+test.each(["No findings", "still invalid"])(
+  "Review repairs a malformed report: %s",
+  async (repairReply) => {
+    const { project } = await fixture("Invalid findings", undefined, false, repairReply);
+    const stint = await review(project);
+    expect(stint.findings).toMatchObject({
+      findings: repairReply === "No findings" ? [] : null,
+      firstRawReply: "Invalid findings",
+      rawReply: repairReply,
+      ...(repairReply === "No findings" ? {} : { error: "stint.findingsRepairFailed" }),
+    });
+  },
+);
 
 afterEach(async () => {
   for (const { parent, project } of fixtures.splice(0)) {
@@ -155,12 +179,15 @@ test.each([
       "handoff",
       "handoff",
       "findings",
+      ...(reply === "Unformatted reply" ? ["findings"] : []),
       "findings",
       "finalization",
       "finalization",
     ]);
     expect(phases[2].progress.handoff).toEqual(stint.handoff);
-    expect(phases[4].progress.findings).toEqual(stint.findings);
+    if (reply === "Unformatted reply")
+      expect(phases[4].progress.findingsRepairFirstRawReply).toBe(reply);
+    expect(phases[reply === "Unformatted reply" ? 5 : 4].progress.findings).toEqual(stint.findings);
     expect(phases.at(-1).progress).toMatchObject({
       status: "finished",
     });
@@ -198,5 +225,6 @@ test("a failed findings request preserves its reason without losing the handoff"
   expect(stint.status).toBe("finished");
   expect(stint.handoff).not.toBeNull();
   expect(stint.findings?.findings).toBeNull();
-  expect(stint.findings?.error).toContain("Findings unavailable");
+  expect(stint.findings?.error).toBe("stint.findingsIncomplete");
+  expect(stint.findings?.errorDetail).toContain("Findings unavailable");
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
 import { collectAfterTurnRequests } from "./after-turn.js";
-import { findingsFormat, findingsRequest, parseFindings } from "./findings.js";
+import { explainFindings, findingsFormat, findingsRequest, parseFindings } from "./findings.js";
 
 const block = `## Finding
 Axis: Standards
@@ -84,7 +84,9 @@ test.each(["Not formatted", "No findings"])(
     expect(results).toEqual({
       findings: reply === "No findings" ? [] : null,
       findingsRawReply: reply,
-      ...(reply === "No findings" ? {} : { findingsError: findingsRequest.parseError }),
+      ...(reply === "No findings"
+        ? {}
+        : { findingsError: findingsRequest.parseError, findingsFirstRawReply: reply }),
     });
   },
 );
@@ -126,4 +128,17 @@ test.each(["Axis", "Severity", "Path", "Line", "Title"])(
 
 test("rejects an empty body after blank lines", () => {
   expect(parseFindings(block.replace(/### Body[\s\S]*/, "### Body\n  \n"))).toBeNull();
+});
+
+test("explains the first invalid block or field to the agent", () => {
+  expect(explainFindings(block.replace("Severity: major\n", ""))).toContain(
+    "block 1: missing Severity line",
+  );
+  expect(
+    explainFindings(`${block}\n\n${block.replace("Axis: Standards", "Axis: Unknown")}`),
+  ).toContain("block 2: invalid Axis");
+  expect(findingsRequest.repair?.(block.replace("Severity: major\n", ""))).toContain(
+    "block 1: missing Severity line",
+  );
+  expect(findingsRequest.repair?.("bad")).toContain(findingsFormat);
 });

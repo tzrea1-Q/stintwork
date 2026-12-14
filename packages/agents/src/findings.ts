@@ -21,8 +21,36 @@ export const findingsRequest: AfterTurnRequest = {
   resultField: "findings",
   errorField: "findingsError",
   rawReplyField: "findingsRawReply",
-  parseError: "Findings did not match the required Markdown format or explicit No findings.",
+  firstRawReplyField: "findingsFirstRawReply",
+  repair: (text) =>
+    `The findings report could not be read: ${explainFindings(text)}. Please correct it.\n\n${findingsFormat}`,
+  parseError: "stint.findingsRepairFailed",
 };
+
+export function explainFindings(text: string): string {
+  const blocks = text
+    .replace(/\r\n?/g, "\n")
+    .split(/^## Finding\s*$/m)
+    .slice(1);
+  if (!blocks.length) return "no Finding block or explicit No findings";
+  for (const [index, block] of blocks.entries()) {
+    const fields = ["Axis", "Severity", "Path", "Line", "Title"];
+    for (const field of fields) {
+      const value = new RegExp(`^${field}:[ \\t]*(.*)$`, "im").exec(block)?.[1]?.trim();
+      if (!value) return `block ${index + 1}: missing ${field} line`;
+      if (field === "Axis" && !/^(Standards|Spec)$/i.test(value))
+        return `block ${index + 1}: invalid Axis`;
+      if (field === "Severity" && !/^(blocker|major|minor|nit)$/i.test(value))
+        return `block ${index + 1}: invalid Severity`;
+      if (field === "Line" && !/^L?[1-9]\d*(?:-[1-9]\d*)?$/i.test(value))
+        return `block ${index + 1}: invalid Line`;
+    }
+    if (!/^### Body[ \t]*\n\s*\S/im.test(block)) return `block ${index + 1}: missing or empty Body`;
+    if (!parseFindings(`## Finding\n${block}`))
+      return `block ${index + 1}: invalid fields or field order`;
+  }
+  return "contradictory or malformed report";
+}
 
 export function parseFindings(text: string): Omit<ReviewFinding, "id">[] | null {
   const blocks: string[][] = [];
