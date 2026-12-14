@@ -111,7 +111,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(conversation.getByText("Output 1", { exact: true })).toBeVisible();
       await group.click();
       await main.getByRole("button", { name: t.timeline.latest }).click();
-      await conversation
+      await main
+        .getByRole("region", { name: t.conversation.requests })
         .locator("[data-permission-id]")
         .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
         .click();

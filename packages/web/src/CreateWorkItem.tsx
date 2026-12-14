@@ -315,9 +315,13 @@ export function CreateWorkItem({
                     required
                     value={editedSlug ?? ""}
                     aria-invalid={!validSlug || undefined}
+                    aria-describedby={`${selectId}-slug-hint`}
                     onChange={(event) => setEditedSlug(event.target.value)}
                   />
                 </label>
+                <span id={`${selectId}-slug-hint`} className="sr-only">
+                  {t.slugInput.hint}
+                </span>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="ghost" onClick={() => setEditingSlug(false)}>
                     {t.slugInput.close}

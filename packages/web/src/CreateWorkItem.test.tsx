@@ -10,6 +10,8 @@ import { Board } from "./Board";
 import { CommandPalette } from "./CommandPalette";
 import { CreateWorkItem } from "./CreateWorkItem";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
+import { en } from "./i18n/en";
+import { zhCN } from "./i18n/zh-CN";
 import { chooseAgent } from "./model-picker-test-helper";
 import { chooseOption } from "./select-test-helper";
 
@@ -492,6 +494,9 @@ test.each([
     await user.click(dialog.getByRole("button", { name: edit }));
     const folder = dialog.getByRole("textbox", { name: folderLabel });
     expect(folder).toHaveValue("xiu-fu-deng-lu");
+    expect(folder).toHaveAccessibleDescription(
+      language === "en" ? en.slugInput.hint : zhCN.slugInput.hint,
+    );
     for (const invalid of ["修复", "Fix-login", "fix--login", "a".repeat(49)]) {
       await user.clear(folder);
       await user.type(folder, invalid);

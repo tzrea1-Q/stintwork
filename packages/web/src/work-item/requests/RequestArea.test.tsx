@@ -55,6 +55,11 @@ test.each(["permission", "question", "plan"] as const)(
     expect(area).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
     expect(area.firstElementChild).toHaveClass("shrink-0");
     expect(attachment).toHaveClass("shrink-0");
+    if (kind === "question") {
+      expect(attachment).toHaveClass("min-h-0", "max-h-full", "mb-0");
+      expect(dock.closest("[data-composer-banner-surface]")).toHaveClass("min-h-0");
+      expect(dock.querySelector("form")).toHaveClass("min-h-0", "flex-1");
+    }
     expect(area.nextElementSibling).toHaveClass("shrink-0");
     expect(dock.querySelector("[data-request-scroll]")).not.toContainElement(
       dock.querySelector<HTMLElement>("[data-request-actions]"),
@@ -90,6 +95,40 @@ test("stacked stage and plan cards share the request scroller while the plan kee
   expect(body).toHaveClass("min-h-16", "flex-1", "max-h-[max(30dvh,4rem)]");
   expect(body).not.toContainElement(within(dock).getByRole("button", { name: "Revise" }));
   view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("opening the stage card replaces the permission actions and allows returning to them", async () => {
+  const active = {
+    ...recoveryStint("resumed"),
+    waiting: true,
+    events: [recoveryPermission("live")],
+  };
+  const snapshot = recoverySnapshot(active);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(
+        JSON.stringify({ proposals: [], blockers: ["permission-pending"], unresolved: null }),
+      ),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const area = screen.getByRole("region", { name: "Requests" });
+  const dock = within(area).getByRole("region", { name: "Your attention" });
+  const header = within(dock).getByRole("button", { name: "Next request" }).parentElement
+    ?.parentElement?.parentElement;
+  expect(header).toContainElement(within(dock).getByText(/Codex · Stint/));
+  expect(dock.closest("[data-composer-banner-surface]")).toHaveClass("min-h-36");
+  await userEvent
+    .setup()
+    .click(within(area).getByRole("button", { name: /is ready for your approval/ }));
+  expect(area.querySelectorAll("[data-request-actions]")).toHaveLength(1);
+  expect(within(area).queryByRole("button", { name: /^Approve$/ })).toBeNull();
+  await userEvent.setup().click(within(area).getByRole("button", { name: "Previous request" }));
+  expect(within(area).getByRole("button", { name: /^Approve$/ })).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
@@ -167,8 +206,12 @@ test("permission actions stay outside the bounded scrolling body and More is abs
   );
   const dock = screen.getByRole("region", { name: "Your attention" });
   expect(dock.closest('[data-slot="composer-banner-attachment"]')).toHaveClass(
-    "max-h-full",
+    "min-h-min",
     "shrink-0",
+  );
+  expect(dock.closest("[data-composer-banner-surface]")).toHaveClass(
+    "min-h-36",
+    "max-h-[min(40dvh,14rem)]",
   );
   const body = dock.querySelector("[data-request-scroll]");
   const actions = dock.querySelector<HTMLElement>("[data-request-actions]");
@@ -620,6 +663,8 @@ test("recovered permission stays visible and disabled until its live binding ret
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
+  const dock = screen.getByRole("region", { name: "Requests" });
+  expect(within(dock).getByText("Reconnecting permission request…")).toBeVisible();
   const approve = screen.getByRole("button", { name: "Approve" });
   const decline = screen.getByRole("button", { name: "Decline" });
   expect(approve).toHaveAttribute("aria-disabled", "true");
@@ -632,6 +677,7 @@ test("recovered permission stays visible and disabled until its live binding ret
   );
   snapshot.workItems[0].activeStint = { ...active, events: [old, recoveryPermission("live")] };
   view.rerender(<Board snapshot={{ ...snapshot }} />);
+  expect(within(dock).queryByText("Reconnecting permission request…")).toBeNull();
   expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute(
     "aria-disabled",
     "true",

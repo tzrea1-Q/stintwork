@@ -220,6 +220,9 @@ function PermissionAnswerBinding({
       request.binding === "reconnecting" || request.answering || sending || !!submitted;
     return (
       <>
+        {request.binding === "reconnecting" && !submitted && (
+          <p role="status">{t.needsYou.reconnectingPermission}</p>
+        )}
         {profile?.capabilities.declineEndsTurn && <p>{t.needsYou.declineEndsCurrentTurn}</p>}
         {sending && <p role="status">{t.needsYou.answering}</p>}
         {!submitted && !sending && (

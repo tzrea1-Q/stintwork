@@ -222,6 +222,7 @@ type Preview = {
 export function CloseStageCard({
   state,
   onJump,
+  onSelect,
   openRequest = false,
   pager,
 }: {
@@ -229,6 +230,7 @@ export function CloseStageCard({
   openRequest?: boolean;
   pager?: ReactNode;
   onJump: (kind: "permission" | "question" | "reply" | "working") => void;
+  onSelect?: () => void;
 }) {
   const { item, workflow, t } = state;
   const multipleStints =
@@ -772,7 +774,14 @@ export function CloseStageCard({
             ) : failed && !recovery ? (
               labels.approvalDidNotFinish
             ) : !expanded ? (
-              <button type="button" aria-expanded="false" onClick={() => setExpanded(true)}>
+              <button
+                type="button"
+                aria-expanded="false"
+                onClick={() => {
+                  setExpanded(true);
+                  onSelect?.();
+                }}
+              >
                 {readyTitle}
               </button>
             ) : (

@@ -274,13 +274,7 @@ export function RequestArea({
         aria-label={t.conversation.requests}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
-        <div
-          className={
-            stacked
-              ? "shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
-              : "shrink-0"
-          }
-        >
+        <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
           <SequenceBanner state={state} />
           {state.stage?.gate === "merge" && !item.merged && (
             <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
@@ -296,6 +290,7 @@ export function RequestArea({
               key={closeRequest.id}
               state={state}
               onJump={jump}
+              onSelect={() => setSelected(closeRequest.id)}
               openRequest={selected === closeRequest.id}
               pager={current?.kind === "close-stage" ? pager : undefined}
             />
@@ -304,7 +299,12 @@ export function RequestArea({
         {current && current.kind !== "close-stage" && (
           <RequestAttachment
             {...(active
-              ? { className: stacked ? "min-h-min shrink-0" : "min-h-0 max-h-full shrink-0" }
+              ? {
+                  className:
+                    current.kind === "question"
+                      ? "min-h-0 max-h-full shrink-0 mb-0"
+                      : "min-h-min shrink-0 mb-0",
+                }
               : {})}
           >
             <ComposerBanner.Root
@@ -312,7 +312,10 @@ export function RequestArea({
               className={
                 stackedPlan
                   ? "min-h-0 max-h-[max(38dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
-                  : "min-h-0 max-h-[max(40dvh,9rem)]"
+                  : current.kind === "permission" &&
+                      permissionPlanDetails(current.request.details) === undefined
+                    ? "min-h-36 max-h-[min(40dvh,14rem)]"
+                    : "min-h-0 max-h-[max(40dvh,9rem)]"
               }
               density="spacious"
               variant={
@@ -361,7 +364,9 @@ export function RequestArea({
                       {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
                       {active.id}
                     </p>
-                    {current.kind === "question" && pager}
+                    {(current.kind === "question" ||
+                      permissionPlanDetails(current.request.details) === undefined) &&
+                      pager}
                   </div>
                 )}
                 {current.kind === "permission" &&
@@ -370,7 +375,7 @@ export function RequestArea({
                     <>
                       <div
                         data-request-scroll
-                        className="flex min-h-0 overflow-y-auto overscroll-contain justify-between gap-2"
+                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
                       >
                         <div className="min-w-0">
                           <span
@@ -389,7 +394,6 @@ export function RequestArea({
                             text={permissionSubject(current.request, undefined, active.events)}
                           />
                         </div>
-                        {pager}
                       </div>
                       <PermissionAnswer
                         composer

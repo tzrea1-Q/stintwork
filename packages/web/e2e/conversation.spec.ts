@@ -430,7 +430,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await summary.focus();
       await page.keyboard.press("Enter");
       await expect(live.locator("p").filter({ hasText: "Thinking here" })).toBeVisible();
-      const permission = live.locator("[data-permission-id]");
+      const permission = main
+        .getByRole("region", { name: t.conversation.requests })
+        .locator("[data-permission-id]");
       await expect(permission.locator("[data-approval-detail]").first()).toHaveText("echo hello");
       await permission
         .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
@@ -449,9 +451,9 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
-      await expect(
-        main.getByRole("log").nth(1).getByText("echo hello", { exact: false }),
-      ).toContainText("Proceed");
+      const replayed = main.getByRole("log").nth(1).getByText("echo hello", { exact: false });
+      await expect(replayed).toContainText(t.needsYou.allowOnce);
+      await expect(replayed).toHaveAccessibleDescription("Proceed");
       await assertLayout(page);
     });
   }

@@ -89,7 +89,9 @@ for (const language of ["en", "zh-CN"] as const) {
           })
           .first();
         const message = conversation.getByText("Message 100 continued", { exact: true });
-        const permission = conversation.locator("[data-permission-id]");
+        const permission = page
+          .getByRole("region", { name: t.conversation.requests })
+          .locator("[data-permission-id]");
         const groupBox = await group.boundingBox();
         const messageBox = await message.boundingBox();
         const labelBox = await group.locator(":scope > span").boundingBox();
