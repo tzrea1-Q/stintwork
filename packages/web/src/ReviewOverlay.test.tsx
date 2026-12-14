@@ -78,7 +78,9 @@ test("risky file instructions appear only when there are risky files", () => {
   );
   expect(screen.getByText(/Remove risky files in a follow-up commit/)).toBeInTheDocument();
   expect(screen.queryByText("No risky files on the branch")).not.toBeInTheDocument();
-  expect(screen.queryByText("No risky paths in the merge-base-to-head diff.")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("No risky paths in the merge-base-to-head diff."),
+  ).not.toBeInTheDocument();
 });
 
 test("opening a Review evidence target selects and reveals its section", async () => {
