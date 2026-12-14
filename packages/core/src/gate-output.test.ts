@@ -252,21 +252,21 @@ test("manual, Tickets and Review gate conditions carry messages alongside Englis
     ),
   ).toEqual([
     {
-      labelMessage: { code: "gate.reviewFinished" },
+      labelMessage: { code: "gate.findingsMissing" },
       actionMessage: { code: "gate.recordFindings" },
     },
     {
-      labelMessage: { code: "gate.findingsDecided" },
+      labelMessage: { code: "gate.findingsMissing" },
       actionMessage: { code: "gate.decideFindings" },
     },
-    { labelMessage: { code: "gate.checksPassing" }, actionMessage: { code: "gate.runChecks" } },
+    { labelMessage: { code: "gate.checksMissing" }, actionMessage: { code: "gate.runChecks" } },
     {
-      labelMessage: { code: "gate.evidenceFresh" },
+      labelMessage: { code: "gate.evidenceStale" },
       actionMessage: { code: "gate.refreshEvidence" },
     },
     { labelMessage: { code: "gate.memoryDecided" }, actionMessage: { code: "gate.decideMemory" } },
     {
-      labelMessage: { code: "gate.riskyPathsHandled" },
+      labelMessage: { code: "gate.riskyPathsUnavailable" },
       actionMessage: { code: "gate.handleRiskyPaths" },
     },
   ]);
