@@ -3,6 +3,31 @@ import { builtInWorkflows } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
+import { claudePlan } from "../../plan-test-fixtures";
+
+test("plan requests are identified by plan text, not tool kind", () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  const active = item.activeStint;
+  if (!active) throw new Error("expected active stint");
+  item.activeStint = {
+    ...active,
+    events: [
+      { ...claudePlan, kind: "other" },
+      {
+        ...claudePlan,
+        requestId: "no-plan",
+        kind: "switch_mode",
+        details: JSON.stringify({ rawInput: { planFilePath: "/plan.md" } }),
+      },
+    ],
+  };
+  const requests = developerRequests(item, snapshot.workflows).filter(
+    (entry) => entry.kind === "permission",
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0].request.requestId).toBe("claude-plan");
+});
 
 test("a stage without a skill offers its gate without a stint", () => {
   const snapshot = recoverySnapshot(recoveryStint());
@@ -229,6 +254,7 @@ test("orders permission then questions before replies and removes expired questi
     logicalRequestId: "plan",
     toolCallId: "plan",
     kind: "switch_mode" as const,
+    details: JSON.stringify({ rawInput: { plan: "# Plan" } }),
   };
   const stint = {
     ...recoveryStint("resumed"),

@@ -8,6 +8,7 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
+  permissionPlanDetails,
   type AgentProfile,
   type Stint,
   type StintEvent,
@@ -56,7 +57,7 @@ export function Timeline({
       row.events[0].type === "tool_call" &&
       next?.kind === "message" &&
       next.event.type === "permission_request" &&
-      next.event.kind !== "switch_mode" &&
+      permissionPlanDetails(next.event.details) === undefined &&
       next.event.toolCallId === row.events[0].toolCallId
     )
       return null;
@@ -82,7 +83,7 @@ export function Timeline({
       const previous = siblings[index - 1];
       if (
         row.event.type === "permission_request" &&
-        row.event.kind !== "switch_mode" &&
+        permissionPlanDetails(row.event.details) === undefined &&
         previous?.kind === "work-single" &&
         previous.events[0].type === "tool_call" &&
         previous.events[0].toolCallId === row.event.toolCallId

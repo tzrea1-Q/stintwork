@@ -598,6 +598,9 @@ test("an accepted plan is a collapsed record", async () => {
       toolCallId: "plan-tool",
       title: "Implement this plan?",
       kind: "switch_mode",
+      details: JSON.stringify({
+        rawInput: { plan: "# Document plan\n\nWrite the specification." },
+      }),
       automatic: false,
       options: [
         { optionId: "implement_plan", name: "Yes, implement this plan", kind: "allow_once" },
@@ -642,6 +645,7 @@ test.each([
       toolCallId: "plan",
       title: "Implement this plan?",
       kind: "switch_mode",
+      details: JSON.stringify({ rawInput: { plan: "Proposed plan" } }),
       automatic: false,
       options: [{ optionId: "yes", name: "Yes, implement this plan", kind: "allow_once" }],
     },

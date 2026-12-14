@@ -6,7 +6,12 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { pendingStintPermissions } from "@stintwork/core";
+import {
+  pendingStintPermissions,
+  permissionPlanDetails,
+  stintSettings,
+  isPermissionLevel,
+} from "@stintwork/core";
 import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
 import { requestKinds } from "../../attention-kinds";
@@ -46,7 +51,9 @@ export function RequestArea({
   const [permissionOffscreen, setPermissionOffscreen] = useState(false);
   const pendingPermission =
     item.activeStint &&
-    pendingStintPermissions(item.activeStint).find((request) => request.kind !== "switch_mode");
+    pendingStintPermissions(item.activeStint).find(
+      (request) => permissionPlanDetails(request.details) === undefined,
+    );
   const pendingPermissionId = pendingPermission?.requestId;
   let permissionText: string | undefined;
   if (pendingPermission && permissionOffscreen && item.activeStint) {
@@ -170,11 +177,11 @@ export function RequestArea({
       </span>
     ) : null;
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <section
         data-request-section
         aria-label={t.conversation.requests}
-        className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain"
+        className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <SequenceBanner state={state} />
         {state.stage?.gate === "merge" && !item.merged && (
@@ -219,11 +226,18 @@ export function RequestArea({
                 )}
                 {current.kind === "permission" &&
                   active &&
-                  current.request.kind === "switch_mode" && (
+                  permissionPlanDetails(current.request.details) !== undefined && (
                     <PlanCard
                       key={current.id}
                       stintId={active.id}
                       request={current.request}
+                      permissionLevel={(() => {
+                        const level = stintSettings(
+                          active.events,
+                          active.brief.permissionLevel ?? "edit-freely",
+                        ).applied.permissionLevel;
+                        return isPermissionLevel(level) ? level : "edit-freely";
+                      })()}
                       pager={pager}
                       stage={
                         state.stage
@@ -277,20 +291,22 @@ export function RequestArea({
         )}
       </section>
       {active && (
-        <Composer
-          key={active.id}
-          stint={active}
-          recoveryBlocked={item.recoveryCleanupBlocked}
-          agent={agentName(active.agent, state.agents)}
-          agents={state.agents}
-          projectPermissionLevel={state.projectPermissionLevel}
-          onOptimisticReply={onOptimisticReply}
-          question={
-            current?.kind === "question"
-              ? { form: `question-${active.id}`, ready: questionReady, input: questionInput }
-              : undefined
-          }
-        />
+        <div className="shrink-0">
+          <Composer
+            key={active.id}
+            stint={active}
+            recoveryBlocked={item.recoveryCleanupBlocked}
+            agent={agentName(active.agent, state.agents)}
+            agents={state.agents}
+            projectPermissionLevel={state.projectPermissionLevel}
+            onOptimisticReply={onOptimisticReply}
+            question={
+              current?.kind === "question"
+                ? { form: `question-${active.id}`, ready: questionReady, input: questionInput }
+                : undefined
+            }
+          />
+        </div>
       )}
     </div>
   );

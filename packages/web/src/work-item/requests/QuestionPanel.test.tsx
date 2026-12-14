@@ -7,6 +7,47 @@ import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { recoveryPermission } from "../../recovery-test-fixtures";
 import { LanguageProvider, languageStorageKey } from "../../i18n/language";
+import { claudePlan } from "../../plan-test-fixtures";
+
+test("plan text has its own keyboard-accessible scroll area, with actions below and wording closed", () => {
+  render(<PlanCard stintId="s" request={{ ...claudePlan, binding: "live" }} />);
+  const wording = screen.getByRole("button", { name: "Agent's wording" });
+  expect(wording).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Approve Plan")).not.toBeVisible();
+  const body = screen.getByRole("region", { name: "Plan content" });
+  expect(body).toHaveAttribute("tabindex", "0");
+  expect(body).toHaveClass("overflow-y-auto");
+  expect(body).toContainElement(screen.getByRole("heading", { name: "Proposed plan" }));
+  expect(body).not.toContainElement(screen.getByRole("button", { name: "Implement" }));
+  expect(
+    body.compareDocumentPosition(screen.getByRole("button", { name: "Implement" })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("focusing a revision field scrolls only the request area to reveal it", async () => {
+  const user = userEvent.setup();
+  render(
+    <section data-request-section>
+      <PlanCard stintId="s" request={{ ...claudePlan, binding: "live" }} />
+    </section>,
+  );
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  const field = screen.getByRole("textbox");
+  const area = field.closest<HTMLElement>("[data-request-section]");
+  if (!area) throw new Error("Expected request area");
+  area.scrollTop = 20;
+  vi.spyOn(area, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 300, 100));
+  vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 220, 200, 30));
+  fireEvent.focus(field);
+  expect(area.scrollTop).toBe(74);
+  vi.mocked(field.getBoundingClientRect).mockReturnValue(new DOMRect(0, 120, 200, 30));
+  fireEvent.focus(field);
+  expect(area.scrollTop).toBe(74);
+  vi.mocked(field.getBoundingClientRect).mockReturnValue(new DOMRect(0, 80, 200, 30));
+  fireEvent.focus(field);
+  expect(area.scrollTop).toBe(50);
+});
 
 const schema = {
   type: "object",
@@ -252,6 +293,9 @@ test("plan revision sends the text and implement is only sent once", async () =>
   };
   const view = render(<PlanCard stintId="s" request={permission} />);
   expect(screen.getByText("Make changes")).toBeVisible();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  expect(screen.getByRole("textbox")).toHaveFocus();
   await user.type(screen.getByRole("textbox"), "Change it");
   await user.click(screen.getByRole("button", { name: "Revise" }));
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
@@ -265,6 +309,160 @@ test("plan revision sends the text and implement is only sent once", async () =>
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toMatchObject({ action: "implement" });
   expect(screen.getByRole("button", { name: "Implement" })).toBeDisabled();
 });
+
+test("plan actions retain the agent's offered option ids", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  const permission = {
+    ...recoveryPermission("live"),
+    kind: "switch_mode",
+    details: JSON.stringify({
+      kind: "switch_mode",
+      rawInput: { plan: "### Clarify 决策已明确\n\nWrite the decision." },
+    }),
+    options: [
+      { optionId: "allow-custom", name: "Yes", kind: "allow_once" as const },
+      { optionId: "reject-custom", name: "No", kind: "reject_once" as const },
+    ],
+  };
+  render(<PlanCard stintId="s" request={permission} />);
+  expect(screen.getByRole("heading", { name: "Clarify 决策已明确" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  await user.type(screen.getByRole("textbox"), "Change the decision");
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+    action: "revise",
+    optionId: "reject-custom",
+    text: "Change the decision",
+  });
+});
+
+test.each([
+  ["ask", claudePlan.options, "exit-plan-default"],
+  ["edit-freely", claudePlan.options, "exit-plan-default"],
+  ["autonomous", claudePlan.options, "exit-plan-auto"],
+  [
+    "autonomous",
+    claudePlan.options.filter((o) => o.optionId !== "exit-plan-auto"),
+    "exit-plan-bypass",
+  ],
+  [
+    "edit-freely",
+    [
+      claudePlan.options[0],
+      {
+        optionId: "exit-plan-accept-edits",
+        name: "Yes, auto-accept edits",
+        kind: "allow_always" as const,
+      },
+      ...claudePlan.options.slice(-2),
+    ],
+    "exit-plan-accept-edits",
+  ],
+  [
+    "autonomous",
+    [
+      claudePlan.options[0],
+      {
+        optionId: "exit-plan-accept-edits",
+        name: "Yes, auto-accept edits",
+        kind: "allow_always" as const,
+      },
+      ...claudePlan.options.slice(-2),
+    ],
+    "exit-plan-accept-edits",
+  ],
+] as const)("Claude %s chooses offered option %s", async (permissionLevel, options, expected) => {
+  const user = userEvent.setup();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  render(
+    <PlanCard
+      stintId="s"
+      request={{ ...claudePlan, binding: "live", options: [...options] }}
+      permissionLevel={permissionLevel}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "Proposed plan" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Implement" }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+    action: "implement",
+    optionId: expected,
+  });
+});
+
+test("Claude's other allow options remain available by their original names", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  render(
+    <PlanCard stintId="s" request={{ ...claudePlan, binding: "live" }} permissionLevel="ask" />,
+  );
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Yes, clear context (22% used) and use auto mode" }),
+  );
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+    optionId: "exit-plan-clear-auto",
+  });
+});
+
+test.each(["ask", "edit-freely", "autonomous"] as const)(
+  "Codex uses its sole allow option at %s",
+  async (permissionLevel) => {
+    const user = userEvent.setup();
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    const request = {
+      ...claudePlan,
+      binding: "live" as const,
+      options: [
+        {
+          optionId: "implement_plan",
+          name: "Yes, implement this plan",
+          kind: "allow_once" as const,
+        },
+        {
+          optionId: "revise_plan",
+          name: "No, and tell Codex what to do differently",
+          kind: "reject_once" as const,
+        },
+      ],
+    };
+    render(<PlanCard stintId="s" request={request} permissionLevel={permissionLevel} />);
+    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Implement" }));
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+      optionId: "implement_plan",
+    });
+  },
+);
+
+test.each(["reject_once", "reject_always"] as const)(
+  "Claude revision uses %s and preserves the reply",
+  async (kind) => {
+    const user = userEvent.setup();
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    render(
+      <PlanCard
+        stintId="s"
+        request={{
+          ...claudePlan,
+          binding: "live",
+          options: claudePlan.options.map((option) =>
+            option.optionId === "reject" ? { ...option, kind } : option,
+          ),
+        }}
+        permissionLevel="ask"
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Revise" }));
+    await user.type(screen.getByRole("textbox"), "Change this");
+    await user.click(screen.getByRole("button", { name: "Revise" }));
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+      action: "revise",
+      optionId: "reject",
+      text: "Change this",
+    });
+  },
+);
 
 test("a reconnecting plan cannot be answered until its permission is renewed", () => {
   const permission = {

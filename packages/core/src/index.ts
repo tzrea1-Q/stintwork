@@ -82,6 +82,8 @@ export {
   permissionLevels,
   permissionPolicy,
   permissionPaths,
+  permissionPlan,
+  permissionPlanDetails,
   projectPermissionLevel,
   updateProjectPermissionLevel,
   type PermissionLevel,

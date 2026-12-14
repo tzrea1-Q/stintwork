@@ -446,13 +446,6 @@
   isolation: isolate;
 }
 
-@media (min-width: 40rem) {
-  [data-composer-banner-revise] {
-    position: sticky;
-    bottom: 0;
-  }
-}
-
 [data-composer-banner-revise]::before,
 [data-composer-question-header]::before {
   content: "";
