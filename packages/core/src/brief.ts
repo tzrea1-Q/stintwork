@@ -100,6 +100,11 @@ export function compileBrief({
   reviewRange,
   github,
 }: BriefInput): Brief {
+  const checksInstruction =
+    stage.gate === "evidence" ||
+    (stage.column === "implement" && !["spec", "tickets", "merge"].includes(stage.gate ?? ""))
+      ? "- Run the checks that cover your change (tests for changed modules, plus typecheck and lint when fast), and record what you ran. Stintwork runs the configured checks before re-review and at the Review gate; do not run the full test suite unless the ticket asks for it."
+      : "- Keep the project checks green.";
   const pointers: BriefPointer[] = [];
   function addPointer(path: string, reason: CoreText) {
     if (files.read(path) !== undefined) pointers.push({ path, reason });
@@ -200,12 +205,12 @@ export function compileBrief({
         ...(github.ticket && stage.column === "implement"
           ? [
               `- Finish only selected ticket #${github.ticket.number}.`,
-              "- Keep the project checks green.",
+              checksInstruction,
               `- Commit referencing the issue (#${github.ticket.number}); do not push.`,
             ]
           : [
               `- Work on the ${stage.name} stage${github.ticket ? ` for ticket #${github.ticket.number}` : ""} only.`,
-              "- Keep the project checks green.",
+              checksInstruction,
               "- Leave stage gate approval to the developer.",
               "- Do not push.",
             ]),
@@ -310,13 +315,13 @@ export function compileBrief({
       ...(ticketScoped
         ? [
             `- Finish this ticket only: ${ticket.path}.`,
-            "- Keep the project checks green.",
+            checksInstruction,
             "- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments.",
             `- Commit referencing the ticket (${ticket.path}); do not push.`,
           ]
         : [
             `- Work on the ${stage.name} stage${ticket ? ` for ticket ${ticket.path}` : ""} only.`,
-            "- Keep the project checks green.",
+            checksInstruction,
             "- Leave stage gate approval to the developer.",
             "- Do not push.",
           ]),
