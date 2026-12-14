@@ -10,6 +10,8 @@ import {
   indexProject,
   prepareWorkItemCreation,
   type WorkflowStage,
+  isPermissionLevel,
+  type PermissionLevel,
 } from "@stintwork/core";
 import {
   checkWorkItemCreation,
@@ -36,7 +38,9 @@ export function addWorkItemCreationRoutes(
     model?: string;
     reasoning_effort?: string;
     speed?: string;
+    permissionLevel?: PermissionLevel;
   }) => ((commit?: string) => StartIntent | null) | null,
+  agentForModel: (model: string) => string | undefined,
 ) {
   const pending = new Map<string, Promise<void>>();
   for (const preview of [true, false]) {
@@ -79,10 +83,14 @@ export function addWorkItemCreationRoutes(
           (!start ||
             typeof start !== "object" ||
             Array.isArray(start) ||
-            typeof (start as Record<string, unknown>).agent !== "string" ||
-            !(start as Record<string, string>).agent.trim() ||
+            (!("agent" in start) && !("model" in start)) ||
+            ("agent" in start &&
+              (typeof (start as Record<string, unknown>).agent !== "string" ||
+                !(start as Record<string, string>).agent.trim())) ||
             typeof (start as Record<string, unknown>).startId !== "string" ||
             !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test((start as Record<string, string>).startId) ||
+            ("permissionLevel" in start &&
+              !isPermissionLevel((start as Record<string, unknown>).permissionLevel)) ||
             (["model", "reasoning_effort", "speed"] as const).some(
               (key) =>
                 key in start &&
@@ -92,15 +100,22 @@ export function addWorkItemCreationRoutes(
             ))
         )
           return context.json({ reason: "Invalid start request" }, 400);
-        const choice = start as
+        const requested = start as
           | {
-              agent: string;
+              agent?: string;
               startId: string;
               model?: string;
               reasoning_effort?: string;
               speed?: string;
+              permissionLevel?: PermissionLevel;
             }
           | undefined;
+        const resolvedAgent =
+          requested?.agent ?? (requested?.model ? agentForModel(requested.model) : undefined);
+        if (requested && !resolvedAgent)
+          return context.json({ reason: "Unknown or ambiguous model" }, 400);
+        const choice =
+          requested && resolvedAgent ? { ...requested, agent: resolvedAgent } : undefined;
         if (!preview && choice) {
           const slug = deriveWorkItemSlug(request.title, request.slug);
           const inFlight = pending.get(slug);
@@ -127,7 +142,7 @@ export function addWorkItemCreationRoutes(
               prior?.cause.create &&
               prior.startId === choice.startId &&
               prior.agent === choice.agent &&
-              (["model", "reasoning_effort", "speed"] as const).every((key) =>
+              (["model", "reasoning_effort", "speed", "permissionLevel"] as const).every((key) =>
                 prior.creationChoice
                   ? choice[key] === prior.creationChoice[key]
                   : choice[key] === undefined || choice[key] === prior.settings[key],

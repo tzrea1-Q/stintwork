@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { nextStartSettings, type SettingsStint } from "./next-start-settings.js";
+import { chosenModelAgent, nextStartSettings, type SettingsStint } from "./next-start-settings.js";
 
 const event = (setting: string, value: string) => ({
   type: "other" as const,
@@ -25,6 +25,22 @@ const catalog = [
     ],
   },
 ];
+
+test("the latest explicit model choice selects its agent; automatic defaults do not", () => {
+  const automatic = stint("codex", "2026-01-01", "ask", [
+    {
+      ...event("model", "default"),
+      kind: "settings_requested",
+      update: { setting: "model", value: "default", source: "start" },
+    },
+  ]);
+  const selected = stint("claude", "2026-01-02", "ask", [
+    { ...event("model", "opus"), kind: "settings_requested" },
+  ]);
+  expect(chosenModelAgent([automatic])).toBeUndefined();
+  expect(chosenModelAgent([automatic, selected])).toBe("claude");
+  expect(chosenModelAgent([selected, { ...automatic, startedAt: "2026-01-03" }])).toBe("claude");
+});
 
 test("settings use the latest matching work item stint and the latest permission from any agent", () => {
   const local = stint("codex", "2026-01-01", "ask", [

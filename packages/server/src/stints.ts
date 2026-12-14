@@ -113,7 +113,7 @@ import {
   transitionStartIntent,
   type StartIntent,
 } from "./next-start.js";
-import { nextStartSettings } from "./next-start-settings.js";
+import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
 import type { createChecks } from "./checks.js";
 import { InvalidCreationStart } from "./create-work-item.js";
 import { nextStageChoice } from "./next-stage-choice.js";
@@ -222,6 +222,14 @@ export function addStintRoutes(
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
   const catalog = createModelCatalog(options.modelCatalogPath);
+  function agentForModel(model: string): string | undefined {
+    const matches = [...registry.keys()].filter((agent) =>
+      settingOption(catalog.entries[agent]?.options ?? [], "model")?.options.some(
+        (entry) => entry.value === model,
+      ),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
   let backfilled = false;
   const modelLoads = new Map<string, Promise<{ status: number; body: Record<string, unknown> }>>();
   const quietModelLoads = new Map<
@@ -246,7 +254,21 @@ export function addStintRoutes(
         if (catalog.entries[stint.agent]) loadedAgents.add(stint.agent);
       }
     }
-    return context.json({ agents: catalog.entries });
+    const latest = [...indexStints(readProjectFiles().files).stints]
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .find(
+        (stint) =>
+          stintSettings(stint.events, stint.brief.permissionLevel ?? defaultPermissionLevel).applied
+            .model,
+      );
+    const model =
+      latest &&
+      stintSettings(latest.events, latest.brief.permissionLevel ?? defaultPermissionLevel).applied
+        .model;
+    return context.json({
+      agents: catalog.entries,
+      ...(latest && model ? { lastChoice: { agent: latest.agent, model } } : {}),
+    });
   });
   app.post("/api/agents/:id/models", async (context) => {
     const origin = context.req.header("origin");
@@ -519,7 +541,12 @@ export function addStintRoutes(
       return context.json({
         stage: item.stage,
         nextStage: stages[position + 1]?.id ?? null,
-        next: nextStageChoice(item, snapshot.workflows, [...registry.values()]),
+        next: nextStageChoice(
+          item,
+          snapshot.workflows,
+          [...registry.values()],
+          indexStints(project.files).stints.filter((entry) => entry.workItem === slug),
+        ),
         blockers,
         proposals,
         unresolved: unresolvedItems.length === 1 ? unresolvedItems[0].unresolved : null,
@@ -948,7 +975,9 @@ export function addStintRoutes(
         cwd: worktree,
         encoding: "utf8",
       }).trim();
-      const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+      const agent =
+        chosenModelAgent(history.filter((entry) => entry.workItem === slug)) ??
+        stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
       const intent: StartIntent = {
         workItem: slug,
         cause: { stage: item.stage, commit, ticket, resume: true },
@@ -1223,7 +1252,9 @@ export function addStintRoutes(
     }
     refresh();
     if (selection.kind !== "ready") return;
-    const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+    const agent =
+      chosenModelAgent(history) ??
+      stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
     if (!agent) return;
     const intent: StartIntent = {
       workItem,
@@ -1267,7 +1298,9 @@ export function addStintRoutes(
       gateStints(item, snapshot.workflows).at(-1)?.id !== fix.id
     )
       return;
-    const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+    const agent =
+      chosenModelAgent(history.filter((entry) => entry.workItem === fix.workItem)) ??
+      stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
     const intent: StartIntent = {
       workItem: fix.workItem,
       cause: { stage: item.stage, commit: fix.checkpointCommit, reReview: { fixStintId: fix.id } },
@@ -1829,7 +1862,12 @@ export function addStintRoutes(
       if (githubNumber && result.approval !== "current")
         return fail("approval", "approval-unverified");
       mark("approval", "done");
-      const choice = nextStageChoice(item, snapshot.workflows, [...registry.values()]);
+      const choice = nextStageChoice(
+        item,
+        snapshot.workflows,
+        [...registry.values()],
+        indexStints(readProjectFiles().files).stints.filter((entry) => entry.workItem === slug),
+      );
       const target = snapshot.workflows[item.workflow].stages.find(
         (stage) => stage.id === choice?.stage,
       );
@@ -1970,7 +2008,9 @@ export function addStintRoutes(
         const indexed = indexStints(project.files);
         if (indexed.warnings.length) throw new Error("Stint history unavailable");
         const history = indexed.stints;
-        const agent = stageAgent(item, implementation, [...registry.values()], snapshot.workflows);
+        const agent =
+          chosenModelAgent(history.filter((entry) => entry.workItem === slug)) ??
+          stageAgent(item, implementation, [...registry.values()], snapshot.workflows);
         const intent: StartIntent = {
           workItem: slug,
           cause: { stage, commit, reviewNote: noteId },
@@ -2454,12 +2494,9 @@ export function addStintRoutes(
             open.length
           ) {
             const history = indexed.stints;
-            const agent = stageAgent(
-              item,
-              implementation.id,
-              [...registry.values()],
-              snapshot.workflows,
-            );
+            const agent =
+              chosenModelAgent(history.filter((entry) => entry.workItem === workItem)) ??
+              stageAgent(item, implementation.id, [...registry.values()], snapshot.workflows);
             automaticFix = {
               workItem,
               cause: {
@@ -2513,7 +2550,9 @@ export function addStintRoutes(
             item?.stage === started.stint.stage &&
             gateStints(item, snapshot.workflows).at(-1)?.id === id
           ) {
-            const agent = stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
+            const agent =
+              chosenModelAgent(indexed.stints.filter((entry) => entry.workItem === workItem)) ??
+              stageAgent(item, item.stage, [...registry.values()], snapshot.workflows);
             reReview = {
               workItem,
               cause: { stage: item.stage, commit: checkpointCommit, reReview: { fixStintId: id } },
@@ -3690,6 +3729,15 @@ export function addStintRoutes(
       return context.json(coreTextWire({ reason: coreText({ code: "gate.activeWrite" }) }), 409);
     if (githubStart) workflowWrites.add(slug);
     try {
+      if (!cause) {
+        const history = indexStints(readProjectFiles().files).stints.filter(
+          (stint) => stint.workItem === slug,
+        );
+        const agent = body.model
+          ? (agentForModel(body.model) ?? body.agent)
+          : (chosenModelAgent(history) ?? body.agent);
+        if (agent) body = { ...body, agent };
+      }
       let result = await prepareStintBrief(
         readProjectFiles,
         body.workItem,
@@ -4293,7 +4341,13 @@ export function addStintRoutes(
                 update: {
                   setting,
                   value,
-                  source: cause || !explicitSettings.has(setting) ? "start" : "manual",
+                  source:
+                    cause?.create &&
+                    readStartIntent(root, slug)?.creationChoice?.[setting] !== undefined
+                      ? "manual"
+                      : cause || !explicitSettings.has(setting)
+                        ? "start"
+                        : "manual",
                 },
               },
             };
@@ -4816,6 +4870,7 @@ export function addStintRoutes(
       permissions.clear();
     },
     {
+      agentForModel,
       isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
       hasCleanupBlock: (slug: string) => !!active.get(slug)?.startupCleanupBlocked,
       workflowWrites,
@@ -4832,6 +4887,7 @@ export function addStintRoutes(
         model,
         reasoning_effort,
         speed,
+        permissionLevel,
       }: {
         slug: string;
         stage: WorkflowStage;
@@ -4840,6 +4896,7 @@ export function addStintRoutes(
         model?: string;
         reasoning_effort?: string;
         speed?: string;
+        permissionLevel?: PermissionLevel;
       }) => {
         const selected = { model, reasoning_effort, speed };
         const entry = catalog.entries[agent];
@@ -4881,9 +4938,10 @@ export function addStintRoutes(
             targetStage: stage.id,
             agent,
             startId,
-            creationChoice: { model, reasoning_effort, speed },
+            creationChoice: { model, reasoning_effort, speed, permissionLevel },
             settings: {
               ...settings,
+              ...(permissionLevel ? { permissionLevel } : {}),
               ...(model ? { model, modelFallback: undefined } : {}),
               ...(reasoning_effort ? { reasoning_effort } : {}),
               ...(speed ? { speed } : {}),

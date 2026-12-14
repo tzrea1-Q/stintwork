@@ -15,6 +15,30 @@ export type SettingsStint = Pick<Stint, "agent" | "startedAt" | "events"> & {
   brief: { permissionLevel?: PermissionLevel };
 };
 
+export function chosenModelChoice(
+  stints: SettingsStint[],
+): { agent: string; model: string } | undefined {
+  let choice: { agent: string; model: string } | undefined;
+  for (const stint of [...stints].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+    for (const event of stint.events) {
+      if (
+        event.type === "other" &&
+        ["settings_requested", "settings_cancelled"].includes(event.kind) &&
+        event.update.setting === "model" &&
+        event.update.source !== "start" &&
+        typeof event.update.value === "string" &&
+        event.update.value
+      )
+        choice = { agent: stint.agent, model: event.update.value };
+    }
+  }
+  return choice;
+}
+
+export function chosenModelAgent(stints: SettingsStint[]): string | undefined {
+  return chosenModelChoice(stints)?.agent;
+}
+
 export function nextStartSettings(
   workItem: SettingsStint[],
   project: SettingsStint[],

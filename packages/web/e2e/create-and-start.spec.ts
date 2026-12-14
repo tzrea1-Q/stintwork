@@ -66,6 +66,26 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await stubLanguagePreference(page, language);
           await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+          await page.route("**/api/agents/models", (route) =>
+            route.fulfill({
+              json: {
+                agents: {
+                  codex: {
+                    options: [
+                      {
+                        id: "model",
+                        name: "Model",
+                        currentValue: "fixture-model",
+                        options: [{ value: "fixture-model", name: "Fixture model" }],
+                      },
+                    ],
+                    effortsByModel: {},
+                    probedAt: "2026-01-01",
+                  },
+                },
+              },
+            }),
+          );
           await page.routeWebSocket("**/api/live", (connection) => {
             socket = connection;
             connection.send(JSON.stringify(snapshot));
@@ -92,6 +112,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await page.route("**/api/work-items", (route) => {
             const body = route.request().postDataJSON();
             expect(body.start.agent).toBe("codex");
+            if (!noSkill) expect(body.start.model).toBe("fixture-model");
             expect(body.start.startId).toMatch(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
             item.nextStart = noSkill ? undefined : intent;
             snapshot.workItems = [item];
@@ -114,9 +135,15 @@ for (const language of ["en", "zh-CN"] as const) {
             dialog.getByRole("textbox", { name: t.planning.create.titleLabel }),
           ).toBeFocused();
           await page.keyboard.type("New item");
+          if (!noSkill)
+            await expect(
+              dialog.getByRole("button", { name: t.stints.modelPicker.model, exact: true }),
+            ).toBeVisible();
           const stage = noSkill ? "Clarify" : language === "en" ? "Clarify" : "澄清";
           const submit = dialog.getByRole("button", {
-            name: noSkill ? t.planning.create.submit : t.planning.create.start(stage, "Codex"),
+            name: noSkill
+              ? t.planning.create.submit
+              : t.planning.create.start(stage, "Fixture model"),
             exact: true,
           });
           await expect(submit).toBeEnabled();

@@ -109,14 +109,85 @@ test("sends the selected model, effort and speed with creation", async () => {
   await user.click(await screen.findByRole("option", { name: /Beta/ }));
   await user.click(screen.getByRole("radio", { name: "High" }));
   await user.click(screen.getByRole("radio", { name: "Fast" }));
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  await user.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
   await user.keyboard("{Escape}");
-  const submit = screen.getByRole("button", { name: /Create and start Clarify/ });
+  const submit = screen.getByRole("button", { name: "Create and start Clarify with Beta" });
+  expect(screen.queryByText("Agent", { exact: true })).not.toBeInTheDocument();
   await waitFor(() => expect(submit).toBeEnabled());
   await user.click(submit);
   const call = fetch.mock.calls.find(([path]) => path === "/api/work-items");
   expect(
     JSON.parse((call as unknown as [string, RequestInit])[1].body as string).start,
-  ).toMatchObject({ agent: "codex", model: "b", reasoning_effort: "high", speed: "on" });
+  ).toMatchObject({
+    agent: "codex",
+    model: "b",
+    reasoning_effort: "high",
+    speed: "on",
+    permissionLevel: "autonomous",
+  });
+});
+
+test("permission selection returns focus to its trigger before Escape closes the model picker", async () => {
+  const options = [
+    { id: "model", name: "Model", currentValue: "a", options: [{ value: "a", name: "Alpha" }] },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      response({ agents: { codex: { options, effortsByModel: {}, probedAt: "2026-01-01" } } }),
+    ),
+  );
+  const project = snapshot();
+  project.agents = [codexProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "New work item" });
+  const model = within(dialog).getByRole("button", { name: /^Model$/ });
+  await user.click(model);
+  const permission = await screen.findByRole("button", { name: "Permission level" });
+  await user.click(permission);
+  await user.click(screen.getByRole("menuitemradio", { name: /^Autonomous/ }));
+  await waitFor(() => expect(permission).toHaveFocus());
+  expect(model).toHaveAttribute("aria-expanded", "true");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(model).toHaveFocus());
+  expect(dialog).toBeVisible();
+  expect(model).toHaveAttribute("aria-expanded", "false");
+});
+
+test("creation defaults to the project's last-used model and otherwise the first stage's default model", async () => {
+  const entry = (model: string, name: string) => ({
+    options: [
+      { id: "model", name: "Model", currentValue: model, options: [{ value: model, name }] },
+    ],
+    effortsByModel: {},
+  });
+  const agents = {
+    codex: entry("codex-model", "GPT-5.5"),
+    claude: entry("claude-model", "Claude Opus 5.5"),
+  };
+  const project = snapshot();
+  project.agents = [codexProfile, claudeProfile];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response({ agents, lastChoice: { agent: "claude", model: "claude-model" } })),
+  );
+  const rendered = render(
+    <CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Create and start Clarify with Claude Opus 5.5" }),
+  ).toBeDisabled();
+  rendered.unmount();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response({ agents })),
+  );
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  expect(
+    await screen.findByRole("button", { name: "Create and start Clarify with GPT-5.5" }),
+  ).toBeDisabled();
 });
 
 test("workflow and agent choices name the first stage", async () => {
@@ -729,7 +800,8 @@ test.each(["c", "palette", "button"])(
     const dialog = screen.getByRole("dialog", { name: "New work item" });
     expect(within(dialog).getByRole("textbox", { name: "Title" })).toHaveFocus();
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith("/api/agents/models");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "New work item" })).not.toBeInTheDocument();
   },

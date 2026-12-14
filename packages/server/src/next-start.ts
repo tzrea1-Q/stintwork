@@ -145,6 +145,8 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     ) ||
     (value.creationChoice !== undefined &&
       (!record(value.creationChoice) ||
+        (value.creationChoice.permissionLevel !== undefined &&
+          !isPermissionLevel(value.creationChoice.permissionLevel)) ||
         ["model", "reasoning_effort", "speed"].some(
           (key) =>
             record(value.creationChoice) &&
