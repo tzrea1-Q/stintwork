@@ -467,3 +467,66 @@ test("newSession is persisted even when subsequent mode setup fails", async () =
   await expect(stint.done).rejects.toThrow("does not offer the required");
   expect(sessionId).not.toBe("");
 });
+
+test.each([
+  ["No findings", [], undefined],
+  ["still invalid", null, "invalid"],
+] as const)("repairs an invalid report once: %s", async (second, expected, error) => {
+  const prompts: string[] = [];
+  const request: AfterTurnRequest = {
+    name: "Findings",
+    prompt: "first",
+    parse: (text) => (text === "No findings" ? [] : null),
+    resultField: "findings",
+    errorField: "error",
+    rawReplyField: "raw",
+    firstRawReplyField: "firstRaw",
+    parseError: "invalid",
+    repair: (raw) => `repair ${raw}`,
+  };
+  const result = await collectAfterTurnRequests([request], {
+    timeoutMs: 1000,
+    prompt: async (text) => {
+      prompts.push(text);
+      return prompts.length === 1 ? "bad" : second;
+    },
+    failure: new Promise<never>(() => {}),
+    retryAfterCancel: () => false,
+    cancel: async () => {},
+  });
+  expect(prompts).toEqual(["first", "repair bad"]);
+  expect(result).toEqual({
+    findings: expected,
+    raw: second,
+    firstRaw: "bad",
+    ...(error ? { error } : {}),
+  });
+});
+
+test("does not repair a request without a repair function", async () => {
+  const prompt = vi.fn(async () => "bad");
+  await collectAfterTurnRequests([handoffRequest], {
+    timeoutMs: 1000,
+    prompt,
+    failure: new Promise<never>(() => {}),
+    retryAfterCancel: () => false,
+    cancel: async () => {},
+  });
+  expect(prompt).toHaveBeenCalledTimes(1);
+});
+
+test("the repair uses the original deadline", async () => {
+  const prompt = vi.fn(async () =>
+    prompt.mock.calls.length === 1 ? "bad" : new Promise<string>(() => {}),
+  );
+  const result = await collectAfterTurnRequests([{ ...receiptRequest, repair: () => "repair" }], {
+    timeoutMs: 30,
+    prompt,
+    failure: new Promise<never>(() => {}),
+    retryAfterCancel: () => false,
+    cancel: async () => {},
+  });
+  expect(prompt).toHaveBeenCalledTimes(2);
+  expect(result.receipt).toBeNull();
+  expect(result.receiptError).toContain("timed out");
+});

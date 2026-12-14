@@ -357,6 +357,8 @@ export const coreTextEnglish = {
     "Claude Code not found. Install Claude Code and sign in with claude auth login. Stintwork prepares @agentclientprotocol/claude-agent-acp@0.88.0.",
   "stint.reviewEndedEarly": "The Review stint ended before findings were collected.",
   "stint.findingsIncomplete": "The findings request did not complete.",
+  "stint.findingsInvalidFormat": "The findings report could not be read.",
+  "stint.findingsRepairFailed": "The corrected findings report could not be read.",
   "stint.handoffTimeout": "Handoff timed out.",
   "stint.stopReason": template(
     { reason: "string" },

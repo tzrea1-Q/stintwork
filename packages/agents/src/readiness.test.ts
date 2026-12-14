@@ -368,13 +368,18 @@ test.each(["suspend", "Stop"] as const)(
     waiting.release();
     await stopping;
     await waiting.outcome;
-    const count = operation === "suspend" ? 2 : 3;
+    const count = operation === "suspend" ? 2 : 4;
     expect(waiting.prompt).toHaveBeenCalledTimes(count);
-    if (operation === "Stop")
+    if (operation === "Stop") {
       expect(waiting.prompt).toHaveBeenNthCalledWith(
         3,
         expect.objectContaining({ prompt: [{ type: "text", text: findingsRequest.prompt }] }),
       );
+      expect(waiting.prompt).toHaveBeenNthCalledWith(
+        4,
+        expect.objectContaining({ prompt: [{ type: "text", text: findingsRequest.repair?.("") }] }),
+      );
+    }
     await vi.advanceTimersByTimeAsync(1000);
     expect(waiting.prompt).toHaveBeenCalledTimes(count);
   },

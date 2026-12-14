@@ -2202,6 +2202,7 @@ export function addStintRoutes(
       findings,
       findingsError,
       findingsRawReply,
+      findingsFirstRawReply,
     }: Partial<AgentStintResult>) {
       return {
         ...(handoff === undefined
@@ -2218,10 +2219,20 @@ export function addStintRoutes(
                   })) ?? null,
                 ...(findings == null
                   ? {
-                      error: findingsError ?? coreText({ code: "stint.findingsIncomplete" }).text,
+                      error:
+                        findingsError === "stint.findingsRepairFailed" ||
+                        findingsFirstRawReply !== undefined
+                          ? "stint.findingsRepairFailed"
+                          : "stint.findingsIncomplete",
+                      ...(findingsError && !findingsError.startsWith("stint.findings")
+                        ? { errorDetail: findingsError }
+                        : {}),
                     }
                   : {}),
                 ...(findingsRawReply === undefined ? {} : { rawReply: findingsRawReply }),
+                ...(findingsFirstRawReply === undefined
+                  ? {}
+                  : { firstRawReply: findingsFirstRawReply }),
               },
             }
           : {}),
@@ -2367,7 +2378,7 @@ export function addStintRoutes(
         details.findings = {
           commit: baseCommit,
           findings: null,
-          error: coreText({ code: "stint.reviewEndedEarly" }).text,
+          error: "stint.reviewEndedEarly",
         };
       if (unattendedFinish && status === "finished" && checkpointCommit && details.handoff) {
         try {
@@ -2922,6 +2933,9 @@ export function addStintRoutes(
             ...(output.findings !== undefined && savedProgress.findings === undefined
               ? { findings: output.findings }
               : {}),
+            ...(typeof result.findingsRepairFirstRawReply === "string"
+              ? { findingsRepairFirstRawReply: result.findingsRepairFirstRawReply }
+              : {}),
             ...(result.handoffError && savedProgress.handoffError === undefined
               ? { handoffError: result.handoffError }
               : {}),
@@ -3039,7 +3053,15 @@ export function addStintRoutes(
       if (!state.handle.ready) workStarted = true;
       state.completion = state.handle.done
         .then(
-          ({ stopReason, handoff, handoffError, findings, findingsError, findingsRawReply }) => {
+          ({
+            stopReason,
+            handoff,
+            handoffError,
+            findings,
+            findingsError,
+            findingsRawReply,
+            findingsFirstRawReply,
+          }) => {
             if (state.suspending) return;
             if (
               !closing &&
@@ -3064,7 +3086,10 @@ export function addStintRoutes(
                   : undefined,
                 findingsError: findingsError ?? savedProgress.findings?.error,
                 findingsRawReply: findingsRawReply ?? savedProgress.findings?.rawReply,
+                findingsFirstRawReply:
+                  findingsFirstRawReply ?? savedProgress.findings?.firstRawReply,
               }),
+              ...(savedProgress.findings ? { findings: savedProgress.findings } : {}),
               ...(handoffError ? { handoffError: { text: handoffError } } : {}),
               ...details,
             });

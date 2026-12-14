@@ -612,6 +612,8 @@ export const zhCN: Catalog = {
       allStatuses: "所有状态",
       empty: "尚未记录审查发现。",
       rawReply: "审查发现原始回复",
+      firstReply: "首次回复",
+      correctedReply: "更正后的回复",
       none: "没有审查发现",
       noMatches: "没有符合这些筛选条件的审查发现。",
       stale: " · 已过期",
@@ -1693,6 +1695,8 @@ export const zhCN: Catalog = {
       "未找到 Claude Code。请安装 Claude Code，并通过 claude auth login 登录。Stintwork 在首次使用时准备 @agentclientprotocol/claude-agent-acp@0.88.0。",
     "stint.reviewEndedEarly": "审查 Stint 在收集审查发现前已结束。",
     "stint.findingsIncomplete": "审查发现请求未完成。",
+    "stint.findingsInvalidFormat": "无法读取审查发现报告。",
+    "stint.findingsRepairFailed": "无法读取更正后的审查发现报告。",
     "stint.handoffTimeout": "交接超时。",
     "stint.stopReason": ({ reason }) =>
       joinChinese("Agent 结束了此 Stint，停止原因：", reason, "。"),

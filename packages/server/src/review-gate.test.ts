@@ -140,6 +140,7 @@ async function fixture(
             ...(isReview && reply === ""
               ? [[]]
               : [[{ type: "message" as const, text: isReview ? reply : fixHandoff }]]),
+            ...(isReview ? [[{ type: "message" as const, text: reply }]] : []),
           ],
         },
       )(options);

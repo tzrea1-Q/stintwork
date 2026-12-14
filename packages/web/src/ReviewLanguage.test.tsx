@@ -427,3 +427,27 @@ test("Chinese risky-path acceptance needs a reason and keeps paths verbatim", as
   await user.click(card.getByRole("button", { name: "保存接受决定" }));
   expect(onAccept).toHaveBeenCalledWith(risk, "Developer acceptance 原文");
 });
+
+test("Chinese review localizes the legacy malformed findings reason", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => reply(diff)),
+  );
+  const review = {
+    ...stint,
+    findings: {
+      commit: "reviewed",
+      findings: null,
+      error: "Findings did not match the required Markdown format or explicit No findings.",
+      rawReply: "original report",
+    },
+  };
+  render(
+    <LanguageProvider>
+      <ReviewOverlay item={{ ...item(), stints: [review] }} onClose={() => {}} />
+    </LanguageProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法读取审查发现报告。");
+  await userEvent.setup().click(screen.getByText("审查发现原始回复"));
+  expect(screen.getByText("original report")).toBeVisible();
+});
