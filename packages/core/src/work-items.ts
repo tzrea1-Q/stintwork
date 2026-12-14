@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { parse } from "yaml";
 /**
  * A synchronous, read-only snapshot of repo files. Paths are repo-relative,
  * slash-separated file paths; list recursively returns files under the prefix.
@@ -209,6 +210,18 @@ export function indexWorkItems(files: RepoFiles): WorkItemIndex {
     const specTitle = text === undefined ? undefined : heading(normalize(text));
     if (spec && !specTitle)
       warnings.push({ path: specPath, message: "Spec has no nonempty # heading" });
+    let workflowTitle: string | undefined;
+    const workflowPath = `${prefix}workflow.yaml`;
+    const workflowText = entries.includes(workflowPath)
+      ? readText(files, workflowPath, [])
+      : undefined;
+    if (workflowText !== undefined) {
+      try {
+        const title: unknown = parse(workflowText, { logLevel: "silent" })?.title;
+        if (typeof title === "string" && title.trim() && !/[\p{Cc}\u2028\u2029\uFFFD]/u.test(title))
+          workflowTitle = title.trim();
+      } catch {}
+    }
     const tickets = new Map<number, Ticket>();
     for (const path of entries) {
       if (!path.startsWith(`${prefix}issues/`) || !/\/issues\/[^/]+\.md$/.test(path)) continue;
@@ -225,6 +238,7 @@ export function indexWorkItems(files: RepoFiles): WorkItemIndex {
     workItems.push({
       slug,
       title:
+        workflowTitle ??
         specTitle ??
         slug.replace(/[-_]+/g, " ").replace(/(^|\s)\S/g, (letter) => letter.toUpperCase()),
       type: entries.includes(`${prefix}map.md`) ? "effort" : "feature",

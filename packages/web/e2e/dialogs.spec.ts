@@ -149,6 +149,52 @@ for (const language of ["en", "zh-CN"] as const) {
           });
         });
 
+        test("automatic folder naming, editing, restoration and conflict", async ({
+          page,
+        }, testInfo) => {
+          await page.route("**/api/work-items/preview", async (route) => {
+            const input = route.request().postDataJSON();
+            await route.fulfill(
+              input.slug === "taken"
+                ? {
+                    status: 409,
+                    json: {
+                      reason: "Taken",
+                      reasonMessage: { code: "creation.exists", params: { slug: "taken" } },
+                    },
+                  }
+                : { json: { slug: input.slug ?? "xiu-fu-deng-lu" } },
+            );
+          });
+          await page.goto("/?view=pipeline");
+          await page
+            .locator(".board-toolbar-actions")
+            .getByRole("button", { name: t.board.createWorkItem, exact: true })
+            .click();
+          const dialog = page.getByRole("dialog", { name: t.planning.create.title });
+          await dialog
+            .getByRole("textbox", { name: t.planning.create.titleLabel })
+            .fill("修复登录");
+          await expect(dialog.getByText(".scratch/xiu-fu-deng-lu/", { exact: true })).toBeVisible();
+          await expect(dialog.getByRole("textbox", { name: t.slugInput.label })).toHaveCount(0);
+          await capture(page, dialog, testInfo, "folder-automatic");
+          await dialog.getByRole("button", { name: t.slugInput.edit }).focus();
+          await page.keyboard.press("Enter");
+          const folder = dialog.getByRole("textbox", { name: t.slugInput.label });
+          await expect(folder).toHaveValue("xiu-fu-deng-lu");
+          await folder.fill("taken");
+          await expect(dialog.getByRole("alert")).toBeVisible();
+          await expect(dialog.getByText(t.planning.create.checking, { exact: true })).toHaveCount(
+            0,
+          );
+          await capture(page, dialog, testInfo, "folder-conflict");
+          await dialog.getByRole("button", { name: t.slugInput.restore }).focus();
+          await page.keyboard.press("Enter");
+          await expect(dialog.getByText(".scratch/xiu-fu-deng-lu/", { exact: true })).toBeVisible();
+          await expect(folder).toHaveCount(0);
+          await capture(page, dialog, testInfo, "folder-restored");
+        });
+
         test("create: empty, checking, long content, pending save and refusal", async ({
           page,
         }, testInfo) => {
@@ -183,6 +229,7 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           await expect(confirm).toBeDisabled();
           await expect(dialog.getByRole("status")).toHaveText(t.planning.create.enterTitle);
+          await expect(dialog.getByRole("button", { name: t.slugInput.edit })).toHaveCount(0);
           await capture(page, dialog, testInfo, "create-empty");
           for (const [label, selection] of [
             [t.planning.create.workflow, t.workflows.feature.name],

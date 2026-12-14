@@ -19,6 +19,9 @@ _Avoid_: Epic, release, sprint
 One feature, bug or quick task being taken through a workflow. Its files live in its own feature folder.
 _Avoid_: Issue, task, card (a card is how a work item looks on the board)
 
+**Folder name**:
+The name of a local Markdown work item's directory under `.scratch/`. The work item keeps its original title for display.
+
 **Ticket**:
 A thin slice of a work item's implementation, with its own status and the tickets that block it.
 _Avoid_: Subtask, issue, story
@@ -127,6 +130,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Last project | 上次打开的项目 |
 | Milestone | 里程碑 |
 | Work item | 工作项 |
+| Folder name | 文件夹名称 |
 | Ticket | 工单 |
 | Spec | 规格 |
 | Shipped | 已交付 |

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { slugify } from "transliteration";
 import { stringify } from "yaml";
 import { CoreTextError } from "./core-text.js";
 import { editRoadmap } from "./roadmap-editing.js";
@@ -23,15 +24,20 @@ export function deriveWorkItemSlug(title: unknown, explicitSlug?: unknown): stri
       throw new CoreTextError({ code: "creation.invalidSlug" });
     return explicitSlug;
   }
-  const slug = title
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
+  const slug = slugify(title, { separator: "-", lowercase: true, allowedChars: "a-zA-Z0-9" })
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-/, "")
+    .replace(/^-|-$/g, "")
     .slice(0, 48)
     .replace(/-$/, "");
-  if (!slug) throw new CoreTextError({ code: "creation.invalidSlug" });
+  if (!slug) {
+    const now = new Date();
+    const date = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+    return `work-item-${date}`;
+  }
   return slug;
 }
 
