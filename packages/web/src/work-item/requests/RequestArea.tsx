@@ -4,10 +4,9 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
-  pendingStintPermissions,
   permissionPlanDetails,
   stintSettings,
   isPermissionLevel,
@@ -15,7 +14,6 @@ import {
 } from "@stintwork/core";
 import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
-import { requestKinds } from "../../attention-kinds";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
@@ -33,6 +31,8 @@ import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
 import { ShipActions } from "../../ShipActions";
+import { PermissionAnswer } from "../../PermissionAnswer";
+import { ApprovalText } from "../ApprovalText";
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -103,44 +103,24 @@ export function RequestArea({
   ) => void;
 }) {
   const { item, workflows, t } = state;
-  const requests = developerRequests(item, workflows);
+  const [answered, setAnswered] = useState<Set<string>>(() => new Set());
+  const allRequests = developerRequests(item, workflows);
+  const requests = allRequests.filter((request) => !answered.has(request.id));
+  useEffect(() => {
+    setAnswered((previous) => {
+      const remaining = new Set(
+        [...previous].filter((id) => allRequests.some((request) => request.id === id)),
+      );
+      return remaining.size === previous.size ? previous : remaining;
+    });
+  });
   const [selected, setSelected] = useState(() =>
     new URL(window.location.href).searchParams.get("request"),
   );
   const [error, setError] = useErrorText();
-  const [permissionOffscreen, setPermissionOffscreen] = useState(false);
-  const pendingPermission =
-    item.activeStint &&
-    pendingStintPermissions(item.activeStint).find(
-      (request) => permissionPlanDetails(request.details) === undefined,
-    );
-  const pendingPermissionId = pendingPermission?.requestId;
-  let permissionText: string | undefined;
-  if (pendingPermission && permissionOffscreen && item.activeStint) {
-    permissionText = `${t.conversation.waitingApproval} · ${permissionSubject(pendingPermission, undefined, item.activeStint.events).split("\n")[0]}`;
-  }
-  useEffect(() => {
-    if (!pendingPermissionId || typeof IntersectionObserver === "undefined") {
-      setPermissionOffscreen(false);
-      return;
-    }
-    let observer: IntersectionObserver | undefined;
-    const watch = () => {
-      const row = document.querySelector<HTMLElement>("[data-permission-id]");
-      if (!row || observer) return;
-      observer = new IntersectionObserver(([entry]) =>
-        setPermissionOffscreen(!entry.isIntersecting),
-      );
-      observer.observe(row);
-    };
-    watch();
-    const changes = new MutationObserver(watch);
-    changes.observe(document.body, { childList: true, subtree: true });
-    return () => {
-      changes.disconnect();
-      observer?.disconnect();
-    };
-  }, [pendingPermissionId]);
+  const panel = useRef<HTMLElement>(null);
+  const area = useRef<HTMLElement>(null);
+  const previousRequests = useRef<Set<string> | null>(null);
   const [questionReady, setQuestionReady] = useState(false);
   const [questionInput, setQuestionInput] = useState<{
     value: string;
@@ -163,9 +143,59 @@ export function RequestArea({
     requests.findIndex((request) => request.id === selected),
   );
   const current = requests[index];
+  const advance = () => {
+    if (
+      current &&
+      requests.some(
+        (request) =>
+          request.id !== current.id &&
+          (request.kind === "permission" || request.kind === "question"),
+      )
+    ) {
+      setAnswered((previous) => new Set([...previous, current.id]));
+      setSelected(null);
+    }
+  };
   const active = item.activeStint;
+  const openIds = requests
+    .filter((request) => request.kind === "permission" || request.kind === "question")
+    .map((request) => request.id);
+  useEffect(() => {
+    const arrived = previousRequests.current
+      ? openIds.some((id) => !previousRequests.current?.has(id))
+      : selected === current?.id;
+    previousRequests.current = new Set(openIds);
+    const composer = document.querySelector<HTMLTextAreaElement>("[data-composer-reply]");
+    if (
+      arrived &&
+      composer &&
+      document.activeElement !== composer &&
+      !composer.value &&
+      (current?.kind === "permission" || current?.kind === "question")
+    ) {
+      (
+        panel.current?.querySelector<HTMLElement>("[data-request-approve]:not(:disabled)") ??
+        panel.current
+      )?.focus({ preventScroll: true });
+    }
+  });
   const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
+  const stacked =
+    !!closeRequest &&
+    (!item.reviewRound || item.reviewRound.phase === "waiting") &&
+    !!current &&
+    current.kind !== "close-stage";
+  // When the close-stage card and a request share the area, keep the request's actions
+  // in view next to the composer; the stage card scrolls away above it.
+  const currentId = current?.id;
+  useEffect(() => {
+    if (stacked && currentId && area.current) area.current.scrollTop = area.current.scrollHeight;
+  }, [stacked, currentId]);
+  const stackedPlan =
+    stacked &&
+    current?.kind === "permission" &&
+    permissionPlanDetails(current.request.details) !== undefined;
   function jump(kind: "permission" | "question" | "reply" | "working") {
     const permission =
       kind === "permission" && document.querySelector<HTMLElement>("[data-permission-id]");
@@ -214,7 +244,7 @@ export function RequestArea({
             aria-live="polite"
             aria-label={t.conversation.requestCount(index + 1, requests.length)}
           >
-            {index + 1} / {requests.length}
+            {t.conversation.requestCount(index + 1, requests.length)}
           </span>
           <TooltipProvider>
             <Tooltip>
@@ -239,33 +269,51 @@ export function RequestArea({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <section
+        ref={area}
         data-request-section
         aria-label={t.conversation.requests}
-        className="flex min-h-0 max-h-(--composer-request-max-height) flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
-        <SequenceBanner state={state} />
-        {state.stage?.gate === "merge" && !item.merged && (
-          <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
-        )}
-        {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
-        {item.sequence?.state !== "paused" &&
-          item.reviewRound?.reason !== "checkpoint-moved" &&
-          (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-            <NextStartBanner key={item.nextStart?.startId} state={state} />
+        <div
+          className={
+            stacked
+              ? "shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
+              : "shrink-0"
+          }
+        >
+          <SequenceBanner state={state} />
+          {state.stage?.gate === "merge" && !item.merged && (
+            <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
           )}
-        {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-          <CloseStageCard
-            key={closeRequest.id}
-            state={state}
-            onJump={jump}
-            openRequest={selected === closeRequest.id}
-            pager={current?.kind === "close-stage" ? pager : undefined}
-          />
-        )}
+          {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
+          {item.sequence?.state !== "paused" &&
+            item.reviewRound?.reason !== "checkpoint-moved" &&
+            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+              <NextStartBanner key={item.nextStart?.startId} state={state} />
+            )}
+          {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+            <CloseStageCard
+              key={closeRequest.id}
+              state={state}
+              onJump={jump}
+              openRequest={selected === closeRequest.id}
+              pager={current?.kind === "close-stage" ? pager : undefined}
+            />
+          )}
+        </div>
         {current && current.kind !== "close-stage" && (
-          <RequestAttachment>
+          <RequestAttachment
+            {...(active
+              ? { className: stacked ? "min-h-min shrink-0" : "min-h-0 max-h-full shrink-0" }
+              : {})}
+          >
             <ComposerBanner.Root
-              detached={!active}
+              detached
+              className={
+                stackedPlan
+                  ? "min-h-0 max-h-[max(38dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
+                  : "min-h-0 max-h-[max(40dvh,9rem)]"
+              }
               density="spacious"
               variant={
                 current.kind === "memory-proposal" || current.kind === "permission"
@@ -273,15 +321,93 @@ export function RequestArea({
                   : "default"
               }
             >
-              <div data-request-body className="flex min-h-min flex-1 flex-col">
+              <section
+                aria-label={t.needsYou.yourAttention}
+                ref={panel}
+                tabIndex={-1}
+                data-request-body
+                data-permission-id={current.kind === "permission" ? current.id : undefined}
+                className="flex min-h-0 flex-1 flex-col"
+                onKeyDown={(event) => {
+                  if (
+                    !event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    (event.target as HTMLElement).closest(
+                      "input, textarea, select, [contenteditable]:not([contenteditable=false])",
+                    )
+                  )
+                    return;
+                  const action =
+                    event.code === "KeyA"
+                      ? "approve"
+                      : event.code === "KeyD"
+                        ? "decline"
+                        : undefined;
+                  if (!action) return;
+                  const button = panel.current?.querySelector<HTMLButtonElement>(
+                    `[data-request-${action}]`,
+                  );
+                  if (button && !button.disabled) {
+                    event.preventDefault();
+                    button.click();
+                  }
+                }}
+              >
+                {(current.kind === "permission" || current.kind === "question") && active && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 text-muted-foreground">
+                    <p>
+                      {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
+                      {active.id}
+                    </p>
+                    {current.kind === "question" && pager}
+                  </div>
+                )}
+                {current.kind === "permission" &&
+                  active &&
+                  permissionPlanDetails(current.request.details) === undefined && (
+                    <>
+                      <div
+                        data-request-scroll
+                        className="flex min-h-0 overflow-y-auto overscroll-contain justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span
+                            className="block truncate"
+                            data-truncate
+                            title={`${t.conversation.waitingApproval} · ${permissionSubject(current.request, undefined, active.events).split("\n")[0]}`}
+                          >
+                            {t.conversation.waitingApproval} ·{" "}
+                            {
+                              permissionSubject(current.request, undefined, active.events).split(
+                                "\n",
+                              )[0]
+                            }
+                          </span>
+                          <ApprovalText
+                            text={permissionSubject(current.request, undefined, active.events)}
+                          />
+                        </div>
+                        {pager}
+                      </div>
+                      <PermissionAnswer
+                        composer
+                        onSuccess={advance}
+                        stintId={active.id}
+                        request={current.request}
+                        profile={state.agents.find((agent) => agent.id === active.agent)}
+                      />
+                    </>
+                  )}
                 {current.kind === "question" && active && (
                   <QuestionPanel
                     key={current.id}
                     stintId={active.id}
                     request={current.request}
-                    pager={pager}
                     onReady={setQuestionReady}
                     onInput={setQuestionInput}
+                    onAnswered={advance}
                   />
                 )}
                 {current.kind === "permission" &&
@@ -291,6 +417,8 @@ export function RequestArea({
                       key={current.id}
                       stintId={active.id}
                       request={current.request}
+                      stacked={stackedPlan}
+                      onAnswered={advance}
                       permissionLevel={(() => {
                         const level = stintSettings(
                           active.events,
@@ -324,30 +452,9 @@ export function RequestArea({
                     {error && <p role="alert">{error}</p>}
                   </>
                 )}
-              </div>
+              </section>
             </ComposerBanner.Root>
           </RequestAttachment>
-        )}
-        {active && pendingPermission && permissionOffscreen && (
-          <ComposerBanner.Attachment>
-            <ComposerBanner.Root variant="warning">
-              <ComposerBanner.Row>
-                <ComposerBanner.Icon>
-                  <requestKinds.permission.icon />
-                </ComposerBanner.Icon>
-                <ComposerBanner.Content>
-                  <span className="truncate" data-truncate title={permissionText}>
-                    {permissionText}
-                  </span>
-                </ComposerBanner.Content>
-                <ComposerBanner.Actions>
-                  <Button size="xs" variant="ghost" onClick={() => jump("permission")}>
-                    {t.conversation.approvalShow}
-                  </Button>
-                </ComposerBanner.Actions>
-              </ComposerBanner.Row>
-            </ComposerBanner.Root>
-          </ComposerBanner.Attachment>
         )}
       </section>
       {active ? (
@@ -359,6 +466,15 @@ export function RequestArea({
             agent={agentName(active.agent, state.agents)}
             agents={state.agents}
             onOptimisticReply={onOptimisticReply}
+            requestKind={
+              current?.kind === "question"
+                ? "question"
+                : current?.kind === "permission"
+                  ? permissionPlanDetails(current.request.details) !== undefined
+                    ? "plan"
+                    : "permission"
+                  : undefined
+            }
             question={
               current?.kind === "question"
                 ? { form: `question-${active.id}`, ready: questionReady, input: questionInput }

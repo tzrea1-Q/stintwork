@@ -5,7 +5,6 @@ import {
   gateStints,
   pendingStintPermissions,
   pendingStintQuestions,
-  permissionPlanDetails,
   type AttentionItem,
   type ProjectSnapshot,
   type WorkflowDefinitions,
@@ -47,11 +46,22 @@ export function developerRequests(
         request,
       })),
     );
-  requests.push(
-    ...permissions
-      .filter((request) => permissionPlanDetails(request.details) !== undefined)
-      .map(permissionRequest),
-  );
+  requests.push(...permissions.map(permissionRequest));
+  if (active)
+    requests.sort((a, b) => {
+      const position = (request: DeveloperRequest) =>
+        active.events.findIndex(
+          (event) =>
+            (request.kind === "permission" &&
+              event.type === "permission_request" &&
+              (event.logicalRequestId ?? event.requestId) ===
+                (request.request.logicalRequestId ?? request.request.requestId)) ||
+            (request.kind === "question" &&
+              event.type === "question_request" &&
+              event.requestId === request.request.requestId),
+        );
+      return position(a) - position(b);
+    });
 
   const proposals =
     item.memoryProposals ??

@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import { Markdown } from "../../ui/Markdown";
 import { Textarea } from "../../ui/Textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,12 +26,16 @@ export function PlanCard({
   request,
   stage,
   pager,
+  onAnswered,
+  stacked = false,
   permissionLevel = "ask",
 }: {
   stintId: string;
   request: Permission;
   stage?: { name: string; column: string };
   pager?: ReactNode;
+  onAnswered?: () => void;
+  stacked?: boolean;
   permissionLevel?: PermissionLevel;
 }) {
   const { t } = useLanguage();
@@ -47,6 +52,7 @@ export function PlanCard({
   const [error, setError] = useState(false);
   const [wordingOpen, setWordingOpen] = useState(false);
   const [revising, setRevising] = useState(false);
+  const [revisionOption, setRevisionOption] = useState<string>();
   const revisionField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (revising) revisionField.current?.focus({ preventScroll: true });
@@ -55,7 +61,11 @@ export function PlanCard({
     const area = field.closest<HTMLElement>("[data-request-section]");
     if (!area) return;
     const bounds = area.getBoundingClientRect();
-    const target = field.getBoundingClientRect();
+    const actions = field.closest<HTMLElement>("[data-request-actions]")?.getBoundingClientRect();
+    const target =
+      actions && actions.height > 0 && actions.height <= bounds.height - 8
+        ? actions
+        : field.getBoundingClientRect();
     if (target.bottom > bounds.bottom - 4) area.scrollTop += target.bottom - bounds.bottom + 4;
     else if (target.top < bounds.top + 4) area.scrollTop += target.top - bounds.top - 4;
   }
@@ -73,15 +83,16 @@ export function PlanCard({
         : ["exit-plan-default"];
   const approve =
     preferredIds.map((id) => allows.find((option) => option.optionId === id)).find(Boolean) ??
-    allows.find((option) => option.kind === "allow_once");
-  const otherAllows = allows.filter((option) => option !== approve);
+    allows.find((option) => option.kind === "allow_once") ??
+    allows[0];
   const decline =
     request.options.find((option) => option.kind === "reject_once") ??
     request.options.find((option) => option.kind === "reject_always");
+  const otherOptions = request.options.filter((option) => option !== approve && option !== decline);
   const plan = permissionPlanDetails(request.details) ?? "";
   async function act(
     action: "implement" | "revise",
-    optionId = (action === "implement" ? approve : decline)?.optionId,
+    optionId = action === "implement" ? approve?.optionId : (revisionOption ?? decline?.optionId),
   ) {
     if (sending.current || unavailable || (action === "revise" && !text.trim())) return;
     sending.current = true;
@@ -102,6 +113,7 @@ export function PlanCard({
         },
       );
       if (!response.ok) throw new Error();
+      onAnswered?.();
       if (action === "revise") {
         try {
           sessionStorage.removeItem(storageKey);
@@ -119,7 +131,7 @@ export function PlanCard({
     <section
       data-plan-approval
       aria-label={t.conversation.plan}
-      className="flex min-h-min flex-col"
+      className="flex min-h-0 flex-1 flex-col"
     >
       <ComposerBanner.Row layout="approval">
         <ComposerBanner.Icon>
@@ -142,7 +154,10 @@ export function PlanCard({
         </ComposerBanner.Content>
         <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>
       </ComposerBanner.Row>
-      <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8 text-base text-foreground">
+      <ComposerBanner.Scroll
+        data-request-scroll
+        className={`mt-2 overflow-y-auto border-t border-border ps-9 pt-2 sm:ps-8 text-base text-foreground ${stacked ? "min-h-16 max-h-[max(30dvh,4rem)] flex-1" : "min-h-0 flex-1"}`}
+      >
         <section
           aria-label={t.conversation.planContent}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the plan independently.
@@ -175,38 +190,32 @@ export function PlanCard({
       </ComposerBanner.Scroll>
       <div
         data-composer-banner-revise
+        data-request-actions
         className="flex shrink-0 flex-wrap items-center gap-2 ps-9 py-2 sm:ps-8"
       >
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={unavailable || !approve}
-          onClick={() => void act("implement")}
-        >
-          {documents ? t.conversation.writeDocuments : t.conversation.implement}
-        </Button>
-        {otherAllows.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" disabled={unavailable}>
-                {t.conversation.approvalMore}
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                variant="primary"
+                data-request-approve
+                aria-keyshortcuts="Alt+A"
+                disabled={unavailable || !approve}
+                onClick={() => void act("implement")}
+              >
+                {documents ? t.conversation.writeDocuments : t.conversation.implement}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start">
-              {otherAllows.map((option) => (
-                <DropdownMenuItem
-                  key={option.optionId}
-                  onSelect={() => void act("implement", option.optionId)}
-                >
-                  {option.name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+            </TooltipTrigger>
+            <TooltipContent>
+              {documents ? t.conversation.writeDocuments : t.conversation.implement} (Alt+A)
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         {revising && (
           <Textarea
             ref={revisionField}
+            data-plan-revising
             rows={1}
             className="min-h-8 resize-none text-base"
             aria-label={t.conversation.revisePlaceholder}
@@ -228,14 +237,47 @@ export function PlanCard({
             }}
           />
         )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={unavailable || (revising && !text.trim()) || !decline}
-          onClick={() => (revising ? void act("revise") : setRevising(true))}
-        >
-          {t.conversation.revise}
-        </Button>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                data-request-decline
+                aria-keyshortcuts="Alt+D"
+                disabled={unavailable || (revising && !text.trim()) || !decline}
+                onClick={() => (revising ? void act("revise") : setRevising(true))}
+              >
+                {t.conversation.revise}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t.conversation.revise} (Alt+D)</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        {otherOptions.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" disabled={unavailable}>
+                {t.conversation.approvalMore}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start">
+              {otherOptions.map((option) => (
+                <DropdownMenuItem
+                  key={option.optionId}
+                  onSelect={() => {
+                    if (option.kind === "reject_once" || option.kind === "reject_always") {
+                      setRevisionOption(option.optionId);
+                      setRevising(true);
+                    } else void act("implement", option.optionId);
+                  }}
+                >
+                  {option.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
       {error && <p role="alert">{t.conversation.actionFailed}</p>}
     </section>

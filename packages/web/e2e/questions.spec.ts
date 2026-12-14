@@ -43,13 +43,18 @@ test("three single-choice questions advance by click and send answers once", asy
   item.stints = [summarizeStint(active)];
   const received: unknown[] = [];
   await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-  await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+  let live = false;
+  await page.routeWebSocket("**/api/live", (socket) => {
+    live = true;
+    socket.send(JSON.stringify(snapshot));
+  });
   await page.route("**/api/stints/*/questions/*", (route) => {
     if (route.request().method() === "POST") received.push(route.request().postDataJSON());
     return route.fulfill({ json: {} });
   });
   await page.goto(`/?view=pipeline&item=${item.slug}`);
-  const area = page.getByRole("region", { name: en.conversation.requests });
+  await expect.poll(() => live).toBe(true);
+  const area = page.getByRole("region", { name: en.needsYou.yourAttention, exact: true });
   await area.getByRole("radio", { name: "Apple" }).click();
   await area.getByRole("radio", { name: "Tea" }).click();
   await expect(area.getByRole("radio", { name: "Red" })).toBeVisible();
@@ -121,6 +126,17 @@ for (const language of ["en", "zh-CN"] as const) {
           request("codex", codexSchema),
           request("claude", claudeSchema),
         ];
+        const questions = events.filter((event) => event.type === "question_request");
+        const plans = events.filter((event) => event.type === "permission_request");
+        events.splice(
+          0,
+          events.length,
+          ...events.filter(
+            (event) => event.type !== "question_request" && event.type !== "permission_request",
+          ),
+          ...questions,
+          ...plans,
+        );
         const active = {
           ...recoveryStint("resumed"),
           id: "large-live",
@@ -131,8 +147,13 @@ for (const language of ["en", "zh-CN"] as const) {
         item.activeStint = active;
         item.stints = [summarizeStint(active)];
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        let live = false;
+        await page.routeWebSocket("**/api/live", (socket) => {
+          live = true;
+          socket.send(JSON.stringify(snapshot));
+        });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
+        await expect.poll(() => live).toBe(true);
         const conversation = page.getByRole("region", { name: t.conversation.title });
         const working = conversation.locator("[data-working-row]");
         await expect(working).toBeVisible();
@@ -143,16 +164,18 @@ for (const language of ["en", "zh-CN"] as const) {
         expect((await working.boundingBox())?.y).toBeLessThan(
           (await questionRow.boundingBox())?.y ?? 0,
         );
-        const area = page.getByRole("region", { name: t.conversation.requests });
+        const area = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
         await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
         const composer = page.getByRole("group", { name: t.conversation.reply });
         await expect(composer.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
-        await expect(composer.getByRole("button", { name: t.conversation.submit })).toBeDisabled();
+        await expect(
+          area.getByRole("button", { name: t.conversation.submit, exact: true }),
+        ).toBeDisabled();
         await expect(composer.getByRole("button", { name: t.conversation.stopTurn })).toBeVisible();
         await expect(area.getByRole("textbox")).toHaveCount(0);
         await expect(composer.getByRole("textbox")).toHaveAttribute(
           "placeholder",
-          t.conversation.chooseOption,
+          t.conversation.requestReplyPlaceholder,
         );
         await area.getByRole("radio", { name: t.conversation.other }).check();
         await composer.getByRole("textbox").fill("Custom answer");
@@ -272,9 +295,14 @@ for (const language of ["en", "zh-CN"] as const) {
       item.activeStint = active;
       item.stints = [summarizeStint(active)];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      let live = false;
+      await page.routeWebSocket("**/api/live", (socket) => {
+        live = true;
+        socket.send(JSON.stringify(snapshot));
+      });
       await page.goto(`/?view=pipeline&item=${item.slug}`);
-      const area = page.getByRole("region", { name: t.conversation.requests });
+      await expect.poll(() => live).toBe(true);
+      const area = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
       await expect(
         area.getByRole("button", {
           name: stage === "clarify" ? t.conversation.writeDocuments : t.conversation.implement,

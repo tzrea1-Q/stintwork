@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { PermissionDetails } from "./PermissionDetails";
 import { Button, InlineButton } from "./ui/Button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
 import {
   DropdownMenu,
@@ -204,6 +205,115 @@ function PermissionAnswerBinding({
           </p>
         )}
       </div>
+    );
+  }
+
+  if (composer) {
+    const approve =
+      request.options.find((option) => option.kind === "allow_once") ??
+      request.options.find((option) => option.kind === "allow_always");
+    const decline =
+      request.options.find((option) => option.kind === "reject_once") ??
+      request.options.find((option) => option.kind === "reject_always");
+    const more = request.options.filter((option) => option !== approve && option !== decline);
+    const disabled =
+      request.binding === "reconnecting" || request.answering || sending || !!submitted;
+    return (
+      <>
+        {profile?.capabilities.declineEndsTurn && <p>{t.needsYou.declineEndsCurrentTurn}</p>}
+        {sending && <p role="status">{t.needsYou.answering}</p>}
+        {!submitted && !sending && (
+          <div data-request-actions className="flex shrink-0 flex-wrap gap-2 py-2">
+            {approve && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="primary"
+                      disabled={disabled}
+                      aria-disabled={disabled || undefined}
+                      aria-keyshortcuts="Alt+A"
+                      title={`${t.conversation.approvalApprove} (Alt+A)`}
+                      data-request-approve
+                      data-permission-primary
+                      aria-description={approve.name}
+                      onClick={() => void answer(approve.optionId)}
+                    >
+                      {t.conversation.approvalApprove}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t.conversation.approvalApprove} (Alt+A)</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+            {decline && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="outline"
+                      disabled={disabled}
+                      aria-disabled={disabled || undefined}
+                      aria-keyshortcuts="Alt+D"
+                      title={`${t.conversation.approvalDecline} (Alt+D)`}
+                      data-request-decline
+                      aria-description={decline.name}
+                      onClick={() => void answer(decline.optionId)}
+                    >
+                      {t.conversation.approvalDecline}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t.conversation.approvalDecline} (Alt+D)</TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+            {more.length > 0 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" disabled={disabled}>
+                    {t.conversation.approvalMore}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top">
+                  {more.map((option) => (
+                    <DropdownMenuItem
+                      key={option.optionId}
+                      aria-description={option.name}
+                      onSelect={() => void answer(option.optionId)}
+                    >
+                      {option.kind === "allow_always"
+                        ? t.conversation.approvalAlwaysApprove
+                        : option.kind === "reject_always"
+                          ? t.conversation.approvalAlwaysDecline
+                          : option.name}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuItem onSelect={() => setMoreOpen(true)}>
+                    {t.conversation.approvalShowDetails}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Button variant="outline" onClick={() => setMoreOpen(true)}>
+                {t.conversation.approvalShowDetails}
+              </Button>
+            )}
+          </div>
+        )}
+        <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
+          <DialogContent onKeyDown={(event) => event.stopPropagation()}>
+            <DialogTitle>{t.conversation.approvalShowDetails}</DialogTitle>
+            <PermissionDetails details={request.details} />
+          </DialogContent>
+        </Dialog>
+        {submitted && (
+          <p role="status">
+            {t.stints.permissionAnswered}{" "}
+            {request.options.find((option) => option.optionId === submitted)?.name ?? submitted}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </>
     );
   }
 

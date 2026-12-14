@@ -10,6 +10,7 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
+  permissionPlanDetails,
   stintSettings,
   stintConfigOptions,
   isPermissionLevel,
@@ -31,6 +32,7 @@ export function Composer({
   agents = [],
   mode = "plain",
   question,
+  requestKind,
   recoveryBlocked = false,
   onOptimisticReply,
 }: {
@@ -49,6 +51,7 @@ export function Composer({
       change: (value: string) => void;
     };
   };
+  requestKind?: "plan" | "permission" | "question";
   onOptimisticReply?: (
     reply: { stintId: string; id: string; text: string },
     rejected?: boolean,
@@ -461,9 +464,12 @@ export function Composer({
             aria-label={t.conversation.reply}
             placeholder={
               question
-                ? (question.input?.placeholder ?? t.conversation.chooseOption)
+                ? t.conversation.requestReplyPlaceholder
                 : permission
-                  ? t.conversation.permissionReplyPlaceholder
+                  ? requestKind === "plan" ||
+                    (!requestKind && permissionPlanDetails(permissions[0]?.details) !== undefined)
+                    ? t.conversation.requestReplyPlaceholder
+                    : t.conversation.permissionReplyPlaceholder
                   : t.conversation.replyPlaceholder(agent)
             }
             rows={1}
@@ -569,14 +575,6 @@ export function Composer({
           {mode !== "finish" &&
             (question ? (
               <div className="flex items-center gap-2">
-                <Button
-                  type="submit"
-                  form={question.form}
-                  variant="primary"
-                  disabled={!question.ready || !!closed}
-                >
-                  {t.conversation.submit}
-                </Button>
                 {canInterrupt && (
                   <TooltipProvider>
                     <Tooltip>

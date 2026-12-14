@@ -33,7 +33,7 @@ function valid(snapshot: unknown) {
 
 test("request browser snapshots are accepted in live and completed states", () => {
   valid(largeRequestFixture().snapshot);
-  const { snapshot, pending } = requestPanelFixture();
+  const { snapshot, pending, liveQueue } = requestPanelFixture();
   expect(snapshot.workItems[0]).toMatchObject({
     workflow: "feature",
     stage: "clarify",
@@ -51,7 +51,7 @@ test("request browser snapshots are accepted in live and completed states", () =
   snapshot.workItems[0].hasCloseStageProgress = false;
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),
-  ).toEqual(["close-stage"]);
+  ).toEqual(liveQueue);
   finishRequestPanel(snapshot, pending);
   valid(snapshot);
   expect(

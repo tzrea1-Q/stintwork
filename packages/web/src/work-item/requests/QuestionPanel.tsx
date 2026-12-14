@@ -19,11 +19,13 @@ export function QuestionPanel({
   onReady,
   onInput,
   pager,
+  onAnswered,
 }: {
   stintId: string;
   request: QuestionRequest;
   onReady?: (ready: boolean) => void;
   pager?: ReactNode;
+  onAnswered?: () => void;
   onInput?: (input: {
     value: string;
     disabled: boolean;
@@ -180,6 +182,7 @@ export function QuestionPanel({
         },
       );
       if (!response.ok) throw new Error();
+      onAnswered?.();
       try {
         sessionStorage.removeItem(storageKey);
       } catch {
@@ -219,36 +222,6 @@ export function QuestionPanel({
       change: (value) => answerRef.current(value),
     });
   }, [onReady, onInput, answerable, pending, inputValue, inputDisabled, inputPlaceholder]);
-  if (!question)
-    return (
-      <form
-        id={`question-${stintId}`}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-        className="space-y-3 py-3 text-foreground"
-      >
-        <div
-          data-composer-question-header
-          className="flex flex-wrap items-center justify-between gap-2"
-        >
-          <p>{request.message}</p>
-          <div className="flex gap-2">
-            {pager}
-            {!onReady && (
-              <Button type="submit" variant="primary" disabled={pending}>
-                {t.conversation.submit}
-              </Button>
-            )}
-            <Button type="button" disabled={pending} onClick={() => void submit(true)}>
-              {t.conversation.decline}
-            </Button>
-          </div>
-        </div>
-        {error && <p role="alert">{t.conversation.actionFailed}</p>}
-      </form>
-    );
   return (
     <form
       id={`question-${stintId}`}
@@ -268,169 +241,172 @@ export function QuestionPanel({
       onKeyUpCapture={(event) => {
         if (event.key.startsWith("Arrow")) arrowKey.current = false;
       }}
-      className="space-y-3 py-3 text-foreground"
+      className="flex min-h-0 flex-1 flex-col text-foreground"
     >
-      <div className="px-1">
-        <div
-          data-composer-question-header="padded"
-          className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
-        >
-          <span className="min-w-0 flex-1 text-foreground">
-            {codex ? question.prompt : question.title}
-          </span>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {pager}
-            {questions.length > 1 && (
-              <div className="flex items-center gap-2">
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon"
-                        className="size-7"
-                        aria-label={t.conversation.previousQuestion}
-                        disabled={index === 0 || pending}
-                        onClick={() => setIndex(index - 1)}
-                      >
-                        <ChevronLeft aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.previousQuestion}</TooltipContent>
-                  </Tooltip>
-                  <span>
-                    {t.conversation.questionProgress(progress.currentIndex + 1, questions.length)}
-                  </span>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon"
-                        className="size-7"
-                        aria-label={t.conversation.nextQuestion}
-                        disabled={index >= questions.length - 1 || !progress.canAdvance || pending}
-                        onClick={() => setIndex(index + 1)}
-                      >
-                        <ChevronRight aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.nextQuestion}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </div>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={pending}
-              onClick={() => void submit(true)}
-            >
-              {t.conversation.decline}
-            </Button>
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={
-                      collapsed ? t.conversation.expandQuestion : t.conversation.collapseQuestion
-                    }
-                    aria-expanded={!collapsed}
-                    onClick={() => setCollapsed(!collapsed)}
-                  >
-                    {collapsed ? (
-                      <ChevronDown aria-hidden="true" />
-                    ) : (
-                      <ChevronUp aria-hidden="true" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {collapsed ? t.conversation.expandQuestion : t.conversation.collapseQuestion}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-        </div>
-        {!collapsed && (
+      {pager && <div className="flex shrink-0 justify-end">{pager}</div>}
+      <div data-request-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
+        {question ? (
           <>
-            <p className="my-3 text-base font-medium">
-              {(codex ? question.title : question.prompt) || request.message}
-            </p>
-            {options.map((option, optionIndex) => {
-              const checked = Array.isArray(current)
-                ? current.includes(String(option.value))
-                : !custom && current === option.value;
-              return (
-                <label
-                  key={String(option.value)}
-                  className="flex min-h-10 cursor-pointer items-start gap-3 rounded-md px-2 py-2 text-base hover:bg-muted"
-                >
-                  <input
-                    type={question.multiSelect ? "checkbox" : "radio"}
-                    aria-label={option.label}
-                    aria-describedby={
-                      option.description ? `question-${question.id}-${optionIndex}` : undefined
-                    }
-                    name={question.id}
-                    className="mt-1 size-4 shrink-0"
-                    checked={checked}
-                    disabled={pending}
-                    onChange={() => choose(option.value)}
-                    onClick={() => {
-                      if (!question.multiSelect && !arrowKey.current) choose(option.value, true);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !question.multiSelect) {
-                        event.preventDefault();
-                        choose(option.value, true);
+            <div
+              data-composer-question-header="padded"
+              className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+            >
+              <span className="min-w-0 text-foreground">
+                {codex ? question.prompt : question.title}
+              </span>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={
+                        collapsed ? t.conversation.expandQuestion : t.conversation.collapseQuestion
                       }
-                    }}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span>{option.label}</span>
-                    {option.description && (
-                      <small
-                        id={`question-${question.id}-${optionIndex}`}
-                        className="block text-sm text-muted-foreground"
-                      >
-                        {option.description}
-                      </small>
-                    )}
-                  </span>
-                  {optionIndex < 9 && (
-                    <kbd className="rounded border border-border bg-muted px-1 text-xs text-muted-foreground">
-                      {optionIndex + 1}
-                    </kbd>
-                  )}
-                </label>
-              );
-            })}
-            {question.options.length > 0 && question.allowOther && (
-              <label className="flex min-h-10 items-center gap-3 px-2 py-2 text-base">
-                <input
-                  type="radio"
-                  aria-label={t.conversation.other}
-                  name={question.id}
-                  className="size-4 shrink-0"
-                  checked={!!custom}
-                  disabled={pending}
-                  onChange={chooseOther}
-                />
-                {t.conversation.other}
-                {options.length < 9 && (
-                  <kbd className="ml-auto rounded border border-border bg-muted px-1 text-xs text-muted-foreground">
-                    {options.length + 1}
-                  </kbd>
+                      aria-expanded={!collapsed}
+                      onClick={() => setCollapsed(!collapsed)}
+                    >
+                      {collapsed ? (
+                        <ChevronDown aria-hidden="true" />
+                      ) : (
+                        <ChevronUp aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {collapsed ? t.conversation.expandQuestion : t.conversation.collapseQuestion}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
+            {!collapsed && (
+              <>
+                <p className="my-3 text-base font-medium">
+                  {(codex ? question.title : question.prompt) || request.message}
+                </p>
+                {questions.length > 1 && (
+                  <div className="flex items-center gap-2">
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon"
+                            className="size-7"
+                            aria-label={t.conversation.previousQuestion}
+                            disabled={index === 0 || pending}
+                            onClick={() => setIndex(index - 1)}
+                          >
+                            <ChevronLeft aria-hidden="true" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.conversation.previousQuestion}</TooltipContent>
+                      </Tooltip>
+                      <span>
+                        {t.conversation.questionProgress(
+                          progress.currentIndex + 1,
+                          questions.length,
+                        )}
+                      </span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon"
+                            className="size-7"
+                            aria-label={t.conversation.nextQuestion}
+                            disabled={
+                              index >= questions.length - 1 || !progress.canAdvance || pending
+                            }
+                            onClick={() => setIndex(index + 1)}
+                          >
+                            <ChevronRight aria-hidden="true" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t.conversation.nextQuestion}</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
                 )}
-              </label>
+                {options.map((option, optionIndex) => {
+                  const checked = Array.isArray(current)
+                    ? current.includes(String(option.value))
+                    : !custom && current === option.value;
+                  return (
+                    <label
+                      key={String(option.value)}
+                      className="flex min-h-10 cursor-pointer items-start gap-3 rounded-md px-2 py-2 text-base hover:bg-muted"
+                    >
+                      <input
+                        type={question.multiSelect ? "checkbox" : "radio"}
+                        aria-label={option.label}
+                        aria-describedby={
+                          option.description ? `question-${question.id}-${optionIndex}` : undefined
+                        }
+                        name={question.id}
+                        className="mt-1 size-4 shrink-0"
+                        checked={checked}
+                        disabled={pending}
+                        onChange={() => choose(option.value)}
+                        onClick={() => {
+                          if (!question.multiSelect && !arrowKey.current)
+                            choose(option.value, true);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !question.multiSelect) {
+                            event.preventDefault();
+                            choose(option.value, true);
+                          }
+                        }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span>{option.label}</span>
+                        {option.description && (
+                          <small
+                            id={`question-${question.id}-${optionIndex}`}
+                            className="block text-sm text-muted-foreground"
+                          >
+                            {option.description}
+                          </small>
+                        )}
+                      </span>
+                      {optionIndex < 9 && (
+                        <kbd className="rounded border border-border bg-muted px-1 text-xs text-muted-foreground">
+                          {optionIndex + 1}
+                        </kbd>
+                      )}
+                    </label>
+                  );
+                })}
+                {question.options.length > 0 && question.allowOther && (
+                  <label className="flex min-h-10 items-center gap-3 px-2 py-2 text-base">
+                    <input
+                      type="radio"
+                      aria-label={t.conversation.other}
+                      name={question.id}
+                      className="size-4 shrink-0"
+                      checked={!!custom}
+                      disabled={pending}
+                      onChange={chooseOther}
+                    />
+                    {t.conversation.other}
+                    {options.length < 9 && (
+                      <kbd className="ml-auto rounded border border-border bg-muted px-1 text-xs text-muted-foreground">
+                        {options.length + 1}
+                      </kbd>
+                    )}
+                  </label>
+                )}
+              </>
             )}
           </>
+        ) : (
+          <p>{request.message}</p>
         )}
       </div>
-      {!onInput && (
+      {question && !onInput && (
         <div className="sticky bottom-0 flex items-center gap-2 border-t border-border bg-card py-2">
           <Textarea
             aria-label={
@@ -454,13 +430,41 @@ export function QuestionPanel({
             onChange={(event) => answer(event.target.value)}
             rows={1}
           />
-          {!onReady && (
-            <Button type="submit" variant="primary" disabled={!answerable || pending}>
-              {t.conversation.submit}
-            </Button>
-          )}
         </div>
       )}
+      <div data-request-actions className="flex shrink-0 flex-wrap items-center gap-2 py-2">
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="submit"
+                variant="primary"
+                data-request-approve
+                aria-keyshortcuts="Alt+A"
+                disabled={pending || (!!question && !answerable)}
+              >
+                {t.conversation.submit}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t.conversation.submit} (Alt+A)</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                data-request-decline
+                aria-keyshortcuts="Alt+D"
+                disabled={pending}
+                onClick={() => void submit(true)}
+              >
+                {t.conversation.decline}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t.conversation.decline} (Alt+D)</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
       {error && <p role="alert">{t.conversation.actionFailed}</p>}
     </form>
   );

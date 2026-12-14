@@ -26,14 +26,12 @@ import {
   ListChecks,
   LoaderCircle,
   MessageCircle,
-  Terminal,
-  FilePenLine,
-  Eye,
   Wrench,
 } from "lucide-react";
 import { m } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Catalog } from "./i18n/en";
+import { agentName } from "./agent-name";
 import { renderCoreText, stintEventKind, useLanguage } from "./i18n/language";
 import { newlyArrived } from "./moments";
 import { PermissionAnswer } from "./PermissionAnswer";
@@ -43,7 +41,6 @@ import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
 import { localizeHandoffHeadings } from "./work-item/timeline/rows";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
-import { requestKinds } from "./attention-kinds";
 import { permissionSubject } from "./work-item/permission-subject";
 import { ApprovalText } from "./work-item/ApprovalText";
 import { Badge } from "./ui/Badge";
@@ -166,33 +163,6 @@ function PermissionPrompt({
         (event.attemptId === undefined || request.attemptId === event.attemptId),
     );
 
-  const isPending = !!pending;
-  const row = useRef<HTMLDivElement>(null);
-  const identity = `permission:${JSON.stringify([stint.id, event.logicalRequestId ?? event.requestId])}`;
-  useEffect(() => {
-    if (!conversation || !isPending || permissionPlanDetails(event.details) !== undefined) return;
-    const focus = () => {
-      row.current?.scrollIntoView?.({ block: "nearest" });
-      row.current
-        ?.querySelector<HTMLButtonElement>("[data-permission-primary]")
-        ?.focus({ preventScroll: true });
-    };
-    const selected = new URL(window.location.href).searchParams.get("request");
-    let mounted = true;
-    if (selected === identity)
-      queueMicrotask(() => {
-        if (mounted) focus();
-      });
-    const open = (e: Event) => {
-      if ((e as CustomEvent<string>).detail === identity) focus();
-    };
-    window.addEventListener("stintwork:request", open);
-    return () => {
-      mounted = false;
-      window.removeEventListener("stintwork:request", open);
-    };
-  }, [conversation, isPending, event.details, identity]);
-
   let outcome = event.automatic
     ? !replay && stint.status === "running"
       ? t.stints.answeringAutomatically
@@ -220,9 +190,18 @@ function PermissionPrompt({
           entry.attemptId === event.attemptId &&
           entry.outcome === "failed",
       );
+      const offered = event.options.find((option) => option.optionId === optionId);
+      const labels: Record<string, string> = {
+        allow_once: t.needsYou.allowOnce,
+        allow_always: t.needsYou.allowAlways,
+        reject_once: t.needsYou.deny,
+        reject_always: t.conversation.approvalAlwaysDecline,
+      };
       outcome = failed
         ? t.needsYou.permissionFailed
-        : (event.options.find((option) => option.optionId === optionId)?.name ?? optionId);
+        : conversation
+          ? (labels[decision.decision.kind] ?? offered?.name ?? optionId)
+          : (offered?.name ?? optionId);
       if (decision.automatic && !failed) outcome = t.stints.automaticOutcome(outcome);
     } else
       outcome =
@@ -232,83 +211,41 @@ function PermissionPrompt({
   }
   if (conversation) {
     const subject = permissionSubject(event, attachedTool, stint.events);
-    if (permissionPlanDetails(event.details) !== undefined)
+    if (pending)
       return (
-        <AnimatedDisclosure
-          label={
-            <span>
-              {pending ? (
-                <span className="inline-flex items-center gap-1 text-xs text-attention-foreground">
-                  <requestKinds.permission.icon className="size-3" aria-hidden="true" />
-                  {t.conversation.waitingApproval}
-                </span>
-              ) : outcome === t.needsYou.permissionFailed ? (
-                outcome
-              ) : decision?.type === "permission" &&
-                decision.decision.outcome === "selected" &&
-                ["allow_once", "allow_always"].includes(decision.decision.kind) ? (
-                stint.stage === "implement" ? (
-                  t.conversation.planImplementApproved
-                ) : (
-                  t.conversation.planDocumentsApproved
-                )
-              ) : decision?.type === "permission" && decision.decision.outcome === "selected" ? (
-                t.conversation.approvalDecline
-              ) : (
-                outcome
-              )}
-            </span>
-          }
+        <div
+          data-timeline-permission-id={event.requestId}
+          className="min-w-0 text-muted-foreground"
         >
-          <Disclosure label={t.conversation.agentWording}>
-            <p>{subject}</p>
-            {event.options.map((option) => (
-              <p key={option.optionId}>{option.name}</p>
-            ))}
-          </Disclosure>
-          <PermissionDetails details={event.details} />
-        </AnimatedDisclosure>
+          <span>{agentName(stint.agent, profile ? [profile] : [])}</span>
+          <ApprovalText text={subject} label={event.title ?? t.stints.permissionRequested} />
+          <span>{t.conversation.waitingApproval}</span>
+        </div>
       );
-    const kind = attachedTool?.kind ?? event.kind;
-    const Icon =
-      kind === "execute"
-        ? Terminal
-        : kind === "read"
-          ? Eye
-          : ["edit", "delete", "move"].includes(kind ?? "")
-            ? FilePenLine
-            : Wrench;
+    const actor =
+      decision?.type === "permission" &&
+      decision.decision.outcome === "selected" &&
+      !decision.automatic
+        ? ` · ${t.conversation.developer}`
+        : "";
+    const selectedOptionId =
+      decision?.type === "permission" && decision.decision.outcome === "selected"
+        ? decision.decision.optionId
+        : undefined;
     return (
-      <div
-        ref={row}
-        data-permission-id={pending ? identity : undefined}
-        className="min-w-0 py-1 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height)"
+      <p
+        role="status"
+        className="min-w-0 text-muted-foreground"
+        aria-description={
+          event.options.find((option) => option.optionId === selectedOptionId)?.name
+        }
       >
-        {pending ? (
-          <div className="flex min-w-0 items-start gap-2">
-            <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <ApprovalText text={subject} label={event.title ?? t.stints.permissionRequested} />
-          </div>
-        ) : (
-          <p role="status" className="text-muted-foreground">
-            {subject} · {outcome}
-          </p>
-        )}
-        {pending ? (
-          <div className="ms-6">
-            <PermissionAnswer
-              timeline
-              notify={false}
-              showContext={false}
-              stintId={stint.id}
-              request={pending}
-              profile={profile}
-            />
-          </div>
-        ) : null}
-      </div>
+        {subject} · {outcome}
+        {actor}
+      </p>
     );
   }
+
   return (
     <section
       className="stint-permission rounded-md border border-attention/30 p-3"

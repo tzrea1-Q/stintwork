@@ -9,6 +9,47 @@ import { recoveryPermission } from "../../recovery-test-fixtures";
 import { LanguageProvider, languageStorageKey } from "../../i18n/language";
 import { claudePlan } from "../../plan-test-fixtures";
 
+test("an empty question keeps shortcut actions outside the scrolling message", () => {
+  const view = render(
+    <QuestionPanel
+      stintId="s"
+      request={{
+        type: "question_request",
+        requestId: "empty",
+        message: "Choose",
+        schema: { type: "object", properties: {} },
+        questions: [],
+      }}
+    />,
+  );
+  const body = view.container.querySelector("[data-request-scroll]");
+  const actions = view.container.querySelector<HTMLElement>("[data-request-actions]");
+  expect(body).not.toContainElement(actions);
+  expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
+    "aria-keyshortcuts",
+    "Alt+A",
+  );
+  expect(screen.getByRole("button", { name: "Decline" })).toHaveAttribute(
+    "aria-keyshortcuts",
+    "Alt+D",
+  );
+});
+
+test("a plan can use an offered always-allow option as its primary action", () => {
+  render(
+    <PlanCard
+      stintId="s"
+      request={{
+        ...claudePlan,
+        binding: "live",
+        options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
+      }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Implement" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+});
+
 test("plan text has its own keyboard-accessible scroll area, with actions below and wording closed", () => {
   render(<PlanCard stintId="s" request={{ ...claudePlan, binding: "live" }} />);
   const wording = screen.getByRole("button", { name: "Agent's wording" });
@@ -47,6 +88,26 @@ test("focusing a revision field scrolls only the request area to reveal it", asy
   vi.mocked(field.getBoundingClientRect).mockReturnValue(new DOMRect(0, 80, 200, 30));
   fireEvent.focus(field);
   expect(area.scrollTop).toBe(50);
+});
+
+test("focusing a revision field reveals its whole action row when it fits", async () => {
+  const user = userEvent.setup();
+  render(
+    <section data-request-section>
+      <PlanCard stintId="s" request={{ ...claudePlan, binding: "live" }} />
+    </section>,
+  );
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  const field = screen.getByRole("textbox");
+  const area = field.closest<HTMLElement>("[data-request-section]");
+  const actions = field.closest<HTMLElement>("[data-request-actions]");
+  if (!area || !actions) throw new Error("Missing request area or actions");
+  area.scrollTop = 20;
+  vi.spyOn(area, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 300, 200));
+  vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 220, 200, 30));
+  vi.spyOn(actions, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200, 200, 140));
+  fireEvent.focus(field);
+  expect(area.scrollTop).toBe(64);
 });
 
 const schema = {
@@ -334,6 +395,34 @@ test("plan actions retain the agent's offered option ids", async () => {
     action: "revise",
     optionId: "reject-custom",
     text: "Change the decision",
+  });
+});
+
+test("additional plan revision options are in More and retain their option id", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  render(
+    <PlanCard
+      stintId="s"
+      request={{
+        ...claudePlan,
+        binding: "live",
+        options: [
+          { optionId: "allow", name: "Implement", kind: "allow_once" },
+          { optionId: "no", name: "Decline", kind: "reject_once" },
+          { optionId: "revise-extra", name: "Revise differently", kind: "reject_always" },
+        ],
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.click(screen.getByRole("menuitem", { name: "Revise differently" }));
+  await user.type(screen.getByRole("textbox"), "Change it");
+  await user.click(screen.getByRole("button", { name: "Revise" }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+    action: "revise",
+    optionId: "revise-extra",
+    text: "Change it",
   });
 });
 

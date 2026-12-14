@@ -1,9 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtInWorkflows } from "@stintwork/core";
+import { builtInWorkflows, permissionPlanDetails } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 import { claudePlan } from "../../plan-test-fixtures";
+
+test("open requests retain their arrival order across kinds", () => {
+  const permission = recoveryPermission("live");
+  const question = {
+    type: "question_request" as const,
+    requestId: "q",
+    message: "Choose",
+    questions: [],
+    schema: {},
+  };
+  const snapshot = recoverySnapshot({
+    ...recoveryStint("resumed"),
+    events: [permission, question, claudePlan],
+  });
+  expect(
+    developerRequests(snapshot.workItems[0], snapshot.workflows)
+      .filter((request) => request.kind === "permission" || request.kind === "question")
+      .map((request) => request.request.requestId),
+  ).toEqual([permission.requestId, "q", claudePlan.requestId]);
+});
 
 test("plan requests are identified by plan text, not tool kind", () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
@@ -25,8 +45,11 @@ test("plan requests are identified by plan text, not tool kind", () => {
   const requests = developerRequests(item, snapshot.workflows).filter(
     (entry) => entry.kind === "permission",
   );
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(2);
   expect(requests[0].request.requestId).toBe("claude-plan");
+  expect(permissionPlanDetails(requests[0].request.details)).toBeDefined();
+  expect(requests[1].request.requestId).toBe("no-plan");
+  expect(permissionPlanDetails(requests[1].request.details)).toBeUndefined();
 });
 
 test("a stage without a skill offers its gate without a stint", () => {
@@ -159,7 +182,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
     },
   ];
   const queue = () => developerRequests(item, builtInWorkflows, snapshot.attentionItems);
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -167,7 +190,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       { type: "developer_message", id: "reply", text: "answer", delivery: "queued" },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -266,6 +289,7 @@ test("orders permission then questions before replies and removes expired questi
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
     "question",
     "permission",
+    "permission",
     "close-stage",
   ]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
@@ -281,6 +305,7 @@ test("orders permission then questions before replies and removes expired questi
     ],
   };
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
     "permission",
     "close-stage",
   ]);

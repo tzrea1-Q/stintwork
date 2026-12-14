@@ -139,12 +139,16 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-y-auto lg:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >
       {gateAction.confirmationDialog}
-      <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
+      <div
+        className={
+          conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col" : undefined
+        }
+      >
         {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
         {!nextWorking &&
           ((requestsPending && !item.activeStint) ||

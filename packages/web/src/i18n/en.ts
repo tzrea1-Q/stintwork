@@ -497,6 +497,7 @@ export const en = {
     allowAlways: "Allow always",
     deny: "Deny",
     answerSent: "Answer sent.",
+    answering: "Sending answer…",
     fullPermissionJson: "Full permission JSON",
     checkpointWarnings: "Checkpoint warnings",
     excludedFilesShort: "Excluded from the checkpoint and left uncommitted.",
@@ -1091,6 +1092,7 @@ export const en = {
     replyPlaceholder: (agent: string) => `Reply to ${agent}…`,
     permissionReplyPlaceholder:
       "Answer the permission request above; replies are queued until then",
+    requestReplyPlaceholder: "Answer the request above; replies are queued until then",
     replyShortcut: "Enter to send · Shift+Enter for a new line",
     collectingHandoff: "Collecting the handoff…",
     send: "Send",

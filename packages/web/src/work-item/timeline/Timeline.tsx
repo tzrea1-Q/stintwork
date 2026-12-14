@@ -183,11 +183,29 @@ export function Timeline({
           />
         );
       }
-      if (row.event.type === "question_request" || row.event.type === "question_answer")
+      if (row.event.type === "question_request") {
+        const requestId = row.event.requestId;
+        if (
+          stint.events.some(
+            (event) => event.type === "question_answer" && event.requestId === requestId,
+          )
+        )
+          return null;
+      }
+      if (row.event.type === "question_request" || row.event.type === "question_answer") {
+        const requestId = row.event.requestId;
         return (
           <QuestionEntry
             key={`${row.event.type}:${row.event.requestId}:${index}`}
             event={row.event}
+            request={
+              row.event.type === "question_answer"
+                ? stint.events.find(
+                    (event): event is Extract<StintEvent, { type: "question_request" }> =>
+                      event.type === "question_request" && event.requestId === requestId,
+                  )
+                : undefined
+            }
             waiting={
               row.event.type === "question_request" &&
               !replay &&
@@ -199,6 +217,7 @@ export function Timeline({
             }
           />
         );
+      }
       const afterWork =
         previous?.kind === "work-live" ||
         previous?.kind === "work-toggle" ||

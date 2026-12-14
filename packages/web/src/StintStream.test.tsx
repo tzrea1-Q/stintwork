@@ -11,10 +11,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { attentionProfile } from "./attention-test-fixtures";
+import { Board } from "./Board";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
 import { StintStream } from "./StintStream";
 import { WorkItemCard } from "./WorkItemCard";
 import { WorkItemDrawer } from "./WorkItemDrawer";
+import { recoverySnapshot } from "./recovery-test-fixtures";
 
 const request: Extract<StintLogEvent, { type: "permission_request" }> = {
   type: "permission_request",
@@ -54,6 +56,19 @@ function stint(events: StintLogEvent[] = []): Stint {
     },
     ...events.map((event) => ({ type: "event" as const, at: "2026-10-09T10:00:01Z", event })),
   ]) as Stint;
+}
+
+function renderDock(active: Stint) {
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(
+    <LanguageProvider>
+      <Board snapshot={recoverySnapshot(active)} />
+    </LanguageProvider>,
+  );
+  return {
+    ...view,
+    dock: within(screen.getByRole("region", { name: /Your attention|待处理事项/ })),
+  };
 }
 
 test("conversation leaves status to the composer area", () => {
@@ -140,6 +155,7 @@ test("Chinese stint replay translates authored diagnostics while old diagnostics
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.removeItem(languageStorageKey);
+  window.history.replaceState(null, "", "/");
 });
 
 test.each([false, true])(
@@ -727,7 +743,8 @@ test("permission receipts do not split consecutive steps and plans stay visible"
   await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
   await userEvent.setup().click(screen.getByText("Tasks 0/1 · Plan"));
   expect(screen.getByRole("region", { name: "Stint plan" })).toBeVisible();
-  expect(screen.getByText(/git add · Yes, proceed/)).toBeVisible();
+  expect(screen.getByText(/git add · Allow once/)).toHaveAccessibleDescription("Yes, proceed");
+  expect(screen.getByText(/git add · Allow once/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Allow/ })).not.toBeInTheDocument();
 });
 
@@ -767,7 +784,12 @@ test.each(["en", "zh-CN"] as const)(
       </LanguageProvider>,
     );
     expect(screen.getByText(t.conversation.waitingApproval)).toBeVisible();
-    expect(screen.getByRole("button", { name: t.conversation.approvalApprove })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: t.conversation.approvalApprove })).toBeNull();
+    const dockView = renderDock(current);
+    expect(
+      dockView.dock.getByRole("button", { name: t.conversation.approvalApprove }),
+    ).toBeEnabled();
+    dockView.unmount();
     const decision = {
       type: "permission" as const,
       requestId: request.requestId,
@@ -783,7 +805,12 @@ test.each(["en", "zh-CN"] as const)(
       </LanguageProvider>,
     );
     await userEvent.setup().click(screen.getByRole("button", { name: t.timeline.worked }));
-    expect(screen.getByText("git add · Yes, proceed")).toBeVisible();
+    expect(
+      screen.getByText(`git add · ${t.needsYou.allowOnce} · ${t.conversation.developer}`),
+    ).toHaveAccessibleDescription("Yes, proceed");
+    expect(
+      screen.getByText(`git add · ${t.needsYou.allowOnce} · ${t.conversation.developer}`),
+    ).toBeVisible();
     const cancelled = { ...decision, decision: { outcome: "cancelled" as const } };
     view.rerender(
       <LanguageProvider>
@@ -889,7 +916,9 @@ test("recovered permission receipts stay with their matching attempt", () => {
   const view = render(<StintStream stint={stint([old, failed, live])} conversation />);
   expect(screen.getByText(/git add · Could not answer/)).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  const dock = renderDock(stint([old, failed, live])).dock;
+  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
   view.unmount();
 });
 
@@ -909,7 +938,31 @@ test("permission history identifies the requested command", async () => {
   };
   render(<StintStream stint={stint([command, decision])} conversation replay />);
   await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
-  expect(screen.getByText("git status · Yes, proceed")).toBeVisible();
+  expect(screen.getByText("git status · Allow once · You")).toHaveAccessibleDescription(
+    "Yes, proceed",
+  );
+  expect(screen.getByText("git status · Allow once · You")).toBeVisible();
+});
+
+test("Chinese permission history localizes the decision and retains the agent wording as a description", () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  const decision = {
+    type: "permission" as const,
+    requestId: request.requestId,
+    toolCallId: request.toolCallId,
+    title: request.title,
+    kind: request.kind,
+    automatic: false,
+    decision: { outcome: "selected" as const, optionId: "allow", kind: "allow_once" },
+  };
+  render(
+    <LanguageProvider>
+      <StintStream stint={stint([request, decision])} conversation />
+    </LanguageProvider>,
+  );
+  const outcome = screen.getByRole("status");
+  expect(outcome).toHaveTextContent("git add · 允许一次 · 你");
+  expect(outcome).toHaveAccessibleDescription("Yes, proceed");
 });
 
 test("live plan summary expands into the status card", async () => {
@@ -1162,11 +1215,13 @@ test("a permission is attached to its matching tool step", () => {
   const tool = { type: "tool_call" as const, toolCallId: "git", kind: "execute", title: "Run git" };
   const thought = { type: "thought" as const, id: "before-tool", text: "Inspect" };
   const view = render(<StintStream stint={stint([thought, tool, request])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(screen.queryByRole("button", { name: "Run git" })).toBeNull();
   expect(within(row).getByText("git add")).toBeVisible();
-  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+  const { dock } = renderDock(stint([thought, tool, request]));
+  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
 test("matched command carries the approval line and focuses the localized primary option", async () => {
@@ -1182,17 +1237,18 @@ test("matched command carries the approval line and focuses the localized primar
     details: JSON.stringify({ rawInput: { command: "printf demo > file" } }),
   };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
   if (!row) throw new Error("Missing approval");
   expect(screen.queryByText("Write probe file")).toBeNull();
-  const approve = within(row).getByRole("button", { name: "Approve" });
+  expect(within(row).getByText("printf demo > file")).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+  const { dock } = renderDock(stint([tool, pending]));
+  const approve = dock.getByRole("button", { name: "Approve" });
   expect(approve).toHaveAccessibleDescription("Yes, proceed");
   expect(approve).not.toHaveFocus();
-  expect(within(row).getByRole("button", { name: "Decline" })).toBeVisible();
-  expect(within(row).getByRole("button", { name: "More" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
+  expect(dock.getByRole("button", { name: "Decline" })).toBeVisible();
+  expect(dock.queryByRole("button", { name: "More" })).toBeNull();
+  expect(dock.getByRole("button", { name: "Show details" })).toBeVisible();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -1213,19 +1269,15 @@ test.each(["en", "zh-CN"] as const)(
       ],
     };
     const user = userEvent.setup();
-    render(
-      <LanguageProvider>
-        <StintStream stint={stint([pending])} conversation />
-      </LanguageProvider>,
-    );
+    const { dock } = renderDock(stint([pending]));
     expect(
-      screen.getByRole("button", { name: t.conversation.approvalApprove }),
+      dock.getByRole("button", { name: t.conversation.approvalApprove }),
     ).toHaveAccessibleDescription("Agent allow");
     expect(
-      screen.getByRole("button", { name: t.conversation.approvalDecline }),
+      dock.getByRole("button", { name: t.conversation.approvalDecline }),
     ).toHaveAccessibleDescription("Agent reject");
-    expect(screen.getByRole("button", { name: "Agent custom" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: t.conversation.approvalMore }));
+    await user.click(dock.getByRole("button", { name: t.conversation.approvalMore }));
+    expect(screen.getByRole("menuitem", { name: "Agent custom" })).toBeVisible();
     expect(
       screen.getByRole("menuitem", { name: t.conversation.approvalAlwaysApprove }),
     ).toHaveAccessibleDescription("Agent always allow");
@@ -1397,7 +1449,8 @@ test("automatic permission is a quiet single timeline record", async () => {
     <StintStream conversation replay stint={{ ...stint([auto, decision]), status: "finished" }} />,
   );
   await userEvent.setup().click(screen.getByRole("button", { name: "Worked" }));
-  const row = screen.getByText(/git add · Automatic · Yes, proceed/);
+  const row = screen.getByText(/git add · Automatic · Allow once/);
+  expect(row).toHaveAccessibleDescription("Yes, proceed");
   expect(row).toBeVisible();
   expect(row.closest("section")).toBeNull();
 });
@@ -1434,22 +1487,14 @@ test("queued and withdrawn replies stay out of the conversation stream", () => {
 
 test("an arriving permission does not steal focus from a reply being typed", async () => {
   const user = userEvent.setup();
-  const view = render(
-    <>
-      <textarea aria-label="Reply" />
-      <StintStream stint={stint([])} conversation />
-    </>,
-  );
-  const reply = screen.getByRole("textbox", { name: "Reply" });
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(stint([]))} />);
+  const reply = screen.getByRole("textbox", { name: "Reply to the agent" });
   await user.click(reply);
   await user.type(reply, "draft reply");
-  view.rerender(
-    <>
-      <textarea aria-label="Reply" />
-      <StintStream stint={stint([request])} conversation />
-    </>,
-  );
-  await screen.findByRole("button", { name: "Approve" });
+  view.rerender(<Board snapshot={recoverySnapshot(stint([request]))} />);
+  const dock = within(screen.getByRole("region", { name: "Your attention" }));
+  expect(dock.getByRole("button", { name: "Approve" })).toBeVisible();
   expect(reply).toHaveFocus();
   expect(reply).toHaveValue("draft reply");
 });
@@ -1463,7 +1508,7 @@ test("permission without a command or paths shows the request title", () => {
   };
   const pending = { ...request, title: "Run the agent-specific action", details: "{}" };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(within(row).getByText("Run the agent-specific action")).toBeVisible();
 });
@@ -1479,7 +1524,7 @@ test("full 40 kB command from request details wins over the attached tool's cut 
   };
   const pending = { ...request, details: JSON.stringify({ rawInput: { command } }) };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(row.querySelector("[data-approval-detail=complete]")?.textContent).toBe(command);
 });

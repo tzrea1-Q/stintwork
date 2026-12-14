@@ -236,7 +236,7 @@ test("pending questions and permissions offer Stop", () => {
       question={{ form: "question", ready: false }}
     />,
   );
-  expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
   expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   next.unmount();
 });
