@@ -6,6 +6,8 @@ import {
   applyStintLogEntry,
   deriveAttentionItems,
   type Health,
+  type Stint,
+  type StintLogEntry,
   indexProject,
   indexStints,
   planSetup,
@@ -381,6 +383,7 @@ export function createProjectServer(
     updateGithubFreshness();
   }
   let hasCleanupBlock = (_slug: string) => false;
+  let stintHistory = new Map<string, Map<string, Stint>>();
   function readSnapshot(changedPaths?: readonly string[], redactGithub = false) {
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
@@ -449,6 +452,11 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot);
     snapshot.warnings.push(...project.warnings);
     const sequenceStints = indexStints(project.files).stints;
+    stintHistory = new Map();
+    for (const stint of sequenceStints) {
+      if (!stintHistory.has(stint.workItem)) stintHistory.set(stint.workItem, new Map());
+      stintHistory.get(stint.workItem)?.set(stint.id, stint);
+    }
     for (const item of snapshot.workItems) {
       try {
         item.nextStart = readStartIntent(root, item.slug);
@@ -857,17 +865,45 @@ export function createProjectServer(
   function updateStint(
     workItem: string,
     stint: NonNullable<(typeof snapshot.workItems)[number]["activeStint"]>,
+    entry?: StintLogEntry,
   ) {
     const item = snapshot.workItems.find((candidate) => candidate.slug === workItem);
     if (!item) return false;
-    const before = item.activeStint;
+    let history = stintHistory.get(workItem);
+    if (!history) {
+      history = new Map();
+      stintHistory.set(workItem, history);
+    }
+    const before = history.get(stint.id);
+    const unattended = (value: Stint | undefined) =>
+      value?.events.some(
+        (event) => event.type === "other" && event.kind === "sequence_unattended_finish",
+      );
     const sequenceChanged =
-      stint.ticket !== null &&
+      (stint.ticket !== null || before?.ticket != null) &&
       (!before ||
-        before.id !== stint.id ||
+        before.ticket !== stint.ticket ||
+        before.stage !== stint.stage ||
+        before.startedAt !== stint.startedAt ||
         before.status !== stint.status ||
         before.waiting !== stint.waiting ||
-        before.turnStopped !== stint.turnStopped);
+        before.turnStopped !== stint.turnStopped ||
+        ((!entry ||
+          (entry.type === "event" &&
+            entry.event.type === "other" &&
+            entry.event.kind === "sequence_unattended_finish")) &&
+          unattended(before) !== unattended(stint)));
+    const reviewChanged =
+      !before ||
+      before.kind !== stint.kind ||
+      before.stage !== stint.stage ||
+      before.startedAt !== stint.startedAt ||
+      before.status !== stint.status ||
+      before.error !== stint.error ||
+      JSON.stringify(before.findings) !== JSON.stringify(stint.findings) ||
+      JSON.stringify(before.handoff) !== JSON.stringify(stint.handoff) ||
+      JSON.stringify(before.cause) !== JSON.stringify(stint.cause);
+    history.set(stint.id, stint);
     if (stint.status === "running") {
       if (
         !item.activeStint ||
@@ -876,24 +912,31 @@ export function createProjectServer(
       )
         item.activeStint = stint;
     } else if (item.activeStint?.id === stint.id) item.activeStint = null;
-    item.stints = [
-      summarizeStint(stint),
-      ...item.stints.filter((entry) => entry.id !== stint.id),
-    ].sort(
-      (first, second) =>
-        second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
-    );
+    if (!before || !entry || entry.type !== "event")
+      item.stints = [
+        summarizeStint(stint),
+        ...item.stints.filter((entry) => entry.id !== stint.id),
+      ].sort(
+        (first, second) =>
+          second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
+      );
     if (sequenceChanged) {
-      const history = indexStints(readProjectFiles().files).stints;
-      item.sequence = itemSequence(item, snapshot, history);
+      const ordered = [...history.values()].sort(
+        (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
+      );
+      item.sequence = itemSequence(item, snapshot, ordered);
     }
-    item.reviewRound = reviewRound(item, snapshot.workflows, [
-      stint,
-      ...indexStints(readProjectFiles().files).stints.filter((entry) => entry.id !== stint.id),
-    ]);
-    snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
-      (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
-    );
+    if (reviewChanged)
+      item.reviewRound = reviewRound(item, snapshot.workflows, [...history.values()]);
+    if (
+      !before ||
+      !entry ||
+      entry.type !== "event" ||
+      ["permission", "permission_request", "permission_delivery"].includes(entry.event.type)
+    )
+      snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
+        (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
+      );
     return true;
   }
 
@@ -1713,7 +1756,8 @@ export function createProjectServer(
       const oldReviewRound = JSON.stringify(item?.reviewRound);
       const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
       const stint = applyStintLogEntry(previous, message.entry);
-      if (stint && stint.id === message.stintId) updateStint(message.workItem, stint);
+      if (stint && stint.id === message.stintId)
+        updateStint(message.workItem, stint, message.entry);
       for (const client of websocket.clients) {
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }

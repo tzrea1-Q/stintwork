@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import * as core from "@stintwork/core";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,6 +25,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 import { writeStartIntent } from "./next-start.js";
 import * as nextStart from "./next-start.js";
+import * as stintHistory from "./stint-history.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
 const endpoint = "/api/work-items/first";
@@ -53,6 +55,7 @@ async function fixture(
   fixHandoff = handoff,
   checksConfig = "checks:\n  - name: Test\n    command: node check.cjs\n",
   customStages = false,
+  allReviewWork = false,
 ) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-review-gate-"));
   const root = join(parent, "project");
@@ -116,22 +119,30 @@ async function fixture(
     launchAgent: (options: AgentStintOptions) => {
       const isReview = options.prompt.includes("/code-review");
       const reply = isReview ? (replies[reviewCount++] ?? "No findings") : "No findings";
-      return createFakeAgentLauncher(isReview ? (reviewCount === 1 ? work : []) : fixWork, [], {
-        profile: options.agent === "claude" ? "claude" : "codex",
-        expectElicitation: [...work, ...fixWork].some((step) => step.type === "question"),
-        afterTurnRequests: [
-          ...(isReview && reviewContinued.length ? [reviewContinued] : []),
-          [
-            {
-              type: "message",
-              text: isReview ? handoff : !fixWork.length ? fixHandoff : "Continued",
-            },
+      return createFakeAgentLauncher(
+        isReview
+          ? reviewCount === 1 || (allReviewWork && reviewCount === 2)
+            ? work
+            : []
+          : fixWork,
+        [],
+        {
+          profile: options.agent === "claude" ? "claude" : "codex",
+          expectElicitation: [...work, ...fixWork].some((step) => step.type === "question"),
+          afterTurnRequests: [
+            ...(isReview && reviewContinued.length ? [reviewContinued] : []),
+            [
+              {
+                type: "message",
+                text: isReview ? handoff : !fixWork.length ? fixHandoff : "Continued",
+              },
+            ],
+            ...(isReview && reply === ""
+              ? [[]]
+              : [[{ type: "message" as const, text: isReview ? reply : fixHandoff }]]),
           ],
-          ...(isReview && reply === ""
-            ? [[]]
-            : [[{ type: "message" as const, text: isReview ? reply : fixHandoff }]]),
-        ],
-      })(options);
+        },
+      )(options);
     },
   };
   const project = createProjectServer(root, join(root, "web"), options);
@@ -364,6 +375,161 @@ test("an automatic fix runs checks and one re-review before waiting at the gate"
   );
   expect(rereview?.findings).toMatchObject({ commit: fix?.checkpointCommit, findings: [] });
   expect(snapshot.reviewRound).toMatchObject({ phase: "waiting", automatic: true, findings: 0 });
+});
+
+test("review and sequence projections survive a concurrent work item and restart", async () => {
+  const { root, restart } = await fixture(
+    [findingReply, "No findings", "No findings"],
+    [{ type: "delay", milliseconds: 15000 }],
+    false,
+    false,
+    [],
+    [],
+    "codex",
+    handoff,
+    undefined,
+    false,
+    true,
+  );
+  await write(root, ".scratch/second/spec.md", "# Second\n");
+  await write(root, ".scratch/second/workflow.yaml", "workflow: feature\nstage: review\n");
+  await write(root, ".scratch/third/spec.md", "# Third\n");
+  await write(root, ".scratch/third/workflow.yaml", "workflow: feature\nstage: implement\n");
+  await write(
+    root,
+    ".scratch/third/issues/01-first.md",
+    "# First\nStatus: ready-for-agent\nBlocked by: none\n",
+  );
+  git(root, "add", ".scratch/second", ".scratch/third");
+  git(root, "commit", "--quiet", "-m", "Add second work item");
+  let project = await restart();
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  expect(
+    (await post(project, "/api/stints", { workItem: "second", conversational: true })).status,
+  ).toBe(201);
+  const projections = async () => {
+    const snapshot = await (await project.app.request("/api/project")).json();
+    return snapshot.workItems
+      .map((entry: ProjectSnapshot["workItems"][number]) => ({
+        slug: entry.slug,
+        reviewRound: entry.reviewRound,
+        sequence: entry.sequence,
+        active: !!entry.activeStint,
+        fixes: entry.stints.filter((stint) => stint.kind === "fix").length,
+        reviews: entry.stints.filter((stint) => stint.kind !== "fix" && stint.status === "finished")
+          .length,
+      }))
+      .sort((a: { slug: string }, b: { slug: string }) => a.slug.localeCompare(b.slug));
+  };
+  await expect
+    .poll(
+      async () => (await projections()).filter((entry: { active: boolean }) => entry.active).length,
+    )
+    .toBe(2);
+  const concurrent = await projections();
+  const sequence = concurrent.find((entry: { slug: string }) => entry.slug === "third")?.sequence;
+  expect(sequence).toBeDefined();
+  await expect
+    .poll(
+      async () => {
+        const items = await projections();
+        return (
+          items[0]?.fixes === 1 &&
+          items[0]?.reviews === 2 &&
+          items.every((entry: { active: boolean }) => !entry.active)
+        );
+      },
+      { timeout: 60000 },
+    )
+    .toBe(true);
+  const before = await projections();
+  expect(before.find((entry: { slug: string }) => entry.slug === "third")?.sequence).toEqual(
+    sequence,
+  );
+  project = await restart();
+  expect(await projections()).toEqual(before);
+}, 120000);
+
+test("streamed messages do not index the project's stint history", async () => {
+  const { root, restart } = await fixture(
+    ["No findings"],
+    [
+      { type: "delay", milliseconds: 2000 },
+      ...Array.from({ length: 15 }, (_, i) => [
+        { type: "delay" as const, milliseconds: 40 },
+        { type: "message" as const, text: `stream marker ${i}` },
+      ]).flat(),
+      { type: "hang" },
+    ],
+  );
+  const lines = Array.from({ length: 200 }, (_, i) =>
+    JSON.stringify({
+      type: "event",
+      at: "2026-01-01T00:00:01Z",
+      event: {
+        type: "message_delta",
+        id: String(i),
+        text: "A realistic agent response. ".repeat(30),
+      },
+    }),
+  );
+  for (let i = 0; i < 30; i++) {
+    const id = `history-${i}`;
+    const started = {
+      type: "started",
+      at: "2026-01-01T00:00:00Z",
+      stint: {
+        id,
+        workItem: "first",
+        stage: "implement",
+        ticket: 1,
+        agent: "codex",
+        worktree: { path: "/tmp/worktree", branch: "stintwork/first" },
+        baseCommit: "base",
+        brief: { skill: null, pointers: [], lastHandoff: null, changedPaths: [], prompt: "Work" },
+      },
+    };
+    await write(
+      root,
+      `.stintwork/local/stints/${id}.jsonl`,
+      [
+        JSON.stringify(started),
+        ...lines,
+        JSON.stringify({ type: "ended", at: "2026-01-01T00:00:02Z", status: "finished" }),
+        "",
+      ].join("\n"),
+    );
+  }
+  const project = await restart();
+  const response = await post(project, "/api/stints", { workItem: "first", conversational: true });
+  expect(response.status).toBe(201);
+  const { stint } = await response.json();
+  const index = vi.spyOn(core, "indexStints");
+  const append = stintHistory.appendStintLog;
+  const durations: number[] = [];
+  vi.spyOn(stintHistory, "appendStintLog").mockImplementation((...args) => {
+    const start = performance.now();
+    append(...args);
+    if (args[1].type === "event" && args[1].event.type === "message_delta")
+      queueMicrotask(() => durations.push(performance.now() - start));
+  });
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.events.some(
+          (event: { text?: string }) => event.text?.includes("stream marker 14"),
+        ),
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  expect(
+    index.mock.calls.filter(([files]) => files.list(".stintwork/local/stints/").length >= 30),
+  ).toHaveLength(0);
+  expect(durations.length).toBeGreaterThanOrEqual(15);
+  durations.sort((a, b) => a - b);
+  expect(durations[Math.floor(durations.length / 2)]).toBeLessThan(10);
 });
 
 test.each(["unresolved", "failed", "none"] as const)(
