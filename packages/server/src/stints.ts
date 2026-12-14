@@ -1428,6 +1428,7 @@ export function addStintRoutes(
       !record(body.previewHashes) ||
       typeof body.unresolvedConfirmed !== "boolean" ||
       (body.confirmedUnresolved !== undefined && typeof body.confirmedUnresolved !== "string") ||
+      (body.failedChecksReason !== undefined && typeof body.failedChecksReason !== "string") ||
       (body.confirmedUnresolvedItems !== undefined &&
         (!Array.isArray(body.confirmedUnresolvedItems) ||
           body.confirmedUnresolvedItems.some(
@@ -1797,15 +1798,24 @@ export function addStintRoutes(
               })
             ).stdout.trim(),
             confirmUnresolved: progress.unresolvedConfirmed,
+            ...(body.failedChecksReason === undefined
+              ? {}
+              : { failedChecksReason: body.failedChecksReason }),
           }
-        : { confirmUnresolved: progress.unresolvedConfirmed };
+        : {
+            confirmUnresolved: progress.unresolvedConfirmed,
+            ...(body.failedChecksReason === undefined
+              ? {}
+              : { failedChecksReason: body.failedChecksReason }),
+          };
       const approved = await request(gatePath, gateBody);
       if (!approved.ok) {
         const refusal = (await approved.json().catch(() => ({}))) as {
           conditions?: unknown;
           reason?: unknown;
+          code?: string;
         };
-        return fail("approval", "approval-failed", {
+        return fail("approval", refusal.code ?? "approval-failed", {
           ...(refusal.conditions ? { conditions: refusal.conditions } : {}),
           ...(refusal.reason ? { reason: refusal.reason } : {}),
         });

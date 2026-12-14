@@ -19,6 +19,7 @@ export type GateRecord = {
   at: string;
   commit: string;
   unresolvedConfirmed?: true;
+  failedChecks?: { reason: string; checks: { name: string; commit: string }[] };
   remote?: { version: 1 | 2 | 3; parentId: string; digest: string };
 };
 export type GateWorkItem = ProjectSnapshot["workItems"][number];

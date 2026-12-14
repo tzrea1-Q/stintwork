@@ -14,6 +14,16 @@ test("version 1 digest hashes UTF-8 canonical JSON", async () => {
   );
 });
 
+test("ticket-inclusive evidence differs even when there are no tickets", async () => {
+  const input = { parentId: "I_1", body: "Spec", tickets: [] };
+  expect(await githubEvidenceDigest(input, true)).not.toBe(
+    await githubEvidenceDigest(input, false),
+  );
+  expect(await githubEvidenceDigestV3(input, true)).not.toBe(
+    await githubEvidenceDigestV3(input, false),
+  );
+});
+
 test("version 3 ignores comments and states but retains ticket evidence", async () => {
   const input = {
     parentId: "I_1",

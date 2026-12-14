@@ -96,6 +96,18 @@ export function addFindingDecisionRoutes(
           }),
           400,
         );
+      if (
+        action === "send-back" &&
+        request.ids !== undefined &&
+        (!Array.isArray(request.ids) ||
+          request.ids.length === 0 ||
+          request.ids.some((id) => typeof id !== "string" || !id.trim()) ||
+          new Set(request.ids).size !== request.ids.length)
+      )
+        return context.json(
+          coreTextWire({ reason: coreText({ code: "review.chooseFinding" }) }),
+          400,
+        );
       const slug = context.req.param("slug");
       const project = readProjectFiles();
       if (project.warnings.some(({ path }) => path === ".git"))
@@ -198,12 +210,18 @@ export function addFindingDecisionRoutes(
           ? findings.filter((finding) => finding.id === request.id)
           : findings.filter(
               (finding) =>
+                (request.ids === undefined || (request.ids as string[]).includes(finding.id)) &&
                 !item.reviewDecisions?.some(
                   (entry) =>
                     entry.kind === "finding" && entry.id === finding.id && entry.status !== "open",
                 ),
             );
-      if (!selected.length)
+      if (
+        !selected.length ||
+        (action === "send-back" &&
+          Array.isArray(request.ids) &&
+          selected.length !== request.ids.length)
+      )
         return context.json(
           coreTextWire({
             reason:

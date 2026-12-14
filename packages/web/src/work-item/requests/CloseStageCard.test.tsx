@@ -23,6 +23,275 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test("Review shows every unmet condition before collapsed met evidence", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "review",
+          ready: true,
+          label: { text: "Review complete" },
+          action: { text: "Start Review" },
+        },
+        {
+          id: "findings",
+          ready: false,
+          label: { text: "2 findings need your decision" },
+          action: { text: "Decide findings" },
+        },
+        {
+          id: "checks",
+          ready: false,
+          label: { text: "Checks failed: Test" },
+          action: { text: "Run checks" },
+        },
+      ],
+    }),
+  );
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [{ name: "Test", status: "failed" }],
+          },
+          setReviewOpen: vi.fn(),
+        } as unknown as DrawerState
+      }
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText("2 findings need your decision")).toBeVisible();
+  expect(screen.getByText("Checks failed: Test")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open review" })).toHaveClass("border");
+  expect(screen.getByRole("button", { name: "Run checks" })).toHaveClass("border");
+  expect(
+    within(
+      screen.getByText("2 findings need your decision").closest("li") as HTMLElement,
+    ).getByRole("button", { name: "Open review" }),
+  ).toBeVisible();
+  expect(
+    within(screen.getByText("Checks failed: Test").closest("li") as HTMLElement).getByRole(
+      "button",
+      { name: "Run checks" },
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("Review complete")).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve and move to Ship" })).toBeDisabled();
+  expect(screen.getByText(/Approval blocked/)).toBeVisible();
+});
+
+test("failed-check approval requires a reason and sends it with close-stage", async () => {
+  const requirements = [
+    {
+      id: "review",
+      ready: true,
+      label: { text: "Review complete" },
+      action: { text: "Start Review" },
+    },
+    {
+      id: "checks",
+      ready: false,
+      label: { text: "Checks failed: Test" },
+      action: { text: "Run checks" },
+    },
+  ];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, options) =>
+      options?.method === "POST"
+        ? response({ stage: "ship" })
+        : response({ blockers: [], proposals: [], unresolved: null, requirements }),
+    );
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [{ name: "Test", status: "failed" }],
+            checkExecution: null,
+          },
+        } as unknown as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Approve with failed checks…" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: "Approve with failed checks" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Approve with failed checks…" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Approve with failed checks…" }));
+  const reopened = screen.getByRole("dialog");
+  const confirm = within(reopened).getByRole("button", { name: "Approve with failed checks" });
+  expect(confirm).toBeDisabled();
+  await user.type(within(reopened).getByRole("textbox", { name: "Reason" }), "Known failure");
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([url, options]) =>
+          String(url).endsWith("/close-stage") &&
+          options?.method === "POST" &&
+          JSON.parse(String(options.body)).failedChecksReason === "Known failure",
+      ),
+    ).toBe(true),
+  );
+});
+
+test.each(["findings", "freshness"])(
+  "failed-check approval is unavailable with unmet %s",
+  async (condition) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      response({
+        blockers: [],
+        proposals: [],
+        unresolved: null,
+        requirements: [
+          {
+            id: "checks",
+            ready: false,
+            label: { text: "Checks failed: Test" },
+            action: { text: "Run checks" },
+          },
+          {
+            id: condition,
+            ready: false,
+            label: { text: `Blocked ${condition}` },
+            action: { text: "Review" },
+          },
+        ],
+      }),
+    );
+    render(
+      <CloseStageCard
+        state={
+          {
+            ...state,
+            item: {
+              ...state.item,
+              stage: "review",
+              activeStint: null,
+              checks: [{ name: "Test", status: "failed" }],
+              checkExecution: null,
+            },
+            setReviewOpen: vi.fn(),
+          } as unknown as DrawerState
+        }
+        onJump={() => {}}
+      />,
+    );
+    expect(await screen.findByText(`Blocked ${condition}`)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Approve with failed checks…" }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+test("decides and sends back individual findings from the Review gate card", async () => {
+  const checks = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "findings",
+        ready: false,
+        label: { text: "2 findings need your decision" },
+        action: { text: "Decide findings" },
+      },
+    ],
+  };
+  const finding = (id: string) => ({
+    id,
+    axis: "Spec",
+    severity: "major",
+    path: "src/a.ts",
+    line: 1,
+    title: id,
+    body: "Details",
+  });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (options?.method !== "POST") return response(checks);
+    if (String(url).endsWith("/findings/decision"))
+      return response({
+        decision: { kind: "finding", id: "first", status: "accepted", reason: "Known" },
+      });
+    return response({ decisions: [{ kind: "finding", id: "second", status: "sent-back" }] });
+  });
+  const item = {
+    ...state.item,
+    stage: "review",
+    activeStint: null,
+    slug: "first",
+    headCommit: "abc",
+    reviewDecisions: [],
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: [finding("first"), finding("second")] },
+      },
+    ],
+  };
+  render(
+    <CloseStageCard
+      state={{ ...state, item } as unknown as DrawerState}
+      openRequest
+      onJump={() => {}}
+    />,
+  );
+  const user = userEvent.setup();
+  const first = await screen.findByRole("article", { name: "first" });
+  expect(within(first).getByText("src/a.ts:1")).toBeVisible();
+  expect(within(first).getByText("major")).toBeVisible();
+  expect(within(first).queryByText("Details")).not.toBeInTheDocument();
+  await user.click(within(first).getByRole("button", { name: "Accept with reason" }));
+  const acceptance = screen.getByRole("dialog");
+  await user.type(within(acceptance).getByRole("textbox"), "Known");
+  await user.click(within(acceptance).getByRole("button", { name: "Save acceptance" }));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([url, options]) =>
+          String(url).endsWith("/findings/decision") &&
+          JSON.parse(String(options?.body)).id === "first",
+      ),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const second = screen.getByRole("article", { name: "second" });
+  await user.click(within(second).getByRole("button", { name: /Send back/ }));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([url, options]) =>
+          String(url).endsWith("/findings/send-back") &&
+          JSON.stringify(JSON.parse(String(options?.body)).ids) === JSON.stringify(["second"]),
+      ),
+    ).toBe(true),
+  );
+});
+
 test("collapsed Review shows the checks blocker and runs checks before approval", async () => {
   let ready = false;
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
@@ -197,6 +466,35 @@ test("Review memory action focuses the proposal decision", async () => {
     .setup()
     .click(await screen.findByRole("button", { name: en.conversation.closeStage.proposals }));
   expect(screen.getByRole("checkbox", { name: "GLOSSARY.md" })).toHaveFocus();
+});
+
+test("collapsed Review offers the memory proposal action", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      ...preview,
+      unresolved: null,
+      requirements: [
+        {
+          id: "memory",
+          ready: false,
+          label: { text: "1 memory proposal needs your decision" },
+          action: { text: "Decide memory" },
+        },
+      ],
+    }),
+  );
+  render(
+    <CloseStageCard
+      state={
+        { ...state, item: { ...state.item, stage: "review", activeStint: null } } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: en.conversation.closeStage.proposals }));
+  expect(await screen.findByRole("checkbox", { name: "GLOSSARY.md" })).toBeVisible();
 });
 
 test("Review warns when rejecting a mode-only memory change", async () => {

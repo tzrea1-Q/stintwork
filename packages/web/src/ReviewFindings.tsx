@@ -69,6 +69,7 @@ export function FindingCard({
   finding,
   anchor,
   onDecision,
+  onSendBack,
   saving = false,
 }: {
   finding: DisplayFinding;
@@ -79,6 +80,7 @@ export function FindingCard({
     reason?: string,
   ) => Promise<boolean>;
   saving?: boolean;
+  onSendBack?: (id: string) => Promise<boolean>;
 }) {
   const { t } = useLanguage();
   const [accepting, setAccepting] = useState(false);
@@ -161,6 +163,17 @@ export function FindingCard({
                   onClick={() => setAccepting(true)}
                 >
                   {t.review.findings.accept}
+                </Button>
+              )}
+              {onSendBack && finding.status === "open" && (
+                <Button
+                  size="sm"
+                  type="button"
+                  aria-label={t.review.findings.sendBack(finding.title)}
+                  disabled={saving}
+                  onClick={() => void onSendBack(finding.id)}
+                >
+                  {t.review.diff.sendBack}
                 </Button>
               )}
               {finding.status !== "open" && (

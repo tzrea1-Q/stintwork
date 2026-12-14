@@ -400,6 +400,11 @@ export function ReviewOverlay({
             finding={finding}
             anchor={anchor(finding)}
             onDecision={onDecision}
+            onSendBack={
+              item.sendBackReason === "no-implementation-stage"
+                ? undefined
+                : (id) => act("send-back", { ids: [id] })
+            }
             saving={saving || stintActive}
           />
         ))
@@ -422,6 +427,11 @@ export function ReviewOverlay({
             finding={finding}
             anchor={anchor(finding)}
             onDecision={onDecision}
+            onSendBack={
+              item.sendBackReason === "no-implementation-stage"
+                ? undefined
+                : (id) => act("send-back", { ids: [id] })
+            }
             saving={saving || stintActive}
           />
         ))}

@@ -876,9 +876,54 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
   expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
   expect(within(conversation).getByText(/Tests · failed · Stale/)).toBeVisible();
+  expect(within(conversation).getByText("10 ms")).toBeVisible();
+  expect(within(conversation).getByText("failed")).toBeVisible();
+  expect(within(conversation).getByRole("link", { name: "Full output: Tests" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/checks/output?"),
+  );
   expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
   expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
   expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("the conversation records approval over failed checks", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const review = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+  };
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "ship";
+  item.column = "ship";
+  item.activeStint = null;
+  item.stints = [summarizeStint(review)];
+  item.stages.review = {
+    approved: {
+      by: "Developer",
+      at: "2026-10-26T12:00:00Z",
+      commit: "abcdef0",
+      failedChecks: { reason: "Known failure", checks: [{ name: "Test", commit: "1234567" }] },
+    },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  expect(conversation.getByText("Known failure")).toBeVisible();
+  expect(conversation.getByText(/Test.*1234567/)).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

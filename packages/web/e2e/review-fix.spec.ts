@@ -106,7 +106,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => !!socket).toBe(true);
         await page.getByRole("button", { name: t.stints.openReview, exact: true }).click();
         const dialog = page.getByRole("dialog");
-        const send = dialog.getByRole("button", { name: t.review.diff.sendBack });
+        const send = dialog.getByRole("button", { name: t.review.diff.sendBack, exact: true });
         await expect(send).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("review.png") });

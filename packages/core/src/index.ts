@@ -118,6 +118,7 @@ export {
 export { githubTicketsDependencyReady, type GateCondition } from "./gate-output.js";
 export {
   evidenceStale,
+  failedChecksApproval,
   latestReviewStint,
   type EvidenceContext,
   type ReviewGateCondition,

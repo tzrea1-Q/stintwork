@@ -312,6 +312,16 @@ function Segment({
             typeof approval.commit !== "string"
           )
             return null;
+          const failedChecks = "failedChecks" in approval ? approval.failedChecks : undefined;
+          const exception =
+            failedChecks &&
+            typeof failedChecks === "object" &&
+            "reason" in failedChecks &&
+            typeof failedChecks.reason === "string" &&
+            "checks" in failedChecks &&
+            Array.isArray(failedChecks.checks)
+              ? { reason: failedChecks.reason, checks: failedChecks.checks }
+              : undefined;
           return (
             <div className="my-6 space-y-2 text-center text-sm text-muted-foreground">
               {next && (
@@ -335,6 +345,24 @@ function Segment({
                 <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
                 <code>{approval.commit.slice(0, 7)}</code>
               </p>
+              {exception && (
+                <div>
+                  <p>{state.t.conversation.closeStage.failedChecksApproved}</p>
+                  {exception.checks.map((check: unknown) =>
+                    check &&
+                    typeof check === "object" &&
+                    "name" in check &&
+                    "commit" in check &&
+                    typeof check.name === "string" &&
+                    typeof check.commit === "string" ? (
+                      <p key={JSON.stringify([check.name, check.commit])}>
+                        {check.name} · {check.commit}
+                      </p>
+                    ) : null,
+                  )}
+                  <p className="whitespace-pre-wrap">{exception.reason}</p>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -623,16 +651,30 @@ export function Conversation({
                       state={state}
                       last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
                     />
-                    {stint.kind === "fix" &&
-                      stint.checkpointCommit &&
-                      item.checks
-                        ?.filter((check) => check.commit === stint.checkpointCommit)
-                        .map((check) => (
-                          <li key={check.name} className="py-2 text-sm text-muted-foreground">
-                            {check.name} · {t.review.checks.statuses[check.status]}
-                            {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
-                          </li>
-                        ))}
+                    {index === segments.length - 1 &&
+                      item.checks?.map((check) => (
+                        <li key={check.name} className="py-2 text-sm text-muted-foreground">
+                          {check.name} · {t.review.checks.statuses[check.status]}
+                          {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
+                          {" · "}
+                          <span>{t.review.checks.duration(check.durationMs)}</span>
+                          {check.status === "failed" && (
+                            <>
+                              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                                {check.outputExcerpt.split("\n").slice(-10).join("\n")}
+                              </pre>
+                              <a
+                                className="underline"
+                                href={`/api/work-items/${encodeURIComponent(item.slug)}/checks/output?name=${encodeURIComponent(check.name)}&commit=${encodeURIComponent(check.commit)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {t.review.checks.fullOutput(check.name)}
+                              </a>
+                            </>
+                          )}
+                        </li>
+                      ))}
                   </Fragment>
                 ))}
               </ol>

@@ -10,6 +10,7 @@ import {
   indexProject,
   createMemoryRepoFiles,
   gateReadiness,
+  githubGateIncludesTickets,
 } from "@stintwork/core";
 import { Hono } from "hono";
 import { afterEach, expect, test } from "vitest";
@@ -63,6 +64,7 @@ async function setup(
   withWorktree = false,
   beforePublish = "",
   beforeRead = "",
+  failedReviewChecks = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), "github-gates-"));
   roots.push(root);
@@ -189,7 +191,28 @@ async function setup(
     },
     (_project, current) => {
       evidenceReads++;
-      current.workItems[0].reviewEvidenceError = "Evidence changed";
+      const item = current.workItems[0];
+      if (!failedReviewChecks) {
+        item.reviewEvidenceError = "Evidence changed";
+        return;
+      }
+      const commit = git("rev-parse", "HEAD");
+      item.headCommit = commit;
+      item.riskyPaths = [];
+      item.memoryProposals = [];
+      item.checkCommands = [{ name: "Test", command: "test" }];
+      item.checks = [
+        {
+          name: "Test",
+          command: "test",
+          status: "failed",
+          commit,
+          durationMs: 1,
+          outputExcerpt: "failed",
+        },
+      ];
+      item.checkExecution = null;
+      item.stints[0].findings = { commit, findings: [] };
     },
   );
   if (initialStage) {
@@ -202,6 +225,9 @@ async function setup(
       0,
       stages.findIndex(({ id }) => id === initialStage),
     );
+    const ticketsDigest = failedReviewChecks
+      ? await githubEvidenceDigest({ parentId: "I_1", body: "Spec", tickets: [] }, true)
+      : digest;
     await saveGithubWorkflow(
       root,
       discovery,
@@ -209,7 +235,7 @@ async function setup(
       "feature",
       initialStage,
       (text) =>
-        `${text}stages:\n${previous.map(({ id }) => `  ${id}:\n    approved:\n      at: '2026-01-01T00:00:00Z'\n      remote: { version: 1, parentId: I_1, digest: '${digest}' }\n`).join("")}`,
+        `${text}stages:\n${previous.map(({ id }) => `  ${id}:\n    approved:\n      at: '2026-01-01T00:00:00Z'\n      remote: { version: 1, parentId: I_1, digest: '${githubGateIncludesTickets(stages, id) ? ticketsDigest : digest}' }\n`).join("")}`,
     );
   }
   const reviewedHead = withWorktree
@@ -217,7 +243,7 @@ async function setup(
     : git("rev-parse", "HEAD");
   const reviewedDigest = await githubEvidenceDigestV3(
     { parentId: "I_1", body: "Spec", tickets: [] },
-    false,
+    failedReviewChecks,
   );
   const request = (
     body: {
@@ -225,6 +251,7 @@ async function setup(
       reviewedDigest: string;
       reviewedHead: string;
       confirmUnresolved?: boolean;
+      failedChecksReason?: string;
     } = { stage: "clarify", reviewedDigest, reviewedHead },
     action = "approve",
   ) =>
@@ -255,6 +282,39 @@ async function setup(
   };
 }
 const path = ".stintwork/github/example/project/1/workflow.yaml";
+
+test("GitHub Review approval records failed checks with a reason", async () => {
+  const { request, git, reviewedHead, reviewedDigest } = await setup(
+    {},
+    "review",
+    false,
+    "",
+    "",
+    true,
+  );
+  const denied = await request({
+    stage: "review",
+    reviewedHead,
+    reviewedDigest,
+    failedChecksReason: " ",
+  });
+  expect(denied.status).toBe(409);
+  expect(await denied.json()).toMatchObject({ code: "failed-checks-reason-required" });
+  const approved = await request({
+    stage: "review",
+    reviewedHead,
+    reviewedDigest,
+    failedChecksReason: "Known failure",
+  });
+  expect(approved.status, await approved.clone().text()).toBe(200);
+  const record = parse(git("show", `HEAD:${path}`)).stages.review.approved;
+  expect(record.failedChecks).toEqual({
+    reason: "Known failure",
+    checks: [{ name: "Test", commit: reviewedHead }],
+  });
+  expect(git("log", "-1", "--format=%B")).toContain("Known failure");
+  expect(git("log", "-1", "--format=%B")).toContain(reviewedHead);
+});
 
 test("historical v2 approval becomes stale on a ticket comment while v3 stays current", async () => {
   const child = {

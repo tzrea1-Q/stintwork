@@ -164,6 +164,20 @@ test("configured shell commands replace defaults; failures and bounded excerpts 
   expect(evidence.checks[0].outputExcerpt).toContain("status 7");
   expect(evidence.checks[0].outputExcerpt.length).toBeLessThanOrEqual(8192);
   expect(evidence.checks[1].outputExcerpt).toContain("configured");
+  const output = await tracked.project.app.request(
+    `${endpoint}/output?name=Fail&commit=${evidence.checks[0].commit}`,
+  );
+  expect(output.status).toBe(200);
+  const text = await output.text();
+  expect(text).toContain("x".repeat(10000));
+  expect(text).toContain("failure");
+  expect(
+    (
+      await tracked.project.app.request(
+        `${endpoint}/output?name=Other&commit=${evidence.checks[0].commit}`,
+      )
+    ).status,
+  ).toBe(404);
 });
 
 test("default discovery honours the root package manager and only the root's present scripts", async () => {
