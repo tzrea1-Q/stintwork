@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReviewDecision, type RiskyPath, riskyPathAccepted } from "@stintwork/core";
-import { AlertTriangle, FileText } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText } from "lucide-react";
 import { useState } from "react";
 import { useLanguage } from "./i18n/language";
 import { Button } from "./ui/Button";
@@ -27,11 +27,15 @@ export function RiskyPaths({
     <section aria-label={t.review.risks.label}>
       <Card>
         <CardHeader className="flex flex-row items-center gap-3">
-          <IconChip icon={AlertTriangle} tone="attention" />
-          <h3>{t.review.risks.heading}</h3>
+          {risks.length ? (
+            <IconChip icon={AlertTriangle} tone="attention" />
+          ) : (
+            <IconChip icon={CheckCircle2} tone="success" />
+          )}
+          <h3>{t.review.risks.label}</h3>
         </CardHeader>
         <CardContent>
-          <p>{t.review.risks.explanation}</p>
+          {!!risks.length && <p>{t.review.risks.explanation}</p>}
           {!risks.length && <p>{t.review.risks.empty}</p>}
           {risks.map((risk) => {
             const accepted = riskyPathAccepted(risk, decisions);
