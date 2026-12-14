@@ -1185,7 +1185,7 @@ test("overview defers gate details and agents while keeping summary and footer",
   }
 });
 
-test("mark shipped is in the header only for eligible local items and the empty footer is omitted", async () => {
+test("mark shipped is in the header only for eligible local items and the conversation has permission controls", async () => {
   const user = userEvent.setup();
   const item = indexProject(
     createMemoryRepoFiles({
@@ -1194,7 +1194,7 @@ test("mark shipped is in the header only for eligible local items and the empty 
     { name: "Project" },
   ).workItems[0];
   const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
-  expect(document.querySelector(".drawer-footer")).toBeNull();
+  expect(screen.getByRole("button", { name: "Permission level" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "More actions" }));
   expect(screen.getByRole("menuitem", { name: "Mark as shipped" })).toBeVisible();
   await user.keyboard("{Escape}");

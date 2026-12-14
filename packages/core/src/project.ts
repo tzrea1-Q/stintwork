@@ -91,6 +91,7 @@ export type ProjectSnapshot = {
     milestone?: string;
     stints: StintSummary[];
     activeStint: Stint | null;
+    permissionLevel?: PermissionLevel;
     nextStart?: StartIntent;
     sendBackReason?: "no-implementation-stage";
     reviewRound?: {

@@ -684,9 +684,11 @@ function BriefPreviewSheet({
                             setCancelled(false);
                           }}
                         />
-                        {permissionLevel !== projectDefault && (
-                          <PermissionMenu value={permissionLevel} onChange={setPermissionLevel} />
-                        )}
+                        <PermissionMenu
+                          value={permissionLevel}
+                          onChange={setPermissionLevel}
+                          disabled={starting}
+                        />
                         {selectedAgent && (
                           <Badge
                             className="shrink-0 whitespace-nowrap"

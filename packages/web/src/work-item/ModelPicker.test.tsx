@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { codexProfile, claudeProfile } from "../../../agents/src/profiles";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, PermissionMenu } from "./ModelPicker";
 
 const options = [
   {
@@ -122,11 +122,20 @@ test("search, model and effort choices, speed, permission and favourites", async
       permissionLevel: "ask" | "edit-freely" | "autonomous";
     }>({ agent: "codex", permissionLevel: "ask" });
     return (
-      <ModelPicker agents={[codexProfile, claudeProfile]} value={choice} onChange={setChoice} />
+      <>
+        <ModelPicker agents={[codexProfile, claudeProfile]} value={choice} onChange={setChoice} />
+        <PermissionMenu
+          value={choice.permissionLevel}
+          onChange={(permissionLevel) => setChoice({ ...choice, permissionLevel })}
+        />
+      </>
     );
   }
   render(<Picker />);
   const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  await user.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
+  expect(screen.getByRole("button", { name: "Permission level" })).toHaveTextContent("Autonomous");
   await user.click(screen.getByRole("button", { name: "Model" }));
   const search = screen.getByRole("searchbox", { name: "Search models" });
   await waitFor(() => expect(screen.getByRole("option", { name: /Alpha/ })).toBeVisible());
@@ -138,8 +147,6 @@ test("search, model and effort choices, speed, permission and favourites", async
   await user.click(screen.getByRole("radio", { name: "High" }));
   await user.click(screen.getByRole("radio", { name: "Fast" }));
   expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("High");
-  await user.click(screen.getByRole("button", { name: "Permission level" }));
-  await user.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
   const list = screen.getByRole("listbox", { name: "Model" });
   await user.click(within(list).getByRole("button", { name: "Add to favourites" }));
   expect(JSON.parse(localStorage.getItem("stintwork.modelPicker") ?? "{}").favourites).toHaveLength(

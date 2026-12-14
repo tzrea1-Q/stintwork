@@ -655,14 +655,17 @@ for (const language of ["en", "zh-CN"] as const) {
             testInfo,
             "brief-model-open",
           );
+          await page.keyboard.press("Escape");
+          await expect(agent).toBeFocused();
           await page.getByRole("button", { name: t.conversation.settingsPermission }).click();
           await expect(
             page.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.ask) }),
           ).toBeVisible();
           await page.keyboard.press("Escape");
           await expect(page.locator('[role="menu"]')).toBeHidden();
-          await page.keyboard.press("Escape");
-          await expect(agent).toBeFocused();
+          await expect(
+            page.getByRole("button", { name: t.conversation.settingsPermission }),
+          ).toBeFocused();
           await expect(dialog).toBeVisible();
           await reachable(page, start);
           const content = dialog.locator(".brief-preview-content");

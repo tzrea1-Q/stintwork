@@ -5,6 +5,73 @@ import { expect, test, vi } from "vitest";
 import { Board } from "../../Board";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { claudePlan } from "../../plan-test-fixtures";
+import { LanguageProvider } from "../../i18n/language";
+
+test("a conversation without a stint changes the work item permission with the keyboard", async () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].permissionLevel = "ask";
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  expect(screen.getByText("Replies open once a stint starts.")).toBeVisible();
+  const button = await screen.findByRole("button", { name: "Permission level" });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByText("Ask before changes and commands.")).toBeVisible();
+  await userEvent.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/work-items/recovery/permission-level",
+      expect.objectContaining({ body: '{"permissionLevel":"autonomous"}' }),
+    ),
+  );
+  await waitFor(() => expect(button).toHaveFocus());
+  await waitFor(() => expect(button).toHaveTextContent("Autonomous"));
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("a failed idle permission change keeps the previous choice visible", async () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].permissionLevel = "ask";
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 409 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const button = await screen.findByRole("button", { name: "Permission level" });
+  await userEvent.click(button);
+  await userEvent.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
+  expect(await screen.findByText("Could not send the action. Try again.")).toHaveAttribute(
+    "role",
+    "alert",
+  );
+  expect(button).toHaveTextContent("Ask");
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("the idle composer explains replies in Chinese", async () => {
+  localStorage.setItem("stintwork.language", "zh-CN");
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  snapshot.workItems[0].activeStint = null;
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(
+    <LanguageProvider>
+      <Board snapshot={snapshot} />
+    </LanguageProvider>,
+  );
+  expect(await screen.findByText("Stint 开始后即可回复。")).toBeVisible();
+  view.unmount();
+  vi.restoreAllMocks();
+  localStorage.removeItem("stintwork.language");
+  window.history.replaceState(null, "", "/");
+});
 
 test("plan approval uses the applied stint permission level rather than a pending change", async () => {
   const stint = {

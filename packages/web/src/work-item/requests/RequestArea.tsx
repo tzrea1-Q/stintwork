@@ -11,6 +11,7 @@ import {
   permissionPlanDetails,
   stintSettings,
   isPermissionLevel,
+  type PermissionLevel,
 } from "@stintwork/core";
 import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
@@ -21,6 +22,7 @@ import { MemoryProposal } from "../../MemoryProposal";
 import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
+import { ModelPicker, PermissionMenu } from "../ModelPicker";
 import { CloseStageCard } from "./CloseStageCard";
 import { NextStartBanner } from "./NextStartBanner";
 import { SequenceBanner } from "./SequenceBanner";
@@ -31,6 +33,64 @@ import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
 import { ShipActions } from "../../ShipActions";
+
+function IdleComposer({ state }: { state: DrawerState }) {
+  const { item, t } = state;
+  const current =
+    item.permissionLevel ??
+    item.nextStart?.settings.permissionLevel ??
+    state.projectPermissionLevel ??
+    "edit-freely";
+  const [level, setLevel] = useState<PermissionLevel>(current);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => setLevel(current), [current]);
+  const agent = item.nextStart?.agent ?? item.stints.at(-1)?.agent ?? state.agents[0]?.id ?? "";
+  const locked =
+    item.nextStart && ["ready", "starting", "uncertain"].includes(item.nextStart.state);
+  async function change(value: PermissionLevel) {
+    if (pending) return;
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch(
+        `/api/work-items/${encodeURIComponent(item.slug)}/permission-level`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ permissionLevel: value }),
+        },
+      );
+      if (!response.ok) throw new Error();
+      setLevel(value);
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="shrink-0 rounded-lg border border-input bg-background p-2" data-composer-footer>
+      <p className="whitespace-nowrap px-2 pt-1 text-sm text-muted-foreground">
+        {t.conversation.repliesAfterStart}
+      </p>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1" data-composer-controls>
+        <ModelPicker
+          agents={state.agents}
+          value={{ ...item.nextStart?.settings, agent, permissionLevel: level }}
+          onChange={() => {}}
+          disabled
+        />
+        <PermissionMenu
+          value={level}
+          disabled={!!locked}
+          onChange={(value) => void change(value)}
+        />
+      </div>
+      {error && <p role="alert">{t.conversation.actionFailed}</p>}
+    </div>
+  );
+}
 
 export function RequestArea({
   state,
@@ -290,7 +350,7 @@ export function RequestArea({
           </ComposerBanner.Attachment>
         )}
       </section>
-      {active && (
+      {active ? (
         <div className="shrink-0">
           <Composer
             key={active.id}
@@ -298,7 +358,6 @@ export function RequestArea({
             recoveryBlocked={item.recoveryCleanupBlocked}
             agent={agentName(active.agent, state.agents)}
             agents={state.agents}
-            projectPermissionLevel={state.projectPermissionLevel}
             onOptimisticReply={onOptimisticReply}
             question={
               current?.kind === "question"
@@ -307,6 +366,8 @@ export function RequestArea({
             }
           />
         </div>
+      ) : (
+        <IdleComposer key={item.slug} state={state} />
       )}
     </div>
   );

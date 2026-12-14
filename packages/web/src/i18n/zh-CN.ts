@@ -839,6 +839,7 @@ export const zhCN: Catalog = {
     settingsEffort: "推理强度",
     settingsNextTurn: "从下一轮开始生效。",
     settingsAfterTurn: "本轮结束后生效。",
+    repliesAfterStart: "Stint 开始后即可回复。",
     settingsCarried: "从下一个 Stint 开始生效",
     settingsApplied: "已生效",
     sequence: {
@@ -1104,8 +1105,8 @@ export const zhCN: Catalog = {
       agents: "Agent",
       permissionDescriptions: {
         ask: "更改和命令前先询问。",
-        "edit-freely": "自由编辑文件，执行命令前询问。",
-        autonomous: "无需询问即可开展工作。",
+        "edit-freely": "自由编辑和安全命令，其他操作先询问。",
+        autonomous: "常规操作无需询问。",
       },
       favourites: "收藏",
       favourite: "添加收藏",

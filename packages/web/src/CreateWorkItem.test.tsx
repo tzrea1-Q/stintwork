@@ -128,7 +128,7 @@ test("sends the selected model, effort and speed with creation", async () => {
   });
 });
 
-test("permission selection returns focus to its trigger before Escape closes the model picker", async () => {
+test("permission selection returns focus and the separate model picker retains its Escape behavior", async () => {
   const options = [
     { id: "model", name: "Model", currentValue: "a", options: [{ value: "a", name: "Alpha" }] },
   ];
@@ -149,6 +149,8 @@ test("permission selection returns focus to its trigger before Escape closes the
   await user.click(permission);
   await user.click(screen.getByRole("menuitemradio", { name: /^Autonomous/ }));
   await waitFor(() => expect(permission).toHaveFocus());
+  expect(model).toHaveAttribute("aria-expanded", "false");
+  await user.click(model);
   expect(model).toHaveAttribute("aria-expanded", "true");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(model).toHaveFocus());

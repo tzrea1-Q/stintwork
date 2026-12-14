@@ -15,7 +15,7 @@ import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { SelectField } from "./ui/SelectField";
 import { Textarea } from "./ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
-import { ModelPicker } from "./work-item/ModelPicker";
+import { ModelPicker, PermissionMenu } from "./work-item/ModelPicker";
 import type { Choice } from "./work-item/useModelPreferences";
 
 function errorFieldFor(cause: unknown): "title" | "slug" | "form" {
@@ -348,17 +348,26 @@ export function CreateWorkItem({
             {firstStage?.skill && (
               <div className="grid gap-1 text-sm">
                 {t.stints.modelPicker.model}
-                <ModelPicker
-                  agents={snapshot.agents}
-                  agentName={agentName(agent, snapshot.agents)}
-                  value={choice}
-                  onChange={(choice) => setAgentChoice({ workflow, choice })}
-                  onModelNameChange={(agent, model, name) =>
-                    setPickedModelName({ agent, model, name })
-                  }
-                  disabled={saving}
-                  deferCatalog
-                />
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <ModelPicker
+                    agents={snapshot.agents}
+                    agentName={agentName(agent, snapshot.agents)}
+                    value={choice}
+                    onChange={(choice) => setAgentChoice({ workflow, choice })}
+                    onModelNameChange={(agent, model, name) =>
+                      setPickedModelName({ agent, model, name })
+                    }
+                    disabled={saving}
+                    deferCatalog
+                  />
+                  <PermissionMenu
+                    value={choice.permissionLevel}
+                    onChange={(permissionLevel) =>
+                      setAgentChoice({ workflow, choice: { ...choice, permissionLevel } })
+                    }
+                    disabled={saving}
+                  />
+                </div>
               </div>
             )}
             <label htmlFor={`${selectId}-workflow`}>

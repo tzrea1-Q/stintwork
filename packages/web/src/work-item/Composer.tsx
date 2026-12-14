@@ -14,7 +14,6 @@ import {
   stintConfigOptions,
   isPermissionLevel,
   type AgentProfile,
-  type PermissionLevel,
   type Stint,
   type StintSetting,
 } from "@stintwork/core";
@@ -30,7 +29,6 @@ export function Composer({
   stint,
   agent,
   agents = [],
-  projectPermissionLevel = "edit-freely",
   mode = "plain",
   question,
   recoveryBlocked = false,
@@ -39,7 +37,6 @@ export function Composer({
   stint: Stint;
   agent: string;
   agents?: readonly AgentProfile[];
-  projectPermissionLevel?: PermissionLevel;
   recoveryBlocked?: boolean;
   mode?: "plain" | "reply" | "finish";
   question?: {
@@ -82,6 +79,7 @@ export function Composer({
   const selectedLevel = settings.pending.permissionLevel ?? settings.applied.permissionLevel;
   const level = isPermissionLevel(selectedLevel) ? selectedLevel : "edit-freely";
   async function changeSetting(setting: StintSetting, value: string) {
+    if (settingsPending) return;
     setSettingsPending(true);
     setError("");
     try {
@@ -516,16 +514,9 @@ export function Composer({
           )}
         <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
           <div
-            className="flex min-w-0 flex-1 items-center justify-end gap-1 text-xs text-muted-foreground"
+            className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-muted-foreground"
             data-composer-controls
           >
-            {level !== projectPermissionLevel && (
-              <PermissionMenu
-                value={level}
-                disabled={settingsPending || !!closed}
-                onChange={(value) => void changeSetting("permissionLevel", value)}
-              />
-            )}
             <ModelPicker
               agents={agents}
               agentName={agent}
@@ -563,6 +554,11 @@ export function Composer({
                 )
                   void changeSetting("speed", choice.speed);
               }}
+            />
+            <PermissionMenu
+              value={level}
+              disabled={!!closed}
+              onChange={(value) => void changeSetting("permissionLevel", value)}
             />
             {Object.keys(settings.pending).length > 0 && (
               <span id={pendingDescription} role="status" className="shrink-0 whitespace-nowrap">

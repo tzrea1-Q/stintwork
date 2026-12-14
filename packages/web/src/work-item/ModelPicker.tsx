@@ -361,9 +361,7 @@ export function ModelPicker({
           <ModelPickerFooter
             option={speedOption}
             speed={value.speed}
-            level={value.permissionLevel}
             changeSpeed={(next) => change("speed", next)}
-            changePermission={(next) => change("permissionLevel", next)}
           />
         </TooltipProvider>
       </PopoverContent>

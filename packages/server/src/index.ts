@@ -32,7 +32,8 @@ import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
-import { readStartIntent } from "./next-start.js";
+import { readStartIntent, readWorkItemPermission } from "./next-start.js";
+import { nextStartSettings } from "./next-start-settings.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { itemSequence } from "./sequence-status.js";
 import { reviewRound } from "./review-round.js";
@@ -460,6 +461,15 @@ export function createProjectServer(
     for (const item of snapshot.workItems) {
       try {
         item.nextStart = readStartIntent(root, item.slug);
+        item.permissionLevel =
+          readWorkItemPermission(root, item.slug) ??
+          nextStartSettings(
+            sequenceStints.filter((stint) => stint.workItem === item.slug),
+            sequenceStints,
+            item.nextStart?.agent ?? "",
+            snapshot.permissionLevel ?? "edit-freely",
+            undefined,
+          ).permissionLevel;
       } catch {
         /* Keep the snapshot available if the intent is damaged. */
       }

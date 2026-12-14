@@ -115,13 +115,13 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.getByRole("radio", { name: "High" }).click();
         await page.getByRole("radio", { name: t.stints.modelPicker.fast }).click();
         await page.getByRole("button", { name: t.stints.modelPicker.favourite }).click();
+        await page.keyboard.press("Escape");
         await page.getByRole("button", { name: t.conversation.settingsPermission }).click();
         await page
           .getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.ask) })
           .click();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("model-picker.png") });
-        await page.keyboard.press("Escape");
         await brief.getByRole("button", { name: t.stints.start, exact: true }).click();
         await expect
           .poll(() => submitted)

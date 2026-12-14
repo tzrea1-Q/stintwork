@@ -93,17 +93,18 @@ test.each(["picker", "permission"] as const)(
     const stint = { ...recoveryStint("resumed"), events: [], waiting: false };
     const user = userEvent.setup();
     render(<Composer stint={stint} agent="Codex" agents={[codexProfile]} />);
-    await user.click(screen.getByRole("button", { name: "Model" }));
-    const search = screen.getByRole("searchbox", { name: "Search models" });
     if (overlay === "permission") {
       await user.click(screen.getByRole("button", { name: "Permission level" }));
       expect(screen.getByRole("menu")).toBeVisible();
-    }
+    } else await user.click(screen.getByRole("button", { name: "Model" }));
     await user.keyboard("{Escape}");
     if (overlay === "permission") {
       await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-      expect(search).toBeVisible();
-    } else await waitFor(() => expect(search).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Permission level" })).toHaveFocus();
+    } else
+      await waitFor(() =>
+        expect(screen.queryByRole("searchbox", { name: "Search models" })).not.toBeInTheDocument(),
+      );
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
     expect(screen.getByRole("button", { name: "Stop current turn" })).toBeVisible();
     fetcher.mockRestore();
@@ -329,6 +330,13 @@ for (const language of ["en", "zh-CN"] as const) {
       t.conversation.settingsNextTurn,
     );
     await userEvent.click(screen.getByRole("button", { name: t.conversation.settingsPermission }));
+    for (const level of ["ask", "edit-freely", "autonomous"] as const) {
+      const option = screen.getByRole("menuitemradio", {
+        name: `${t.stints.permissionLevels[level]} ${t.stints.modelPicker.permissionDescriptions[level]}`,
+      });
+      expect(option).toBeVisible();
+      expect(option.querySelector("svg")).toBeInTheDocument();
+    }
     await userEvent.click(
       screen.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.autonomous) }),
     );
@@ -346,23 +354,37 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("permission levels have distinct icons and keep pending text accessible", () => {
+test("permission levels have distinct icons and keep pending text accessible", async () => {
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
   const view = render(<Composer stint={stint} agent="Codex" />);
   const permission = () => screen.getByRole("button", { name: "Permission level" });
-  expect(screen.queryByRole("button", { name: "Permission level" })).toBeNull();
+  expect(permission().querySelector(".lucide-file-pen-line")).toBeInTheDocument();
   const requested = (value: string) => ({
     type: "other" as const,
     kind: "settings_requested",
     update: { setting: "permissionLevel", value },
   });
   view.rerender(<Composer stint={{ ...stint, events: [requested("ask")] }} agent="Codex" />);
-  expect(permission().querySelector(".lucide-shield-question")).toBeInTheDocument();
+  expect(permission().querySelector(".lucide-lock")).toBeInTheDocument();
+  await userEvent.click(permission());
+  expect(
+    screen.getByRole("menuitemradio", { name: /^Ask / }).querySelector(".lucide-lock"),
+  ).toBeInTheDocument();
+  expect(
+    screen
+      .getByRole("menuitemradio", { name: /^Edit freely / })
+      .querySelector(".lucide-file-pen-line"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("menuitemradio", { name: /^Autonomous / }).querySelector(".lucide-shield-off"),
+  ).toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
   expect(screen.getByTitle("Applies from the next turn.")).toHaveTextContent(
     "Applies from the next turn.",
   );
   view.rerender(<Composer stint={{ ...stint, events: [requested("autonomous")] }} agent="Codex" />);
-  expect(permission().querySelector(".lucide-shield-check")).toBeInTheDocument();
+  expect(permission().querySelector(".lucide-shield-off")).toBeInTheDocument();
+  expect(permission().parentElement).toHaveClass("gap-2");
 });
 
 test("queued model remains selected in a refreshed stint snapshot", () => {

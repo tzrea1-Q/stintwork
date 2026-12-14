@@ -21,6 +21,7 @@ import {
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
@@ -515,10 +516,40 @@ export function createAgentLauncher(
                 receipt.respond(response);
                 return response;
               }
-              const targets = permissionPaths(policy.autoAnswer, request.toolCall, cwd);
+              const temporaryRoot = tmpdir();
+              const resolvedTemporaryRoot = await realpath(temporaryRoot).catch(
+                () => temporaryRoot,
+              );
+              const temporaryDirectories =
+                policy.autoAnswer === "edit-freely"
+                  ? [...new Set([temporaryRoot, resolvedTemporaryRoot, "/tmp", "/private/tmp"])]
+                  : [];
+              const targets = permissionPaths(
+                policy.autoAnswer,
+                request.toolCall,
+                cwd,
+                temporaryDirectories,
+              );
+              const existingTemporaryDirectories = (
+                await Promise.all(
+                  temporaryDirectories.map(async (directory) =>
+                    (await realpath(directory).catch(() => null)) ? directory : null,
+                  ),
+                )
+              ).filter((directory): directory is string => directory !== null);
               const inside =
                 targets &&
-                (await Promise.all(targets.map((path) => safePath(path, [cwd]))).then(
+                (await Promise.all(
+                  targets.map((path) => {
+                    const inside = relative(resolve(cwd), path);
+                    return safePath(
+                      path,
+                      inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside)
+                        ? [cwd]
+                        : existingTemporaryDirectories,
+                    );
+                  }),
+                ).then(
                   () => true,
                   () => false,
                 ));

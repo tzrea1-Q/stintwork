@@ -19,6 +19,7 @@ test.each([
   "old-blocked",
   "old-failed",
   "retry",
+  "permission-no-stint",
   "recover-ready",
   "recover-starting",
   "recover-found",
@@ -138,6 +139,7 @@ test.each([
       scenario === "old-blocked" ||
       scenario === "old-failed" ||
       scenario === "retry" ||
+      scenario === "permission-no-stint" ||
       scenario === "recover-ready" ||
       scenario === "recover-starting" ||
       scenario === "recover-uncertain" ||
@@ -273,6 +275,7 @@ test.each([
       scenario === "old-blocked" ||
       scenario === "old-failed" ||
       scenario === "retry" ||
+      scenario === "permission-no-stint" ||
       scenario === "recover-ready" ||
       scenario === "recover-starting" ||
       scenario === "recover-uncertain" ||
@@ -415,7 +418,21 @@ test.each([
         ).toHaveLength(2);
         return;
       }
-      if (scenario === "retry") {
+      if (scenario === "retry" || scenario === "permission-no-stint") {
+        if (scenario === "permission-no-stint") {
+          expect(
+            (
+              await post("/api/work-items/first/permission-level", {
+                permissionLevel: "autonomous",
+              })
+            ).status,
+          ).toBe(200);
+          expect(
+            (await (await project.app.request("/api/project")).json()).workItems.find(
+              (item: { slug: string }) => item.slug === "first",
+            ).permissionLevel,
+          ).toBe("autonomous");
+        }
         vi.spyOn(systemProcesses, "read").mockReturnValue([]);
         const retries = await Promise.all([
           post("/api/work-items/first/next-start/retry", {}),
@@ -432,6 +449,14 @@ test.each([
         expect(
           (await (await project.app.request("/api/work-items/first/next-start")).json()).attempts,
         ).toHaveLength(2);
+        if (scenario === "permission-no-stint") {
+          const next = await (await project.app.request("/api/work-items/first/next-start")).json();
+          expect(next.settings.permissionLevel).toBe("autonomous");
+          expect(
+            (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.brief
+              .permissionLevel,
+          ).toBe("autonomous");
+        }
         return;
       }
       const manual = await post("/api/stints", {
@@ -605,6 +630,20 @@ test("an existing work item without an intent stays inert on server startup", as
     await server.app.request("/api/project");
     expect(launch).not.toHaveBeenCalled();
     expect(await (await server.app.request("/api/work-items/first/next-start")).json()).toBeNull();
+    const project = server;
+    const choose = (permissionLevel: string) =>
+      project.app.request("/api/work-items/first/permission-level", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ permissionLevel }),
+      });
+    expect((await choose("invalid")).status).toBe(400);
+    expect((await choose("ask")).status).toBe(200);
+    expect(
+      (await (await server.app.request("/api/project")).json()).workItems.find(
+        (item: { slug: string }) => item.slug === "first",
+      ).permissionLevel,
+    ).toBe("ask");
   } finally {
     await server?.stop();
     await rm(root, { recursive: true, force: true });

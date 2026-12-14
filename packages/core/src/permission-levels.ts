@@ -101,6 +101,7 @@ export function permissionPaths(
   level: PermissionLevel,
   tool: PermissionToolCall,
   worktree: string,
+  temporaryDirectories: readonly string[] = [],
 ): string[] | null {
   if (level === "ask" || !worktree.startsWith("/")) return null;
   const input =
@@ -133,7 +134,7 @@ export function permissionPaths(
   if (kind === "execute" && level === "edit-freely") {
     // Claude keeps its shell inside the project; relative paths safe from the worktree root stay inside from any subdirectory.
     if (input.sandbox_permissions === "require_escalated" || input.network === true) return null;
-    const targets = safeCommandPaths(input.command ?? input.CommandLine);
+    const targets = safeCommandPaths(input.command ?? input.CommandLine, temporaryDirectories);
     if (targets === null) return null;
     paths.push(...targets);
   } else if (kind === "execute") {
@@ -166,11 +167,20 @@ export function permissionPaths(
     }
   } else if (paths.length === 1 || input.command !== undefined) return null;
   const boundary = absolutePath(worktree, worktree);
+  const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
   const targets = paths.map((path) => absolutePath(path, cwd));
+  if (!inside(targets[0], boundary)) return null;
   if (kind === "edit" && targets.every((path) => path === absolutePath(cwd, cwd))) return null;
   return paths.every(
     (path) => path.length > 0 && !/[\0$`~\\]/.test(path) && !path.split("/").includes(".."),
-  ) && targets.every((path) => path === boundary || path.startsWith(`${boundary}/`))
+  ) &&
+    targets.every(
+      (path) =>
+        inside(path, boundary) ||
+        (kind === "execute" &&
+          level === "edit-freely" &&
+          temporaryDirectories.some((root) => inside(path, absolutePath(root, root)))),
+    )
     ? targets
     : null;
 }

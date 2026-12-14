@@ -51,10 +51,7 @@ export function Footer({
       nextPending ||
       item.sequence?.state === "paused" ||
       item.sequence?.state === "waiting");
-  const composer =
-    conversation &&
-    (!starting || item.hasCloseStageProgress) &&
-    (!!item.activeStint || requestsPending);
+  const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
     showStageAction &&
     !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&

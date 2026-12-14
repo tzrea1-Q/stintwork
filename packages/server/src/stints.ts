@@ -108,6 +108,8 @@ import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import {
   readStartIntent,
+  readWorkItemPermission,
+  writeWorkItemPermission,
   writeStartIntent,
   removeStartIntent,
   transitionStartIntent,
@@ -222,6 +224,11 @@ export function addStintRoutes(
 ) {
   const registry = options.agentRegistry ?? createAgentRegistry();
   const catalog = createModelCatalog(options.modelCatalogPath);
+  function workItemSettings(slug: string, ...args: Parameters<typeof nextStartSettings>) {
+    const settings = nextStartSettings(...args);
+    const permissionLevel = readWorkItemPermission(root, slug);
+    return permissionLevel ? { ...settings, permissionLevel } : settings;
+  }
   function agentForModel(model: string): string | undefined {
     const matches = [...registry.keys()].filter((agent) =>
       settingOption(catalog.entries[agent]?.options ?? [], "model")?.options.some(
@@ -984,7 +991,8 @@ export function addStintRoutes(
         targetStage: item.stage,
         ticket,
         agent,
-        settings: nextStartSettings(
+        settings: workItemSettings(
+          slug,
           history.filter((entry) => entry.workItem === slug),
           history,
           agent,
@@ -1262,7 +1270,8 @@ export function addStintRoutes(
       targetStage: item.stage,
       ticket: selection.ticket,
       agent,
-      settings: nextStartSettings(
+      settings: workItemSettings(
+        workItem,
         history,
         indexed.stints,
         agent,
@@ -1306,7 +1315,8 @@ export function addStintRoutes(
       cause: { stage: item.stage, commit: fix.checkpointCommit, reReview: { fixStintId: fix.id } },
       targetStage: item.stage,
       agent,
-      settings: nextStartSettings(
+      settings: workItemSettings(
+        fix.workItem,
         history.filter((entry) => entry.workItem === fix.workItem),
         history,
         agent,
@@ -1900,7 +1910,8 @@ export function addStintRoutes(
       }
       const history = indexStints(readProjectFiles().files).stints;
       const agent = choice.agent;
-      const settings = nextStartSettings(
+      const settings = workItemSettings(
+        slug,
         history.filter((stint) => stint.workItem === slug),
         history,
         agent,
@@ -2018,7 +2029,8 @@ export function addStintRoutes(
           kind: "fix",
           findingIds,
           agent,
-          settings: nextStartSettings(
+          settings: workItemSettings(
+            slug,
             history.filter((stint) => stint.workItem === slug),
             history,
             agent,
@@ -2514,7 +2526,8 @@ export function addStintRoutes(
               kind: "fix",
               findingIds: open.map((finding) => finding.id),
               agent,
-              settings: nextStartSettings(
+              settings: workItemSettings(
+                workItem,
                 history.filter((entry) => entry.workItem === workItem),
                 history,
                 agent,
@@ -2558,7 +2571,8 @@ export function addStintRoutes(
               cause: { stage: item.stage, commit: checkpointCommit, reReview: { fixStintId: id } },
               targetStage: item.stage,
               agent,
-              settings: nextStartSettings(
+              settings: workItemSettings(
+                workItem,
                 indexed.stints.filter((entry) => entry.workItem === workItem),
                 indexed.stints,
                 agent,
@@ -3268,6 +3282,53 @@ export function addStintRoutes(
     }
   });
 
+  app.post("/api/work-items/:slug/permission-level", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const body: unknown = await context.req.json().catch(() => null);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("permissionLevel" in body) ||
+      !isPermissionLevel(body.permissionLevel)
+    )
+      return context.json({ code: "invalid-settings" }, 400);
+    const slug = context.req.param("slug");
+    const item = resolveProjectSnapshot(
+      readProjectFiles(),
+      githubSource?.getSnapshot,
+    ).workItems.find((entry) => entry.slug === slug);
+    if (!item) return context.json({ code: "work-item-not-found" }, 404);
+    if (item.merged || item.activeStint || active.has(slug) || startingIntents.has(slug))
+      return context.json({ code: "start-in-progress" }, 409);
+    const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+    try {
+      const intent = readStartIntent(root, slug);
+      if (intent && ["ready", "starting", "uncertain"].includes(intent.state))
+        return context.json({ code: "start-in-progress" }, 409);
+      writeWorkItemPermission(root, slug, body.permissionLevel);
+      if (intent && ["blocked", "failed", "close-pending"].includes(intent.state))
+        writeStartIntent(root, {
+          ...intent,
+          settings: { ...intent.settings, permissionLevel: body.permissionLevel },
+          ...(intent.creationChoice
+            ? {
+                creationChoice: { ...intent.creationChoice, permissionLevel: body.permissionLevel },
+              }
+            : {}),
+        });
+    } finally {
+      release();
+    }
+    refresh();
+    return context.json({ permissionLevel: body.permissionLevel });
+  });
+
   app.post("/api/stints/:stintId/settings", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -3318,6 +3379,8 @@ export function addStintRoutes(
         ? undefined
         : settingOption(stintConfigOptions(stint.events), body.setting)?.currentValue);
     const cancel = settings.pending[body.setting] !== undefined && body.value === current;
+    if (body.setting === "permissionLevel" && isPermissionLevel(body.value))
+      writeWorkItemPermission(root, stint.workItem, body.value);
     state.appendConversation({
       type: "other",
       kind: cancel ? "settings_cancelled" : "settings_requested",
@@ -3761,7 +3824,8 @@ export function addStintRoutes(
       const explicitSettings = new Set(Object.keys(body));
       if (!cause) {
         const history = indexStints(readProjectFiles().files).stints;
-        const defaults = nextStartSettings(
+        const defaults = workItemSettings(
+          slug,
           history.filter((stint) => stint.workItem === slug),
           history,
           agentId,
@@ -4305,6 +4369,12 @@ export function addStintRoutes(
           };
           writeFileSync(path, `${JSON.stringify(coreTextWire(started))}\n`, { flag: "wx" });
           logCreated = true;
+          if (
+            !cause &&
+            explicitSettings.has("permissionLevel") &&
+            isPermissionLevel(body.permissionLevel)
+          )
+            writeWorkItemPermission(root, workItem.slug, body.permissionLevel);
           if (!cause) {
             const previous = readStartIntent(root, workItem.slug);
             if (

@@ -97,6 +97,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.getByRole("button", { name: "Codex", exact: true }).click();
         await page.getByRole("option", { name: /GPT-5\.5/ }).click();
         await page.getByRole("radio", { name: "High" }).click();
+        await page.keyboard.press("Escape");
         const permission = page.getByRole("button", {
           name: t.conversation.settingsPermission,
           exact: true,
@@ -109,6 +110,10 @@ for (const language of ["en", "zh-CN"] as const) {
           .click();
         await expect(page.getByRole("menu")).toHaveCount(0);
         await expect(permission).toBeFocused();
+        await expect(
+          dialog.getByRole("button", { name: t.stints.modelPicker.model, exact: true }),
+        ).toHaveAttribute("aria-expanded", "false");
+        await dialog.getByRole("button", { name: t.stints.modelPicker.model, exact: true }).click();
         await expect(
           dialog.getByRole("button", { name: t.stints.modelPicker.model, exact: true }),
         ).toHaveAttribute("aria-expanded", "true");

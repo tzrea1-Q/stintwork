@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isPermissionLevel } from "@stintwork/core";
+import { isPermissionLevel, type PermissionLevel } from "@stintwork/core";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -69,11 +69,16 @@ export function transitionStartIntent(intent: StartIntent, event: StartEvent): S
   throw new Error(`Invalid start intent transition: ${intent.state} -> ${event.type}`);
 }
 
-function pathFor(root: string, slug: string, create: boolean): string | undefined {
+function pathFor(
+  root: string,
+  slug: string,
+  create: boolean,
+  name = "next-start",
+): string | undefined {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug)) throw new Error("Invalid work item");
   if (create) ensureLocalIgnore(root);
   let directory = root;
-  for (const part of [".stintwork", "local", "next-start"]) {
+  for (const part of [".stintwork", "local", name]) {
     directory = join(directory, part);
     const stat = lstatSync(directory, { throwIfNoEntry: false });
     if (!stat) {
@@ -83,6 +88,31 @@ function pathFor(root: string, slug: string, create: boolean): string | undefine
       throw new Error("Invalid intent directory");
   }
   return join(directory, `${slug}.json`);
+}
+
+export function readWorkItemPermission(root: string, slug: string): PermissionLevel | undefined {
+  const path = pathFor(root, slug, false, "permission-level");
+  if (!path) return;
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Invalid permission file");
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+  if (!isPermissionLevel(value)) throw new Error("Invalid permission level");
+  return value;
+}
+
+export function writeWorkItemPermission(root: string, slug: string, value: PermissionLevel): void {
+  const path = pathFor(root, slug, true, "permission-level");
+  if (!path) throw new Error("Missing permission path");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error("Invalid permission file");
+  const temporary = `${path}-${randomUUID()}`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 export function readStartIntent(root: string, slug: string): StartIntent | undefined {

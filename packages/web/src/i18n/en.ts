@@ -838,6 +838,7 @@ export const en = {
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
     settingsAfterTurn: "Applies after this turn.",
+    repliesAfterStart: "Replies open once a stint starts.",
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
@@ -1122,8 +1123,8 @@ export const en = {
       agents: "Agents",
       permissionDescriptions: {
         ask: "Ask before changes and commands.",
-        "edit-freely": "Edit files and ask before commands.",
-        autonomous: "Work without asking for approval.",
+        "edit-freely": "Edits and safe commands; ask otherwise.",
+        autonomous: "Routine actions without asking.",
       },
       favourites: "Favourites",
       favourite: "Add to favourites",
