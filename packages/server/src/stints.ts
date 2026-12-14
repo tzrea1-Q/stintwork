@@ -3460,6 +3460,7 @@ export function addStintRoutes(
       context.req.param("requestId"),
       attemptId,
       body.action,
+      "optionId" in body && typeof body.optionId === "string" ? body.optionId : undefined,
       reply
         ? () => {
             state.appendConversation?.({

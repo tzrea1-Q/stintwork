@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { coreTextWire, coreText, errorText, CoreTextError, type CoreText } from "@stintwork/core";
+import {
+  coreTextWire,
+  coreText,
+  errorText,
+  CoreTextError,
+  permissionPlan,
+  type CoreText,
+} from "@stintwork/core";
 
 import type { AgentStintOptions } from "@stintwork/agents";
 import type { Hono } from "hono";
@@ -98,7 +105,14 @@ export function addStintPermissionRoute(app: Hono) {
         409,
       );
     const optionId = body.optionId;
-    if (permission.request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+    if (
+      permissionPlan(permission.request.toolCall.rawInput) !== undefined &&
+      permission.request.options.some(
+        (option) =>
+          option.optionId === optionId &&
+          (option.kind === "reject_once" || option.kind === "reject_always"),
+      )
+    )
       return context.json({ code: "plan-revision-required" }, 400);
     if (!permission.request.options.some((option) => option.optionId === optionId))
       return context.json(
@@ -126,19 +140,26 @@ export function addStintPermissionRoute(app: Hono) {
       requestId: string,
       attemptId: string | undefined,
       action: "implement" | "revise",
+      selectedOptionId?: string,
       beforeAnswer?: () => void,
     ) {
       const permission = pending.get(key(stintId, requestId, attemptId));
-      if (permission?.request.toolCall.kind !== "switch_mode")
+      if (!permission || permissionPlan(permission.request.toolCall.rawInput) === undefined)
         return { code: "permission-not-pending" as const };
       if (permission.answering) return { code: "permission-answering" as const };
-      const optionId = action === "implement" ? "implement_plan" : "revise_plan";
-      const option = permission.request.options.find(
-        (item) =>
-          item.optionId === optionId &&
-          item.kind === (action === "implement" ? "allow_once" : "reject_once"),
+      const options = permission.request.options.filter((item) =>
+        action === "implement"
+          ? item.kind === "allow_once" || item.kind === "allow_always"
+          : item.kind === "reject_once" || item.kind === "reject_always",
       );
+      const option =
+        selectedOptionId !== undefined
+          ? options.find((item) => item.optionId === selectedOptionId)
+          : (options.find(
+              (item) => item.kind === (action === "implement" ? "allow_once" : "reject_once"),
+            ) ?? (options.length === 1 ? options[0] : undefined));
       if (!option) return { code: "plan-option-unavailable" as const };
+      const optionId = option.optionId;
       beforeAnswer?.();
       permission.answering = true;
       permission.answer({ outcome: { outcome: "selected", optionId } });

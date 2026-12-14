@@ -12,6 +12,7 @@ import {
   type AgentProfile,
   pendingStintPermissions,
   pendingStintQuestions,
+  permissionPlanDetails,
   type Stint,
   type StintEvent,
   type StintToolContent,
@@ -169,7 +170,7 @@ function PermissionPrompt({
   const row = useRef<HTMLDivElement>(null);
   const identity = `permission:${JSON.stringify([stint.id, event.logicalRequestId ?? event.requestId])}`;
   useEffect(() => {
-    if (!conversation || !isPending || event.kind === "switch_mode") return;
+    if (!conversation || !isPending || permissionPlanDetails(event.details) !== undefined) return;
     const focus = () => {
       row.current?.scrollIntoView?.({ block: "nearest" });
       row.current
@@ -190,7 +191,7 @@ function PermissionPrompt({
       mounted = false;
       window.removeEventListener("stintwork:request", open);
     };
-  }, [conversation, isPending, event.kind, identity]);
+  }, [conversation, isPending, event.details, identity]);
 
   let outcome = event.automatic
     ? !replay && stint.status === "running"
@@ -231,7 +232,7 @@ function PermissionPrompt({
   }
   if (conversation) {
     const subject = permissionSubject(event, attachedTool, stint.events);
-    if (event.kind === "switch_mode")
+    if (permissionPlanDetails(event.details) !== undefined)
       return (
         <AnimatedDisclosure
           label={
@@ -544,7 +545,11 @@ export function StintStream({
       return null;
     if (event.type === "permission_delivery") return null;
     if (event.type === "conversation_state") return null;
-    if (conversation && event.type === "permission_request" && event.kind === "switch_mode") {
+    if (
+      conversation &&
+      event.type === "permission_request" &&
+      permissionPlanDetails(event.details) !== undefined
+    ) {
       const position = stint.events.indexOf(event);
       const previous = [...stint.events.slice(0, position)]
         .reverse()
@@ -572,7 +577,7 @@ export function StintStream({
         .find((entry) => entry.type !== "other" && entry.type !== "permission_delivery");
       const accepted =
         next?.type === "permission_request" &&
-        next.kind === "switch_mode" &&
+        permissionPlanDetails(next.details) !== undefined &&
         stint.events.some(
           (entry) =>
             entry.type === "permission" &&

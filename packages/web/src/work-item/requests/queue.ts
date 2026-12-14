@@ -5,6 +5,7 @@ import {
   gateStints,
   pendingStintPermissions,
   pendingStintQuestions,
+  permissionPlanDetails,
   type AttentionItem,
   type ProjectSnapshot,
   type WorkflowDefinitions,
@@ -47,7 +48,9 @@ export function developerRequests(
       })),
     );
   requests.push(
-    ...permissions.filter((request) => request.kind === "switch_mode").map(permissionRequest),
+    ...permissions
+      .filter((request) => permissionPlanDetails(request.details) !== undefined)
+      .map(permissionRequest),
   );
 
   const proposals =

@@ -4,6 +4,7 @@ import {
   coreText,
   stageCloseInstruction,
   permissionPaths,
+  permissionPlan,
   permissionPolicy,
   type PermissionLevel,
   type AgentProfile,
@@ -570,7 +571,10 @@ export function createAgentLauncher(
                 const selected = request.options.find((option) => option.optionId === optionId);
                 if (!selected) throw new CoreTextError({ code: "agent.permissionOption" });
                 event.decision = { outcome: "selected", optionId, kind: selected.kind };
-                if (request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+                if (
+                  permissionPlan(request.toolCall.rawInput) !== undefined &&
+                  (selected.kind === "reject_once" || selected.kind === "reject_always")
+                )
                   planRevisionRequested = true;
               } else {
                 event.decision = { outcome: "cancelled" };

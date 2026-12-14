@@ -72,6 +72,22 @@ export type PermissionToolCall = {
   content?: readonly { type: string; path?: string }[] | null;
 };
 
+export function permissionPlan(rawInput: unknown): string | undefined {
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return undefined;
+  const plan = (rawInput as Record<string, unknown>).plan;
+  return typeof plan === "string" ? plan : undefined;
+}
+
+export function permissionPlanDetails(details?: string): string | undefined {
+  try {
+    const tool: unknown = JSON.parse(details ?? "null");
+    if (!tool || typeof tool !== "object" || Array.isArray(tool)) return undefined;
+    return permissionPlan((tool as Record<string, unknown>).rawInput);
+  } catch {
+    return undefined;
+  }
+}
+
 function absolutePath(path: string, cwd: string): string {
   const parts: string[] = [];
   for (const part of (path.startsWith("/") ? path : `${cwd}/${path}`).split("/")) {

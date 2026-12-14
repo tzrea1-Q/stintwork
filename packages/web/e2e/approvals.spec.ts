@@ -298,6 +298,7 @@ for (const language of ["en", "zh-CN"] as const)
                 : state === "question"
                   ? page.getByRole("button", { name: t.conversation.submit })
                   : stage.locator("[data-request-actions] button").last();
+          if (state === "plan") await primary.scrollIntoViewIfNeeded();
           await expect(primary).toBeVisible();
           const bounds = await primary.boundingBox();
           expect(
@@ -329,8 +330,10 @@ for (const language of ["en", "zh-CN"] as const)
               inner.every((style) => style.overflow === "visible" && style.maxHeight === "none"),
             ).toBe(true);
             const header = await primary.evaluate((node) => {
-              const row = node.closest<HTMLElement>("[data-composer-banner-row]");
               const surface = node.closest<HTMLElement>("[data-composer-banner-surface]");
+              const row =
+                node.closest<HTMLElement>("[data-composer-banner-row]") ??
+                surface?.querySelector<HTMLElement>("[data-composer-banner-row]");
               if (!row || !surface) return null;
               const style = getComputedStyle(row);
               const outline = surface.querySelector<HTMLElement>(
@@ -361,6 +364,15 @@ for (const language of ["en", "zh-CN"] as const)
             await expectHittableInsideSection(primary);
             await expectBannerInsets(area, true);
             if (state === "plan") {
+              const body = area.getByRole("region", { name: t.conversation.planContent });
+              await expect(body).toHaveAttribute("tabindex", "0");
+              const bodyStyle = await body.evaluate((node) => ({
+                overflow: getComputedStyle(node).overflowY,
+                maxHeight: getComputedStyle(node).maxHeight,
+              }));
+              expect(bodyStyle.overflow).toBe("auto");
+              expect(bodyStyle.maxHeight).not.toBe("none");
+              await area.getByRole("button", { name: t.conversation.revise, exact: true }).click();
               const revise = area.getByRole("textbox", { name: t.conversation.revisePlaceholder });
               await expectHittableInsideSection(revise);
               const row = area.locator("[data-composer-banner-revise]");
@@ -368,8 +380,11 @@ for (const language of ["en", "zh-CN"] as const)
                 position: getComputedStyle(node).position,
                 paddingBottom: getComputedStyle(node).paddingBottom,
               }));
-              expect(style.position).toBe(w >= 640 ? "sticky" : "relative");
+              expect(style.position).toBe("relative");
               expect(style.paddingBottom).toBe("8px");
+              const bodyBox = await body.boundingBox();
+              const rowBox = await row.boundingBox();
+              expect(bodyBox && rowBox && bodyBox.y + bodyBox.height <= rowBox.y + 1).toBeTruthy();
             }
           }
           await assertLayout(page);
@@ -450,8 +465,22 @@ for (const [width, height] of [
     const stage = area.getByRole("region", { name: en.conversation.closeStage.title("Spec") });
     const plan = area.getByRole("region", { name: en.conversation.plan });
     const composer = page.getByRole("group", { name: en.conversation.reply });
+    await expect
+      .poll(async () => {
+        const [requests, reply] = await Promise.all([area.boundingBox(), composer.boundingBox()]);
+        return requests && reply ? Math.abs(requests.y + requests.height - reply.y) : Infinity;
+      })
+      .toBeLessThanOrEqual(1);
     await expect(stage.getByRole("checkbox", { name: "GLOSSARY.md" })).toBeAttached();
     await expect(plan.getByText("A detailed plan.").first()).toBeAttached();
+    const planBody = plan.getByRole("region", { name: en.conversation.planContent });
+    expect(await planBody.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+    await planBody.focus();
+    await page.keyboard.press("End");
+    await expect.poll(() => planBody.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await planBody.evaluate((node) => {
+      node.scrollTop = 0;
+    });
     expect(await area.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
     await expectBannerInsets(area, true);
     const verifyVisible = async (control: Locator) => {
@@ -473,15 +502,29 @@ for (const [width, height] of [
     await expectHittableInsideSection(
       plan.getByRole("button", { name: en.conversation.writeDocuments }),
     );
+    await plan.getByRole("button", { name: en.conversation.revise, exact: true }).click();
     await expectHittableInsideSection(
       plan.getByRole("textbox", { name: en.conversation.revisePlaceholder }),
+    );
+    await expect
+      .poll(async () => {
+        const [field, reply] = await Promise.all([
+          plan.getByRole("textbox", { name: en.conversation.revisePlaceholder }).boundingBox(),
+          composer.boundingBox(),
+        ]);
+        return !!field && !!reply && field.y + field.height <= reply.y + 1;
+      })
+      .toBe(true);
+    await plan.getByRole("button", { name: en.conversation.nextRequest }).scrollIntoViewIfNeeded();
+    await expectHittableInsideSection(
+      plan.getByRole("button", { name: en.conversation.nextRequest }),
     );
     await expectBannerInsets(area, true);
     const reviseStyle = await plan.locator("[data-composer-banner-revise]").evaluate((node) => ({
       position: getComputedStyle(node).position,
       paddingBottom: getComputedStyle(node).paddingBottom,
     }));
-    expect(reviseStyle.position).toBe(width >= 640 ? "sticky" : "relative");
+    expect(reviseStyle.position).toBe("relative");
     expect(reviseStyle.paddingBottom).toBe("8px");
     const previous = area.getByRole("button", { name: en.conversation.previousRequest });
     await verifyVisible(previous);
@@ -507,6 +550,7 @@ for (const [width, height] of [
     await verifyVisible(wording);
     await wording.click();
     await expect(plan.getByText("Implement this plan?")).toBeVisible();
+    await plan.getByRole("button", { name: en.conversation.revise, exact: true }).click();
     const revision = plan.getByRole("textbox", { name: en.conversation.revisePlaceholder });
     await verifyVisible(revision);
     await revision.fill("Change the plan");

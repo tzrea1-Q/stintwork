@@ -4,6 +4,43 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { Board } from "../../Board";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
+import { claudePlan } from "../../plan-test-fixtures";
+
+test("plan approval uses the applied stint permission level rather than a pending change", async () => {
+  const stint = {
+    ...recoveryStint("resumed"),
+    brief: { ...recoveryStint().brief, permissionLevel: "ask" as const },
+    events: [
+      {
+        type: "other" as const,
+        kind: "settings_applied",
+        update: { setting: "permissionLevel", value: "autonomous" },
+      },
+      {
+        type: "other" as const,
+        kind: "settings_requested",
+        update: { setting: "permissionLevel", value: "ask" },
+      },
+      claudePlan,
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot(stint)} />);
+  const requests = await screen.findByRole("region", { name: "Requests" });
+  const composer = screen.getByRole("group", { name: "Reply to the agent" });
+  expect(requests).toHaveClass("min-h-0", "overflow-y-auto");
+  expect(requests.nextElementSibling).toHaveClass("shrink-0");
+  expect(requests.nextElementSibling).toContainElement(composer);
+  await userEvent.click(await screen.findByRole("button", { name: "Implement" }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("/plans/claude-plan"),
+    expect.objectContaining({ body: expect.stringContaining('"optionId":"exit-plan-auto"') }),
+  );
+  view.unmount();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
 
 test("snapshot recovery block suppresses the composer's finishing and stop controls", async () => {
   const stint = { ...recoveryStint("resuming"), finishing: true, waiting: false, events: [] };
@@ -551,7 +588,12 @@ test("a question and pending plan keep Submit and Stop available together", asyn
     schema,
     questions: questionsFromSchema(schema),
   };
-  const plan = { ...recoveryPermission("live"), requestId: "plan", kind: "switch_mode" as const };
+  const plan = {
+    ...recoveryPermission("live"),
+    requestId: "plan",
+    kind: "switch_mode" as const,
+    details: JSON.stringify({ rawInput: { plan: "# Plan" } }),
+  };
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [plan, question] };
   const fetcher = vi
     .spyOn(globalThis, "fetch")

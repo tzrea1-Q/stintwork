@@ -5,7 +5,12 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkGroupRows.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { pendingStintPermissions, type Stint, type StintEvent } from "@stintwork/core";
+import {
+  pendingStintPermissions,
+  permissionPlanDetails,
+  type Stint,
+  type StintEvent,
+} from "@stintwork/core";
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =
@@ -276,7 +281,7 @@ export function deriveTimelineRows(
     const lastWork = work.at(-1);
     if (
       event.type === "permission_request" &&
-      event.kind !== "switch_mode" &&
+      permissionPlanDetails(event.details) === undefined &&
       work.length > 1 &&
       lastWork?.type === "tool_call" &&
       lastWork.toolCallId === event.toolCallId
