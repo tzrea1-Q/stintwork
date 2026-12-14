@@ -1,7 +1,7 @@
 # 10 — Verify the M23 exit
 
 Status: ready-for-agent
-Blocked by: 09
+Blocked by: 09, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
 
 ## What to build
 
@@ -105,3 +105,26 @@ Attempt 2 on `41c6895` used a fresh project and an empty agent cache. Create and
 The full unit run at `33a0b77` found a regression from ticket 08 (`61b7d7c`). A recovered conversational Review stint finished as soon as it recovered, ignoring its queued replies, because the uncertain-delivery check looked at the wrong event. Fixed in `a3ec9ac`. That fix's new-turn guard stopped a resolved ticket's stint from finishing after a restart; it was removed in `38bf50f`. Recovery now finishes a settled ticket, fix or Review stint unattended, as ADR 0033 describes, and a queued or uncertain reply keeps it open.
 
 The maintainer walkthrough runs on the app built from `38bf50f`.
+
+### 2026-12-13 — Claude: maintainer walkthrough (does not pass)
+
+The maintainer ran the Feature "Reading time for English and Chinese text" (`readingtime`) on the app built from `38bf50f`. The test project was the Stintwork repository itself, with signed-in Codex, model `gpt-6.2-astra` and **Edit freely**. The work reached the Review gate after 7 h 27 min and stopped there. With the maintainer's agreement, the work item, its worktree and branch were removed without merging; its stint logs stay in the project's local data. Timings come from the stint logs.
+
+**Where the time went.**
+- 3 h 07 min: the Spec gate waiting for the developer.
+- Most of each Implement and fix stint (52–61 min each): the agent ran the full Stintwork unit suite four times (26–47 min a run) and packaging smoke runs four times, because the brief says "Keep the project checks green". Ticket 17.
+- 46 min: waiting for 15 command approvals, almost all commands writing a log under `/tmp`. Ticket 20.
+- 42 min: Stintwork's automatic checks running the full suite again before the re-review. `test` failed on 12 timing-sensitive tests unrelated to the change, all known to be unreliable on this machine.
+- About 25 min in total, spread across the run: the server blocked for 140–190 ms on every one of about 10,000 log entries, reindexing all 33 stint logs to compute the Review round. Ticket 11.
+
+**Failures.**
+1. The creation form still asks for an agent (ticket 18) and a Chinese title needs a typed folder name (ticket 19).
+2. Three mid-stint model switches never took effect: each was queued until the turn ended, the stint finished unattended first, and the next automatic start used the old model. Ticket 13.
+3. The plan approval's agent-original disclosure showed the question and option names, not the plan. Ticket 16.
+4. Approvals were easy to miss, and no permission mode could be set for the work item. Tickets 20 and 21.
+5. The automatic re-review's findings report was rejected over a blank line, so the automatic round stopped. Ticket 12.
+6. The developer was stuck at the Review gate: the card listed an unmet condition as if met, the approve button was disabled without a reason, and nothing said to decide the two findings and rerun checks. Ticket 14.
+7. Scrolling to the end of the diff in the Review dialog scrolled the dialog 7,384 px into blank space. Ticket 15.
+8. The conversation was hard to follow after a long run: repeated briefs and handoffs per stint, findings shown up to four times, raw English findings reports and unstyled check results. This is planned as a separate conversation redesign spec for the maintainer to approve.
+
+M23 continues with tickets 11–21, then the maintainer repeats the walkthrough in a small separate project.
