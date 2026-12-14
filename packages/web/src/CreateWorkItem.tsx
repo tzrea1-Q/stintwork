@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  settingOption,
-  type ProjectSnapshot,
-  type stintConfigOptions,
-} from "@stintwork/core";
+import { settingOption, type ProjectSnapshot, type stintConfigOptions } from "@stintwork/core";
 import { FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
