@@ -14,6 +14,18 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "review.findings.sendBack": [["Finding"]],
+  "review.checks.fullOutput": [["Test"]],
+  "conversation.closeStage.approvalBlocked": [["Finding"]],
+  "conversation.closeStage.metConditions": [[1], [2]],
+  "coreText.gate.findingsUndecided": [[{ count: "1" }], [{ count: "2" }]],
+  "coreText.gate.checksFailedNames": [[{ names: "Test" }]],
+  "coreText.gate.checksFailedTests": [
+    [{ name: "Test", count: "1" }],
+    [{ name: "Test", count: "12" }],
+  ],
+  "coreText.gate.memoryPending": [[{ count: "1" }], [{ count: "2" }]],
+  "coreText.gate.riskyPathsPending": [[{ count: "1" }], [{ count: "2" }]],
   "conversation.nextStart.findingCount": [[1], [3]],
   "conversation.reviewRound.reviewing": [["Codex"]],
   "conversation.reviewRound.fixingManual": [

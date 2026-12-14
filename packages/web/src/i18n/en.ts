@@ -598,6 +598,7 @@ export const en = {
       },
     },
     findings: {
+      sendBack: (title: string) => `Send back ${title}`,
       resolve: "Resolve",
       accept: "Accept with reason",
       reopen: "Reopen",
@@ -664,6 +665,7 @@ export const en = {
       stale: " · Stale",
       noOutput: "No output yet.",
       commandOutput: (name: string) => `Command and output: ${name}`,
+      fullOutput: (name: string) => `Full output: ${name}`,
       output: (name: string) => `Output: ${name}`,
       statuses: {
         pending: "pending",
@@ -917,6 +919,13 @@ export const en = {
         `Remembered model ${remembered} is unavailable; using ${selected}.`,
     },
     closeStage: {
+      failedChecksApproved: "Approved with failed checks",
+      approvalBlocked: (conditions: string) => `Approval blocked: ${conditions}`,
+      approveFailed: "Approve with failed checks…",
+      approveFailedConfirm: "Approve with failed checks",
+      approveFailedDescription: "Record why you are approving despite the failed checks.",
+      failedReason: "Reason",
+      metConditions: (count: number) => `${count} conditions met`,
       reviewEvidence: "Review evidence",
       checksMissing: "Checks have not run.",
       checksInterrupted: "Checks were cancelled or interrupted. Run checks again.",

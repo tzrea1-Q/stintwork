@@ -4,6 +4,7 @@ import {
   errorText,
   coreText,
   gateReadiness,
+  failedChecksApproval,
   workflowGate,
   type GateRecord,
 } from "@stintwork/core";
@@ -102,7 +103,13 @@ export function addGateRoutes(
       else if (action === "approve" && stage.column === "clarify")
         readMemoryProposals(project.files, snapshot);
       const gate = gateReadiness(item, snapshot.workflows);
-      if (action === "approve" && (item.stage !== stage.id || !gate.ready)) {
+      const exception =
+        action === "approve" && stage.gate === "evidence" && "failedChecksReason" in body
+          ? failedChecksApproval(item, gate, body.failedChecksReason)
+          : undefined;
+      if (exception && "code" in exception)
+        return context.json({ code: exception.code, conditions: gate.conditions }, 409);
+      if (action === "approve" && (item.stage !== stage.id || (!gate.ready && !exception))) {
         refresh();
         return context.json(
           coreTextWire({
@@ -149,6 +156,8 @@ export function addGateRoutes(
           cwd: directory,
           encoding: "utf8",
         }).trim();
+        if (exception && item.headCommit !== commit)
+          return context.json({ code: "evidence-stale", conditions: gate.conditions }, 409);
         let by = "Developer";
         try {
           by = execFileSync("git", ["config", "--get", "user.name"], {
@@ -163,12 +172,27 @@ export function addGateRoutes(
           at: new Date().toISOString(),
           commit,
           ...(unresolved ? { unresolvedConfirmed: true } : {}),
+          ...(exception && "checks" in exception ? { failedChecks: exception } : {}),
         };
         const workflowCommit = await saveWorkItemWorkflow(
           directory,
           slug,
-          (text) => workflowGate(text, item, stage.id, action, record, snapshot.workflows),
-          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}`,
+          (text) => {
+            if (
+              exception &&
+              execFileSync("git", ["rev-parse", "HEAD"], {
+                cwd: directory,
+                encoding: "utf8",
+              }).trim() !== commit
+            )
+              throw new Error("evidence-stale");
+            return workflowGate(text, item, stage.id, action, record, snapshot.workflows);
+          },
+          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
+            exception && "checks" in exception
+              ? `\n\nFailed checks: ${JSON.stringify(exception.checks)}\nReason: ${JSON.stringify(exception.reason)}`
+              : ""
+          }`,
         );
         const headChanged =
           action === "approve" &&

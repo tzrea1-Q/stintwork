@@ -1561,6 +1561,60 @@ async function refused(project: ReturnType<typeof createProjectServer>) {
   return response.json();
 }
 
+test.each(["reason", "findings", "stale", "accepted"] as const)(
+  "failed-check approval public action: %s",
+  async (scenario) => {
+    const { project, root } = await fixture(
+      [scenario === "findings" ? findingReply : "No findings"],
+      [],
+      true,
+    );
+    const review = await stint(project);
+    await write(
+      root,
+      ".stintwork/config",
+      "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+    );
+    expect((await post(project, `${endpoint}/checks`)).status).toBe(202);
+    await expect.poll(async () => (await item(project)).checks?.[0].status).toBe("failed");
+    await expect.poll(async () => (await item(project)).checkExecution).toBeNull();
+    const evidence = (await item(project)).checks?.[0];
+    if (scenario === "stale") {
+      await write(review.worktree.path, "src/example.ts", "changed\n");
+      git(review.worktree.path, "add", "src/example.ts");
+      git(review.worktree.path, "commit", "-qm", "Change evidence");
+    }
+    const response = await post(project, `${endpoint}/gates/review/approve`, {
+      failedChecksReason: scenario === "reason" ? "  " : "Known failure",
+    });
+    if (scenario !== "accepted") {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: {
+          reason: "failed-checks-reason-required",
+          findings: "findings-undecided",
+          stale: "evidence-stale",
+        }[scenario],
+      });
+      expect((await item(project)).stage).toBe("review");
+      return;
+    }
+    expect(response.status).toBe(200);
+    const record = (await item(project)).stages.review.approved;
+    expect(record).toMatchObject({
+      failedChecks: {
+        reason: "Known failure",
+        checks: [{ name: "Test", commit: evidence?.commit }],
+      },
+    });
+    const message = git(review.worktree.path, "log", "-1", "--format=%B");
+    expect(message).toContain("Known failure");
+    expect(message).toContain("Test");
+    expect(message).toContain(evidence?.commit);
+  },
+  30_000,
+);
+
 test("close-stage exposes Review evidence and approves only after findings and checks are settled", async () => {
   const { project } = await fixture(["No findings", findingReply]);
   await stint(project);

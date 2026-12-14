@@ -423,6 +423,37 @@ test("send back from inferred Review preserves the chosen Review agent without i
   expect(fix.brief.prompt).toContain("Missing limit needs attention.");
 });
 
+test("send back selects one finding and starts a Review fix", async () => {
+  const { app } = fixture();
+  const review = await ended(app, (await start(app)).id);
+  const findings = review.findings?.findings ?? [];
+  expect(findings.length).toBeGreaterThan(1);
+  expect(
+    (
+      await post(app, "/api/work-items/example/findings/send-back", {
+        ids: [findings[0].id, "missing"],
+      })
+    ).status,
+  ).toBe(409);
+  const response = await post(app, "/api/work-items/example/findings/send-back", {
+    ids: [findings[0].id],
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect((await response.json()).decisions).toEqual([
+    expect.objectContaining({ id: findings[0].id, status: "sent-back" }),
+  ]);
+  await expect
+    .poll(
+      async () => (await (await app.request("/api/work-items/example/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const intent = await (await app.request("/api/work-items/example/next-start")).json();
+  const fix: Stint = (await (await app.request(`/api/stints/${intent.stintId}`)).json()).stint;
+  expect(fix.stage).toBe("review");
+  expect(fix.brief.prompt).toContain(findings[0].title);
+  expect(fix.brief.prompt).not.toContain(findings[1].title);
+});
+
 test.each([
   { id: "finding", status: "accepted" },
   { id: "finding", status: "accepted", reason: " " },

@@ -44,7 +44,7 @@ for (const language of ["en", "zh-CN"] as const)
                 agent: active.agent,
                 stoppedAt: "Done",
                 unresolved: "None",
-                nextStep: "Approve",
+                nextStep: language === "en" ? "Review the findings." : "请审查这些发现。",
               },
               findings: { commit: "a".repeat(40), findings: [] },
             }),

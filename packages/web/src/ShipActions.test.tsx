@@ -272,10 +272,10 @@ test("a finished Review stint predating reopen asks for a new Review stint, not 
   item.stages.review = { reopened: { at: "2026-10-10T09:02:00Z" } };
   render(<GateView item={item} />);
   const conditions = screen.getByRole("list", { name: "Review gate conditions" });
-  expect(
-    within(conditions).getByText("Latest Review stint finished").closest("li"),
-  ).toHaveTextContent("Blocked");
-  expect(screen.getAllByText(/Start a new Review stint/).length).toBeGreaterThan(0);
+  expect(within(conditions).getByText("Review is not complete").closest("li")).toHaveTextContent(
+    "Blocked",
+  );
+  expect(within(conditions).queryByText(/Start a new Review stint/)).not.toBeInTheDocument();
   expect(
     within(conditions).queryByText("The stage stint must finish before approving."),
   ).not.toBeInTheDocument();
