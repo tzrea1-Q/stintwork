@@ -5,13 +5,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 import { Board } from "./Board";
 import { CommandPalette } from "./CommandPalette";
 import { CreateWorkItem } from "./CreateWorkItem";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
-import { chooseOption } from "./select-test-helper";
 import { chooseAgent } from "./model-picker-test-helper";
-import { claudeProfile, codexProfile } from "../../agents/src/profiles";
+import { chooseOption } from "./select-test-helper";
 
 const contents = {
   ".stintwork/roadmap.md": "## First\nId: first\nStatus: active\n",
@@ -384,52 +384,28 @@ test.each([
   expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });
 
-test("the folder-name hint is hidden when the title derives an ASCII slug", async () => {
-  fetcher();
-  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
-  await userEvent.setup().type(screen.getByRole("textbox", { name: "Title" }), "Fix login");
-  expect(screen.getByRole("textbox", { name: "Folder name" })).toHaveValue("fix-login");
-  expect(
-    screen.queryByText(
-      "Enter a folder name using lowercase English letters, digits and single hyphens (up to 48 characters).",
-    ),
-  ).not.toBeInTheDocument();
-});
-
 test.each([
-  [
-    "en",
-    "New work item",
-    "Title",
-    "Folder name",
-    "Enter a folder name using lowercase English letters, digits and single hyphens (up to 48 characters).",
-  ],
-  [
-    "zh-CN",
-    "新建工作项",
-    "标题",
-    "文件夹名称",
-    "请输入文件夹名称，使用小写英文字母、数字和单个连字符，最多 48 个字符。",
-  ],
+  ["en", "New work item", "Title", "Folder name", "Edit", "Create"],
+  ["zh-CN", "新建工作项", "标题", "文件夹名称", "编辑", "创建"],
 ])(
-  "%s enables a Chinese-only title only after a valid folder name",
-  async (language, createLabel, titleLabel, folderLabel, hint) => {
+  "%s previews Chinese titles automatically and validates edited names",
+  async (language, createLabel, titleLabel, folderLabel, edit, create) => {
     localStorage.setItem(languageStorageKey, language);
     const user = userEvent.setup();
     const project = snapshot();
-    const fetch = vi.fn(async (_path: string, options: RequestInit) => {
-      try {
-        const creation = prepareWorkItemCreation(
-          JSON.parse(options.body as string),
-          project.workflows,
-          "",
-        );
-        return response({ slug: creation.slug });
-      } catch (cause) {
-        return response({ reason: (cause as Error).message }, 400);
-      }
-    });
-    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_path: string, options: RequestInit) => {
+        try {
+          return response({
+            slug: prepareWorkItemCreation(JSON.parse(options.body as string), project.workflows, "")
+              .slug,
+          });
+        } catch (cause) {
+          return response({ reason: (cause as Error).message }, 400);
+        }
+      }),
+    );
     render(
       <LanguageProvider>
         <CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />
@@ -437,30 +413,25 @@ test.each([
     );
     const dialog = within(screen.getByRole("dialog", { name: createLabel }));
     await user.type(dialog.getByRole("textbox", { name: titleLabel }), "修复登录");
+    await dialog.findByText(".scratch/xiu-fu-deng-lu/");
+    expect(dialog.getByRole("button", { name: create })).toBeEnabled();
+    expect(dialog.queryByRole("textbox", { name: folderLabel })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: edit }));
     const folder = dialog.getByRole("textbox", { name: folderLabel });
-    expect(folder).toHaveValue("");
-    expect(folder).toHaveAttribute("aria-invalid", "true");
-    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
-    expect(folder).toHaveAccessibleDescription(hint);
-    expect(
-      dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-    ).toBeDisabled();
+    expect(folder).toHaveValue("xiu-fu-deng-lu");
     for (const invalid of ["修复", "Fix-login", "fix--login", "a".repeat(49)]) {
       await user.clear(folder);
       await user.type(folder, invalid);
-      expect(
-        dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-      ).toBeDisabled();
+      expect(dialog.getByRole("button", { name: create })).toBeDisabled();
       expect(folder).toHaveAttribute("aria-invalid", "true");
+      expect(
+        dialog.queryByText(language === "en" ? "Checking the folder name…" : "正在检查文件夹名称…"),
+      ).not.toBeInTheDocument();
     }
     await user.clear(folder);
     await user.type(folder, "fix-login");
-    await waitFor(() =>
-      expect(
-        dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-      ).toBeEnabled(),
-    );
-    expect(await dialog.findByText(".scratch/fix-login/")).toBeInTheDocument();
+    await dialog.findByText(".scratch/fix-login/");
+    expect(dialog.getByRole("button", { name: create })).toBeEnabled();
   },
 );
 
@@ -493,12 +464,12 @@ test.each([
     await user.keyboard("c");
     const dialog = within(screen.getByRole("dialog", { name: createLabel }));
     const title = dialog.getByRole("textbox", { name: titleLabel });
-    const folder = dialog.getByRole("textbox", { name: folderLabel });
-    await user.type(title, "导出看板为 CSV");
-    expect(folder).toHaveValue("csv");
-    await user.clear(title);
     await user.type(title, "修复登录");
-    expect(folder).toHaveValue("");
+    await dialog.findByText(".scratch/xiu-fu-deng-lu/");
+    await user.click(dialog.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }));
+    const folder = dialog.getByRole("textbox", { name: folderLabel });
+    expect(folder).toHaveValue("xiu-fu-deng-lu");
+    await user.clear(folder);
     await user.type(folder, "fix-login");
     await dialog.findByText(".scratch/fix-login/");
     await user.clear(title);
@@ -587,6 +558,7 @@ test.each([
       </LanguageProvider>,
     );
     await user.type(screen.getByRole("textbox", { name: titleLabel }), "修复登录");
+    await user.click(screen.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }));
     await user.type(screen.getByRole("textbox", { name: folderLabel }), "fix-login");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(
@@ -666,7 +638,7 @@ test("Chinese create controls submit a mixed Chinese title using the existing sl
   await chooseOption(user, dialog.getByRole("combobox", { name: "里程碑（可选）" }), "First");
   expect(dialog.getByRole("combobox", { name: "里程碑（可选）" })).toHaveTextContent("First");
   await user.type(dialog.getByRole("textbox", { name: "意图（可选）" }), "Developer intent 原文");
-  expect(await dialog.findByText(".scratch/api/")).toBeInTheDocument();
+  expect(await dialog.findByText(".scratch/zhong-wen-ji-hua-api/")).toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "取消" })).toBeInTheDocument();
   await user.click(dialog.getByRole("button", { name: "创建" }));
   expect(fetch).toHaveBeenLastCalledWith(
@@ -681,7 +653,7 @@ test("Chinese create controls submit a mixed Chinese title using the existing sl
     }),
   );
   expect(onCreated).toHaveBeenCalledOnce();
-  expect(success).toHaveBeenCalledWith("工作项已创建。");
+  expect(success).toHaveBeenCalledWith("工作项已创建。 .scratch/zhong-wen-ji-hua-api/");
   success.mockRestore();
 });
 
@@ -845,6 +817,7 @@ test.each([
   const dialog = within(screen.getByRole("dialog", { name: "New work item" }));
   await user.type(dialog.getByRole("textbox", { name: "Title" }), "Idea");
   expect(await dialog.findByRole("alert")).toHaveTextContent(reason);
+  expect(dialog.queryByText("Checking the folder name…")).not.toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
 });
 
@@ -904,11 +877,13 @@ test("stale previews cannot enable confirmation for a newer title", async () => 
   await user.clear(title);
   await user.type(title, "New");
   await waitFor(() => expect(pending).toHaveLength(2));
+  expect(dialog.getByText("Checking the folder name…")).toBeInTheDocument();
   await act(async () => pending[0](response({ slug: "old" })));
   expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
   expect(dialog.queryByText(".scratch/old/")).not.toBeInTheDocument();
   await act(async () => pending[1](response({ slug: "new" })));
   expect(await dialog.findByText(".scratch/new/")).toBeInTheDocument();
+  expect(dialog.queryByText("Checking the folder name…")).not.toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "Create" })).toBeEnabled();
 });
 
@@ -929,9 +904,9 @@ test("places a preview refusal immediately after the folder field", async () => 
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Idea" } });
   const error = await screen.findByRole("alert");
   expect(error).toHaveTextContent("Work item idea already exists.");
-  expect(
-    screen.getByRole("textbox", { name: "Folder name" }).closest("label")?.nextElementSibling,
-  ).toBe(error);
+  expect(screen.getByRole("button", { name: "Edit" }).closest("div")?.nextElementSibling).toBe(
+    error,
+  );
 });
 
 test.each([
@@ -982,9 +957,11 @@ test.each([
     target: { value: "Idea" },
   });
   const error = await screen.findByRole("alert");
-  expect(screen.getByRole("textbox", { name: field }).closest("label")?.nextElementSibling).toBe(
-    error,
-  );
+  expect(screen.queryByRole("textbox", { name: field })).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }).closest("div")
+      ?.nextElementSibling,
+  ).toBe(error);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
 
@@ -1019,3 +996,32 @@ test.each(["Cancel", "Escape"])(
     await waitFor(() => expect(trigger).toHaveFocus());
   },
 );
+
+test("shows an automatic path and lets the developer edit and restore it", async () => {
+  const user = userEvent.setup();
+  fetcher();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await screen.findByText(".scratch/server-preview/");
+  expect(screen.queryByRole("textbox", { name: "Folder name" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Folder name" })).toHaveValue("server-preview");
+  await user.click(screen.getByRole("button", { name: "Restore automatic naming" }));
+  expect(screen.queryByRole("textbox", { name: "Folder name" })).not.toBeInTheDocument();
+});
+
+test("announces the folder preview without including editing actions", async () => {
+  const user = userEvent.setup();
+  fetcher();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Enter a title to preview the folder name.");
+  expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await screen.findByText(".scratch/server-preview/", { exact: true });
+  expect(status).toHaveTextContent(".scratch/server-preview/");
+  expect(within(status).queryByRole("button")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(within(status).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Restore automatic naming" })).toBeInTheDocument();
+});

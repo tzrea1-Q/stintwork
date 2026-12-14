@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { deriveWorkItemSlug, type ProjectSnapshot } from "@stintwork/core";
+import type { ProjectSnapshot } from "@stintwork/core";
 import { FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -46,10 +46,10 @@ export function CreateWorkItem({
 }) {
   const { t } = useLanguage();
   const titleRef = useRef<HTMLInputElement>(null);
-  const slugHintId = useId();
   const selectId = useId();
   const [title, setTitle] = useState("");
   const [editedSlug, setEditedSlug] = useState<string | null>(null);
+  const [editingSlug, setEditingSlug] = useState(false);
   const [workflow, setWorkflow] = useState(Object.keys(snapshot.workflows)[0] ?? "");
   const definition = snapshot.workflows[workflow];
   const firstStage = definition?.stages[0];
@@ -74,16 +74,9 @@ export function CreateWorkItem({
         : message,
     error,
   );
-  let derivedSlug = "";
-  try {
-    derivedSlug = deriveWorkItemSlug(title);
-  } catch {}
-  let folderName = editedSlug ?? "";
-  let validSlug = false;
-  try {
-    folderName = deriveWorkItemSlug(title, editedSlug ?? undefined);
-    validSlug = true;
-  } catch {}
+  const validSlug =
+    editedSlug === null ||
+    (editedSlug.length <= 48 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(editedSlug));
   const input = JSON.stringify({
     title,
     workflow,
@@ -151,7 +144,7 @@ export function CreateWorkItem({
       if (!response.ok) throw new CoreTextError(result, en.planning.create.errors.save);
       if (typeof result.slug !== "string" || !result.slug)
         throw new Error(en.planning.create.errors.save);
-      toast.success(t.actionToast.created);
+      toast.success(`${t.actionToast.created} .scratch/${result.slug}/`);
       onCreated(start ? result.slug : undefined);
     } catch (cause) {
       setErrorField(errorFieldFor(cause));
@@ -229,31 +222,67 @@ export function CreateWorkItem({
                 {errorText}
               </p>
             )}
-            <label htmlFor={`${selectId}-slug`}>
-              {t.slugInput.label}
-              <Input
-                id={`${selectId}-slug`}
-                className="font-mono"
-                required
-                value={folderName}
-                aria-describedby={derivedSlug ? undefined : slugHintId}
-                aria-invalid={title.trim() && !validSlug ? true : undefined}
-                onChange={(event) => setEditedSlug(event.target.value)}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span role="status">
+                {slug ? (
+                  <code className="break-all">.scratch/{slug}/</code>
+                ) : !title.trim() ? (
+                  t.planning.create.enterTitle
+                ) : validSlug && !error ? (
+                  t.planning.create.checking
+                ) : null}
+              </span>
+              {!editingSlug && title.trim() && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditedSlug(editedSlug ?? slug ?? "");
+                    setEditingSlug(true);
+                  }}
+                >
+                  {t.slugInput.edit}
+                </Button>
+              )}
+            </div>
+            {editingSlug && (
+              <>
+                <label htmlFor={`${selectId}-slug`}>
+                  {t.slugInput.label}
+                  <Input
+                    id={`${selectId}-slug`}
+                    className="font-mono"
+                    required
+                    value={editedSlug ?? ""}
+                    aria-invalid={!validSlug || undefined}
+                    onChange={(event) => setEditedSlug(event.target.value)}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="ghost" onClick={() => setEditingSlug(false)}>
+                    {t.slugInput.close}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditedSlug(null);
+                      setEditingSlug(false);
+                    }}
+                  >
+                    {t.slugInput.restore}
+                  </Button>
+                </div>
+                {!validSlug && (
+                  <p role="status" className="text-attention-foreground">
+                    {t.slugInput.invalid}
+                  </p>
+                )}
+              </>
+            )}
             {error && errorField === "slug" && (
               <p role="alert" className="warning text-attention-foreground">
                 {errorText}
-              </p>
-            )}
-            {!validSlug && title.trim() && editedSlug !== null && (
-              <p role="status" className="text-attention-foreground">
-                {t.slugInput.invalid}
-              </p>
-            )}
-            {!derivedSlug && (
-              <p id={slugHintId} className="muted text-muted-foreground">
-                {t.slugInput.hint}
               </p>
             )}
             {firstStage?.skill && (
@@ -306,36 +335,20 @@ export function CreateWorkItem({
                 onChange={(event) => setIntent(event.target.value)}
               />
             </label>
-            <div role="status">
-              {slug ? (
-                <>
-                  {t.planning.create.folder} <code>.scratch/{slug}/</code>
-                  {[
-                    `.scratch/${slug}/workflow.yaml`,
-                    ...(milestone ? [".stintwork/roadmap.md"] : []),
-                  ].map((path) => (
-                    <Item key={path} size="sm">
-                      <ItemMedia>
-                        <FileText aria-hidden="true" className="size-4" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <code className="break-all">{path}</code>
-                      </ItemContent>
-                    </Item>
-                  ))}
-                </>
-              ) : !validSlug && title.trim() ? (
-                editedSlug ? null : (
-                  t.planning.create.unavailable
-                )
-              ) : error ? (
-                t.planning.create.unavailable
-              ) : title.trim() ? (
-                t.planning.create.checking
-              ) : (
-                t.planning.create.enterTitle
-              )}
-            </div>
+            {slug &&
+              [
+                `.scratch/${slug}/workflow.yaml`,
+                ...(milestone ? [".stintwork/roadmap.md"] : []),
+              ].map((path) => (
+                <Item key={path} size="sm">
+                  <ItemMedia>
+                    <FileText aria-hidden="true" className="size-4" />
+                  </ItemMedia>
+                  <ItemContent>
+                    <code className="break-all">{path}</code>
+                  </ItemContent>
+                </Item>
+              ))}
             {error && errorField === "form" && (
               <p role="alert" className="warning text-attention-foreground">
                 {errorText}

@@ -1464,6 +1464,9 @@ export const en = {
   },
   coreText: { ...coreTextEnglish },
   slugInput: {
+    edit: "Edit",
+    close: "Close",
+    restore: "Restore automatic naming",
     label: "Folder name",
     hint: "Enter a folder name using lowercase English letters, digits and single hyphens (up to 48 characters).",
     invalid: coreTextEnglish["creation.invalidSlug"],

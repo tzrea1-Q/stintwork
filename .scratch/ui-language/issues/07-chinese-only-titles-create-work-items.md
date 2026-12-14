@@ -3,6 +3,8 @@
 Status: resolved
 Blocked by: none
 
+> Historical: automatic folder naming and the current form are specified by [ADR 0035](../../../docs/adr/0035-derive-work-item-folder-names-from-any-title.md), which supersedes the behavior described below.
+
 ## What to build
 
 Spec user story 27 promises that a title typed in Chinese works in every flow. Today it doesn't. Core derives the work item's slug from the title by keeping only ASCII letters and digits, so a title like "导出看板为 CSV" gives `csv`, and a Chinese-only title like "修复登录" gives nothing. The create-work-item dialog then refuses it with "Title must produce a valid ASCII work item slug." and the Create button stays disabled. Ticket 02 found this on 2026-10-12.

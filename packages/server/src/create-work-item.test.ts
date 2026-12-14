@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAgentRegistry,
+  type RegisteredAgent,
   readExecutableIdentity,
   systemProcesses,
-  type RegisteredAgent,
 } from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
 import { type ProjectSnapshot, parseRoadmap } from "@stintwork/core";
@@ -161,13 +161,10 @@ test("previews and creates a Chinese-only title with an explicit slug in one com
 });
 
 test.each([true, false])(
-  "public creation validates a missing or invalid folder name (preview=%s)",
+  "public creation validates an invalid folder name (preview=%s)",
   async (preview) => {
     const { project } = fixture();
-    for (const input of [
-      { title: "修复登录", workflow: "bug" },
-      { title: "修复登录", slug: "bad--name", workflow: "bug" },
-    ]) {
+    for (const input of [{ title: "修复登录", slug: "bad--name", workflow: "bug" }]) {
       const response = await action(project, input, preview);
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({
@@ -533,8 +530,13 @@ test("concurrent submissions with the same start id create one item and one stin
     git(root, "log", "--oneline", "--all", "--grep=Create work item new-idea").split("\n"),
   ).toHaveLength(1);
   expect(
-    (await action(project, { ...input, start: { ...input.start, startId: "other-request" } }))
-      .status,
+    (
+      await action(project, {
+        ...input,
+        slug: "new-idea",
+        start: { ...input.start, startId: "other-request" },
+      })
+    ).status,
   ).toBe(409);
 });
 
@@ -898,23 +900,62 @@ test("creation uses custom loaded workflows and may omit milestone and intent", 
   );
 });
 
-test.each(["", "---", "中文", "Title\nBreak"])(
-  "refuses invalid titles before any writes: %s",
+test.each(["", "Title\nBreak"])("refuses invalid titles before any writes: %s", async (title) => {
+  const { root, project } = fixture();
+  for (const preview of [true, false])
+    expect((await action(project, { title, workflow: "feature" }, preview)).status).toBe(400);
+  expect(existsSync(join(root, ".scratch"))).toBe(false);
+  expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test.each(["中文", "---"])(
+  "creates a valid title that formerly had no ASCII name: %s",
   async (title) => {
     const { root, project } = fixture();
-    for (const preview of [true, false])
-      expect((await action(project, { title, workflow: "feature" }, preview)).status).toBe(400);
-    expect(existsSync(join(root, ".scratch"))).toBe(false);
-    expect(git(root, "status", "--porcelain")).toBe("");
+    const now = new Date();
+    const date = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+    const slug = title === "中文" ? "zhong-wen" : `work-item-${date}`;
+    const input = { title, workflow: "feature" };
+    expect(await (await action(project, input, true)).json()).toEqual({ slug });
+    const created = await action(project, input);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ slug });
+    expect(readFileSync(join(root, `.scratch/${slug}/workflow.yaml`), "utf8")).toContain(
+      `title: ${title}`,
+    );
   },
 );
 
+test("automatic naming refuses dirty existing work items", async () => {
+  const { root, project } = fixture();
+  const input = { title: "New Idea", workflow: "feature" };
+  expect((await action(project, input)).status).toBe(201);
+  writeFileSync(
+    join(root, ".scratch/new-idea/workflow.yaml"),
+    "title: changed\nworkflow: feature\nstage: clarify\n",
+  );
+  for (const preview of [true, false])
+    expect((await action(project, input, preview)).status).toBe(409);
+  expect(existsSync(join(root, ".scratch/new-idea-2"))).toBe(false);
+});
+
 test("duplicates and concurrent confirmations never overwrite an existing work item", async () => {
   const { root, project } = fixture();
-  const responses = await Promise.all([action(project), action(project)]);
+  const input = {
+    title: "New Idea",
+    slug: "new-idea",
+    workflow: "feature",
+    milestone: "first",
+    intent: "Keep the current look.",
+  };
+  const responses = await Promise.all([action(project, input), action(project, input)]);
   expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
   const original = readFileSync(join(root, ".scratch/new-idea/workflow.yaml"), "utf8");
-  const refused = await action(project, undefined, true);
+  const refused = await action(project, input, true);
   expect(refused.status).toBe(409);
   expect((await refused.json()).reason).toContain("already exists");
   expect(readFileSync(join(root, ".scratch/new-idea/workflow.yaml"), "utf8")).toBe(original);
@@ -930,7 +971,14 @@ test("a slug already owned by a worktree cannot be created again in the main che
     "workflow: feature\nstage: clarify\n",
   );
   for (const preview of [true, false]) {
-    const refused = await action(project, undefined, preview);
+    expect(
+      (await action(project, { title: "New Idea", workflow: "feature" }, preview)).status,
+    ).toBe(409);
+    const refused = await action(
+      project,
+      { title: "New Idea", slug: "new-idea", workflow: "feature" },
+      preview,
+    );
     expect(refused.status).toBe(409);
     expect((await refused.json()).reason).toContain("already exists");
   }
@@ -1071,4 +1119,46 @@ test("preview and create give a Git-only duplicate its code without writes", asy
   }
   expect(git(root, "rev-parse", "HEAD")).toBe(before);
   expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test("automatic names are reselected if the previewed path is taken", async () => {
+  const { root, project } = fixture();
+  const input = { title: "修复登录", workflow: "bug" };
+  expect(await (await action(project, input, true)).json()).toEqual({ slug: "xiu-fu-deng-lu" });
+  expect((await action(project, input)).status).toBe(201);
+  const created = await action(project, input);
+  expect(created.status).toBe(201);
+  expect(await created.json()).toMatchObject({ slug: "xiu-fu-deng-lu-2" });
+  expect(existsSync(join(root, ".scratch/xiu-fu-deng-lu-2/workflow.yaml"))).toBe(true);
+});
+
+test("automatic suffixes shorten long names and skip taken paths while edited names remain exact", async () => {
+  const { project } = fixture();
+  const title = "a".repeat(48);
+  expect((await action(project, { title, workflow: "bug" })).status).toBe(201);
+  expect((await action(project, { title, workflow: "bug" })).status).toBe(201);
+  const preview = await action(project, { title, workflow: "bug" }, true);
+  expect(await preview.json()).toEqual({ slug: `${"a".repeat(46)}-3` });
+  const conflict = await action(project, { title, slug: title, workflow: "bug" }, true);
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toMatchObject({ reasonMessage: { code: "creation.exists" } });
+});
+
+test("retrying a suffixed creation with the same start ID returns the original item", async () => {
+  const { root, project } = fixture();
+  expect((await action(project, { title: "New Idea", workflow: "feature" })).status).toBe(201);
+  const input = {
+    title: "New Idea",
+    workflow: "feature",
+    start: { agent: "codex", startId: "suffixed-retry" },
+  };
+  const first = await action(project, input);
+  expect(first.status).toBe(201);
+  expect(await first.json()).toMatchObject({ slug: "new-idea-2" });
+  const retry = await action(project, input);
+  expect(retry.status).toBe(200);
+  expect(await retry.json()).toMatchObject({ slug: "new-idea-2" });
+  const mismatch = await action(project, { ...input, start: { ...input.start, model: "model-b" } });
+  expect(mismatch.status).toBe(409);
+  expect(existsSync(join(root, ".scratch/new-idea-3"))).toBe(false);
 });

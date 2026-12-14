@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError } from "./core-text.js";
+
 import { parseDocument } from "yaml";
-import { isPullRequest, type PullRequest, type MergeMethod } from "./pull-requests.js";
+import { CoreTextError } from "./core-text.js";
+import { isPullRequest, type MergeMethod, type PullRequest } from "./pull-requests.js";
 import type { RepoFiles, Warning, WorkItem, WorkItemIndex } from "./work-items.js";
 import {
   type BoardColumn,
   builtInWorkflows,
   loadWorkflows,
   type StageId,
+  type WorkflowDefinitions,
   type WorkflowId,
   type WorkflowIndex,
-  type WorkflowDefinitions,
 } from "./workflows.js";
 
 export type StageRecords = Record<string, Record<string, unknown>>;
@@ -219,7 +220,7 @@ export function resolveStages(
     }
     return {
       ...workItem,
-      ...(!workItem.spec && declared?.title ? { title: declared.title } : {}),
+      ...(declared?.title ? { title: declared.title } : {}),
       ...(declared?.intent === undefined ? {} : { intent: declared.intent }),
       workflow,
       stage,

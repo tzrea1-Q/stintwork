@@ -30,15 +30,6 @@ test.each([undefined, null, 3, "", "   ", "a\nb", "a\u0000b", "a\u2028b"])(
   },
 );
 
-test.each(["---", "中文", "🚀"])(
-  "a title without a slug fails at the folder boundary: %s",
-  (title) => {
-    expect(() => deriveWorkItemSlug(title)).toThrow(
-      "Folder name must use lowercase English letters, digits and single hyphens, with at most 48 characters.",
-    );
-  },
-);
-
 const custom = JSON.stringify({
   id: "team",
   name: "Team",
@@ -137,7 +128,7 @@ test("creates and indexes a workflow-only work item using its loaded first stage
   expect(creation.roadmapText).toBeUndefined();
 });
 
-test("omits optional intent and milestone and retains spec titles when they arrive", () => {
+test("omits optional intent and milestone and retains the creation title when a spec arrives", () => {
   const creation = prepareWorkItemCreation(
     { title: "New idea", workflow: "feature" },
     builtInWorkflows,
@@ -153,7 +144,7 @@ test("omits optional intent and milestone and retains spec titles when they arri
     ".scratch/new-idea/workflow.yaml": creation.workflowText,
     ".scratch/new-idea/spec.md": "# Agreed title\n",
   });
-  expect(indexProject(files, { name: "Fixture" }).workItems[0].title).toBe("Agreed title");
+  expect(indexProject(files, { name: "Fixture" }).workItems[0].title).toBe("New idea");
 });
 
 test("uses the roadmap serialiser without losing handwritten text", () => {
@@ -226,4 +217,31 @@ test("invalid workflow intent is warned about rather than included in briefs", (
     expect.objectContaining({ message: expect.stringContaining("Intent must be text") }),
   );
   expect(snapshot.workItems[0].intent).toBeUndefined();
+});
+
+test.each([
+  ["修复登录", "xiu-fu-deng-lu"],
+  ["修复 login", "xiu-fu-login"],
+  ["ログイン修正", "roguinxiu-zheng"],
+])("transliterates %s", (title, slug) => {
+  expect(deriveWorkItemSlug(title)).toBe(slug);
+});
+
+test("uses the local calendar date for titles without letters", () => {
+  const now = new Date();
+  const date = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+  expect(deriveWorkItemSlug("🚀")).toBe(`work-item-${date}`);
+});
+
+test("creation title wins over the spec heading in both indexes", () => {
+  const files = createMemoryRepoFiles({
+    ".scratch/idea/workflow.yaml": "title: 修复登录\nworkflow: feature\nstage: clarify\n",
+    ".scratch/idea/spec.md": "# Fix login\n",
+  });
+  expect(indexWorkItems(files).workItems[0].title).toBe("修复登录");
+  expect(indexProject(files, { name: "Fixture" }).workItems[0].title).toBe("修复登录");
 });

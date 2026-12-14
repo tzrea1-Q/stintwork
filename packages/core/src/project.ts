@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { SequenceStatus } from "./sequence-status.js";
+
+import type { AgentProfile } from "./agents.js";
+import { type AttentionItem, deriveAttentionItems } from "./attention.js";
+import type { CheckExecution, CheckResult } from "./checks.js";
+import type { MemoryProposalAttentionItem } from "./memory-proposals.js";
+import {
+  defaultPermissionLevel,
+  type PermissionLevel,
+  projectPermissionLevel,
+} from "./permission-levels.js";
+import type { CheckCommand } from "./project-config.js";
+import type { PullRequestChecks } from "./pull-requests.js";
+import { parseReviewDecisions, type ReviewDecision } from "./review-decisions.js";
 import { assignMilestones, type Milestone, parseRoadmap } from "./roadmap.js";
+import type { SequenceStatus } from "./sequence-status.js";
 import { detectSetup, type SetupReport } from "./setup.js";
 import { planSetup, type SetupPlan } from "./setup-plan.js";
 import { readWorkflow, resolveStages, type StagedWorkItem } from "./stages.js";
+import type { StartIntent } from "./start-intent.js";
+import type { RiskyPath } from "./stints.js";
 import { indexStints, type Stint, type StintSummary, summarizeStint } from "./stints.js";
 import { indexWorkItems, orderTickets, type RepoFiles, type Warning } from "./work-items.js";
 import { loadWorkflows, type WorkflowDefinitions } from "./workflows.js";
-import { deriveAttentionItems, type AttentionItem } from "./attention.js";
-import type { AgentProfile } from "./agents.js";
-import { parseReviewDecisions, type ReviewDecision } from "./review-decisions.js";
-import type { MemoryProposalAttentionItem } from "./memory-proposals.js";
-import type { CheckExecution, CheckResult } from "./checks.js";
-import type { CheckCommand } from "./project-config.js";
-import type { PullRequestChecks } from "./pull-requests.js";
-import {
-  defaultPermissionLevel,
-  projectPermissionLevel,
-  type PermissionLevel,
-} from "./permission-levels.js";
-import type { RiskyPath } from "./stints.js";
-import type { StartIntent } from "./start-intent.js";
 
 export type GithubDiscovery = {
   repository: string;
@@ -188,7 +189,7 @@ export function indexProject(
             const stage = record?.stage ?? loaded.workflows.feature.stages[0].id;
             return {
               slug: `github-${item.number}`,
-              title: item.title,
+              title: record?.title ?? item.title,
               type: "feature",
               spec: item.detail?.spec.trim() ? { path: item.url, text: item.detail.spec } : null,
               tickets: orderTickets(

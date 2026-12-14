@@ -1797,6 +1797,9 @@ export const zhCN: Catalog = {
     failed: "操作失败，请查看详细信息。",
   },
   slugInput: {
+    edit: "编辑",
+    close: "收起",
+    restore: "恢复自动命名",
     label: "文件夹名称",
     hint: "请输入文件夹名称，使用小写英文字母、数字和单个连字符，最多 48 个字符。",
     invalid: "文件夹名称必须使用小写英文字母、数字和单个连字符，最多 48 个字符。",
