@@ -317,6 +317,7 @@ test.each(["hand-started", "restart"])(
           const work =
             ++launches === 1 && scenario === "hand-started"
               ? [
+                  { type: "delay" as const, milliseconds: 1500 },
                   {
                     type: "write" as const,
                     path: ".scratch/first/issues/01-first.md",
@@ -324,12 +325,16 @@ test.each(["hand-started", "restart"])(
                   },
                 ]
               : [];
-          return createFakeAgentLauncher(work, [
-            {
-              type: "message",
-              text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
-            },
-          ])(...args);
+          return createFakeAgentLauncher(
+            work,
+            [
+              {
+                type: "message",
+                text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+              },
+            ],
+            { settingsControls: true },
+          )(...args);
         },
       };
       server = createProjectServer(root, join(root, "web"), {
@@ -348,6 +353,28 @@ test.each(["hand-started", "restart"])(
       });
       expect(response.status, await response.clone().text()).toBe(201);
       const { stint } = await response.json();
+      if (scenario === "hand-started") {
+        await expect
+          .poll(
+            async () =>
+              (
+                await (await project.app.request(`/api/stints/${stint.id}`)).json()
+              ).stint.events.some(
+                (event: { kind?: string }) => event.kind === "config_option_update",
+              ),
+            { timeout: 10000 },
+          )
+          .toBe(true);
+        expect(
+          (
+            await project.app.request(`/api/stints/${stint.id}/settings`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ setting: "model", value: "model-b" }),
+            })
+          ).status,
+        ).toBe(202);
+      }
       if (scenario === "restart") {
         await expect
           .poll(
@@ -356,6 +383,15 @@ test.each(["hand-started", "restart"])(
             { timeout: 10000 },
           )
           .toBe(true);
+        expect(
+          (
+            await project.app.request(`/api/stints/${stint.id}/settings`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ setting: "permissionLevel", value: "ask" }),
+            })
+          ).status,
+        ).toBe(202);
         await project.stop();
         await writeFile(
           join(stint.worktree.path, ".scratch/first/issues/01-first.md"),
@@ -411,6 +447,8 @@ test.each(["hand-started", "restart"])(
         )
         .toBe("started");
       const next = await (await project.app.request("/api/work-items/first/next-start")).json();
+      if (scenario === "hand-started") expect(next.settings.model).toBe("model-b");
+      if (scenario === "restart") expect(next.settings.permissionLevel).toBe("ask");
       await expect
         .poll(
           async () =>
@@ -418,6 +456,17 @@ test.each(["hand-started", "restart"])(
           { timeout: 10000 },
         )
         .toBe(true);
+      if (scenario === "hand-started") {
+        const started = (await (await project.app.request(`/api/stints/${next.stintId}`)).json())
+          .stint;
+        expect(started.events).toContainEqual(
+          expect.objectContaining({
+            type: "other",
+            kind: "settings_applied",
+            update: expect.objectContaining({ setting: "model", value: "model-b" }),
+          }),
+        );
+      }
       expect(
         (await (await project.app.request(`/api/stints/${next.stintId}`)).json()).stint.status,
       ).toBe("running");

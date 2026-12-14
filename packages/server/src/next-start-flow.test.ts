@@ -12,6 +12,7 @@ import { writeStartIntent } from "./next-start.js";
 
 test.each([
   "start",
+  "queued-switch",
   "reconcile-gate",
   "slow",
   "login",
@@ -112,7 +113,7 @@ test.each([
       agent: "codex",
       conversational: true,
       permissionLevel: "ask",
-      model: "model-b",
+      model: scenario === "queued-switch" ? "model-a" : "model-b",
       reasoning_effort: "high",
       speed: "on",
     });
@@ -125,6 +126,12 @@ test.each([
         { timeout: 10000 },
       )
       .toBe(true);
+    if (scenario === "queued-switch") {
+      expect(
+        (await post(`/api/stints/${stint.id}/settings`, { setting: "model", value: "model-b" }))
+          .status,
+      ).toBe(202);
+    }
     if (
       scenario === "login" ||
       scenario === "tickets-login" ||
@@ -501,6 +508,22 @@ test.each([
       },
       cause: { stage: "clarify", commit: expect.any(String) },
     });
+    if (scenario === "queued-switch") {
+      await expect
+        .poll(
+          async () =>
+            (
+              await (await project.app.request(`/api/stints/${intent.stintId}`)).json()
+            ).stint.events.some(
+              (event: { kind?: string; update?: { setting?: string; value?: string } }) =>
+                event.kind === "settings_applied" &&
+                event.update?.setting === "model" &&
+                event.update.value === "model-b",
+            ),
+          { timeout: 10000 },
+        )
+        .toBe(true);
+    }
     if (scenario === "recover-found") {
       await server.stop();
       const { stintId: _stintId, ...unbound } = intent;

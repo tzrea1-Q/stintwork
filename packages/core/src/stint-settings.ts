@@ -24,7 +24,12 @@ export function stintSettings(events: readonly StintEvent[], initial: Permission
   for (const event of events) {
     if (
       event.type !== "other" ||
-      !["settings_requested", "settings_applied", "settings_unavailable"].includes(event.kind)
+      ![
+        "settings_requested",
+        "settings_applied",
+        "settings_unavailable",
+        "settings_cancelled",
+      ].includes(event.kind)
     )
       continue;
     const { setting, value } = event.update;
@@ -39,6 +44,7 @@ export function stintSettings(events: readonly StintEvent[], initial: Permission
     )
       continue;
     if (event.kind === "settings_requested") pending[setting] = value;
+    else if (event.kind === "settings_cancelled") delete pending[setting];
     else if (event.kind === "settings_unavailable") {
       if (pending[setting] === value) delete pending[setting];
       if (applied[setting] === value) {

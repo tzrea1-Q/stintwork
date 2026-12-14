@@ -67,3 +67,42 @@ test("removed remembered model falls back to the catalog default", () => {
     modelFallback: "removed",
   });
 });
+
+test("latest developer requests survive later stints and apply across agents", () => {
+  const chosen = stint("codex", "2026-01-01", "ask", [
+    { ...event("model", "local"), kind: "settings_requested" },
+    { ...event("speed", "fast"), kind: "settings_requested" },
+    { ...event("permissionLevel", "autonomous"), kind: "settings_requested" },
+  ]);
+  const later = stint("other", "2026-01-02", "ask", [
+    { ...event("reasoning_effort", "high"), kind: "settings_requested" },
+  ]);
+  expect(nextStartSettings([chosen, later], [], "codex", "ask", catalog)).toEqual({
+    permissionLevel: "autonomous",
+    model: "local",
+    speed: "fast",
+    reasoning_effort: "high",
+  });
+});
+
+test("a cancelled request remembers the current value", () => {
+  const previous = stint("codex", "2026-01-01", "ask", [
+    { ...event("model", "local"), kind: "settings_requested" },
+    { ...event("model", "default"), kind: "settings_cancelled" },
+  ]);
+  expect(nextStartSettings([previous], [], "codex", "ask", catalog).model).toBe("default");
+});
+
+test("a recorded start fallback does not replace the developer's model choice", () => {
+  const previous = stint("codex", "2026-01-01", "ask", [
+    { ...event("model", "local"), kind: "settings_requested" },
+  ]);
+  const later = stint("codex", "2026-01-02", "ask", [
+    {
+      ...event("model", "default"),
+      kind: "settings_requested",
+      update: { setting: "model", value: "default", source: "start" },
+    },
+  ]);
+  expect(nextStartSettings([previous, later], [], "codex", "ask", catalog).model).toBe("local");
+});

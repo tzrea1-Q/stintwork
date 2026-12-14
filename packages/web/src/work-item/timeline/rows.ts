@@ -202,10 +202,25 @@ export function deriveTimelineRows(
     } else rows.push(...turn);
     turn = [];
   };
+  const requestedSettings = new Map<unknown, unknown>();
   for (const [index, event] of stint.events.entries()) {
     if (handoffMessages.has(event)) continue;
+    let appliedChoice = false;
+    if (event.type === "other") {
+      const { setting, value, source } = event.update;
+      if (event.kind === "settings_requested" && source !== "start" && source !== "manual")
+        requestedSettings.set(setting, value);
+      if (event.kind === "settings_applied") {
+        appliedChoice = requestedSettings.get(setting) === value && requestedSettings.has(setting);
+        if (appliedChoice) requestedSettings.delete(setting);
+      }
+      if (event.kind === "settings_cancelled" || event.kind === "settings_unavailable")
+        requestedSettings.delete(setting);
+    }
     if (
-      (event.type === "other" && event.kind === "settings_unavailable") ||
+      appliedChoice ||
+      (event.type === "other" &&
+        ["settings_unavailable", "settings_carried"].includes(event.kind)) ||
       (event.type === "message" && event.message?.code === "agent.settingUnavailable")
     ) {
       flushTurn(false);

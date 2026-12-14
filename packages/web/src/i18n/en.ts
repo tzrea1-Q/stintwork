@@ -835,6 +835,9 @@ export const en = {
     settingsModel: "Model",
     settingsEffort: "Reasoning effort",
     settingsNextTurn: "Applies from the next turn.",
+    settingsAfterTurn: "Applies after this turn.",
+    settingsCarried: "Applies from the next stint",
+    settingsApplied: "Applied",
     sequence: {
       pausedTitle: "Ticket sequence paused",
       waitingTitle: "Waiting for your reply",

@@ -836,6 +836,9 @@ export const zhCN: Catalog = {
     settingsModel: "模型",
     settingsEffort: "推理强度",
     settingsNextTurn: "从下一轮开始生效。",
+    settingsAfterTurn: "本轮结束后生效。",
+    settingsCarried: "从下一个 Stint 开始生效",
+    settingsApplied: "已生效",
     sequence: {
       pausedTitle: "工单序列已暂停",
       waitingTitle: "等待你的回复",
