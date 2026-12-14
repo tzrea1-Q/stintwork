@@ -79,7 +79,7 @@ export function ReviewDiff({
       {!bare && (
         <nav
           className={cn(
-            "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-w-0 overflow-auto border-b border-border md:border-b-0 md:border-r",
+            "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-h-0 min-w-0 overflow-auto overscroll-contain border-b border-border md:border-b-0 md:border-r",
             pane !== "files" && "hidden md:block",
           )}
           aria-label={t.review.diff.changedFiles}
@@ -124,7 +124,10 @@ export function ReviewDiff({
         </nav>
       )}
       <section
-        className={cn("review-diff min-w-0 overflow-auto", pane !== "diff" && "hidden md:block")}
+        className={cn(
+          "review-diff min-h-0 min-w-0 overflow-auto overscroll-contain",
+          pane !== "diff" && "hidden md:block",
+        )}
         aria-label={t.review.diff.workItemDiff}
       >
         {diff.files.map((file, fileIndex) => (
@@ -465,7 +468,7 @@ export function ReviewOverlay({
     >
       <DialogContent
         onExitComplete={onExitComplete}
-        className="review-overlay flex h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[min(1600px,calc(100vw-32px))] flex-col p-0"
+        className="review-overlay flex h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[min(1600px,calc(100vw-32px))] flex-col overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           closeButton.current?.focus();
@@ -617,7 +620,7 @@ export function ReviewOverlay({
             </Button>
           ))}
         </fieldset>
-        <div className="review-grid grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-rows-none md:overflow-auto md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)_260px]">
+        <div className="review-grid grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-[180px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:grid-rows-[minmax(0,1fr)]">
           {error ? (
             <p
               role="alert"
@@ -664,7 +667,7 @@ export function ReviewOverlay({
           )}
           <aside
             className={cn(
-              "review-evidence p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_section+section]:mt-6 [&_section+section]:border-t [&_section+section]:border-border [&_section+section]:pt-5 min-w-0 overflow-auto border-t border-border md:col-span-2 lg:col-span-1 lg:border-l lg:border-t-0",
+              "review-evidence p-4 [&_h3]:mb-3 [&_h3]:text-sm [&>*+section]:mt-6 [&>*+section]:border-t [&>*+section]:border-border [&>*+section]:pt-5 min-h-0 min-w-0 overflow-auto overscroll-contain border-t border-border md:col-span-2 lg:col-span-1 lg:border-l lg:border-t-0",
               pane !== "findings" && "hidden md:block",
             )}
             aria-label={t.review.diff.evidence}
