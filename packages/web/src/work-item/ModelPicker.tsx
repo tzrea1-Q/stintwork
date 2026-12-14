@@ -40,6 +40,7 @@ export function ModelPicker({
   agentName,
   deferCatalog = false,
   pendingDescription,
+  onModelNameChange,
 }: {
   agents: readonly AgentProfile[];
   value: Choice;
@@ -50,6 +51,7 @@ export function ModelPicker({
   agentName?: string;
   deferCatalog?: boolean;
   pendingDescription?: string;
+  onModelNameChange?: (agent: string, model: string, name: string) => void;
 }) {
   const { t } = useLanguage();
   const labels = t.stints.modelPicker;
@@ -89,6 +91,7 @@ export function ModelPicker({
   const speedOption = settingOption(options, "speed");
   const name =
     modelOption?.options.find((entry) => entry.value === selectedModel)?.name ??
+    selectedModel ??
     selectedAgent?.displayName ??
     agentName ??
     value.agent;
@@ -218,7 +221,7 @@ export function ModelPicker({
           event.preventDefault();
           search.current?.focus();
         }}
-        className="w-(--model-picker-width) max-w-149 overflow-y-auto p-0 sm:overflow-hidden"
+        className="w-(--model-picker-width) max-w-(--radix-popover-content-available-width) overflow-y-auto p-0 sm:overflow-hidden"
       >
         <TooltipProvider>
           <div className="flex min-h-0 flex-wrap sm:h-86.5 sm:flex-nowrap">
@@ -301,6 +304,7 @@ export function ModelPicker({
                     highlighted={index === highlight}
                     favourite={prefs.favourites.includes(favourite)}
                     select={() => {
+                      onModelNameChange?.(model.agent, model.value, model.name);
                       focusEffort.current = true;
                       const recent =
                         model.agent === value.agent ? value : recentModelChoice(model.agent);

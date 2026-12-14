@@ -463,7 +463,12 @@ export function createProjectServer(
       } catch {
         /* Keep the snapshot available if the intent is damaged. */
       }
-      item.nextStageStart = nextStageChoice(item, snapshot.workflows, [...agentRegistry.values()]);
+      item.nextStageStart = nextStageChoice(
+        item,
+        snapshot.workflows,
+        [...agentRegistry.values()],
+        sequenceStints.filter((stint) => stint.workItem === item.slug),
+      );
       item.sequence = itemSequence(item, snapshot, sequenceStints);
       item.reviewRound = reviewRound(item, snapshot.workflows, sequenceStints);
       item.gateWriteActive = gateWriteActive(item.slug);
@@ -1780,8 +1785,13 @@ export function createProjectServer(
     },
     checks,
   );
-  addWorkItemCreationRoutes(app, root, readProjectFiles, refresh, (details) =>
-    stopStints.startCreation(details),
+  addWorkItemCreationRoutes(
+    app,
+    root,
+    readProjectFiles,
+    refresh,
+    (details) => stopStints.startCreation(details),
+    stopStints.agentForModel,
   );
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);

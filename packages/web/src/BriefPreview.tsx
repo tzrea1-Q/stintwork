@@ -43,7 +43,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dial
 import { Disclosure } from "./ui/Disclosure";
 import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
-import { ModelPicker, PermissionMenu, recentModelChoice } from "./work-item/ModelPicker";
+import { ModelPicker, PermissionMenu } from "./work-item/ModelPicker";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
 import { agentName } from "./agent-name";
@@ -370,6 +370,7 @@ function BriefPreviewSheet({
   const [brief, setBrief] = useState<Brief | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [agent, setAgent] = useState("");
+  const [initialChoice, setInitialChoice] = useState<{ agent: string; model: string }>();
   const [modelChoice, setModelChoice] = useState<{
     model?: string;
     reasoning_effort?: string;
@@ -445,14 +446,18 @@ function BriefPreviewSheet({
           const failure: { reason?: string } = await readResponseJson(registryResponse);
           throw new CoreTextError(failure, "");
         }
-        const preview: Brief = await readResponseJson(response);
+        const preview: Brief & { modelChoice?: { agent: string; model: string } } =
+          await readResponseJson(response);
         const registry: { agents: AgentProfile[] } = await readResponseJson(registryResponse);
         if (!request.signal.aborted) {
           setBrief(preview);
           setAgents(registry.agents);
           const initialAgent = preview.agent ?? registry.agents[0]?.id ?? "";
           setAgent(initialAgent);
-          setModelChoice(recentModelChoice(initialAgent));
+          setInitialChoice(preview.modelChoice);
+          setModelChoice(
+            preview.modelChoice?.agent === initialAgent ? { model: preview.modelChoice.model } : {},
+          );
           setPermissionLevel(preview.permissionLevel ?? defaultPermissionLevel);
           setProjectDefault(preview.permissionLevel ?? defaultPermissionLevel);
         }
@@ -535,6 +540,9 @@ function BriefPreviewSheet({
           agent,
           permissionLevel,
           ...modelChoice,
+          ...(initialChoice?.agent === agent && initialChoice.model === modelChoice.model
+            ? { model: undefined }
+            : {}),
           ...(conversational ? { conversational: true } : {}),
         }),
       });

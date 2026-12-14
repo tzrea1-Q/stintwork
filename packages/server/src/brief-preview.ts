@@ -56,6 +56,7 @@ export type GithubBriefSource = {
 };
 
 import { readProjectLanguage } from "./project-language.js";
+import { chosenModelAgent, chosenModelChoice } from "./next-start-settings.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function addBriefPreviewRoute(
@@ -81,7 +82,14 @@ export function addBriefPreviewRoute(
     refresh();
     if ("reason" in result)
       return context.json(coreTextWire({ reason: result.reason }), result.status);
-    return context.json(coreTextWire(result.brief));
+    const choice = chosenModelChoice(
+      indexStints(readProjectFiles().files).stints.filter(
+        (stint) => stint.workItem === context.req.param("slug"),
+      ),
+    );
+    return context.json(
+      coreTextWire({ ...result.brief, ...(choice ? { modelChoice: choice } : {}) }),
+    );
   });
   app.get("/api/work-items/:slug/tickets/:ticket/brief-preview", async (context) => {
     context.header("Cache-Control", "no-store");
@@ -99,7 +107,14 @@ export function addBriefPreviewRoute(
     refresh();
     if ("reason" in result)
       return context.json(coreTextWire({ reason: result.reason }), result.status);
-    return context.json(coreTextWire(result.brief));
+    const choice = chosenModelChoice(
+      indexStints(readProjectFiles().files).stints.filter(
+        (stint) => stint.workItem === context.req.param("slug"),
+      ),
+    );
+    return context.json(
+      coreTextWire({ ...result.brief, ...(choice ? { modelChoice: choice } : {}) }),
+    );
   });
 }
 
@@ -311,7 +326,11 @@ export async function prepareStintBrief(
     };
   if (!stage) return { reason: coreText({ code: "server.stageNotFound" }), status: 409 as const };
   const agent =
-    chosenAgent ?? stageAgent(workItem, stage.id, [...registry.values()], snapshot.workflows);
+    chosenAgent ??
+    chosenModelAgent(
+      indexStints(project.files).stints.filter((stint) => stint.workItem === slug),
+    ) ??
+    stageAgent(workItem, stage.id, [...registry.values()], snapshot.workflows);
   const registered = registry.get(agent);
   if (registered) await refreshAgentAvailability(registered);
   let permissionLevel: PermissionLevel;

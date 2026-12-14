@@ -7,11 +7,13 @@ import {
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { githubTrackerUnavailable } from "./sequence-status.js";
+import { chosenModelAgent, type SettingsStint } from "./next-start-settings.js";
 
 export function nextStageChoice(
   item: ProjectSnapshot["workItems"][number],
   workflows: WorkflowDefinitions,
   agents: readonly Pick<AgentProfile, "id">[],
+  history: SettingsStint[] = [],
 ): NonNullable<ProjectSnapshot["workItems"][number]["nextStageStart"]> | null {
   const stages = workflows[item.workflow].stages;
   const position = stages.findIndex((candidate) => candidate.id === item.stage);
@@ -26,10 +28,14 @@ export function nextStageChoice(
       return { stage: stage.id, agent: null, willStart: false, reason: selection.kind };
     return {
       stage: stage.id,
-      agent: stageAgent(item, stage.id, agents, workflows),
+      agent: chosenModelAgent(history) ?? stageAgent(item, stage.id, agents, workflows),
       willStart: true,
       ticket: selection.ticket,
     };
   }
-  return { stage: stage.id, agent: stageAgent(item, stage.id, agents, workflows), willStart: true };
+  return {
+    stage: stage.id,
+    agent: chosenModelAgent(history) ?? stageAgent(item, stage.id, agents, workflows),
+    willStart: true,
+  };
 }

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { deriveWorkItemSlug, type ProjectSnapshot } from "@stintwork/core";
+import {
+  deriveWorkItemSlug,
+  settingOption,
+  type ProjectSnapshot,
+  type stintConfigOptions,
+} from "@stintwork/core";
 import { FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -53,12 +58,58 @@ export function CreateWorkItem({
   const [workflow, setWorkflow] = useState(Object.keys(snapshot.workflows)[0] ?? "");
   const definition = snapshot.workflows[workflow];
   const firstStage = definition?.stages[0];
+  const [models, setModels] = useState<{
+    agents: Record<string, { options: ReturnType<typeof stintConfigOptions> }>;
+    lastChoice?: { agent: string; model: string };
+  }>({ agents: {} });
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/agents/models")
+      .then((response) => response.clone().json())
+      .then((data) => {
+        if (live && data?.agents) setModels(data);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const [agentChoice, setAgentChoice] = useState<{ workflow: string; choice: Choice } | null>(null);
+  const [pickedModelName, setPickedModelName] = useState<{
+    agent: string;
+    model: string;
+    name: string;
+  }>();
+  const defaultAgent = firstStage?.agent ?? definition?.defaultAgent ?? "";
+  const recent = models.lastChoice;
+  const initialAgent =
+    recent &&
+    settingOption(models.agents[recent.agent]?.options ?? [], "model")?.options.some(
+      (option) => option.value === recent.model,
+    )
+      ? recent.agent
+      : defaultAgent;
   const choice =
     agentChoice?.workflow === workflow
       ? agentChoice.choice
-      : { agent: definition?.defaultAgent ?? "", permissionLevel: "ask" as const };
-  const { agent, model, reasoning_effort, speed } = choice;
+      : {
+          agent: initialAgent,
+          model:
+            initialAgent === recent?.agent
+              ? recent.model
+              : settingOption(models.agents[initialAgent]?.options ?? [], "model")?.currentValue,
+          permissionLevel: snapshot.permissionLevel ?? ("edit-freely" as const),
+        };
+  const { agent, model, reasoning_effort, speed, permissionLevel } = choice;
+  const modelName =
+    (pickedModelName?.agent === agent && pickedModelName.model === model
+      ? pickedModelName.name
+      : undefined) ??
+    settingOption(models.agents[agent]?.options ?? [], "model")?.options.find(
+      (option) => option.value === model,
+    )?.name ??
+    model ??
+    agentName(agent, snapshot.agents);
   const submission = useRef<{ input: string; id: string } | null>(null);
   const pending = useRef(false);
   const [milestone, setMilestone] = useState("");
@@ -134,7 +185,14 @@ export function CreateWorkItem({
     setErrorField("form");
     setError("");
     try {
-      const identity = JSON.stringify([input, agent, model, reasoning_effort, speed]);
+      const identity = JSON.stringify([
+        input,
+        agent,
+        model,
+        reasoning_effort,
+        speed,
+        permissionLevel,
+      ]);
       if (start && submission.current?.input !== identity)
         submission.current = { input: identity, id: crypto.randomUUID() };
       const response = await fetch("/api/work-items", {
@@ -143,7 +201,14 @@ export function CreateWorkItem({
         body: start
           ? JSON.stringify({
               ...JSON.parse(input),
-              start: { agent, model, reasoning_effort, speed, startId: submission.current?.id },
+              start: {
+                agent,
+                model,
+                reasoning_effort,
+                speed,
+                permissionLevel,
+                startId: submission.current?.id,
+              },
             })
           : input,
       });
@@ -258,12 +323,15 @@ export function CreateWorkItem({
             )}
             {firstStage?.skill && (
               <div className="grid gap-1 text-sm">
-                {t.planning.create.agent}
+                {t.stints.modelPicker.model}
                 <ModelPicker
                   agents={snapshot.agents}
                   agentName={agentName(agent, snapshot.agents)}
                   value={choice}
                   onChange={(choice) => setAgentChoice({ workflow, choice })}
+                  onModelNameChange={(agent, model, name) =>
+                    setPickedModelName({ agent, model, name })
+                  }
                   disabled={saving}
                   deferCatalog
                 />
@@ -352,10 +420,7 @@ export function CreateWorkItem({
                 {saving
                   ? t.planning.create.saving
                   : firstStage?.skill
-                    ? t.planning.create.start(
-                        stageName(definition, firstStage, t),
-                        agentName(agent, snapshot.agents),
-                      )
+                    ? t.planning.create.start(stageName(definition, firstStage, t), modelName)
                     : t.planning.create.submit}
               </Button>
             </footer>

@@ -25,7 +25,12 @@ export type StartIntent = {
     speed?: string;
     modelFallback?: string;
   };
-  creationChoice?: { model?: string; reasoning_effort?: string; speed?: string };
+  creationChoice?: {
+    model?: string;
+    reasoning_effort?: string;
+    speed?: string;
+    permissionLevel?: PermissionLevel;
+  };
   startId: string;
   state:
     | "close-pending"

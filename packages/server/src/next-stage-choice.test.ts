@@ -32,6 +32,31 @@ test("chooses the first eligible ticket and its configured agent", () => {
   });
 });
 
+test("without a model choice the next stage uses its configured agent", () => {
+  const snapshot = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: clarify\n",
+      ".scratch/first/spec.md": "# First\n",
+    }),
+    { name: "Test" },
+  );
+  const workflow = snapshot.workflows.feature;
+  snapshot.workflows.feature = {
+    ...workflow,
+    stages: workflow.stages.map((stage, index) =>
+      index === 1 ? { ...stage, agent: "claude" } : stage,
+    ),
+  };
+  expect(
+    nextStageChoice(
+      snapshot.workItems[0],
+      snapshot.workflows,
+      [{ id: "codex" }, { id: "claude" }],
+      [],
+    ),
+  ).toMatchObject({ agent: "claude", willStart: true });
+});
+
 test("reports why no ticket can start", () => {
   expect(choice("deferred")).toEqual({
     stage: "implement",
