@@ -18,8 +18,8 @@ import {
   type Stint,
   type StintSetting,
 } from "@stintwork/core";
-import { ArrowUp, Clock3, LoaderCircle, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
@@ -76,6 +76,7 @@ export function Composer({
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [settingsPending, setSettingsPending] = useState(false);
+  const pendingDescription = useId();
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
   const selectedLevel = settings.pending.permissionLevel ?? settings.applied.permissionLevel;
@@ -515,7 +516,7 @@ export function Composer({
           )}
         <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
           <div
-            className="flex min-w-0 flex-1 items-center justify-end gap-1 overflow-x-auto text-xs text-muted-foreground"
+            className="flex min-w-0 flex-1 items-center justify-end gap-1 text-xs text-muted-foreground"
             data-composer-controls
           >
             {level !== projectPermissionLevel && (
@@ -529,6 +530,9 @@ export function Composer({
               agents={agents}
               agentName={agent}
               advertised={configOptions}
+              pendingDescription={
+                Object.keys(settings.pending).length ? pendingDescription : undefined
+              }
               fixedAgent
               disabled={settingsPending || !!closed}
               value={{
@@ -560,23 +564,9 @@ export function Composer({
                   void changeSetting("speed", choice.speed);
               }}
             />
-            {!stint.waiting && Object.keys(settings.pending).length > 0 && (
-              <span role="status" className="shrink-0">
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        title={t.conversation.settingsNextTurn}
-                        className="rounded p-1 focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <Clock3 className="size-3.5" aria-hidden="true" />
-                        <span className="sr-only">{t.conversation.settingsNextTurn}</span>
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.settingsNextTurn}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+            {Object.keys(settings.pending).length > 0 && (
+              <span id={pendingDescription} role="status" className="shrink-0 whitespace-nowrap">
+                {t.conversation.settingsAfterTurn}
               </span>
             )}
           </div>

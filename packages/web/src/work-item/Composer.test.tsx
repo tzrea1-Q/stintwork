@@ -365,6 +365,46 @@ test("permission levels have distinct icons and keep pending text accessible", (
   expect(permission().querySelector(".lucide-shield-check")).toBeInTheDocument();
 });
 
+test("queued model remains selected in a refreshed stint snapshot", () => {
+  const stint = {
+    ...recoveryStint("resumed"),
+    waiting: false,
+    events: [
+      {
+        type: "other" as const,
+        kind: "config_option_update",
+        update: {
+          configOptions: [
+            {
+              id: "model",
+              name: "Model",
+              currentValue: "a",
+              options: [
+                { value: "a", name: "Model A" },
+                { value: "b", name: "Model B" },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        type: "other" as const,
+        kind: "settings_requested",
+        update: { setting: "model", value: "b" },
+      },
+    ],
+  };
+  render(<Composer stint={stint} agent="Codex" />);
+  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Model B");
+  expect(screen.getByText("Applies after this turn.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Model" })).toHaveAccessibleDescription(
+    "Applies after this turn.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Model" }).querySelector("[data-pending-mark]"),
+  ).toBeInTheDocument();
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   test(`queued replies can be edited, cancelled and removed in ${language}`, async () => {
     const { LanguageProvider } = await import("../i18n/language");

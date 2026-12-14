@@ -39,6 +39,7 @@ export function ModelPicker({
   advertised = [],
   agentName,
   deferCatalog = false,
+  pendingDescription,
 }: {
   agents: readonly AgentProfile[];
   value: Choice;
@@ -48,6 +49,7 @@ export function ModelPicker({
   advertised?: Options;
   agentName?: string;
   deferCatalog?: boolean;
+  pendingDescription?: string;
 }) {
   const { t } = useLanguage();
   const labels = t.stints.modelPicker;
@@ -168,7 +170,8 @@ export function ModelPicker({
           ref={trigger}
           disabled={disabled || (!selectedAgent && !agentName)}
           aria-label={labels.model}
-          className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border px-2 text-base hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.06] focus-visible:outline-2 focus-visible:outline-ring sm:max-w-70 ${fixedAgent ? "border-transparent" : "shrink-0 border-border"}`}
+          aria-describedby={pendingDescription}
+          className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border px-2 text-base hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none sm:max-w-70 ${fixedAgent ? "border-transparent" : "shrink-0 border-border"}`}
         >
           <span className="shrink-0">
             <AgentIcon
@@ -190,6 +193,15 @@ export function ModelPicker({
           )}
           {(value.speed ?? speedOption?.currentValue) === "on" && (
             <Zap className="size-3.5" aria-label={labels.fast} />
+          )}
+          {pendingDescription && (
+            <span
+              data-pending-mark
+              title={t.conversation.settingsNextTurn}
+              className="size-1.5 shrink-0 rounded-full bg-attention"
+            >
+              <span className="sr-only">{t.conversation.settingsNextTurn}</span>
+            </span>
           )}
           {!fixedAgent && <ChevronDown className="size-3.5 shrink-0" />}
         </button>

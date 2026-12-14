@@ -8,11 +8,14 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
+  isPermissionLevel,
+  settingOption,
+  stintConfigOptions,
   type AgentProfile,
   type Stint,
   type StintEvent,
 } from "@stintwork/core";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Eye } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -41,6 +44,39 @@ export function Timeline({
   ) => ReactNode;
 }) {
   const { t } = useLanguage();
+  const [catalogOptions, setCatalogOptions] = useState<ReturnType<typeof stintConfigOptions>>([]);
+  const hasSettings = stint.events.some(
+    (event) =>
+      event.type === "other" &&
+      ["settings_carried", "settings_applied"].includes(event.kind) &&
+      ["model", "reasoning_effort"].includes(String(event.update.setting)),
+  );
+  useEffect(() => {
+    if (!hasSettings) return;
+    const controller = new AbortController();
+    void fetch("/api/agents/models", { signal: controller.signal })
+      .then((response) => response.json())
+      .then((body) => {
+        const entry = body.agents?.[stint.agent];
+        const options = Array.isArray(entry?.options) ? entry.options : [];
+        const efforts =
+          entry?.effortsByModel && typeof entry.effortsByModel === "object"
+            ? Object.values(entry.effortsByModel)
+            : [];
+        setCatalogOptions(
+          stintConfigOptions([
+            {
+              type: "other",
+              kind: "config_option_update",
+              update: { configOptions: [...options, ...efforts] },
+            },
+          ]),
+        );
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [stint.agent, hasSettings]);
+  const advertised = [...stint.events].reverse().flatMap((event) => stintConfigOptions([event]));
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
@@ -61,6 +97,46 @@ export function Timeline({
     )
       return null;
     if (row.kind === "message") {
+      if (
+        row.event.type === "other" &&
+        ["settings_carried", "settings_applied"].includes(row.event.kind)
+      ) {
+        const { setting, value } = row.event.update;
+        const label =
+          setting === "model"
+            ? t.stints.modelPicker.model
+            : setting === "speed"
+              ? t.stints.modelPicker.speed
+              : setting === "permissionLevel"
+                ? t.conversation.settingsPermission
+                : t.stints.modelPicker.effort;
+        const raw = String(value);
+        const optionName =
+          setting === "model" || setting === "reasoning_effort" || setting === "speed"
+            ? [...advertised, ...catalogOptions]
+                .filter((option) => settingOption([option], setting))
+                .flatMap((option) => option.options)
+                .find((option) => option.value === raw)?.name
+            : undefined;
+        const valueLabel =
+          setting === "permissionLevel" && isPermissionLevel(value)
+            ? t.stints.permissionLevels[value]
+            : setting === "speed" && raw === "on"
+              ? t.stints.modelPicker.fast
+              : setting === "speed" && raw === "off"
+                ? t.stints.modelPicker.standard
+                : setting === "reasoning_effort" && raw === "xhigh" && optionName
+                  ? "Extra High"
+                  : (optionName ?? raw);
+        return (
+          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
+            {label}: {valueLabel} ·{" "}
+            {row.event.kind === "settings_carried"
+              ? t.conversation.settingsCarried
+              : t.conversation.settingsApplied}
+          </p>
+        );
+      }
       if (row.event.type === "other" && row.event.kind === "settings_unavailable") {
         const { setting, value, currentValue, valueName, currentName } = row.event.update;
         const label =

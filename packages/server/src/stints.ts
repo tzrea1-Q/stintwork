@@ -2261,6 +2261,20 @@ export function addStintRoutes(
       } = {},
     ) {
       state.ending = true;
+      const endingStint = readStint(stintFiles, id);
+      if (endingStint) {
+        const pending = stintSettings(
+          endingStint.events,
+          endingStint.brief.permissionLevel ?? "edit-freely",
+        ).pending;
+        for (const [setting, value] of Object.entries(pending)) {
+          state.appendConversation?.({
+            type: "other",
+            kind: "settings_carried",
+            update: { setting, value },
+          });
+        }
+      }
       for (const reply of state.queue?.splice(0) ?? [])
         state.appendConversation?.({
           type: "reply_delivery",
@@ -3223,12 +3237,19 @@ export function addStintRoutes(
       !settingOption(stintConfigOptions(stint.events), body.setting)
     )
       return context.json({ code: "invalid-settings" }, 400);
+    const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
+    const current =
+      settings.applied[body.setting] ??
+      (body.setting === "permissionLevel"
+        ? undefined
+        : settingOption(stintConfigOptions(stint.events), body.setting)?.currentValue);
+    const cancel = settings.pending[body.setting] !== undefined && body.value === current;
     state.appendConversation({
       type: "other",
-      kind: "settings_requested",
+      kind: cancel ? "settings_cancelled" : "settings_requested",
       update: { setting: body.setting, value: body.value },
     });
-    state.handle.queueSetting(body.setting, body.value);
+    state.handle.queueSetting(body.setting, cancel ? undefined : body.value);
     refresh();
     return context.json({ stintId: id }, 202);
   });
@@ -3633,7 +3654,7 @@ export function addStintRoutes(
       return context.json(coreTextWire({ reason: coreText({ code: "gate.activeWrite" }) }), 409);
     if (githubStart) workflowWrites.add(slug);
     try {
-      const result = await prepareStintBrief(
+      let result = await prepareStintBrief(
         readProjectFiles,
         body.workItem,
         "ticket" in body ? (body.ticket as number | null) : null,
@@ -3653,6 +3674,35 @@ export function addStintRoutes(
         );
       const { workItem, ticket } = result;
       const agentId = "agent" in body ? (body.agent as string) : result.brief.agent;
+      const explicitSettings = new Set(Object.keys(body));
+      if (!cause) {
+        const history = indexStints(readProjectFiles().files).stints;
+        const defaults = nextStartSettings(
+          history.filter((stint) => stint.workItem === slug),
+          history,
+          agentId,
+          resolveProjectSnapshot(readProjectFiles(), githubSource?.getSnapshot).permissionLevel ??
+            defaultPermissionLevel,
+          catalog.entries[agentId]?.options,
+        );
+        body = { ...defaults, ...body };
+        result = await prepareStintBrief(
+          readProjectFiles,
+          body.workItem,
+          body.ticket ?? null,
+          root,
+          registry,
+          agentId,
+          body.permissionLevel,
+          githubSource,
+          fixBrief,
+        );
+        if ("reason" in result)
+          return context.json(
+            coreTextWire({ reason: result.reason }),
+            result.status === 404 ? 409 : result.status,
+          );
+      }
       const agent = registry.get(agentId);
       if (!agent)
         return context.json(
@@ -4201,7 +4251,15 @@ export function addStintRoutes(
             const entry: StintLogEntry = {
               type: "event",
               at: new Date().toISOString(),
-              event: { type: "other", kind: "settings_requested", update: { setting, value } },
+              event: {
+                type: "other",
+                kind: "settings_requested",
+                update: {
+                  setting,
+                  value,
+                  source: cause || !explicitSettings.has(setting) ? "start" : "manual",
+                },
+              },
             };
             appendStintLog(path, entry);
             broadcast({

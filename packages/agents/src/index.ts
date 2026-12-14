@@ -153,7 +153,7 @@ export type AgentStintResult = {
 export type AgentStint = {
   ready?: Promise<void>;
   done: Promise<AgentStintResult>;
-  queueSetting?: (setting: StintSetting, value: string) => void;
+  queueSetting?: (setting: StintSetting, value: string | undefined) => void;
   cancel: () => Promise<void>;
   interruptTurn?: () => Promise<boolean>;
   suspend?: () => Promise<void>;
@@ -1138,7 +1138,8 @@ export function createAgentLauncher(
       ready,
       done,
       queueSetting(setting, value) {
-        queuedSettings[setting] = value;
+        if (value === undefined) delete queuedSettings[setting];
+        else queuedSettings[setting] = value;
       },
       interruptTurn() {
         if (turnInterrupt) return turnInterrupt;
