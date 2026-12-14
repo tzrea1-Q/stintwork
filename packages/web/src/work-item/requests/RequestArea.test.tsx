@@ -474,6 +474,25 @@ test("a conversation without a stint changes the work item permission with the k
   window.history.replaceState(null, "", "/");
 });
 
+test("idle model control shows the stage agent without loading the model catalog", async () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = [];
+  snapshot.agents = [];
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const model = screen.getByRole("button", { name: "Model" });
+  expect(model).toBeDisabled();
+  expect(model).toHaveTextContent("Codex");
+  expect(model.querySelector("svg")).toBeInTheDocument();
+  await waitFor(() => expect(fetcher).not.toHaveBeenCalledWith("/api/agents/models"));
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
 test("a failed idle permission change keeps the previous choice visible", async () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;

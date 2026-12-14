@@ -5,11 +5,12 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   permissionPlanDetails,
   stintSettings,
   isPermissionLevel,
+  stageAgent,
   type PermissionLevel,
 } from "@stintwork/core";
 import { permissionSubject } from "../permission-subject";
@@ -18,9 +19,10 @@ import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
 import { Button } from "../../ui/Button";
+import { AgentIcon } from "../../ui/AgentIcon";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
-import { ModelPicker, PermissionMenu } from "../ModelPicker";
+import { PermissionMenu } from "../ModelPickerFooter";
 import { CloseStageCard } from "./CloseStageCard";
 import { NextStartBanner } from "./NextStartBanner";
 import { SequenceBanner } from "./SequenceBanner";
@@ -45,7 +47,14 @@ function IdleComposer({ state }: { state: DrawerState }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => setLevel(current), [current]);
-  const agent = item.nextStart?.agent ?? item.stints.at(-1)?.agent ?? state.agents[0]?.id ?? "";
+  const agent =
+    item.nextStart?.agent ??
+    item.stints.at(-1)?.agent ??
+    (item.stage
+      ? stageAgent(item, item.stage, state.agents, state.workflows)
+      : state.workflow.defaultAgent);
+  const name = agentName(agent, state.agents);
+  const model = item.nextStart?.settings.model || name;
   const locked =
     item.nextStart && ["ready", "starting", "uncertain"].includes(item.nextStart.state);
   async function change(value: PermissionLevel) {
@@ -75,12 +84,20 @@ function IdleComposer({ state }: { state: DrawerState }) {
         {t.conversation.repliesAfterStart}
       </p>
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-1" data-composer-controls>
-        <ModelPicker
-          agents={state.agents}
-          value={{ ...item.nextStart?.settings, agent, permissionLevel: level }}
-          onChange={() => {}}
+        <button
+          type="button"
           disabled
-        />
+          aria-label={t.stints.modelPicker.model}
+          className="inline-flex h-7 min-w-0 max-w-full shrink-0 items-center gap-1 rounded-md border border-border px-2 text-base sm:max-w-70"
+        >
+          <span className="shrink-0">
+            <AgentIcon agent={agent} name={name} />
+          </span>
+          <span className="max-w-56 min-w-0 truncate font-medium" data-truncate title={model}>
+            {model}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0" />
+        </button>
         <PermissionMenu
           value={level}
           disabled={!!locked}
