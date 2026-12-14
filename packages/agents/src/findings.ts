@@ -46,13 +46,13 @@ export function parseFindings(text: string): Omit<ReviewFinding, "id">[] | null 
   const findings: Omit<ReviewFinding, "id">[] = [];
   for (const lines of blocks) {
     const match =
-      /^\s*Axis: (Standards|Spec)\nSeverity: (blocker|major|minor|nit)\nPath: (.+)\nLine: ([1-9]\d*)\nTitle: (.+)\n### Body\s*\n([\s\S]+)$/.exec(
+      /^\s*Axis:[ \t]+(Standards|Spec)[ \t]*\n(?:[ \t]*\n)*Severity:[ \t]+(blocker|major|minor|nit)[ \t]*\n(?:[ \t]*\n)*Path:[ \t]+([^\n]+)\n(?:[ \t]*\n)*Line:[ \t]+L?([1-9]\d*)(?:-[1-9]\d*)?[ \t]*\n(?:[ \t]*\n)*Title:[ \t]+([^\n]+)\n(?:[ \t]*\n)*### Body[ \t]*\n([\s\S]+)$/i.exec(
         lines.join("\n").trim(),
       );
     if (!match) return null;
     const finding = {
-      axis: match[1],
-      severity: match[2],
+      axis: match[1].toLowerCase() === "spec" ? "Spec" : "Standards",
+      severity: match[2].toLowerCase(),
       path: match[3].trim(),
       line: Number(match[4]),
       title: match[5].trim(),

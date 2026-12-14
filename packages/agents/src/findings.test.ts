@@ -88,3 +88,42 @@ test.each(["Not formatted", "No findings"])(
     });
   },
 );
+
+test("accepts the walkthrough report verbatim", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const reply = await readFile(
+    new URL("./fixtures/walkthrough-findings.md", import.meta.url),
+    "utf8",
+  );
+  expect(parseFindings(reply)).toEqual([
+    expect.objectContaining({ axis: "Spec", severity: "minor", line: 3 }),
+    expect.objectContaining({ axis: "Spec", severity: "minor", line: 18 }),
+  ]);
+});
+
+test("accepts spaced fields, case-insensitive names, and line ranges", () => {
+  const reply = block
+    .replace("Axis:", "aXiS:")
+    .replace("Severity:", "sEVERITY:")
+    .replace("Path:", "pATH:")
+    .replace("Line: 12", "lINE: L12-14")
+    .replace("Title:", "tITLE:")
+    .replaceAll("\n", "  \n\n");
+  expect(parseFindings(reply)?.[0]).toMatchObject({
+    axis: "Standards",
+    severity: "major",
+    line: 12,
+  });
+  expect(parseFindings(block.replace("Line: 12", "Line: 12-14"))?.[0].line).toBe(12);
+});
+
+test.each(["Axis", "Severity", "Path", "Line", "Title"])(
+  "rejects a missing %s field even with blank lines",
+  (field) => {
+    expect(parseFindings(block.replace(new RegExp(`^${field}:.*\\n`, "m"), "\n"))).toBeNull();
+  },
+);
+
+test("rejects an empty body after blank lines", () => {
+  expect(parseFindings(block.replace(/### Body[\s\S]*/, "### Body\n  \n"))).toBeNull();
+});
