@@ -5,3 +5,9 @@ decisions:
     reason: ""
     by: tzrea1-Q
     at: 2026-12-17T11:06:15.103Z
+  - id: memory-proposal:["ab0b557d-259b-4ade-a585-7b1f70c8478d","docs/adr/0037-the-work-item-conversation-is-a-timeline-of-stages.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-17T11:07:36.699Z
