@@ -153,13 +153,13 @@ export function Header({
             </StatusChip>
           )}
         {!onDetails && <span className="flex-1" />}
-        {onDetails && stage && (
+        {onDetails && (stage || item.merged) && (
           <span
             className={`max-w-24 shrink-0 truncate rounded-full px-2 py-1 text-xs text-muted-foreground ${reducedMotion ? "" : "transition-colors"} ${stageChanged ? "bg-primary/20" : "bg-muted"}`}
             data-truncate
-            title={stageName(workflow, stage, t)}
+            title={item.merged ? t.card.shipped : stage ? stageName(workflow, stage, t) : ""}
           >
-            {stageName(workflow, stage, t)}
+            {item.merged ? t.card.shipped : stage && stageName(workflow, stage, t)}
           </span>
         )}
         {onDetails && (

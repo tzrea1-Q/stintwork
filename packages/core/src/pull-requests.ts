@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CoreTextError } from "./core-text.js";
+import { latestReviewStint } from "./review-evidence.js";
 import type { GateWorkItem } from "./gates.js";
 import { parseDocument } from "yaml";
 import { builtInWorkflows, type WorkflowDefinitions, type WorkflowId } from "./workflows.js";
@@ -38,9 +39,8 @@ export function pullRequestText(
   workflows: WorkflowDefinitions = builtInWorkflows,
 ) {
   const reviewStages = workflows[item.workflow].stages.filter(({ gate }) => gate === "evidence");
-  const review = item.stints.find(
-    (stint) =>
-      stint.status !== "preparation-failed" && reviewStages.some(({ id }) => id === stint.stage),
+  const review = item.stints.find((stint) =>
+    reviewStages.some(({ id }) => latestReviewStint([stint], id) !== null),
   )?.findings;
   return {
     title: item.title,

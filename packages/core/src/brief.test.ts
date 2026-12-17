@@ -128,7 +128,7 @@ test("GitHub ticket brief uses issue identities and read-only explicit-repositor
   expect(brief.prompt).toContain(
     "Working instructions:\n- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff.",
   );
-  expect(brief.prompt).toContain("- Keep the project checks green.");
+  expect(brief.prompt).toContain("- Run the checks that cover your change");
   expect(brief.prompt).toContain("- Finish only selected ticket #8.");
   expect(brief.prompt).toContain("- Commit referencing the issue (#8); do not push.");
   for (const expected of [
@@ -309,7 +309,7 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff." +
       "\n- Work in the work item worktree on its branch, stintwork/first-stint." +
       `\n- Finish this ticket only: ${ticketPath}.` +
-      "\n- Keep the project checks green." +
+      "\n- Run the checks that cover your change (tests for changed modules, plus typecheck and lint when fast), and record what you ran. Stintwork runs the configured checks before re-review and at the Review gate; do not run the full test suite unless the ticket asks for it." +
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +
       `\n- Commit referencing the ticket (${ticketPath}); do not push.` +
       "\n- Record only checks actually run, with their results." +
@@ -476,6 +476,28 @@ test.each([
       expect(brief.prompt).toContain("Do not write the spec or tickets; later stages do.");
     expect(brief.prompt).not.toContain("If this stage produces");
   }
+});
+
+test("custom stage IDs retain planning instructions from workflow semantics", () => {
+  const clarify = compileBrief({
+    ...input(),
+    stage: {
+      id: "triage",
+      name: "Triage",
+      column: "clarify",
+      skill: "/grill-with-docs",
+      gate: "manual",
+      questions: true,
+    },
+    ticket: null,
+  });
+  expect(clarify.prompt).toContain("Do not write the spec or tickets; later stages do.");
+  const build = compileBrief({
+    ...input(),
+    stage: { id: "build", name: "Build", column: "implement", skill: "/implement", gate: "manual" },
+    ticket: null,
+  });
+  expect(build.prompt).toContain("Do not create another work item folder.");
 });
 
 test.each(["spec", "tickets"] as const)(

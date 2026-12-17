@@ -8,6 +8,114 @@ import { stageCloseInstruction } from "@stintwork/core";
 import { continuationInstruction } from "./index.js";
 import { handoffPrompt } from "./handoff.js";
 
+test.each([
+  ["switch_mode", "reject_once", "agent-reject"],
+  ["other", "reject_once", "reject"],
+  ["other", "reject_always", "agent-reject-always"],
+] as const)(
+  "a plan %s %s sends the revision reply after rejection",
+  async (kind, optionKind, optionId) => {
+    const cwd = await mkdtemp(join(tmpdir(), "stint-plan-revision-"));
+    try {
+      const seen: string[] = [];
+      const launcher = createFakeAgentLauncher(
+        [
+          {
+            type: "permission",
+            toolCall: { toolCallId: "plan", kind, rawInput: { plan: "# Plan" } },
+            options: [{ optionId, name: "No, keep planning", kind: optionKind }],
+            expectedOptionId: optionId,
+          },
+          { type: "end" },
+        ],
+        [],
+        {
+          afterTurnRequests: [
+            [
+              { type: "expect-prompt", includes: "Change the plan" },
+              { type: "message", text: "Revision received" },
+              { type: "end" },
+            ],
+          ],
+        },
+      );
+      const stint = launcher({
+        agent: "codex",
+        cwd,
+        prompt: "Work",
+        waitForReplies: false,
+        afterTurnRequests: [],
+        onEvent: (event) => {
+          if (event.type === "message_delta") seen.push(event.text);
+        },
+        onPermission: async () => ({ outcome: { outcome: "selected", optionId } }),
+        awaitDeveloper: async () => ({ kind: "reply", id: "revision", text: "Change the plan" }),
+      });
+      await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+      expect(seen.join("")).toContain("Revision received");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+test("rejecting a permission without plan text does not wait for a plan revision", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-no-plan-revision-"));
+  try {
+    let requested = false;
+    const stint = createFakeAgentLauncher([
+      {
+        type: "permission",
+        toolCall: { toolCallId: "mode", kind: "switch_mode" },
+        options: [{ optionId: "reject", name: "No", kind: "reject_once" }],
+      },
+    ])({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      waitForReplies: false,
+      afterTurnRequests: [],
+      onEvent: () => {},
+      onPermission: async () => ({ outcome: { outcome: "selected", optionId: "reject" } }),
+      awaitDeveloper: async () => {
+        requested = true;
+        return { kind: "finish" };
+      },
+    });
+    await stint.done;
+    expect(requested).toBe(false);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("the Claude fake launcher starts with Claude's permission mode and selected model", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stint-claude-model-"));
+  try {
+    const launcher = createFakeAgentLauncher(
+      [
+        { type: "expect-mode", mode: "acceptEdits" },
+        { type: "expect-setting", setting: "model", value: "model-b" },
+      ],
+      [],
+      { profile: "claude", settingsControls: true },
+    );
+    const stint = launcher({
+      agent: "claude",
+      cwd,
+      permissionLevel: "edit-freely",
+      pendingSettings: { model: "model-b" },
+      prompt: "Work",
+      onEvent: () => {},
+      awaitDeveloper: async () => ({ kind: "finish" }),
+    });
+    await expect(stint.ready).resolves.toBeUndefined();
+    await expect(stint.done).resolves.toMatchObject({ stopReason: "end_turn" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a permission change is applied at the next turn using an advertised mode", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-setting-"));
   try {

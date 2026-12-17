@@ -19,6 +19,9 @@ _Avoid_: Epic, release, sprint
 One feature, bug or quick task being taken through a workflow. Its files live in its own feature folder.
 _Avoid_: Issue, task, card (a card is how a work item looks on the board)
 
+**Folder name**:
+The name of a local Markdown work item's directory under `.scratch/`. The work item keeps its original title for display.
+
 **Ticket**:
 A thin slice of a work item's implementation, with its own status and the tickets that block it.
 _Avoid_: Subtask, issue, story
@@ -45,6 +48,9 @@ _Avoid_: Step, phase, column (a column is how a stage looks on the board)
 The condition that ends a stage: the developer's approval, passing checks, or a merge.
 _Avoid_: Checkpoint (that is a commit), approval (one kind of gate)
 
+**Gate card**:
+A record in the work item conversation of a gate decision or workflow transition, presented through a stage divider or approval banner.
+
 **Skill**:
 A packaged set of agent instructions that a stage invokes, such as `/to-spec` or `/implement`.
 _Avoid_: Command, prompt, plugin
@@ -60,14 +66,11 @@ Which executable a stint uses: **Installed** is the developer's compatible CLI; 
 _Avoid_: Agent version (a version does not identify its source)
 
 **Stint**:
-One agent session on one stage of a work item, optionally on one ticket. It starts from a brief, stays open across the developer's replies, and ends with a handoff.
+One agent session on one stage of a work item, optionally on one ticket. It starts from a brief and stays open across the developer's replies; ending it collects a handoff and checkpoints when possible.
 _Avoid_: Run, session, job, task
 
-**Finish stint**:
-The developer's action to end a stint and collect its handoff.
-
 **Conversation**:
-A work item's stints shown in order as one exchange between the developer and its agents, with gate cards between stages.
+A work item's stints shown in order as one exchange between the developer and its agents, with stage dividers and approval banners recording decisions and transitions.
 _Avoid_: Thread, chat, session
 
 **Brief**:
@@ -81,6 +84,9 @@ _Avoid_: Summary, notes, report
 **Checkpoint**:
 The commit Stintwork makes when a stint ends, so the next stint starts from a recorded state.
 _Avoid_: Snapshot, save point, WIP
+
+**Fix stint**:
+A stint in which the implementation agent addresses review findings while the work item stays in Review, started automatically or by the developer.
 
 **Permission level**:
 How much a stint may do without asking the developer: Ask, Edit freely, or Autonomous. Stintwork translates it into each agent's own modes.
@@ -124,20 +130,22 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Last project | 上次打开的项目 |
 | Milestone | 里程碑 |
 | Work item | 工作项 |
+| Folder name | 文件夹名称 |
 | Ticket | 工单 |
 | Spec | 规格 |
 | Shipped | 已交付 |
 | Workflow | 工作流 |
 | Stage | 阶段 |
 | Gate | 关卡 |
+| Gate card | 关卡卡片 |
 | Skill | 技能 |
 | Agent | Agent |
 | Agent source (Installed / Bundled) | Agent 来源（已安装 / 内置） |
 | Stint | Stint |
-| Finish stint | 结束 Stint |
 | Brief | 简报 |
 | Handoff | 交接 |
 | Checkpoint | 检查点 |
+| Fix stint | 修复 Stint |
 | Permission level | 权限级别（问询 / 自由编辑 / 自主） |
 | Attention item | 待处理事项 |
 | Needs you | 待你处理 |

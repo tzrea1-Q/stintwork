@@ -82,6 +82,8 @@ export {
   permissionLevels,
   permissionPolicy,
   permissionPaths,
+  permissionPlan,
+  permissionPlanDetails,
   projectPermissionLevel,
   updateProjectPermissionLevel,
   type PermissionLevel,
@@ -106,6 +108,8 @@ export {
 } from "./developer-notes.js";
 export {
   gateReadiness,
+  gateStints,
+  gateUnresolvedItems,
   githubGateIncludesTickets,
   workflowGate,
   type GateRecord,
@@ -114,6 +118,7 @@ export {
 export { githubTicketsDependencyReady, type GateCondition } from "./gate-output.js";
 export {
   evidenceStale,
+  failedChecksApproval,
   latestReviewStint,
   type EvidenceContext,
   type ReviewGateCondition,
@@ -232,3 +237,8 @@ export {
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
 export { questionContent } from "./question-answers.js";
 export { pendingStintQuestions } from "./stint-questions.js";
+
+export type { StartIntent } from "./start-intent.js";
+export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+
+export { sequenceStatus, type SequenceStatus } from "./sequence-status.js";

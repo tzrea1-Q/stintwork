@@ -79,7 +79,7 @@ export function ReviewDiff({
       {!bare && (
         <nav
           className={cn(
-            "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-w-0 overflow-auto border-b border-border md:border-b-0 md:border-r",
+            "review-files p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_a]:grid [&_a]:gap-1 [&_a]:border-b [&_a]:border-border [&_a]:px-1 [&_a]:py-3 [&_a]:text-foreground [&_a]:no-underline [&_a]:[overflow-wrap:anywhere] [&_a:hover]:bg-secondary [&_small]:text-muted-foreground min-h-0 min-w-0 overflow-auto overscroll-contain border-b border-border md:border-b-0 md:border-r",
             pane !== "files" && "hidden md:block",
           )}
           aria-label={t.review.diff.changedFiles}
@@ -124,7 +124,10 @@ export function ReviewDiff({
         </nav>
       )}
       <section
-        className={cn("review-diff min-w-0 overflow-auto", pane !== "diff" && "hidden md:block")}
+        className={cn(
+          "review-diff min-h-0 min-w-0 overflow-auto overscroll-contain",
+          pane !== "diff" && "hidden md:block",
+        )}
         aria-label={t.review.diff.workItemDiff}
       >
         {diff.files.map((file, fileIndex) => (
@@ -274,6 +277,8 @@ export function ReviewOverlay({
   fileFindings,
   outsideDiff,
   reviewStageId = "review",
+  target,
+  fixAgent,
 }: {
   item: EvidenceContext & {
     slug: string;
@@ -283,11 +288,14 @@ export function ReviewOverlay({
     reviewDecisions?: ReviewDecision[];
     riskyPaths?: RiskyPath[];
     stage?: string | null;
+    sendBackReason?: "no-implementation-stage";
   };
   onClose: () => void;
   open?: boolean;
   onExitComplete?: () => void;
+  fixAgent?: string;
   reviewStageId?: string;
+  target?: "findings" | "checks" | "risky-paths";
 } & ReviewSlots) {
   const { t } = useLanguage();
   const [internalOpen, setInternalOpen] = useState(true);
@@ -299,6 +307,16 @@ export function ReviewOverlay({
   const [closeTip, setCloseTip] = useState(false);
   const findingId = useId();
   const [pane, setPane] = useState<ReviewPane>("diff");
+  useEffect(() => {
+    if (!target || open === false) return;
+    setPane("findings");
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`[data-review-target="${target}"]`)
+        ?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, open]);
   const [diff, setDiff] = useState<WorkItemDiff | null>(null);
   const [error, setError] = useErrorText();
   const [decisions, setDecisions] = useState<ReviewDecision[]>(item.reviewDecisions ?? []);
@@ -335,7 +353,11 @@ export function ReviewOverlay({
         },
       );
       const result = await readResponseJson(response);
-      if (!response.ok) throw new CoreTextError(result, t.review.diff.updateError);
+      if (!response.ok) {
+        if (result.code === "no-implementation-stage")
+          throw new Error(t.review.diff.noImplementation);
+        throw new CoreTextError(result, t.review.diff.updateError);
+      }
       const updated: ReviewDecision[] = result.decisions ?? [result.decision];
       setDecisions((previous) => [
         ...previous.filter(
@@ -346,9 +368,7 @@ export function ReviewOverlay({
       ]);
       if (action === "send-back") {
         setSentBack(true);
-        setMessage(
-          t.review.diff.reopened(result.stageName ?? t.workflows.feature.stages.implement),
-        );
+        setMessage(t.review.diff.sentBack(fixAgent ?? t.review.diff.implementationAgent));
       } else
         setMessage(
           t.review.diff.recorded(
@@ -380,6 +400,11 @@ export function ReviewOverlay({
             finding={finding}
             anchor={anchor(finding)}
             onDecision={onDecision}
+            onSendBack={
+              item.sendBackReason === "no-implementation-stage"
+                ? undefined
+                : (id) => act("send-back", { ids: [id] })
+            }
             saving={saving || stintActive}
           />
         ))
@@ -402,6 +427,11 @@ export function ReviewOverlay({
             finding={finding}
             anchor={anchor(finding)}
             onDecision={onDecision}
+            onSendBack={
+              item.sendBackReason === "no-implementation-stage"
+                ? undefined
+                : (id) => act("send-back", { ids: [id] })
+            }
             saving={saving || stintActive}
           />
         ))}
@@ -448,7 +478,7 @@ export function ReviewOverlay({
     >
       <DialogContent
         onExitComplete={onExitComplete}
-        className="review-overlay flex h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[min(1600px,calc(100vw-32px))] flex-col p-0"
+        className="review-overlay flex h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[min(1600px,calc(100vw-32px))] flex-col overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           closeButton.current?.focus();
@@ -517,6 +547,9 @@ export function ReviewOverlay({
               {t.review.diff.readOnly}
             </DialogDescription>
           </div>
+          {item.sendBackReason === "no-implementation-stage" && (
+            <p className="mt-2 text-sm text-muted-foreground">{t.review.diff.noImplementation}</p>
+          )}
           <div className="review-header-actions absolute right-3 top-3 flex items-start gap-1 md:right-6 md:top-6">
             <Button
               variant="outline"
@@ -537,6 +570,7 @@ export function ReviewOverlay({
                 saving ||
                 stintActive ||
                 sentBack ||
+                item.sendBackReason === "no-implementation-stage" ||
                 item.stage !== reviewStageId ||
                 !evidence.findings.some(
                   (finding) => !finding.historical && finding.status === "open",
@@ -567,11 +601,15 @@ export function ReviewOverlay({
           </div>
         </header>
         {actionError && (
-          <p role="alert" className="warning text-attention-foreground">
+          <p role="alert" className="px-3 py-2 text-sm text-attention-foreground md:px-6">
             {actionError}
           </p>
         )}
-        {message && <p role="status">{message}</p>}
+        {message && (
+          <p role="status" className="px-3 py-2 text-sm text-muted-foreground md:px-6">
+            {message}
+          </p>
+        )}
         <fieldset
           aria-label={t.review.diff.panes}
           className="flex min-w-0 shrink-0 gap-1 border-b border-border px-3 py-2 md:hidden"
@@ -592,7 +630,7 @@ export function ReviewOverlay({
             </Button>
           ))}
         </fieldset>
-        <div className="review-grid grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-rows-none md:overflow-auto md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)_260px]">
+        <div className="review-grid grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-[180px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)_260px] lg:grid-rows-[minmax(0,1fr)]">
           {error ? (
             <p
               role="alert"
@@ -639,20 +677,22 @@ export function ReviewOverlay({
           )}
           <aside
             className={cn(
-              "review-evidence p-4 [&_h3]:mb-3 [&_h3]:text-sm [&_section+section]:mt-6 [&_section+section]:border-t [&_section+section]:border-border [&_section+section]:pt-5 min-w-0 overflow-auto border-t border-border md:col-span-2 lg:col-span-1 lg:border-l lg:border-t-0",
+              "review-evidence p-4 [&_h3]:mb-3 [&_h3]:text-sm [&>*+section]:mt-6 [&>*+section]:border-t [&>*+section]:border-border [&>*+section]:pt-5 min-h-0 min-w-0 overflow-auto overscroll-contain border-t border-border md:col-span-2 lg:col-span-1 lg:border-l lg:border-t-0",
               pane !== "findings" && "hidden md:block",
             )}
             aria-label={t.review.diff.evidence}
           >
             {item.riskyPaths && (
-              <RiskyPaths
-                risks={item.riskyPaths}
-                decisions={decisions}
-                saving={saving || stintActive}
-                onAccept={(risk, reason) =>
-                  act("accept-risky-path", { id: risk.path, blob: risk.blob, reason })
-                }
-              />
+              <div data-review-target="risky-paths">
+                <RiskyPaths
+                  risks={item.riskyPaths}
+                  decisions={decisions}
+                  saving={saving || stintActive}
+                  onAccept={(risk, reason) =>
+                    act("accept-risky-path", { id: risk.path, blob: risk.blob, reason })
+                  }
+                />
+              </div>
             )}
             {item.stints
               ?.filter((stint) => stint.checkpointWarnings?.length)
@@ -664,7 +704,7 @@ export function ReviewOverlay({
                   <CheckpointWarnings warnings={stint.checkpointWarnings} />
                 </div>
               ))}
-            <section aria-label={t.review.diff.findings}>
+            <section aria-label={t.review.diff.findings} data-review-target="findings">
               <h3>{t.review.diff.findings}</h3>
               {findings ?? (
                 <FindingsRail
@@ -674,7 +714,7 @@ export function ReviewOverlay({
                 />
               )}
             </section>
-            <section aria-label={t.review.diff.checks}>
+            <section aria-label={t.review.diff.checks} data-review-target="checks">
               <h3>{t.review.diff.checks}</h3>
               {checks ?? (
                 <p className="muted text-muted-foreground">{t.review.diff.checksPlaceholder}</p>

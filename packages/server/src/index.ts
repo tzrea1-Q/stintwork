@@ -6,6 +6,8 @@ import {
   applyStintLogEntry,
   deriveAttentionItems,
   type Health,
+  type Stint,
+  type StintLogEntry,
   indexProject,
   indexStints,
   planSetup,
@@ -30,6 +32,11 @@ import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
+import { readStartIntent, readWorkItemPermission } from "./next-start.js";
+import { nextStartSettings } from "./next-start-settings.js";
+import { nextStageChoice } from "./next-stage-choice.js";
+import { itemSequence } from "./sequence-status.js";
+import { reviewRound } from "./review-round.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
@@ -377,6 +384,7 @@ export function createProjectServer(
     updateGithubFreshness();
   }
   let hasCleanupBlock = (_slug: string) => false;
+  let stintHistory = new Map<string, Map<string, Stint>>();
   function readSnapshot(changedPaths?: readonly string[], redactGithub = false) {
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
@@ -443,7 +451,36 @@ export function createProjectServer(
     projectGithubGates(snapshot, root, project, handoffApprovals);
     projectLocalApprovals(snapshot, root, project);
     readReviewEvidence(project, snapshot);
+    snapshot.warnings.push(...project.warnings);
+    const sequenceStints = indexStints(project.files).stints;
+    stintHistory = new Map();
+    for (const stint of sequenceStints) {
+      if (!stintHistory.has(stint.workItem)) stintHistory.set(stint.workItem, new Map());
+      stintHistory.get(stint.workItem)?.set(stint.id, stint);
+    }
     for (const item of snapshot.workItems) {
+      try {
+        item.nextStart = readStartIntent(root, item.slug);
+        item.permissionLevel =
+          readWorkItemPermission(root, item.slug) ??
+          nextStartSettings(
+            sequenceStints.filter((stint) => stint.workItem === item.slug),
+            sequenceStints,
+            item.nextStart?.agent ?? "",
+            snapshot.permissionLevel ?? "edit-freely",
+            undefined,
+          ).permissionLevel;
+      } catch {
+        /* Keep the snapshot available if the intent is damaged. */
+      }
+      item.nextStageStart = nextStageChoice(
+        item,
+        snapshot.workflows,
+        [...agentRegistry.values()],
+        sequenceStints.filter((stint) => stint.workItem === item.slug),
+      );
+      item.sequence = itemSequence(item, snapshot, sequenceStints);
+      item.reviewRound = reviewRound(item, snapshot.workflows, sequenceStints);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
@@ -471,7 +508,6 @@ export function createProjectServer(
         !hasPermissionBinding(item.stintId, item.requestId, item.attemptId)
       )
         item.binding = "reconnecting";
-    snapshot.warnings.push(...project.warnings);
     if (branchWarning) snapshot.warnings.push(branchWarning);
     snapshot.warnings.push(...recoveryWarnings);
     return snapshot;
@@ -844,9 +880,45 @@ export function createProjectServer(
   function updateStint(
     workItem: string,
     stint: NonNullable<(typeof snapshot.workItems)[number]["activeStint"]>,
+    entry?: StintLogEntry,
   ) {
     const item = snapshot.workItems.find((candidate) => candidate.slug === workItem);
     if (!item) return false;
+    let history = stintHistory.get(workItem);
+    if (!history) {
+      history = new Map();
+      stintHistory.set(workItem, history);
+    }
+    const before = history.get(stint.id);
+    const unattended = (value: Stint | undefined) =>
+      value?.events.some(
+        (event) => event.type === "other" && event.kind === "sequence_unattended_finish",
+      );
+    const sequenceChanged =
+      (stint.ticket !== null || before?.ticket != null) &&
+      (!before ||
+        before.ticket !== stint.ticket ||
+        before.stage !== stint.stage ||
+        before.startedAt !== stint.startedAt ||
+        before.status !== stint.status ||
+        before.waiting !== stint.waiting ||
+        before.turnStopped !== stint.turnStopped ||
+        ((!entry ||
+          (entry.type === "event" &&
+            entry.event.type === "other" &&
+            entry.event.kind === "sequence_unattended_finish")) &&
+          unattended(before) !== unattended(stint)));
+    const reviewChanged =
+      !before ||
+      before.kind !== stint.kind ||
+      before.stage !== stint.stage ||
+      before.startedAt !== stint.startedAt ||
+      before.status !== stint.status ||
+      before.error !== stint.error ||
+      JSON.stringify(before.findings) !== JSON.stringify(stint.findings) ||
+      JSON.stringify(before.handoff) !== JSON.stringify(stint.handoff) ||
+      JSON.stringify(before.cause) !== JSON.stringify(stint.cause);
+    history.set(stint.id, stint);
     if (stint.status === "running") {
       if (
         !item.activeStint ||
@@ -855,16 +927,31 @@ export function createProjectServer(
       )
         item.activeStint = stint;
     } else if (item.activeStint?.id === stint.id) item.activeStint = null;
-    item.stints = [
-      summarizeStint(stint),
-      ...item.stints.filter((entry) => entry.id !== stint.id),
-    ].sort(
-      (first, second) =>
-        second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
-    );
-    snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
-      (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
-    );
+    if (!before || !entry || entry.type !== "event")
+      item.stints = [
+        summarizeStint(stint),
+        ...item.stints.filter((entry) => entry.id !== stint.id),
+      ].sort(
+        (first, second) =>
+          second.startedAt.localeCompare(first.startedAt) || second.id.localeCompare(first.id),
+      );
+    if (sequenceChanged) {
+      const ordered = [...history.values()].sort(
+        (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
+      );
+      item.sequence = itemSequence(item, snapshot, ordered);
+    }
+    if (reviewChanged)
+      item.reviewRound = reviewRound(item, snapshot.workflows, [...history.values()]);
+    if (
+      !before ||
+      !entry ||
+      entry.type !== "event" ||
+      ["permission", "permission_request", "permission_delivery"].includes(entry.event.type)
+    )
+      snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
+        (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
+      );
     return true;
   }
 
@@ -1287,7 +1374,10 @@ export function createProjectServer(
           drainStintDetails();
         }),
         refreshAgentRegistry(agentRegistry),
-      ]).then(() => refresh());
+      ]).then(() => {
+        refresh();
+        stopStints.recoverNextStarts();
+      });
     }
     return initialization;
   }
@@ -1668,7 +1758,6 @@ export function createProjectServer(
   );
   addWorkItemDiffRoute(app, root, readProjectFiles, () => snapshot);
   addRoadmapRoute(app, root, readProjectFiles, refresh, () => snapshot);
-  addWorkItemCreationRoutes(app, root, readProjectFiles, refresh);
   addWorkflowCustomisationRoutes(app, root, refresh);
   addSetupRoutes(app, root, files, agentRegistry, refresh, undefined, () => github);
   const stopStints = addStintRoutes(
@@ -1678,12 +1767,20 @@ export function createProjectServer(
     { ...options, agentRegistry },
     (message) => {
       const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
+      const oldSequence = JSON.stringify(item?.sequence);
+      const oldReviewRound = JSON.stringify(item?.reviewRound);
       const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
       const stint = applyStintLogEntry(previous, message.entry);
-      if (stint && stint.id === message.stintId) updateStint(message.workItem, stint);
+      if (stint && stint.id === message.stintId)
+        updateStint(message.workItem, stint, message.entry);
       for (const client of websocket.clients) {
         if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
       }
+      if (
+        oldSequence !== JSON.stringify(item?.sequence) ||
+        oldReviewRound !== JSON.stringify(item?.reviewRound)
+      )
+        broadcastSnapshot();
     },
     (paths) => refresh(watcherReady ? paths : undefined),
     checks.isActive,
@@ -1693,7 +1790,18 @@ export function createProjectServer(
     async (number) => {
       pendingStintDetails.add(number);
       drainStintDetails();
+      const pending = sharedDetails.get(number);
+      return !!pending && pending.generation === trackerGeneration && (await pending.read) === 200;
     },
+    checks,
+  );
+  addWorkItemCreationRoutes(
+    app,
+    root,
+    readProjectFiles,
+    refresh,
+    (details) => stopStints.startCreation(details),
+    stopStints.agentForModel,
   );
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);

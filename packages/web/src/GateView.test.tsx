@@ -6,7 +6,7 @@ import {
   type ProjectSnapshot,
   type StintSummary,
 } from "@stintwork/core";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, expect, test, vi } from "vitest";
@@ -231,11 +231,10 @@ test("risky branch files block the Review condition with a removal or acceptance
   item.riskyPaths = [{ path: ".env", reasons: ["likely-secret"], blob: "a".repeat(40) }];
   render(<GateView item={item} />);
   const condition = within(screen.getByRole("list", { name: "Review gate conditions" }))
-    .getByText("No risky files on the branch")
+    .getByText("1 risky file needs your decision")
     .closest("li") as HTMLElement;
   expect(condition).toHaveTextContent("Blocked");
-  expect(screen.getAllByText(/follow-up commit/).length).toBeGreaterThan(0);
-  expect(screen.getAllByText(/Accept each path with a reason/).length).toBeGreaterThan(0);
+  expect(within(condition).queryByText(/follow-up commit/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve Review" })).toBeDisabled();
 });
 
@@ -275,6 +274,8 @@ test("Review lists every evidence condition with state and an actionable remedy"
   ];
   render(<GateView item={item} />);
   const conditions = within(screen.getByRole("list", { name: "Review gate conditions" }));
+  expect(conditions.getAllByRole("listitem")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button", { name: "2 conditions met" }));
   expect(conditions.getAllByRole("listitem")).toHaveLength(6);
   expect(screen.getByRole("progressbar", { name: "Review gate conditions" })).toHaveAttribute(
     "aria-valuemax",
@@ -287,20 +288,24 @@ test("Review lists every evidence condition with state and an actionable remedy"
   expect(conditions.getByText("Latest Review stint finished").closest("li")).toHaveTextContent(
     "Ready",
   );
+  expect(conditions.getByText("1 finding needs your decision").closest("li")).toHaveTextContent(
+    "Blocked",
+  );
+  expect(conditions.getByText("Checks have not passed").closest("li")).toHaveTextContent("Blocked");
   expect(
-    conditions.getByText("Every finding resolved or accepted").closest("li"),
+    conditions.getByText("Review evidence is stale or unavailable").closest("li"),
   ).toHaveTextContent("Blocked");
-  expect(conditions.getByText("Every configured check passing").closest("li")).toHaveTextContent(
-    "Blocked",
-  );
-  expect(conditions.getByText("No stale evidence").closest("li")).toHaveTextContent("Blocked");
-  expect(conditions.getByText("No open memory proposals").closest("li")).toHaveTextContent(
-    "Blocked",
-  );
-  expect(screen.getAllByText(/Resolve or accept each current finding/).length).toBeGreaterThan(0);
-  expect(conditions.getByText(/Run all configured checks/)).toBeInTheDocument();
-  expect(conditions.getByText(/Start a new Review stint and rerun checks/)).toBeInTheDocument();
-  expect(conditions.getByText(/Accept or reject every open memory proposal/)).toBeInTheDocument();
+  expect(
+    conditions.getByText("1 memory proposal needs your decision").closest("li"),
+  ).toHaveTextContent("Blocked");
+  expect(conditions.queryByText(/Resolve or accept each current finding/)).not.toBeInTheDocument();
+  expect(conditions.queryByText(/Run all configured checks/)).not.toBeInTheDocument();
+  expect(
+    conditions.queryByText(/Start a new Review stint and rerun checks/),
+  ).not.toBeInTheDocument();
+  expect(
+    conditions.queryByText(/Accept or reject every open memory proposal/),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve Review" })).toBeDisabled();
 });
 

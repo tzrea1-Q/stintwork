@@ -115,6 +115,32 @@ function previewFetch(preview = brief) {
   );
 }
 
+test("manual start displays the work item's model and lets the server apply its current choice", async () => {
+  const preview = {
+    ...brief,
+    agent: "codex",
+    modelChoice: { agent: "codex", model: "chosen-model" },
+  };
+  const load = previewFetch(preview);
+  let body: Record<string, unknown> | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url !== "/api/stints") return load(url);
+      body = JSON.parse(options?.body as string);
+      return new Response(JSON.stringify({ reason: "Fixture" }), { status: 409 });
+    }),
+  );
+  const user = userEvent.setup();
+  render(<TicketBriefPreview item={item} ticket={ticket} />);
+  await user.click(screen.getByRole("button", { name: /^Start(?: .+)? stint$/ }));
+  await screen.findByRole("heading", { name: en.stints.fullPrompt });
+  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("chosen-model");
+  await user.click(screen.getByRole("button", { name: en.stints.start }));
+  expect(body).toMatchObject({ agent: "codex" });
+  expect(body).not.toHaveProperty("model");
+});
+
 afterEach(() => {
   window.history.replaceState(null, "", "/");
   localStorage.removeItem(languageStorageKey);

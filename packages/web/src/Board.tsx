@@ -622,9 +622,11 @@ export function Board({
           open={createOpen}
           onExitComplete={() => setCreateMounted(false)}
           onClose={() => setCreateOpen(false)}
-          onCreated={() => {
+          onCreated={(slug) => {
             setSelectedMilestone("");
             setCreateOpen(false);
+            if (slug) openWorkItem(slug);
+            window.dispatchEvent(new Event("stintwork:refresh-project"));
           }}
         />
       )}

@@ -45,6 +45,7 @@ test("conversation replies, finish, stop and failure through project actions", a
   ];
   let launches = 0;
   const replyLauncher = createFakeAgentLauncher(turn, [], {
+    settingsControls: true,
     afterTurnRequests: [
       [
         { type: "expect-prompt", includes: "Early" },
@@ -70,7 +71,7 @@ test("conversation replies, finish, stop and failure through project actions", a
       [{ type: "expect-prompt", includes: "Simplified Chinese" }, ...handoff],
     ],
   });
-  const stopLauncher = createFakeAgentLauncher([], handoff);
+  const stopLauncher = createFakeAgentLauncher([], handoff, { settingsControls: true });
   const failureLauncher = createFakeAgentLauncher([{ type: "error", message: "Failure" }]);
   const permissionLauncher = createFakeAgentLauncher(
     [
@@ -124,6 +125,23 @@ test("conversation replies, finish, stop and failure through project actions", a
       ).status,
     ).toBe(202);
     expect(stint.brief.language).toBe("zh-CN");
+    expect(
+      (
+        await post(`/api/stints/${stint.id}/settings`, {
+          setting: "permissionLevel",
+          value: "edit-freely",
+        })
+      ).status,
+    ).toBe(202);
+    expect(stintSettings((await read(stint.id)).events, "edit-freely").pending).toEqual({});
+    expect(
+      (
+        await post(`/api/stints/${stint.id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
     expect((await post("/api/project/language", { language: "en" })).status).toBe(200);
     const [busy, concurrentDuplicate] = await Promise.all([
       post(`/api/stints/${stint.id}/replies`, { id: "early", text: "Early" }),
@@ -163,6 +181,10 @@ test("conversation replies, finish, stop and failure through project actions", a
       applied: { permissionLevel: "autonomous" },
       pending: {},
     });
+    expect(
+      (await post(`/api/stints/${stint.id}/settings`, { setting: "model", value: "model-b" }))
+        .status,
+    ).toBe(202);
     await expect
       .poll(async () => {
         const snapshot = await (await project.app.request("/api/project")).json();
@@ -210,6 +232,20 @@ test("conversation replies, finish, stop and failure through project actions", a
     );
     expect((await read(stint.id)).handoff?.stoppedAt).toBe("Done");
     const stopped = await start();
+    expect(stopped.brief.permissionLevel).toBe("autonomous");
+    await expect
+      .poll(
+        async () =>
+          (await read(stopped.id)).events.some(
+            (event) =>
+              event.type === "other" &&
+              event.kind === "settings_applied" &&
+              event.update.setting === "model" &&
+              event.update.value === "model-b",
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
     await expect.poll(async () => (await read(stopped.id)).waiting, { timeout: 10000 }).toBe(true);
     const cleanHead = git(stopped.worktree.path, "rev-parse", "HEAD");
     expect((await post(`/api/stints/${stopped.id}/stop`)).status).toBe(202);

@@ -3,6 +3,7 @@
 import {
   type AgentPreparationProgress,
   type AgentProfile,
+  type AgentSelection,
   agentUnavailable,
   type Brief,
   briefAvailability,
@@ -32,6 +33,7 @@ import {
   useErrorText,
   useLanguage,
 } from "./i18n/language";
+import type { Catalog } from "./i18n/en";
 import { stageName as translatedStageName } from "./i18n/workflow-names";
 import { AgentAvatar } from "./ui/AgentAvatar";
 import { Badge } from "./ui/Badge";
@@ -41,10 +43,63 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dial
 import { Disclosure } from "./ui/Disclosure";
 import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { PropertyList, PropertyRow } from "./ui/PropertyRow";
-import { ModelPicker, PermissionMenu, recentModelChoice } from "./work-item/ModelPicker";
+import { ModelPicker, PermissionMenu } from "./work-item/ModelPicker";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import type { BoardWorkItem } from "./WorkItemCard";
 import { agentName } from "./agent-name";
+
+export function PreparationDetails({
+  selection,
+  agent,
+  t,
+}: {
+  selection: AgentSelection;
+  agent: { id: string; displayName: string };
+  t: Catalog;
+}) {
+  const prepCopy = t.stints.preparation;
+  return (
+    <>
+      {selection.source !== "pending" && (
+        <Badge variant="secondary">
+          {prepCopy.source}: {prepCopy[selection.source]}
+        </Badge>
+      )}
+      <p className="font-medium">
+        {agent.displayName}
+        {selection.executable?.version && ` ${selection.executable.version}`}
+        {selection.adapterVersion && ` · ${prepCopy.adapter} ${selection.adapterVersion}`}
+      </p>
+      {!selection.executable?.version && (
+        <p className="text-muted-foreground">
+          {prepCopy.version}: {prepCopy.unchecked}
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        {selection.reason === "native"
+          ? prepCopy.reasons.native(agent.displayName)
+          : prepCopy.reasons[selection.reason]}
+      </p>
+      {agent.id !== "antigravity" &&
+        selection.reason !== "native" &&
+        selection.source !== "pending" && (
+          <p className="text-muted-foreground">
+            {selection.source === "bundled"
+              ? selection.downloadBytes
+                ? prepCopy.bundledNotice(Math.round(selection.downloadBytes / 1_000_000))
+                : prepCopy.bundledSizePending
+              : prepCopy.installedNotice}
+          </p>
+        )}
+      {selection.executable?.path && (
+        <Disclosure label={prepCopy.details}>
+          <span className="text-muted-foreground">{prepCopy.executable}</span>
+          <CodeBlock>{selection.executable.path}</CodeBlock>
+        </Disclosure>
+      )}
+    </>
+  );
+}
 
 const PreviewContext = createContext<{
   open: (ticket: number | null, conversational: boolean) => void;
@@ -315,6 +370,7 @@ function BriefPreviewSheet({
   const [brief, setBrief] = useState<Brief | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [agent, setAgent] = useState("");
+  const [initialChoice, setInitialChoice] = useState<{ agent: string; model: string }>();
   const [modelChoice, setModelChoice] = useState<{
     model?: string;
     reasoning_effort?: string;
@@ -365,45 +421,7 @@ function BriefPreviewSheet({
       : (unavailable ??
         (state === "not-prepared" && !starting ? t.stints.notPreparedExplanation : ""));
   const selectionDetails = selectedAgent && selection && (
-    <>
-      {selection.source !== "pending" && (
-        <Badge variant="secondary">
-          {prepCopy.source}: {prepCopy[selection.source]}
-        </Badge>
-      )}
-      <p className="font-medium">
-        {selectedAgent.displayName}
-        {selection.executable?.version && ` ${selection.executable.version}`}
-        {selection.adapterVersion && ` · ${prepCopy.adapter} ${selection.adapterVersion}`}
-      </p>
-      {!selection.executable?.version && (
-        <p className="text-muted-foreground">
-          {prepCopy.version}: {prepCopy.unchecked}
-        </p>
-      )}
-      <p className="text-muted-foreground">
-        {selection.reason === "native"
-          ? prepCopy.reasons.native(selectedAgent.displayName)
-          : prepCopy.reasons[selection.reason]}
-      </p>
-      {selectedAgent.id !== "antigravity" &&
-        selection.reason !== "native" &&
-        selection.source !== "pending" && (
-          <p className="text-muted-foreground">
-            {selection.source === "bundled"
-              ? selection.downloadBytes
-                ? prepCopy.bundledNotice(Math.round(selection.downloadBytes / 1_000_000))
-                : prepCopy.bundledSizePending
-              : prepCopy.installedNotice}
-          </p>
-        )}
-      {selection.executable?.path && (
-        <Disclosure label={prepCopy.details}>
-          <span className="text-muted-foreground">{prepCopy.executable}</span>
-          <CodeBlock>{selection.executable.path}</CodeBlock>
-        </Disclosure>
-      )}
-    </>
+    <PreparationDetails selection={selection} agent={selectedAgent} t={t} />
   );
 
   useEffect(() => {
@@ -428,14 +446,18 @@ function BriefPreviewSheet({
           const failure: { reason?: string } = await readResponseJson(registryResponse);
           throw new CoreTextError(failure, "");
         }
-        const preview: Brief = await readResponseJson(response);
+        const preview: Brief & { modelChoice?: { agent: string; model: string } } =
+          await readResponseJson(response);
         const registry: { agents: AgentProfile[] } = await readResponseJson(registryResponse);
         if (!request.signal.aborted) {
           setBrief(preview);
           setAgents(registry.agents);
           const initialAgent = preview.agent ?? registry.agents[0]?.id ?? "";
           setAgent(initialAgent);
-          setModelChoice(recentModelChoice(initialAgent));
+          setInitialChoice(preview.modelChoice);
+          setModelChoice(
+            preview.modelChoice?.agent === initialAgent ? { model: preview.modelChoice.model } : {},
+          );
           setPermissionLevel(preview.permissionLevel ?? defaultPermissionLevel);
           setProjectDefault(preview.permissionLevel ?? defaultPermissionLevel);
         }
@@ -518,6 +540,9 @@ function BriefPreviewSheet({
           agent,
           permissionLevel,
           ...modelChoice,
+          ...(initialChoice?.agent === agent && initialChoice.model === modelChoice.model
+            ? { model: undefined }
+            : {}),
           ...(conversational ? { conversational: true } : {}),
         }),
       });
@@ -659,9 +684,11 @@ function BriefPreviewSheet({
                             setCancelled(false);
                           }}
                         />
-                        {permissionLevel !== projectDefault && (
-                          <PermissionMenu value={permissionLevel} onChange={setPermissionLevel} />
-                        )}
+                        <PermissionMenu
+                          value={permissionLevel}
+                          onChange={setPermissionLevel}
+                          disabled={starting}
+                        />
                         {selectedAgent && (
                           <Badge
                             className="shrink-0 whitespace-nowrap"

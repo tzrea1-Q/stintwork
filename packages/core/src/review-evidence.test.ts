@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { gateReadiness } from "./gates.js";
 import { deriveAttentionItems } from "./attention.js";
 import { indexProject } from "./project.js";
-import { evidenceStale } from "./review-evidence.js";
+import { evidenceStale, latestReviewStint, failedChecksApproval } from "./review-evidence.js";
 import { createMemoryRepoFiles } from "./work-items.js";
 import type { StintSummary } from "./stints.js";
 import type { CheckResult } from "./checks.js";
@@ -85,7 +85,7 @@ test("risky branch paths block Review until each current blob has an explicit ac
   workItem.riskyPaths = risks;
   expect(gateReadiness(workItem).ready).toBe(false);
   expect(gateReadiness(workItem).conditions.find(({ id }) => id === "risky-paths")).toMatchObject({
-    label: { text: "No risky files on the branch", code: "gate.riskyPathsHandled" },
+    label: { text: "2 risky files need your decision", code: "gate.riskyPathsPending" },
     ready: false,
     action: expect.objectContaining({ text: expect.stringContaining("follow-up commit") }),
   });
@@ -200,6 +200,78 @@ test.each(["open", "sent-back", "resolved", "accepted"] as const)(
   },
 );
 
+test("unmet Review conditions describe undecided findings and failed checks", () => {
+  const workItem = item();
+  workItem.reviewDecisions = [];
+  workItem.checks[0].status = "failed";
+  const conditions = gateReadiness(workItem).conditions;
+  expect(conditions.find(({ id }) => id === "findings")?.label.text).toBe(
+    "1 finding needs your decision",
+  );
+  expect(conditions.find(({ id }) => id === "checks")?.label.text).toBe("Checks failed: Test");
+  workItem.checks[0].outputExcerpt = "Tests  12 failed | 3 passed";
+  expect(gateReadiness(workItem).conditions.find(({ id }) => id === "checks")?.label.text).toBe(
+    "Checks failed: Test (12 failing tests)",
+  );
+});
+
+test("other unmet Review conditions name what is missing", () => {
+  const workItem = item();
+  workItem.stints = [{ ...review, findings: undefined }];
+  workItem.checks = [];
+  const conditions = gateReadiness(workItem).conditions;
+  expect(conditions.find(({ id }) => id === "review")?.label.text).toBe(
+    "Review findings are not available",
+  );
+  expect(conditions.find(({ id }) => id === "findings")?.label.text).toBe(
+    "Review findings are not available",
+  );
+  expect(conditions.find(({ id }) => id === "checks")?.label.text).toBe("Checks have not passed");
+  expect(conditions.find(({ id }) => id === "freshness")?.label.text).toBe(
+    "Review evidence is stale or unavailable",
+  );
+});
+
+test("failed check approval requires a reason and no other unmet conditions", () => {
+  const workItem = item();
+  workItem.checks[0].status = "failed";
+  expect(failedChecksApproval(workItem, gateReadiness(workItem), "  ")).toEqual({
+    code: "failed-checks-reason-required",
+  });
+  expect(failedChecksApproval(workItem, gateReadiness(workItem), "Known failure")).toEqual({
+    checks: [{ name: "Test", commit }],
+    reason: "Known failure",
+  });
+  const running = {
+    ...workItem,
+    checkExecution: {
+      id: "running",
+      workItem: "first",
+      commit,
+      startedAt: "2026-10-10T10:00:00Z",
+      endedAt: null,
+      results: workItem.checks,
+    },
+  };
+  expect(failedChecksApproval(running, gateReadiness(running), "Known failure")).toEqual({
+    code: "failed-checks-not-eligible",
+  });
+  workItem.checkCommands.push({ name: "Lint", command: "lint" });
+  expect(failedChecksApproval(workItem, gateReadiness(workItem), "Known failure")).toEqual({
+    code: "evidence-stale",
+  });
+  workItem.checkCommands.pop();
+  workItem.reviewDecisions = [];
+  expect(failedChecksApproval(workItem, gateReadiness(workItem), "Known failure")).toEqual({
+    code: "findings-undecided",
+  });
+  workItem.reviewDecisions = item().reviewDecisions;
+  workItem.evidenceChangedPaths[commit] = ["src/example.ts"];
+  expect(failedChecksApproval(workItem, gateReadiness(workItem), "Known failure")).toEqual({
+    code: "evidence-stale",
+  });
+});
+
 test.each(["pending", "running", "failed", "cancelled"] as const)(
   "a %s configured check blocks Review",
   (status) => {
@@ -237,6 +309,13 @@ test("the latest Review replaces older sent-back, stale and failed reports, incl
   expect(gateReadiness(workItem).ready).toBe(false);
   workItem.stints[0].status = "stopped";
   expect(gateReadiness(workItem).ready).toBe(false);
+});
+
+test("a fix stint does not replace the latest Review report", () => {
+  const fix = { ...review, id: "fix", kind: "fix" as const, findings: undefined };
+  expect(latestReviewStint([fix, review])).toEqual(review);
+  const laterReview = { ...review, id: "later", findings: { commit: head, findings: [] } };
+  expect(latestReviewStint([laterReview, fix, review])).toEqual(laterReview);
 });
 
 test("unavailable evidence never enables approval", () => {

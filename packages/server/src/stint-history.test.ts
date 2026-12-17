@@ -5019,10 +5019,6 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
       registered.verifyRecovery = async () => {
         throw new Error("Session unavailable");
       };
-    const head = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: logged.worktree.path,
-      encoding: "utf8",
-    }).trim();
     const server = project({
       agentRegistry: createAgentRegistry([registered]),
       handoffTimeoutMs: 3000,
@@ -5061,29 +5057,16 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
         ]),
       );
     } else {
-      await expect.poll(() => read().waiting).toBe(true);
       if (scenario === "waiting") {
-        expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
-        expect(
-          execFileSync("git", ["rev-parse", "HEAD"], {
-            cwd: logged.worktree.path,
-            encoding: "utf8",
-          }).trim(),
-        ).toBe(head);
-        const response = await server.app.request(`/api/stints/${started.stint.id}/replies`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: "new", text: "Next answer" }),
-        });
-        expect(response.status).toBe(202);
-        await expect
-          .poll(
-            async () => (await calls()).filter((call) => call.method === "session/prompt").length,
-          )
-          .toBe(1);
-        const prompt = (await calls()).filter((call) => call.method === "session/prompt").at(-1);
-        expect(prompt.params.prompt[0].text).toContain(languageInstruction("zh-CN"));
+        await expect.poll(() => read().recovery?.progress?.phase).toBe("finalization");
+        const prompts = (await calls()).filter((call) => call.method === "session/prompt");
+        expect(prompts).toHaveLength(2); // Handoff and findings, with no new work turn.
+        expect(read().handoff?.stoppedAt).toBe("Recovered work.");
+        expect(read().findings?.findings).toEqual([]);
+        await expect.poll(() => read().status).toBe("finished");
+        expect(read().checkpointCommit).toBeTruthy();
       } else {
+        await expect.poll(() => read().waiting).toBe(true);
         if (scenario === "interrupt")
           await expect
             .poll(
@@ -5107,8 +5090,58 @@ test.each(["waiting", "work", "interrupt", "fallback"] as const)(
           }),
         );
       }
-      expect(read().status).toBe("running");
-      expect(read().checkpointCommit).toBeNull();
+      if (scenario !== "waiting") {
+        expect(read().status).toBe("running");
+        expect(read().checkpointCommit).toBeNull();
+      }
     }
   },
 );
+
+test("recovery after a findings repair was sent stops without another prompt", async () => {
+  const { project, root, registered, logged, entries, calls } = await savedRecovery("findings");
+  const phase = entries.find((entry) => entry.type === "recovery" && entry.kind === "phase");
+  if (phase?.type !== "recovery" || phase.kind !== "phase") throw new Error("Missing phase");
+  phase.progress.findingsRepairFirstRawReply = "Malformed first report";
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  const server = project({
+    agentRegistry: createAgentRegistry([registered]),
+    handoffTimeoutMs: 3000,
+  });
+  await server.app.request("/api/health");
+  await expect.poll(() => indexStints(createNodeRepoFiles(root)).stints[0].status).toBe("finished");
+  const recovered = indexStints(createNodeRepoFiles(root)).stints[0];
+  expect(recovered.findings).toMatchObject({
+    findings: null,
+    error: "stint.findingsRepairFailed",
+    firstRawReply: "Malformed first report",
+  });
+  expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
+  await server.stop();
+});
+
+test("recovery preserves a completed failed findings report and its diagnostics", async () => {
+  const { project, root, registered, logged, entries, calls, started } =
+    await savedRecovery("finalization");
+  const phase = entries.find((entry) => entry.type === "recovery" && entry.kind === "phase");
+  if (phase?.type !== "recovery" || phase.kind !== "phase") throw new Error("Missing phase");
+  const report = {
+    commit: started.stint.baseCommit,
+    findings: null,
+    error: "stint.findingsRepairFailed",
+    errorDetail: "transport failed",
+    firstRawReply: "first report",
+    rawReply: "last report",
+  };
+  phase.progress.findings = report;
+  await writeFile(logged.path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  const server = project({
+    agentRegistry: createAgentRegistry([registered]),
+    handoffTimeoutMs: 3000,
+  });
+  await server.app.request("/api/health");
+  await expect.poll(() => indexStints(createNodeRepoFiles(root)).stints[0].status).toBe("finished");
+  expect(indexStints(createNodeRepoFiles(root)).stints[0].findings).toEqual(report);
+  expect((await calls()).filter((call) => call.method === "session/prompt")).toHaveLength(0);
+  await server.stop();
+});

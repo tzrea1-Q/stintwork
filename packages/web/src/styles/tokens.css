@@ -446,13 +446,6 @@
   isolation: isolate;
 }
 
-@media (min-width: 40rem) {
-  [data-composer-banner-revise] {
-    position: sticky;
-    bottom: 0;
-  }
-}
-
 [data-composer-banner-revise]::before,
 [data-composer-question-header]::before {
   content: "";
@@ -472,4 +465,16 @@
     var(--composer-banner-padding-inline) -
     var(--spacing)
   );
+}
+
+/* Dock headers sit outside their own scroller and must not overlay its content. */
+[data-plan-approval] > [data-composer-banner-row],
+[data-request-body] [data-composer-question-header] {
+  position: relative;
+  top: auto;
+}
+
+[data-plan-approval] > [data-composer-banner-row] {
+  margin: 0;
+  padding: 0;
 }

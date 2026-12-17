@@ -27,6 +27,14 @@ test("settings recover the last applied value and a newer pending choice", () =>
   });
 });
 
+test("a cancelled choice no longer waits to be applied", () => {
+  const events: StintEvent[] = [
+    { type: "other", kind: "settings_requested", update: { setting: "model", value: "b" } },
+    { type: "other", kind: "settings_cancelled", update: { setting: "model", value: "a" } },
+  ];
+  expect(stintSettings(events, "ask").pending).toEqual({});
+});
+
 test("preserves option metadata, resolves categories and clears unavailable choices", () => {
   const events: StintEvent[] = [
     { type: "other", kind: "settings_requested", update: { setting: "speed", value: "on" } },

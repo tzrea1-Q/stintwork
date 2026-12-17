@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher } from "@stintwork/agents/testing";
 import { ProcessOwnershipError } from "@stintwork/agents";
-import { pendingStintPermissions } from "@stintwork/core";
-import { expect, test } from "vitest";
-import { createProjectServer } from "./index.js";
+import { indexStints, pendingStintPermissions } from "@stintwork/core";
+import { expect, test, vi } from "vitest";
+import { createNodeRepoFiles, createProjectServer } from "./index.js";
 import { writeCloseProgress, type CloseProgress } from "./close-stage-progress.js";
+import * as reviewWrites from "./review-writes.js";
 
 test("public preview lists a waiting stage's uncommitted memory changes", async () => {
   const root = await mkdtemp(join(tmpdir(), "close-stage-"));
@@ -94,6 +95,397 @@ const handoff = (unresolved = "None") => ({
   text: `## Where I stopped\nDone\n## Unresolved\n${unresolved}\n## Suggested next\nReview`,
 });
 
+test.each([
+  "success",
+  "unresolved-ticket",
+  "shared",
+  "shared-reject",
+  "shared-earlier",
+  "shared-accepted",
+  "shared-race",
+  "shared-intervening",
+  "interrupted",
+  "interrupted-no-checkpoint",
+  "prep-failed",
+  "stints-changed",
+  "retry",
+] as const)("preview and approval cover finished ticket stints: %s", async (scenario) => {
+  const root = await mkdtemp(join(tmpdir(), "close-ticket-stints-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    const files: Record<string, string> = {
+      "web/index.html": "<title>Test</title>",
+      ".scratch/first/workflow.yaml":
+        scenario === "shared-earlier"
+          ? "workflow: feature\nstage: implement\nstages:\n  clarify:\n    approved: { by: Developer, at: 2026-01-01T00:00:00.000Z, commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }\n"
+          : "workflow: feature\nstage: implement\n",
+      ".scratch/first/spec.md": "# First",
+      "GLOSSARY.md": scenario === "shared-earlier" ? "Before clarify\n" : "Original\n",
+      "AGENTS.md": "Original\n",
+    };
+    if (scenario === "shared-earlier")
+      files[".scratch/first/review.yaml"] =
+        `decisions:\n  - id: 'memory-proposal:["earlier-clarify","GLOSSARY.md"]'\n    kind: memory-proposal\n    status: accepted\n    reason: ''\n    by: Developer\n    at: 2026-01-01T00:00:00.000Z\n`;
+    for (let i = 1; i <= 3; i++)
+      files[`.scratch/first/issues/0${i}-ticket.md`] =
+        `# Ticket ${i}\nStatus: ready-for-agent\nBlocked by: none\n`;
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    if (scenario === "shared-earlier") {
+      await writeFile(join(root, "GLOSSARY.md"), "Original\n");
+      git("add", "GLOSSARY.md");
+      git("commit", "-qm", "Clarify accepted memory");
+    }
+    const launchers = [
+      createFakeAgentLauncher(
+        [{ type: "write", path: "GLOSSARY.md", content: "First\n" }],
+        [handoff("First question")],
+      ),
+      createFakeAgentLauncher(
+        [
+          {
+            type: "write",
+            path: scenario.startsWith("shared") ? "GLOSSARY.md" : "AGENTS.md",
+            content: "Second\n",
+          },
+        ],
+        [handoff("Second question")],
+      ),
+      createFakeAgentLauncher(
+        scenario.startsWith("shared")
+          ? [{ type: "write", path: "AGENTS.md", content: "Third\n" }]
+          : [],
+        [handoff()],
+      ),
+    ];
+    let launched = 0;
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => (launchers[launched++] ?? createFakeAgentLauncher([]))(options),
+      handoffTimeoutMs: 5000,
+    });
+    const project = server;
+    const post = (path: string, body: unknown) =>
+      project.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const ids: string[] = [];
+    let worktree = "";
+    for (let i = 1; i <= 3; i++) {
+      const start = await post("/api/stints", {
+        workItem: "first",
+        ticket: i,
+        agent: "codex",
+        conversational: true,
+      });
+      expect(start.status).toBe(201);
+      const { stint } = await start.json();
+      worktree = stint.worktree.path;
+      ids.push(stint.id);
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.waiting,
+          { timeout: 10000 },
+        )
+        .toBe(true);
+      await writeFile(
+        join(stint.worktree.path, `.scratch/first/issues/0${i}-ticket.md`),
+        `# Ticket ${i}\nStatus: ${scenario === "unresolved-ticket" && i === 3 ? "ready-for-agent" : "resolved"}\nBlocked by: none\n`,
+      );
+      expect((await post(`/api/stints/${stint.id}/finish`, {})).status).toBe(202);
+      await expect
+        .poll(
+          async () =>
+            (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.status,
+          { timeout: 10000 },
+        )
+        .toBe("finished");
+      if (i === 1 && scenario.startsWith("interrupted")) {
+        const path = join(root, ".stintwork/local/stints", `${stint.id}.jsonl`);
+        const entries = (await readFile(path, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        entries.find((entry) => entry.type === "ended").status = "interrupted";
+        if (scenario === "interrupted-no-checkpoint")
+          delete entries.find((entry) => entry.type === "ended").checkpointCommit;
+        await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      }
+      if (i === 1 && scenario === "prep-failed") {
+        const path = join(root, ".stintwork/local/stints", `${stint.id}.jsonl`);
+        const entries = (await readFile(path, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const start = entries.find((entry) => entry.type === "started");
+        start.stint.id = "prep-failed-attempt";
+        start.at = "2026-01-01T00:00:00.000Z";
+        const end = { type: "ended", at: "2026-01-01T00:00:01.000Z", status: "preparation-failed" };
+        await writeFile(
+          join(root, ".stintwork/local/stints/prep-failed-attempt.jsonl"),
+          `${JSON.stringify(start)}\n${JSON.stringify(end)}\n`,
+        );
+        expect(indexStints(createNodeRepoFiles(root)).stints).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: "prep-failed-attempt", status: "preparation-failed" }),
+          ]),
+        );
+      }
+      if (i === 1 && scenario === "shared-intervening") {
+        await writeFile(join(worktree, "GLOSSARY.md"), "Intervening\n");
+        execFileSync("git", ["add", "GLOSSARY.md"], { cwd: worktree });
+        execFileSync("git", ["commit", "-qm", "Intervening change"], { cwd: worktree });
+      }
+      if (i === 1 && scenario === "shared-earlier") {
+        const entries = (
+          await readFile(join(root, ".stintwork/local/stints", `${stint.id}.jsonl`), "utf8")
+        )
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const start = entries.find((entry) => entry.type === "started");
+        start.stint.id = "earlier-clarify";
+        start.stint.stage = "clarify";
+        start.stint.ticket = null;
+        start.at = "2025-12-31T23:00:00.000Z";
+        const checkpointCommit = start.stint.baseCommit;
+        start.stint.baseCommit = git("rev-parse", "HEAD^");
+        const end = {
+          type: "ended",
+          at: "2025-12-31T23:05:00.000Z",
+          status: "finished",
+          checkpointCommit,
+        };
+        await writeFile(
+          join(root, ".stintwork/local/stints/earlier-clarify.jsonl"),
+          `${JSON.stringify(start)}\n${JSON.stringify(end)}\n`,
+        );
+      }
+      if (i === 2 && scenario === "stints-changed") {
+        await writeFile(
+          join(worktree, ".scratch/first/issues/03-ticket.md"),
+          "# Ticket 3\nStatus: resolved\nBlocked by: none\n",
+        );
+        const first = await (await project.app.request("/api/work-items/first/close-stage")).json();
+        vi.spyOn(reviewWrites, "saveWorkItemReview").mockRejectedValueOnce(new Error("injected"));
+        const failed = await post("/api/work-items/first/close-stage", {
+          decisions: {},
+          previewHashes: Object.fromEntries(
+            first.proposals.map((p: { path: string; hash: string }) => [p.path, p.hash]),
+          ),
+          unresolvedConfirmed: true,
+          confirmedUnresolvedItems: first.unresolvedItems,
+        });
+        expect((await failed.json()).code).toBe("memory-failed");
+        vi.restoreAllMocks();
+        await writeFile(
+          join(worktree, ".scratch/first/issues/03-ticket.md"),
+          "# Ticket 3\nStatus: ready-for-agent\nBlocked by: none\n",
+        );
+      }
+    }
+    if (scenario === "shared-accepted") {
+      const accepted = await post("/api/work-items/first/memory-proposals/decision", {
+        id: `memory-proposal:${JSON.stringify([ids[0], "GLOSSARY.md"])}`,
+        status: "accepted",
+      });
+      expect(accepted.status).toBe(200);
+    }
+    const preview = await (await project.app.request("/api/work-items/first/close-stage")).json();
+    if (scenario === "unresolved-ticket") {
+      expect(preview).toMatchObject({
+        canClose: false,
+        blockers: expect.arrayContaining(["gate-requirements-unmet"]),
+      });
+      return;
+    }
+    if (scenario.startsWith("shared")) {
+      expect(preview).toMatchObject({
+        canClose: true,
+        groups: expect.arrayContaining([
+          {
+            path: "GLOSSARY.md",
+            before: "Original\n",
+            after: "Second\n",
+            hash: expect.any(String),
+            proposals: [
+              expect.objectContaining({ stintId: ids[0], diff: expect.any(String) }),
+              expect.objectContaining({ stintId: ids[1], diff: expect.any(String) }),
+            ],
+          },
+        ]),
+      });
+      const hashes = Object.fromEntries(
+        preview.groups.map((group: { path: string; hash: string }) => [group.path, group.hash]),
+      );
+      const request = {
+        decisions: {
+          "GLOSSARY.md": scenario === "shared" ? "accept" : "reject",
+          "AGENTS.md": "accept",
+        },
+        previewHashes: hashes,
+        unresolvedConfirmed: true,
+        confirmedUnresolvedItems: preview.unresolvedItems,
+      };
+      const headBefore = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: worktree,
+        encoding: "utf8",
+      }).trim();
+      if (scenario === "shared-race")
+        await writeFile(join(worktree, "GLOSSARY.md"), "Changed after preview\n");
+      const response = await post("/api/work-items/first/close-stage", request);
+      if (["shared-accepted", "shared-intervening", "shared-race"].includes(scenario)) {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          code: scenario === "shared-race" ? "proposals-changed" : "memory-file-conflict",
+          path: "GLOSSARY.md",
+          ...(scenario === "shared-race" ? {} : { progress: { errorPath: "GLOSSARY.md" } }),
+        });
+        if (scenario !== "shared-race") {
+          expect(
+            await (await project.app.request("/api/work-items/first/close-stage")).json(),
+          ).toMatchObject({ progress: { errorPath: "GLOSSARY.md" } });
+        }
+        expect(await readFile(join(worktree, "GLOSSARY.md"), "utf8")).toBe(
+          scenario === "shared-race" ? "Changed after preview\n" : "Second\n",
+        );
+        expect(
+          execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim(),
+        ).toBe(headBefore);
+      } else {
+        expect(response.status).toBe(200);
+        expect(await readFile(join(worktree, "GLOSSARY.md"), "utf8")).toBe(
+          scenario === "shared" ? "Second\n" : "Original\n",
+        );
+        const review = await readFile(join(worktree, ".scratch/first/review.yaml"), "utf8");
+        expect(
+          review.match(
+            new RegExp(`status: ${scenario === "shared" ? "accepted" : "rejected"}`, "g"),
+          ),
+        ).toHaveLength(scenario === "shared" ? 3 : 2);
+      }
+      return;
+    }
+    expect(preview).toMatchObject({
+      canClose: true,
+      blockers: [],
+      unresolvedItems: [
+        { stintId: ids[0], unresolved: "First question" },
+        { stintId: ids[1], unresolved: "Second question" },
+      ],
+      proposals:
+        scenario === "interrupted-no-checkpoint"
+          ? [{ path: "AGENTS.md", stintId: ids[1] }]
+          : [
+              { path: "GLOSSARY.md", stintId: ids[0] },
+              { path: "AGENTS.md", stintId: ids[1] },
+            ],
+    });
+    const request = {
+      decisions: { "GLOSSARY.md": "accept", "AGENTS.md": "accept" },
+      previewHashes: Object.fromEntries(
+        preview.proposals.map((p: { path: string; hash: string }) => [p.path, p.hash]),
+      ),
+      unresolvedConfirmed: true,
+      confirmedUnresolvedItems: [...preview.unresolvedItems].reverse(),
+    };
+    if (scenario === "stints-changed") {
+      const changed = await post("/api/work-items/first/close-stage", request);
+      expect(await changed.json()).toMatchObject({
+        code: "stints-changed",
+        preview: { canClose: true },
+        progress: {
+          stintIds: ids,
+          steps: expect.arrayContaining([
+            { id: "handoff", status: "done" },
+            { id: "checkpoint", status: "done" },
+          ]),
+        },
+      });
+    }
+    expect(
+      (
+        await post("/api/work-items/first/close-stage", {
+          ...request,
+          confirmedUnresolvedItems: preview.unresolvedItems.slice(0, 1),
+        })
+      ).status,
+    ).toBe(409);
+    if (scenario === "retry") {
+      const original = reviewWrites.saveWorkItemReview;
+      vi.spyOn(reviewWrites, "saveWorkItemReview")
+        .mockImplementationOnce((...args) => original(...args))
+        .mockRejectedValueOnce(new Error("injected memory failure"));
+      const failed = await post("/api/work-items/first/close-stage", request);
+      expect(await failed.json()).toMatchObject({
+        code: "memory-failed",
+        progress: { stintIds: ids },
+      });
+      await project.stop();
+      server = createProjectServer(root, join(root, "web"), {
+        launchAgent: createFakeAgentLauncher([]),
+      });
+      const resumed = await server.app.request("/api/work-items/first/close-stage");
+      expect(await resumed.json()).toMatchObject({
+        progress: { stintIds: ids },
+        proposals: [{ path: "AGENTS.md", stintId: ids[1] }],
+      });
+      const result = await server.app.request("/api/work-items/first/close-stage", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      expect(result.status).toBe(200);
+      for (const id of ids) {
+        const log = await readFile(join(root, ".stintwork/local/stints", `${id}.jsonl`), "utf8");
+        expect(log.split("\n").filter((line) => line.includes('"type":"ended"'))).toHaveLength(1);
+      }
+      const subjects = execFileSync("git", ["log", "--format=%s"], {
+        cwd: worktree,
+        encoding: "utf8",
+      });
+      expect(
+        subjects.split("\n").filter((line) => line.startsWith("Checkpoint: stint ")),
+      ).toHaveLength(3);
+      return;
+    }
+    const response = await post("/api/work-items/first/close-stage", request);
+    expect(await response.clone().text()).toContain('"stage":"review"');
+    expect(response.status).toBe(200);
+    expect(await readFile(join(worktree, ".scratch/first/workflow.yaml"), "utf8")).toContain(
+      "unresolvedConfirmed: true",
+    );
+    if (scenario === "stints-changed") {
+      for (const id of ids) {
+        const log = await readFile(join(root, ".stintwork/local/stints", `${id}.jsonl`), "utf8");
+        expect(log.split("\n").filter((line) => line.includes('"type":"ended"'))).toHaveLength(1);
+      }
+      const subjects = execFileSync("git", ["log", "--format=%s"], {
+        cwd: worktree,
+        encoding: "utf8",
+      });
+      expect(
+        subjects.split("\n").filter((line) => line.startsWith("Checkpoint: stint ")),
+      ).toHaveLength(3);
+    }
+  } finally {
+    vi.restoreAllMocks();
+    await server?.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cleanup"] as const)(
   "closes a stage through public actions: %s",
   async (scenario) => {
@@ -134,28 +526,29 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cl
           handoff(scenario === "unresolved" ? "Needs review" : "None"),
         ],
       );
+      let launches = 0;
+      const nextLauncher = createFakeAgentLauncher([]);
       server = createProjectServer(root, join(root, "web"), {
-        launchAgent:
-          scenario === "cleanup"
-            ? (options) => {
-                const stint = launcher({ ...options, onCleanup: undefined });
-                return {
-                  ...stint,
-                  done: stint.done.then(() => {
-                    const failure = new ProcessOwnershipError(
-                      "Cleanup budget expired; PID 123 (tool) remains live.",
-                    );
-                    failure.retryCleanup = async () => {
-                      if (!writerGone)
-                        throw new ProcessOwnershipError(
-                          "Live possible writer: PID 123 (tool). Stop it before retrying.",
-                        );
-                    };
-                    throw failure;
-                  }),
-                };
-              }
-            : launcher,
+        launchAgent: (options) => {
+          if (launches++ > 0) return nextLauncher(options);
+          if (scenario !== "cleanup") return launcher(options);
+          const stint = launcher({ ...options, onCleanup: undefined });
+          return {
+            ...stint,
+            done: stint.done.then(() => {
+              const failure = new ProcessOwnershipError(
+                "Cleanup budget expired; PID 123 (tool) remains live.",
+              );
+              failure.retryCleanup = async () => {
+                if (!writerGone)
+                  throw new ProcessOwnershipError(
+                    "Live possible writer: PID 123 (tool). Stop it before retrying.",
+                  );
+              };
+              throw failure;
+            }),
+          };
+        },
         handoffTimeoutMs: 5000,
       });
       const project = server;
@@ -257,6 +650,7 @@ test.each(["accept", "reject", "stopped", "new", "unresolved", "permission", "cl
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         stage: "spec",
+        next: { state: "starting", stage: "spec", agent: "codex" },
         steps: ["handoff", "checkpoint", "memory", "approval"].map((id) => ({
           id,
           status: "done",

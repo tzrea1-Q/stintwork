@@ -114,17 +114,43 @@ export const coreTextEnglish = {
       `Write or fix ${path} tickets with Status and Blocked by lines and valid dependencies.${warning ? ` ${warning}` : ""}`,
   ),
   "gate.reviewFinished": "Latest Review stint finished",
+  "gate.reviewMissing": "Review is not complete",
+  "gate.findingsMissing": "Review findings are not available",
   "gate.recordFindings": "Start a new Review stint to record findings, or explicit no findings.",
   "gate.findingsDecided": "Every finding resolved or accepted",
+  "gate.findingsUndecided": template(
+    { count: "string" },
+    ({ count }) => `${count} ${count === "1" ? "finding needs" : "findings need"} your decision`,
+  ),
+  "gate.checksFailedNames": template({ names: "string" }, ({ names }) => `Checks failed: ${names}`),
+  "gate.checksFailedTests": template(
+    { name: "string", count: "string" },
+    ({ name, count }) =>
+      `Checks failed: ${name} (${count} failing ${count === "1" ? "test" : "tests"})`,
+  ),
   "gate.decideFindings":
     "Resolve or accept each current finding; sent-back findings need a new Review stint.",
   "gate.checksPassing": "Every configured check passing",
+  "gate.checksMissing": "Checks have not passed",
   "gate.runChecks": "Run all configured checks and fix failures before checking again.",
   "gate.evidenceFresh": "No stale evidence",
+  "gate.evidenceStale": "Review evidence is stale or unavailable",
   "gate.refreshEvidence": "Start a new Review stint and rerun checks on the current head.",
   "gate.memoryDecided": "No open memory proposals",
+  "gate.memoryPending": template(
+    { count: "string" },
+    ({ count }) =>
+      `${count} ${count === "1" ? "memory proposal needs" : "memory proposals need"} your decision`,
+  ),
+  "gate.memoryUnavailable": "Memory proposals are unavailable",
   "gate.decideMemory": "Accept or reject every open memory proposal in Needs you.",
   "gate.riskyPathsHandled": "No risky files on the branch",
+  "gate.riskyPathsPending": template(
+    { count: "string" },
+    ({ count }) =>
+      `${count} ${count === "1" ? "risky file needs" : "risky files need"} your decision`,
+  ),
+  "gate.riskyPathsUnavailable": "Risky files are unavailable",
   "gate.handleRiskyPaths":
     "Remove risky files in a follow-up commit and add them to .gitignore, or explicitly Accept each path with a reason in Review. If secrets were real, rotate them and clean Git history before publishing.",
   "brief.noStage": "This work item has no stint stage.",
@@ -357,6 +383,8 @@ export const coreTextEnglish = {
     "Claude Code not found. Install Claude Code and sign in with claude auth login. Stintwork prepares @agentclientprotocol/claude-agent-acp@0.88.0.",
   "stint.reviewEndedEarly": "The Review stint ended before findings were collected.",
   "stint.findingsIncomplete": "The findings request did not complete.",
+  "stint.findingsInvalidFormat": "The findings report could not be read.",
+  "stint.findingsRepairFailed": "The corrected findings report could not be read.",
   "stint.handoffTimeout": "Handoff timed out.",
   "stint.stopReason": template(
     { reason: "string" },

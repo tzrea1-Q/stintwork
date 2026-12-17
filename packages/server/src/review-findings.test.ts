@@ -25,7 +25,12 @@ function git(root: string, ...args: string[]) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 }
 
-async function fixture(reply: string, findingsSteps?: FakeAgentStep[]) {
+async function fixture(
+  reply: string,
+  findingsSteps?: FakeAgentStep[],
+  noImplementation = false,
+  repairReply = reply,
+) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-review-findings-"));
   const root = join(parent, "project");
   git(parent, "init", "--quiet", "--initial-branch=main", root);
@@ -37,6 +42,12 @@ async function fixture(reply: string, findingsSteps?: FakeAgentStep[]) {
     ".scratch/example/spec.md": "# Example\nLimit input.",
     ".scratch/example/issues/01-limit.md": "# Limit\nStatus: resolved\nBlocked by: none",
     ".scratch/example/workflow.yaml": "workflow: feature\nstage: review\n",
+    ...(noImplementation
+      ? {
+          ".stintwork/workflows/feature.yaml":
+            "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
+        }
+      : {}),
     "src/example.ts": "export const limit = 1;\n",
   })) {
     await mkdir(dirname(join(root, path)), { recursive: true });
@@ -68,6 +79,11 @@ async function fixture(reply: string, findingsSteps?: FakeAgentStep[]) {
             { type: "expect-prompt", includes: findingsRequest.prompt },
             ...(findingsSteps ?? [{ type: "message" as const, text: reply }]),
           ],
+          [
+            { type: "expect-prompt", includes: findingsFormat },
+            { type: "expect-prompt", includes: "no Finding block or explicit No findings" },
+            { type: "message", text: repairReply },
+          ],
         ],
       },
     ),
@@ -75,6 +91,20 @@ async function fixture(reply: string, findingsSteps?: FakeAgentStep[]) {
   fixtures.push({ parent, project });
   return { root, project, main };
 }
+
+test.each(["No findings", "still invalid"])(
+  "Review repairs a malformed report: %s",
+  async (repairReply) => {
+    const { project } = await fixture("Invalid findings", undefined, false, repairReply);
+    const stint = await review(project);
+    expect(stint.findings).toMatchObject({
+      findings: repairReply === "No findings" ? [] : null,
+      firstRawReply: "Invalid findings",
+      rawReply: repairReply,
+      ...(repairReply === "No findings" ? {} : { error: "stint.findingsRepairFailed" }),
+    });
+  },
+);
 
 afterEach(async () => {
   for (const { parent, project } of fixtures.splice(0)) {
@@ -149,12 +179,15 @@ test.each([
       "handoff",
       "handoff",
       "findings",
+      ...(reply === "Unformatted reply" ? ["findings"] : []),
       "findings",
       "finalization",
       "finalization",
     ]);
     expect(phases[2].progress.handoff).toEqual(stint.handoff);
-    expect(phases[4].progress.findings).toEqual(stint.findings);
+    if (reply === "Unformatted reply")
+      expect(phases[4].progress.findingsRepairFirstRawReply).toBe(reply);
+    expect(phases[reply === "Unformatted reply" ? 5 : 4].progress.findings).toEqual(stint.findings);
     expect(phases.at(-1).progress).toMatchObject({
       status: "finished",
     });
@@ -166,13 +199,16 @@ test.each([
 );
 
 test("another Review stint after changes keeps both commits and distinct finding ids", async () => {
-  const { project } = await fixture(finding);
+  const { project } = await fixture(finding, undefined, true);
   const first = await review(project);
+  expect(first.findings?.findings?.[0].id).toBe(`${first.id}:1`);
+  expect(await (await project.app.request("/api/work-items/example/next-start")).json()).toBeNull();
   await writeFile(join(first.worktree.path, "src/example.ts"), "export const limit = 2;\n");
   git(first.worktree.path, "add", "src/example.ts");
   git(first.worktree.path, "commit", "--quiet", "-m", "Adjust limit");
   const head = git(first.worktree.path, "rev-parse", "HEAD");
   const second = await review(project);
+  expect(second.findings?.findings?.[0].id).toBe(`${second.id}:1`);
   expect(second.findings?.commit).toBe(head);
   expect(second.findings?.commit).not.toBe(first.findings?.commit);
   expect(second.findings?.findings?.[0].id).not.toBe(first.findings?.findings?.[0].id);
@@ -189,5 +225,6 @@ test("a failed findings request preserves its reason without losing the handoff"
   expect(stint.status).toBe("finished");
   expect(stint.handoff).not.toBeNull();
   expect(stint.findings?.findings).toBeNull();
-  expect(stint.findings?.error).toContain("Findings unavailable");
+  expect(stint.findings?.error).toBe("stint.findingsIncomplete");
+  expect(stint.findings?.errorDetail).toContain("Findings unavailable");
 });

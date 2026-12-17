@@ -11,6 +11,7 @@ import {
 } from "@stintwork/core";
 import { useId, useState } from "react";
 import { useLanguage } from "./i18n/language";
+import { en } from "./i18n/en";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
@@ -68,6 +69,7 @@ export function FindingCard({
   finding,
   anchor,
   onDecision,
+  onSendBack,
   saving = false,
 }: {
   finding: DisplayFinding;
@@ -78,6 +80,7 @@ export function FindingCard({
     reason?: string,
   ) => Promise<boolean>;
   saving?: boolean;
+  onSendBack?: (id: string) => Promise<boolean>;
 }) {
   const { t } = useLanguage();
   const [accepting, setAccepting] = useState(false);
@@ -160,6 +163,17 @@ export function FindingCard({
                   onClick={() => setAccepting(true)}
                 >
                   {t.review.findings.accept}
+                </Button>
+              )}
+              {onSendBack && finding.status === "open" && (
+                <Button
+                  size="sm"
+                  type="button"
+                  aria-label={t.review.findings.sendBack(finding.title)}
+                  disabled={saving}
+                  onClick={() => void onSendBack(finding.id)}
+                >
+                  {t.review.diff.sendBack}
                 </Button>
               )}
               {finding.status !== "open" && (
@@ -285,7 +299,7 @@ export function FindingsRail({
       </div>
       {!reports.length && <p className="muted text-muted-foreground">{t.review.findings.empty}</p>}
       {reports.map((report) =>
-        report.error || report.findings?.length === 0 ? (
+        report.error || report.findings?.length === 0 || report.firstRawReply !== undefined ? (
           <div
             key={report.stintId}
             className="review-finding m-3 min-w-0 rounded-md border border-border p-3 [overflow-wrap:anywhere] [&_h4]:my-2 [&_p]:my-2"
@@ -300,17 +314,50 @@ export function FindingsRail({
               <>
                 <p role="alert">
                   {t.review.findings.unavailable}
-                  {report.error}
+                  {report.error === "stint.findingsRepairFailed"
+                    ? t.coreText["stint.findingsRepairFailed"]
+                    : report.error === "stint.findingsInvalidFormat" ||
+                        report.error ===
+                          "Findings did not match the required Markdown format or explicit No findings."
+                      ? t.coreText["stint.findingsInvalidFormat"]
+                      : report.error === "stint.reviewEndedEarly" ||
+                          report.error === "The Review stint ended before findings were collected."
+                        ? t.coreText["stint.reviewEndedEarly"]
+                        : report.error === "stint.findingsIncomplete" ||
+                            report.error === "The findings request did not complete."
+                          ? t.coreText["stint.findingsIncomplete"]
+                          : t === en
+                            ? report.error
+                            : t.coreText["stint.findingsIncomplete"]}
                 </p>
-                {report.rawReply !== undefined && (
+                {(report.rawReply !== undefined || report.errorDetail !== undefined) && (
                   <details>
                     <summary>{t.review.findings.rawReply}</summary>
-                    <CodeBlock>{report.rawReply}</CodeBlock>
+                    {report.errorDetail !== undefined && (
+                      <CodeBlock>{report.errorDetail}</CodeBlock>
+                    )}
+                    {report.firstRawReply !== undefined && (
+                      <>
+                        <p>{t.review.findings.firstReply}</p>
+                        <CodeBlock>{report.firstRawReply}</CodeBlock>
+                        <p>{t.review.findings.correctedReply}</p>
+                      </>
+                    )}
+                    {report.rawReply !== undefined && <CodeBlock>{report.rawReply}</CodeBlock>}
                   </details>
                 )}
               </>
-            ) : (
+            ) : report.findings?.length === 0 ? (
               <p role="status">{t.review.findings.none}</p>
+            ) : null}
+            {!report.error && report.firstRawReply !== undefined && (
+              <details>
+                <summary>{t.review.findings.rawReply}</summary>
+                <p>{t.review.findings.firstReply}</p>
+                <CodeBlock>{report.firstRawReply}</CodeBlock>
+                <p>{t.review.findings.correctedReply}</p>
+                <CodeBlock>{report.rawReply ?? ""}</CodeBlock>
+              </details>
             )}
           </div>
         ) : null,

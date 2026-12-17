@@ -15,6 +15,75 @@ test("segments sort oldest first and merge the live stint by id", () => {
   expect(segments[1]).toBe(active);
 });
 
+test("merge gate offers the existing ship actions in the conversation", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "ship";
+  item.column = "ship";
+  item.activeStint = null;
+  item.stints = [];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ merged: { commit: "abc" } })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const requests = screen.getByRole("region", { name: en.conversation.requests });
+  const merge = within(requests).getByRole("button", { name: "Merge locally" });
+  expect(within(requests).getByRole("button", { name: "Open pull request" })).toBeVisible();
+  merge.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/recovery/ship/merge-local",
+    expect.objectContaining({ method: "POST" }),
+  );
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  [undefined, "Merged locally at abc1234"],
+  ["42", "Merged pull request #42 at abc1234"],
+] as const)(
+  "merged conversation records its result and offers no stage actions (%s)",
+  async (pr, expected) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { vi } = await import("vitest");
+    const snapshot = recoverySnapshot();
+    const item = snapshot.workItems[0];
+    item.workflow = "feature";
+    item.stage = "ship";
+    item.column = "ship";
+    item.activeStint = null;
+    item.stints = [];
+    item.merged = { at: "2026-10-26T11:00:00Z", commit: "abc123456789", ...(pr ? { pr } : {}) };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(<Board snapshot={snapshot} />);
+    const main = screen.getByRole("main", { name: item.title });
+    expect(within(main).getByText("Shipped")).toBeVisible();
+    expect(within(main).getByText(expected, { exact: false })).toBeVisible();
+    expect(
+      within(main).getByText(expected, { exact: false }).querySelector("time"),
+    ).toHaveAttribute("datetime", "2026-10-26T11:00:00Z");
+    expect(within(main).queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
+    expect(within(main).queryByRole("button", { name: /Start .* stint/ })).not.toBeInTheDocument();
+    view.unmount();
+    fetcher.mockRestore();
+    window.history.replaceState(null, "", "/");
+  },
+);
+
 test("proposals stay with their originating stint and a failed decision can be retried", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
@@ -564,4 +633,393 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
   ).not.toBeInTheDocument();
   view.unmount();
   fetcher.mockRestore();
+});
+
+test.each([
+  [{ create: true }, "Started when the work item was created", "创建工作项时开始", false],
+  [{}, "Started after Clarify was approved", "澄清已批准后自动开始", false],
+  [{ ticket: 1 }, "Started after ticket 01 was resolved", "工单 01 完成后自动开始", false],
+  [{ resume: true }, "Started after resuming ticket 02", "继续工单 02 后开始", false],
+  [
+    { automaticFix: { reviewStintId: "r", reportCommit: "a", reportDigest: "d" } },
+    "Started automatically after Review findings",
+    "审查发现问题后自动开始",
+    true,
+  ],
+  [
+    { reReview: { fixStintId: "f" } },
+    "Started after the fix was completed",
+    "修复完成后开始",
+    false,
+  ],
+  [{ reviewNote: "note" }, "Started after findings were sent back", "问题被打回后开始", true],
+] as const)("stint divider explains cause %j", async (cause, english, chinese, fix) => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const { LanguageProvider } = await import("../i18n/language");
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  for (const [language, expected] of [
+    ["en", english],
+    ["zh-CN", chinese],
+  ] as const) {
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "spec",
+      ticket: 2,
+      ...(fix ? { kind: "fix" as const, findingIds: ["a"] } : {}),
+      cause: { stage: "clarify", commit: "abc", ...cause },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "spec";
+    snapshot.workItems[0].column = "spec";
+    localStorage.setItem("stintwork.language", language);
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    expect(
+      within(
+        screen.getByRole("region", { name: language === "en" ? "Conversation" : "对话" }),
+      ).getByText(expected),
+    ).toBeVisible();
+    view.unmount();
+  }
+  fetcher.mockRestore();
+  localStorage.removeItem("stintwork.language");
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([en, (await import("../i18n/zh-CN")).zhCN])(
+  "the stint divider explains its approval and model fallback",
+  async (t) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { LanguageProvider } = await import("../i18n/language");
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "spec",
+      cause: { stage: "clarify", commit: "abc", modelFallback: "retired", model: "default" },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "spec";
+    snapshot.workItems[0].column = "spec";
+    const { vi } = await import("vitest");
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    localStorage.setItem("stintwork.language", t === en ? "en" : "zh-CN");
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    const conversation = screen.getByRole("region", { name: t.conversation.title });
+    expect(
+      within(conversation).getByText(t.conversation.nextStart.cause(t === en ? "Clarify" : "澄清")),
+    ).toBeVisible();
+    expect(
+      within(conversation).getByText(t.conversation.nextStart.fallback("retired", "default")),
+    ).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+    window.history.replaceState(null, "", "/");
+  },
+);
+
+test.each([en, (await import("../i18n/zh-CN")).zhCN])(
+  "ticket divider names the resolved ticket",
+  async (t) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { LanguageProvider } = await import("../i18n/language");
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "implement",
+      ticket: 2,
+      cause: { stage: "implement", ticket: 1, commit: "abc" },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "implement";
+    snapshot.workItems[0].column = "implement";
+    const { vi } = await import("vitest");
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    localStorage.setItem("stintwork.language", t === en ? "en" : "zh-CN");
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    expect(
+      within(screen.getByRole("region", { name: t.conversation.title })).getByText(
+        t === en ? "Started after ticket 01 was resolved" : "工单 01 完成后自动开始",
+      ),
+    ).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+    window.history.replaceState(null, "", "/");
+  },
+);
+
+test.each([en, (await import("../i18n/zh-CN")).zhCN])(
+  "ticket divider identifies an explicitly resumed stint",
+  async (t) => {
+    const { render, screen, within } = await import("@testing-library/react");
+    const { Board } = await import("../Board");
+    const { recoverySnapshot } = await import("../recovery-test-fixtures");
+    const { LanguageProvider } = await import("../i18n/language");
+    const active = {
+      ...recoveryStint("resumed"),
+      stage: "implement",
+      ticket: 2,
+      cause: { stage: "implement", ticket: 1, commit: "abc", resume: true as const },
+    };
+    const snapshot = recoverySnapshot(active);
+    snapshot.workItems[0].workflow = "feature";
+    snapshot.workItems[0].stage = "implement";
+    snapshot.workItems[0].column = "implement";
+    const { vi } = await import("vitest");
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 503 }));
+    localStorage.setItem("stintwork.language", t === en ? "en" : "zh-CN");
+    window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+    const view = render(
+      <LanguageProvider>
+        <Board snapshot={snapshot} />
+      </LanguageProvider>,
+    );
+    expect(
+      within(screen.getByRole("region", { name: t.conversation.title })).getByText(
+        t === en ? "Started after resuming ticket 02" : "继续工单 02 后开始",
+      ),
+    ).toBeVisible();
+    view.unmount();
+    fetcher.mockRestore();
+    localStorage.removeItem("stintwork.language");
+    window.history.replaceState(null, "", "/");
+  },
+);
+
+test("a fix divider preserves the preceding Review report and shows the fix brief and handoff", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const base = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abc",
+  };
+  const review = { ...base, id: "review", findings: { commit: "abc", findings: [] } };
+  const fix = {
+    ...base,
+    id: "fix",
+    kind: "fix" as const,
+    findingIds: ["one", "two"],
+    startedAt: "2026-10-26T12:00:00Z",
+    brief: { ...base.brief, prompt: "Fix brief text" },
+    handoff: {
+      stint: "fix",
+      agent: "codex" as const,
+      stoppedAt: "Fix handoff text",
+      unresolved: "None",
+      nextStep: "Review",
+    },
+    findings: { commit: "abc", findings: [] },
+  };
+  const snapshot = recoverySnapshot();
+  snapshot.workItems[0].workflow = "feature";
+  snapshot.workItems[0].stage = "review";
+  snapshot.workItems[0].column = "review";
+  snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [summarizeStint(review), summarizeStint(fix)];
+  snapshot.workItems[0].headCommit = "new-head";
+  snapshot.workItems[0].checks = [
+    {
+      name: "Tests",
+      command: "test",
+      status: "failed",
+      commit: "abc",
+      durationMs: 10,
+      outputExcerpt: "failed",
+    },
+  ];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(
+      async (input) =>
+        new Response(JSON.stringify({ stint: String(input).endsWith("/fix") ? fix : review })),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
+  expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
+  expect(within(conversation).getByText(/Tests · failed · Stale/)).toBeVisible();
+  expect(within(conversation).getByText("10 ms")).toBeVisible();
+  expect(within(conversation).getByText("failed")).toBeVisible();
+  expect(within(conversation).getByRole("link", { name: "Full output: Tests" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/checks/output?"),
+  );
+  expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
+  expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
+  expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("the conversation records approval over failed checks", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const review = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+  };
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "ship";
+  item.column = "ship";
+  item.activeStint = null;
+  item.stints = [summarizeStint(review)];
+  item.stages.review = {
+    approved: {
+      by: "Developer",
+      at: "2026-10-26T12:00:00Z",
+      commit: "abcdef0",
+      failedChecks: { reason: "Known failure", checks: [{ name: "Test", commit: "1234567" }] },
+    },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  expect(conversation.getByText("Known failure")).toBeVisible();
+  expect(conversation.getByText(/Test.*1234567/)).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
+test("automatic fix and re-review dividers identify the round", () => {
+  const base = { ...recoveryStint(), stage: "review", ticket: null };
+  const state = {
+    workflow: builtInWorkflows.feature,
+    agents: [],
+    t: en,
+    item: {},
+  } as unknown as DrawerState;
+  expect(
+    segmentLabel(
+      {
+        ...base,
+        kind: "fix",
+        findingIds: ["a", "b", "c"],
+        cause: {
+          stage: "review",
+          commit: "a",
+          automaticFix: { reviewStintId: "r", reportCommit: "a", reportDigest: "d" },
+        },
+      },
+      state,
+    ),
+  ).toBe("Automatic fix · Review · Codex · 3 findings");
+  expect(
+    segmentLabel(
+      { ...base, cause: { stage: "review", commit: "a", reReview: { fixStintId: "f" } } },
+      state,
+    ),
+  ).toBe("Re-review · Review · Codex");
+});
+
+test("a moved checkpoint offers one manual Review start in the footer", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const review = {
+    ...recoveryStint("resumed"),
+    stage: "review",
+    ticket: null,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abc",
+  };
+  const snapshot = recoverySnapshot(review);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.stints = [summarizeStint(review)];
+  item.activeStint = null;
+  item.reviewRound = { phase: "waiting", automatic: true, reason: "checkpoint-moved" };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ stint: review })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const main = screen.getByRole("main", { name: "Recovery 原文" });
+  expect(within(main).getByText(en.conversation.nextStart.checkpointMoved)).toBeVisible();
+  expect(within(main).getAllByRole("button", { name: "Start Review stint" })).toHaveLength(1);
+  expect(
+    within(screen.getByRole("region", { name: "Requests" })).queryByRole("button", {
+      name: "Start Review stint",
+    }),
+  ).toBeNull();
+  view.unmount();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  ["fixing", false],
+  ["checking", false],
+  ["re-reviewing", false],
+  ["waiting", true],
+] as const)("empty conversation manual Review start during %s: %s", async (phase, visible) => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.stints = [];
+  item.activeStint = null;
+  item.reviewRound = { phase, automatic: true };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(!!within(conversation).queryByRole("button", { name: "Start Review stint" })).toBe(
+    visible,
+  );
+  view.unmount();
+  window.history.replaceState(null, "", "/");
 });

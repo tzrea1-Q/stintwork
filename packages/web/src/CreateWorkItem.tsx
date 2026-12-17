@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { deriveWorkItemSlug, type ProjectSnapshot } from "@stintwork/core";
+import { settingOption, type ProjectSnapshot, type stintConfigOptions } from "@stintwork/core";
 import { FileText, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { agentName } from "./agent-name";
 import { en } from "./i18n/en";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
-import { workflowName } from "./i18n/workflow-names";
+import { stageName, workflowName } from "./i18n/workflow-names";
 import { Button } from "./ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dialog";
 import { Input } from "./ui/Input";
@@ -14,6 +15,8 @@ import { Item, ItemContent, ItemMedia } from "./ui/Item";
 import { SelectField } from "./ui/SelectField";
 import { Textarea } from "./ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
+import { ModelPicker, PermissionMenu } from "./work-item/ModelPicker";
+import type { Choice } from "./work-item/useModelPreferences";
 
 function errorFieldFor(cause: unknown): "title" | "slug" | "form" {
   const reason = cause instanceof CoreTextError ? cause.reasonMessage : null;
@@ -39,15 +42,71 @@ export function CreateWorkItem({
   open?: boolean;
   onExitComplete?: () => void;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (slug?: string) => void;
 }) {
   const { t } = useLanguage();
   const titleRef = useRef<HTMLInputElement>(null);
-  const slugHintId = useId();
   const selectId = useId();
   const [title, setTitle] = useState("");
   const [editedSlug, setEditedSlug] = useState<string | null>(null);
+  const [editingSlug, setEditingSlug] = useState(false);
   const [workflow, setWorkflow] = useState(Object.keys(snapshot.workflows)[0] ?? "");
+  const definition = snapshot.workflows[workflow];
+  const firstStage = definition?.stages[0];
+  const [models, setModels] = useState<{
+    agents: Record<string, { options: ReturnType<typeof stintConfigOptions> }>;
+    lastChoice?: { agent: string; model: string };
+  }>({ agents: {} });
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/agents/models")
+      .then((response) => response.clone().json())
+      .then((data) => {
+        if (live && data?.agents) setModels(data);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [agentChoice, setAgentChoice] = useState<{ workflow: string; choice: Choice } | null>(null);
+  const [pickedModelName, setPickedModelName] = useState<{
+    agent: string;
+    model: string;
+    name: string;
+  }>();
+  const defaultAgent = firstStage?.agent ?? definition?.defaultAgent ?? "";
+  const recent = models.lastChoice;
+  const initialAgent =
+    recent &&
+    settingOption(models.agents[recent.agent]?.options ?? [], "model")?.options.some(
+      (option) => option.value === recent.model,
+    )
+      ? recent.agent
+      : defaultAgent;
+  const choice =
+    agentChoice?.workflow === workflow
+      ? agentChoice.choice
+      : {
+          agent: initialAgent,
+          model:
+            initialAgent === recent?.agent
+              ? recent.model
+              : settingOption(models.agents[initialAgent]?.options ?? [], "model")?.currentValue,
+          permissionLevel: snapshot.permissionLevel ?? ("edit-freely" as const),
+        };
+  const { agent, model, reasoning_effort, speed, permissionLevel } = choice;
+  const modelName =
+    (pickedModelName?.agent === agent && pickedModelName.model === model
+      ? pickedModelName.name
+      : undefined) ??
+    settingOption(models.agents[agent]?.options ?? [], "model")?.options.find(
+      (option) => option.value === model,
+    )?.name ??
+    model ??
+    agentName(agent, snapshot.agents);
+  const submission = useRef<{ input: string; id: string } | null>(null);
+  const pending = useRef(false);
   const [milestone, setMilestone] = useState("");
   const [intent, setIntent] = useState("");
   const [preview, setPreview] = useState<{ input: string; slug: string } | null>(null);
@@ -61,16 +120,9 @@ export function CreateWorkItem({
         : message,
     error,
   );
-  let derivedSlug = "";
-  try {
-    derivedSlug = deriveWorkItemSlug(title);
-  } catch {}
-  let folderName = editedSlug ?? "";
-  let validSlug = false;
-  try {
-    folderName = deriveWorkItemSlug(title, editedSlug ?? undefined);
-    validSlug = true;
-  } catch {}
+  const validSlug =
+    editedSlug === null ||
+    (editedSlug.length <= 48 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(editedSlug));
   const input = JSON.stringify({
     title,
     workflow,
@@ -114,26 +166,52 @@ export function CreateWorkItem({
     };
   }, [input, validSlug, setError]);
 
-  async function create() {
-    if (saving || !slug) return;
+  async function create(start: boolean) {
+    if (pending.current || !slug) return;
+    pending.current = true;
     setSaving(true);
     setErrorField("form");
     setError("");
     try {
+      const identity = JSON.stringify([
+        input,
+        agent,
+        model,
+        reasoning_effort,
+        speed,
+        permissionLevel,
+      ]);
+      if (start && submission.current?.input !== identity)
+        submission.current = { input: identity, id: crypto.randomUUID() };
       const response = await fetch("/api/work-items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: input,
+        body: start
+          ? JSON.stringify({
+              ...JSON.parse(input),
+              start: {
+                agent,
+                model,
+                reasoning_effort,
+                speed,
+                permissionLevel,
+                startId: submission.current?.id,
+              },
+            })
+          : input,
       });
       const result = await readResponseJson(response);
       if (!response.ok) throw new CoreTextError(result, en.planning.create.errors.save);
-      toast.success(t.actionToast.created);
-      onCreated();
+      if (typeof result.slug !== "string" || !result.slug)
+        throw new Error(en.planning.create.errors.save);
+      toast.success(`${t.actionToast.created} .scratch/${result.slug}/`);
+      onCreated(start ? result.slug : undefined);
     } catch (cause) {
       setErrorField(errorFieldFor(cause));
       toast.error(t.actionToast.failed);
       setError(cause instanceof Error ? cause : en.planning.create.errors.save);
       setSaving(false);
+      pending.current = false;
     }
   }
 
@@ -185,7 +263,7 @@ export function CreateWorkItem({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void create();
+            void create(true);
           }}
         >
           <fieldset disabled={saving} className="mt-5 grid min-w-0 gap-4">
@@ -204,32 +282,97 @@ export function CreateWorkItem({
                 {errorText}
               </p>
             )}
-            <label htmlFor={`${selectId}-slug`}>
-              {t.slugInput.label}
-              <Input
-                id={`${selectId}-slug`}
-                className="font-mono"
-                required
-                value={folderName}
-                aria-describedby={derivedSlug ? undefined : slugHintId}
-                aria-invalid={title.trim() && !validSlug ? true : undefined}
-                onChange={(event) => setEditedSlug(event.target.value)}
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span role="status">
+                {slug ? (
+                  <code className="break-all">.scratch/{slug}/</code>
+                ) : !title.trim() ? (
+                  t.planning.create.enterTitle
+                ) : validSlug && !error ? (
+                  t.planning.create.checking
+                ) : null}
+              </span>
+              {!editingSlug && title.trim() && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditedSlug(editedSlug ?? slug ?? "");
+                    setEditingSlug(true);
+                  }}
+                >
+                  {t.slugInput.edit}
+                </Button>
+              )}
+            </div>
+            {editingSlug && (
+              <>
+                <label htmlFor={`${selectId}-slug`}>
+                  {t.slugInput.label}
+                  <Input
+                    id={`${selectId}-slug`}
+                    className="font-mono"
+                    required
+                    value={editedSlug ?? ""}
+                    aria-invalid={!validSlug || undefined}
+                    aria-describedby={`${selectId}-slug-hint`}
+                    onChange={(event) => setEditedSlug(event.target.value)}
+                  />
+                </label>
+                <span id={`${selectId}-slug-hint`} className="sr-only">
+                  {t.slugInput.hint}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="ghost" onClick={() => setEditingSlug(false)}>
+                    {t.slugInput.close}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditedSlug(null);
+                      setEditingSlug(false);
+                    }}
+                  >
+                    {t.slugInput.restore}
+                  </Button>
+                </div>
+                {!validSlug && (
+                  <p role="status" className="text-attention-foreground">
+                    {t.slugInput.invalid}
+                  </p>
+                )}
+              </>
+            )}
             {error && errorField === "slug" && (
               <p role="alert" className="warning text-attention-foreground">
                 {errorText}
               </p>
             )}
-            {!validSlug && title.trim() && editedSlug !== null && (
-              <p role="status" className="text-attention-foreground">
-                {t.slugInput.invalid}
-              </p>
-            )}
-            {!derivedSlug && (
-              <p id={slugHintId} className="muted text-muted-foreground">
-                {t.slugInput.hint}
-              </p>
+            {firstStage?.skill && (
+              <div className="grid gap-1 text-sm">
+                {t.stints.modelPicker.model}
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <ModelPicker
+                    agents={snapshot.agents}
+                    agentName={agentName(agent, snapshot.agents)}
+                    value={choice}
+                    onChange={(choice) => setAgentChoice({ workflow, choice })}
+                    onModelNameChange={(agent, model, name) =>
+                      setPickedModelName({ agent, model, name })
+                    }
+                    disabled={saving}
+                    deferCatalog
+                  />
+                  <PermissionMenu
+                    value={choice.permissionLevel}
+                    onChange={(permissionLevel) =>
+                      setAgentChoice({ workflow, choice: { ...choice, permissionLevel } })
+                    }
+                    disabled={saving}
+                  />
+                </div>
+              </div>
             )}
             <label htmlFor={`${selectId}-workflow`}>
               {t.planning.create.workflow}
@@ -268,36 +411,20 @@ export function CreateWorkItem({
                 onChange={(event) => setIntent(event.target.value)}
               />
             </label>
-            <div role="status">
-              {slug ? (
-                <>
-                  {t.planning.create.folder} <code>.scratch/{slug}/</code>
-                  {[
-                    `.scratch/${slug}/workflow.yaml`,
-                    ...(milestone ? [".stintwork/roadmap.md"] : []),
-                  ].map((path) => (
-                    <Item key={path} size="sm">
-                      <ItemMedia>
-                        <FileText aria-hidden="true" className="size-4" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <code className="break-all">{path}</code>
-                      </ItemContent>
-                    </Item>
-                  ))}
-                </>
-              ) : !validSlug && title.trim() ? (
-                editedSlug ? null : (
-                  t.planning.create.unavailable
-                )
-              ) : error ? (
-                t.planning.create.unavailable
-              ) : title.trim() ? (
-                t.planning.create.checking
-              ) : (
-                t.planning.create.enterTitle
-              )}
-            </div>
+            {slug &&
+              [
+                `.scratch/${slug}/workflow.yaml`,
+                ...(milestone ? [".stintwork/roadmap.md"] : []),
+              ].map((path) => (
+                <Item key={path} size="sm">
+                  <ItemMedia>
+                    <FileText aria-hidden="true" className="size-4" />
+                  </ItemMedia>
+                  <ItemContent>
+                    <code className="break-all">{path}</code>
+                  </ItemContent>
+                </Item>
+              ))}
             {error && errorField === "form" && (
               <p role="alert" className="warning text-attention-foreground">
                 {errorText}
@@ -305,8 +432,17 @@ export function CreateWorkItem({
             )}
             <footer className="sticky bottom-0 flex flex-wrap justify-end gap-3 border-t border-border bg-card py-4">
               <Button onClick={onClose}>{t.planning.create.cancel}</Button>
+              {firstStage?.skill && (
+                <Button type="button" disabled={!slug} onClick={() => void create(false)}>
+                  {t.planning.create.submit}
+                </Button>
+              )}
               <Button variant="primary" type="submit" disabled={!slug}>
-                {saving ? t.planning.create.saving : t.planning.create.submit}
+                {saving
+                  ? t.planning.create.saving
+                  : firstStage?.skill
+                    ? t.planning.create.start(stageName(definition, firstStage, t), modelName)
+                    : t.planning.create.submit}
               </Button>
             </footer>
           </fieldset>

@@ -54,6 +54,7 @@ function fixture(
   phase: "work" | "handoff" | "findings" = "work",
   optionMetadata = false,
   restored = [saved],
+  findingsRepairFirstRawReply?: string,
 ) {
   const input = new PassThrough();
   const stdin = failWrite
@@ -168,7 +169,14 @@ function fixture(
     cwd: "/tmp",
     prompt: "",
     permissionLevel: "edit-freely",
-    resume: { sessionId: "same", progress: { phase }, permissions: restored },
+    resume: {
+      sessionId: "same",
+      progress: {
+        phase,
+        ...(findingsRepairFirstRawReply === undefined ? {} : { findingsRepairFirstRawReply }),
+      },
+      permissions: restored,
+    },
     ...(phase !== "work" ? { afterTurnTimeoutMs: 1000 } : {}),
     ...(phase === "findings" ? { afterTurnRequests: [findingsRequest] } : {}),
     onPermission(request) {
@@ -491,4 +499,23 @@ test("identical restored requests bind only the first outstanding item in saved 
       outcome: "retired",
     },
   ]);
+});
+
+test("a saved findings repair never sends another ACP prompt", async () => {
+  const f = fixture(
+    "absent",
+    toolCall,
+    false,
+    false,
+    "findings",
+    false,
+    [],
+    "invalid first report",
+  );
+  expect(await f.stint.done).toMatchObject({
+    findings: null,
+    findingsError: "stint.findingsRepairFailed",
+    findingsFirstRawReply: "invalid first report",
+  });
+  expect(f.asks()).toBe(0);
 });

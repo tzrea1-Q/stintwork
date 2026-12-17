@@ -4,6 +4,7 @@ import {
   coreText,
   stageCloseInstruction,
   permissionPaths,
+  permissionPlan,
   permissionPolicy,
   type PermissionLevel,
   type AgentProfile,
@@ -20,6 +21,7 @@ import {
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
@@ -87,6 +89,7 @@ export { selectAgentSource } from "./executable.js";
 export { adapterPins, adapterHost } from "./adapter-profiles.js";
 
 export type AgentStintOptions = {
+  attemptId?: string;
   preparedAgent?: PreparedAgent;
   nativeExecutable?: string;
   env?: NodeJS.ProcessEnv;
@@ -147,12 +150,14 @@ export type AgentStintResult = {
   findings?: Omit<ReviewFinding, "id">[] | null;
   findingsError?: string;
   findingsRawReply?: string;
+  findingsFirstRawReply?: string;
+  findingsRepairFirstRawReply?: string;
   [field: string]: unknown;
 };
 export type AgentStint = {
   ready?: Promise<void>;
   done: Promise<AgentStintResult>;
-  queueSetting?: (setting: StintSetting, value: string) => void;
+  queueSetting?: (setting: StintSetting, value: string | undefined) => void;
   cancel: () => Promise<void>;
   interruptTurn?: () => Promise<boolean>;
   suspend?: () => Promise<void>;
@@ -204,6 +209,7 @@ export function createAgentLauncher(
     pendingSettings = {},
     restoredSettings = {},
     questions = false,
+    attemptId: reservedAttemptId,
   }) => {
     let resolveReady: () => void = () => {};
     let rejectReady: (error: unknown) => void = () => {};
@@ -212,7 +218,7 @@ export function createAgentLauncher(
       rejectReady = reject;
     });
     void ready.catch(() => {});
-    const attemptId = randomUUID();
+    const attemptId = reservedAttemptId ?? randomUUID();
     let probingModels = false;
     const onEvent = (event: StintLogEvent) => {
       if (probingModels && event.type === "other" && event.kind === "config_option_update") return;
@@ -510,10 +516,40 @@ export function createAgentLauncher(
                 receipt.respond(response);
                 return response;
               }
-              const targets = permissionPaths(policy.autoAnswer, request.toolCall, cwd);
+              const temporaryRoot = tmpdir();
+              const resolvedTemporaryRoot = await realpath(temporaryRoot).catch(
+                () => temporaryRoot,
+              );
+              const temporaryDirectories =
+                policy.autoAnswer === "edit-freely"
+                  ? [...new Set([temporaryRoot, resolvedTemporaryRoot, "/tmp", "/private/tmp"])]
+                  : [];
+              const targets = permissionPaths(
+                policy.autoAnswer,
+                request.toolCall,
+                cwd,
+                temporaryDirectories,
+              );
+              const existingTemporaryDirectories = (
+                await Promise.all(
+                  temporaryDirectories.map(async (directory) =>
+                    (await realpath(directory).catch(() => null)) ? directory : null,
+                  ),
+                )
+              ).filter((directory): directory is string => directory !== null);
               const inside =
                 targets &&
-                (await Promise.all(targets.map((path) => safePath(path, [cwd]))).then(
+                (await Promise.all(
+                  targets.map((path) => {
+                    const inside = relative(resolve(cwd), path);
+                    return safePath(
+                      path,
+                      inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside)
+                        ? [cwd]
+                        : existingTemporaryDirectories,
+                    );
+                  }),
+                ).then(
                   () => true,
                   () => false,
                 ));
@@ -566,7 +602,10 @@ export function createAgentLauncher(
                 const selected = request.options.find((option) => option.optionId === optionId);
                 if (!selected) throw new CoreTextError({ code: "agent.permissionOption" });
                 event.decision = { outcome: "selected", optionId, kind: selected.kind };
-                if (request.toolCall.kind === "switch_mode" && optionId === "revise_plan")
+                if (
+                  permissionPlan(request.toolCall.rawInput) !== undefined &&
+                  (selected.kind === "reject_once" || selected.kind === "reject_always")
+                )
                   planRevisionRequested = true;
               } else {
                 event.decision = { outcome: "cancelled" };
@@ -846,8 +885,16 @@ export function createAgentLauncher(
                     findings: saved.findings.findings,
                     findingsError: saved.findings.error,
                     findingsRawReply: saved.findings.rawReply,
+                    findingsFirstRawReply: saved.findings.firstRawReply,
                   }
-                : {}),
+                : saved.findingsRepairFirstRawReply !== undefined
+                  ? {
+                      findings: null,
+                      findingsError: "stint.findingsRepairFailed",
+                      findingsRawReply: saved.findingsRepairFirstRawReply,
+                      findingsFirstRawReply: saved.findingsRepairFirstRawReply,
+                    }
+                  : {}),
             }
           : {};
         let result: AgentStintResult = {
@@ -1011,6 +1058,10 @@ export function createAgentLauncher(
               if (request.resultField === "handoff" || request.resultField === "findings")
                 onPhase?.(request.resultField, { ...result, ...results });
             },
+            onRepair(request, rawReply) {
+              if (request.resultField === "findings")
+                onPhase?.("findings", { ...result, findingsRepairFirstRawReply: rawReply });
+            },
             onResult(request, results) {
               if (!suspended) retirePermissions();
               restoringManualPermission = false;
@@ -1136,7 +1187,8 @@ export function createAgentLauncher(
       ready,
       done,
       queueSetting(setting, value) {
-        queuedSettings[setting] = value;
+        if (value === undefined) delete queuedSettings[setting];
+        else queuedSettings[setting] = value;
       },
       interruptTurn() {
         if (turnInterrupt) return turnInterrupt;

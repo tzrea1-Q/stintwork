@@ -3,7 +3,15 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isProjectMemoryPath } from "@stintwork/core";
+import {
+  gateStints,
+  gateUnresolvedItems,
+  isProjectMemoryPath,
+  type GateWorkItem,
+  type Stint,
+  type WorkflowDefinitions,
+} from "@stintwork/core";
+import { checkpointFileDiff } from "@stintwork/git";
 
 type Content = { mode: string; bytes: Buffer } | null;
 export type CloseStageProposal = {
@@ -53,6 +61,165 @@ function hash(content: Content) {
     .update(content ? `${content.mode}\0` : "deleted\0")
     .update(content?.bytes ?? "")
     .digest("hex");
+}
+
+export function gateClosingSet(
+  item: GateWorkItem,
+  workflows: WorkflowDefinitions,
+  stints: readonly Stint[] = [],
+  worktree?: string,
+  review = false,
+) {
+  const selected = gateStints(item, workflows);
+  const unresolvedItems = gateUnresolvedItems(item, workflows, selected);
+  const full = selected
+    .map(({ id }) => stints.find((stint) => stint.id === id))
+    .filter((stint): stint is Stint => !!stint);
+  const allProposals = worktree
+    ? full.flatMap((stint) => {
+        if (stint.status !== "running" && !stint.checkpointCommit) return [];
+        return closeStageProposals(
+          worktree,
+          stint.baseCommit,
+          stint.status === "running" ? undefined : (stint.checkpointCommit ?? undefined),
+        ).map((proposal) => ({
+          ...proposal,
+          stintId: stint.id,
+          diff: stint.checkpointCommit
+            ? checkpointFileDiff(worktree, stint.baseCommit, stint.checkpointCommit, proposal.path)
+            : git(worktree, [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                stint.baseCommit,
+                "--",
+                proposal.path,
+              ]).toString(),
+          decided: item.reviewDecisions?.find(
+            (decision) =>
+              decision.kind === "memory-proposal" &&
+              decision.id === `memory-proposal:${JSON.stringify([stint.id, proposal.path])}` &&
+              decision.status !== "open",
+          )?.status,
+        }));
+      })
+    : [];
+  const proposals = allProposals.filter((proposal) => !proposal.decided);
+  const groups = [...new Set(proposals.map(({ path }) => path))].map((path) => {
+    const entries = allProposals.filter((proposal) => proposal.path === path);
+    const first = full.find((stint) => stint.id === entries[0].stintId);
+    const reviewWarning =
+      review && worktree && first
+        ? {
+            rejectionChangesContent:
+              hash(committed(worktree, first.baseCommit, path)) !== hash(current(worktree, path)),
+          }
+        : {};
+    if (entries.length === 1 || !worktree || !first)
+      return { ...entries[0], proposals: entries, ...reviewWarning };
+    const after = current(worktree, path);
+    return {
+      path,
+      before: entries[0].before,
+      after: after?.bytes.toString("utf8") ?? null,
+      ...reviewWarning,
+      hash: createHash("sha256")
+        .update(
+          JSON.stringify({
+            entries: entries.map(({ stintId, hash: proposalHash, before, after }) => ({
+              stintId,
+              baseCommit: full.find((stint) => stint.id === stintId)?.baseCommit,
+              hash: proposalHash,
+              before,
+              after,
+            })),
+            current: hash(after),
+          }),
+        )
+        .digest("hex"),
+      proposals: entries,
+    };
+  });
+  return { stints: selected, unresolvedItems, proposals, groups };
+}
+
+export function memoryGroupConflict(
+  worktree: string,
+  item: GateWorkItem,
+  stints: readonly Stint[],
+  group: ReturnType<typeof gateClosingSet>["groups"][number],
+) {
+  if (
+    item.reviewDecisions?.some((decision) => {
+      if (decision.kind !== "memory-proposal" || decision.status !== "accepted") return false;
+      try {
+        const [stintId, path] = JSON.parse(decision.id.slice("memory-proposal:".length));
+        return path === group.path && stints.some((stint) => stint.id === stintId);
+      } catch {
+        return true;
+      }
+    })
+  )
+    return true;
+  const grouped = group.proposals.map(({ stintId }) => stints.find(({ id }) => id === stintId));
+  if (grouped.some((stint) => !stint?.checkpointCommit)) return true;
+  const members = grouped as Stint[];
+  const last = members.at(-1);
+  if (
+    !last?.checkpointCommit ||
+    hash(current(worktree, group.path)) !==
+      hash(committed(worktree, last.checkpointCommit, group.path))
+  )
+    return true;
+  const allowed = new Set<string>();
+  try {
+    for (const [index, stint] of members.entries()) {
+      execFileSync(
+        "git",
+        ["merge-base", "--is-ancestor", stint.baseCommit, stint.checkpointCommit as string],
+        { cwd: worktree, stdio: "ignore" },
+      );
+      execFileSync(
+        "git",
+        [
+          "merge-base",
+          "--is-ancestor",
+          stint.checkpointCommit as string,
+          members[index + 1]?.baseCommit ?? "HEAD",
+        ],
+        { cwd: worktree, stdio: "ignore" },
+      );
+      for (const commit of git(worktree, [
+        "rev-list",
+        "--first-parent",
+        "--full-history",
+        `${stint.baseCommit}..${stint.checkpointCommit}`,
+        "--",
+        group.path,
+      ])
+        .toString()
+        .trim()
+        .split("\n"))
+        if (commit) allowed.add(commit);
+    }
+    const changes = git(worktree, [
+      "rev-list",
+      "--first-parent",
+      "--full-history",
+      `${members[0].baseCommit}..HEAD`,
+      "--",
+      group.path,
+    ])
+      .toString()
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    return changes.some((commit) => !allowed.has(commit));
+  } catch {
+    return true;
+  }
 }
 
 /** Compare base with either the worktree or an immutable checkpoint, including untracked files. */

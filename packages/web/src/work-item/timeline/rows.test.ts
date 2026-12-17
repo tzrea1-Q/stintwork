@@ -22,6 +22,46 @@ import { zhCN } from "../../i18n/zh-CN";
 import { fixtureEvents } from "../../../e2e/timeline.fixture";
 
 const base = { status: "finished" as const, waiting: false, finishing: false };
+test("only an applied queued choice creates a conversation line", () => {
+  const initial: StintEvent = {
+    type: "other",
+    kind: "settings_applied",
+    update: { setting: "model", value: "a" },
+  };
+  const requested: StintEvent = {
+    type: "other",
+    kind: "settings_requested",
+    update: { setting: "model", value: "b" },
+  };
+  const applied: StintEvent = {
+    type: "other",
+    kind: "settings_applied",
+    update: { setting: "model", value: "b" },
+  };
+  const rows = deriveTimelineRows({ ...base, events: [initial, requested, applied] });
+  expect(rows).toContainEqual({ kind: "message", event: applied });
+  expect(rows).not.toContainEqual({ kind: "message", event: initial });
+  const start: StintEvent = {
+    type: "other",
+    kind: "settings_requested",
+    update: { setting: "model", value: "b", source: "manual" },
+  };
+  expect(deriveTimelineRows({ ...base, events: [start, applied] })).not.toContainEqual({
+    kind: "message",
+    event: applied,
+  });
+});
+test("a carried setting is visible in the conversation", () => {
+  const notice: StintEvent = {
+    type: "other",
+    kind: "settings_carried",
+    update: { setting: "model", value: "b" },
+  };
+  expect(deriveTimelineRows({ ...base, events: [notice] })).toContainEqual({
+    kind: "message",
+    event: notice,
+  });
+});
 test("an unavailable setting remains visible after preparation and a completed turn", () => {
   const notice: StintEvent = {
     type: "other",

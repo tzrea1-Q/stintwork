@@ -113,14 +113,15 @@ for (const language of ["en", "zh-CN"] as const) {
           .locator(":scope > div > ol > li")
           .first();
         const heading = live.getByRole("heading", { level: 3 });
+        const requestArea = drawer
+          .getByRole("region", { name: t.conversation.requests })
+          .locator("[data-permission-id]");
         const workflow = f.snapshot.workflows[f.snapshot.workItems[0].workflow];
         const stage = workflow.stages.find((entry) => entry.id === f.stint.stage);
         if (!stage) throw new Error("Missing fixture stage");
         await expect(heading).toHaveText(`${stageName(workflow, stage, t)} · Codex`);
         await expect(
-          drawer
-            .locator("[data-permission-id]")
-            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).not.toBeFocused();
         const divider = live.locator(":scope > details > summary");
         await divider.click();
@@ -130,9 +131,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await divider.click();
         const latest = drawer.getByRole("button", { name: t.timeline.latest });
         if (await latest.isVisible()) await latest.click();
-        await expect(
-          drawer.locator("[data-permission-id]").getByText(t.needsYou.reconnectingPermission),
-        ).toBeVisible();
+        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
 
         await expect(
           drawer.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/, exact: true }),
@@ -149,7 +148,7 @@ for (const language of ["en", "zh-CN"] as const) {
             ),
           )
           .toBeLessThanOrEqual(40);
-        await expect(drawer.locator("[data-permission-id]")).toBeInViewport();
+        await expect(requestArea).toBeInViewport();
         const recoveryState = live
           .locator(".stint-recovery")
           .getByText(t.stints.recovery.states.resuming, { exact: true });
@@ -174,7 +173,6 @@ for (const language of ["en", "zh-CN"] as const) {
             .getByText(t.stints.recovery.states.resuming, { exact: true }),
           "The full recovery badge must remain visible with its active stint heading",
         ).toBeInViewport({ ratio: 1 });
-        const requestArea = drawer.locator("[data-permission-id]");
         await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
         await expect(
           requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
@@ -182,7 +180,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           requestArea.getByRole("button", { name: t.conversation.approvalDecline }),
         ).toHaveAttribute("aria-disabled", "true");
-        await expect(live.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
+        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
         await capture(page, info, "slow-load-reconnecting", ".work-item-drawer");
         const details = live.getByText(t.stints.recovery.details, { exact: true });
         await details.focus();
@@ -255,14 +253,10 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByRole("button", { name: /Recovery 原文/ })
           .click();
         await expect(
-          drawer
-            .locator("[data-permission-id]")
-            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeFocused();
         await expect(
-          drawer
-            .locator("[data-permission-id]")
-            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeEnabled();
         await live.scrollIntoViewIfNeeded();
         await expect(

@@ -57,6 +57,7 @@ export type StintProgress = {
   handoff?: BriefHandoff | null;
   handoffError?: string;
   findings?: ReviewFindings;
+  findingsRepairFirstRawReply?: string;
 };
 export type StintRecovery = {
   version: 1;
@@ -207,9 +208,23 @@ export type Stint = {
   id: string;
   workItem: string;
   stage: string;
+  kind?: "review" | "fix";
+  findingIds?: string[];
   ticket: number | null;
   agent: string;
   conversational?: boolean;
+  cause?: {
+    stage: string;
+    commit: string;
+    create?: true;
+    ticket?: number;
+    resume?: true;
+    reviewNote?: string;
+    automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
+    reReview?: { fixStintId: string };
+    modelFallback?: string;
+    model?: string;
+  };
   status: StintStatus;
   startedAt: string;
   endedAt: string | null;
@@ -223,6 +238,7 @@ export type Stint = {
   firstAgentTurnAt?: string;
   currentTurnStartedAt?: string;
   waiting?: boolean;
+  turnStopped?: boolean;
   finishing?: boolean;
   handoff: BriefHandoff | null;
   handoffAnswer?: { at: string; note: string | null };
@@ -238,6 +254,8 @@ export type StintSummary = Pick<
   | "id"
   | "workItem"
   | "stage"
+  | "kind"
+  | "findingIds"
   | "ticket"
   | "agent"
   | "status"
@@ -266,12 +284,15 @@ export type StintLogEntry =
         | "id"
         | "workItem"
         | "stage"
+        | "kind"
+        | "findingIds"
         | "ticket"
         | "agent"
         | "worktree"
         | "baseCommit"
         | "brief"
         | "conversational"
+        | "cause"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
@@ -463,6 +484,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     return {
       ...stint,
       waiting: true,
+      turnStopped: true,
       finishing: false,
       recovery: {
         ...stint.recovery,
@@ -591,6 +613,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       (entry.event.type === "reply_delivery" && entry.event.delivery === "delivered") ||
       (entry.event.type === "developer_message" && entry.event.delivery === undefined)
         ? {
+            turnStopped: false,
             currentTurnStartedAt:
               entry.event.type === "conversation_state" ? (entry.event.at ?? entry.at) : entry.at,
           }
@@ -648,6 +671,8 @@ export function summarizeStint(stint: Stint): StintSummary {
     id,
     workItem,
     stage,
+    ...(stint.kind ? { kind: stint.kind } : {}),
+    ...(stint.findingIds ? { findingIds: stint.findingIds } : {}),
     ticket,
     agent,
     status,
@@ -821,6 +846,53 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (key) => typeof stint[key] === "string",
     ) &&
     (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
+    (stint.kind === undefined || stint.kind === "review" || stint.kind === "fix") &&
+    (stint.findingIds === undefined ||
+      (Array.isArray(stint.findingIds) &&
+        stint.findingIds.every((id) => typeof id === "string" && id.length > 0))) &&
+    (stint.cause === undefined ||
+      (!!stint.cause &&
+        typeof stint.cause === "object" &&
+        typeof (stint.cause as Record<string, unknown>).stage === "string" &&
+        typeof (stint.cause as Record<string, unknown>).commit === "string" &&
+        ((stint.cause as Record<string, unknown>).create === undefined ||
+          (stint.cause as Record<string, unknown>).create === true) &&
+        ((stint.cause as Record<string, unknown>).resume === undefined ||
+          (stint.cause as Record<string, unknown>).resume === true) &&
+        ((stint.cause as Record<string, unknown>).ticket === undefined ||
+          (Number.isSafeInteger((stint.cause as Record<string, unknown>).ticket) &&
+            Number((stint.cause as Record<string, unknown>).ticket) > 0)) &&
+        ((stint.cause as Record<string, unknown>).reReview === undefined ||
+          (typeof (stint.cause as Record<string, unknown>).reReview === "object" &&
+            (stint.cause as Record<string, unknown>).reReview !== null &&
+            typeof ((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+              .fixStintId === "string" &&
+            !!((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+              .fixStintId)) &&
+        ((stint.cause as Record<string, unknown>).automaticFix === undefined ||
+          (typeof (stint.cause as Record<string, unknown>).automaticFix === "object" &&
+            (stint.cause as Record<string, unknown>).automaticFix !== null &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reviewStintId === "string" &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reportCommit === "string" &&
+            typeof (
+              (stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>
+            ).reportDigest === "string")) &&
+        ((stint.cause as Record<string, unknown>).automaticFix === undefined ||
+          /^[a-f0-9]{64}$/.test(
+            String(
+              ((stint.cause as Record<string, unknown>).automaticFix as Record<string, unknown>)
+                .reportDigest,
+            ),
+          )) &&
+        ["modelFallback", "model", "reviewNote"].every(
+          (key) =>
+            (stint.cause as Record<string, unknown>)[key] === undefined ||
+            typeof (stint.cause as Record<string, unknown>)[key] === "string",
+        ))) &&
     (stint.ticket === null ||
       (Number.isSafeInteger(stint.ticket) && (stint.ticket as number) > 0)) &&
     typeof worktree?.path === "string" &&
@@ -932,6 +1004,7 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         "handoff",
         "handoffError",
         "findings",
+        "findingsRepairFirstRawReply",
       ]) &&
       ["work", "waiting", "handoff", "findings", "finalization"].includes(String(progress.phase)) &&
       (progress.reply === undefined || text(progress.reply)) &&
@@ -946,7 +1019,9 @@ function isStintRecoveryEntry(entry: Record<string, unknown>): boolean {
         progress.handoff === null ||
         isBriefHandoff(progress.handoff)) &&
       (progress.handoffError === undefined || text(progress.handoffError)) &&
-      (progress.findings === undefined || isReviewFindings(progress.findings))
+      (progress.findings === undefined || isReviewFindings(progress.findings)) &&
+      (progress.findingsRepairFirstRawReply === undefined ||
+        typeof progress.findingsRepairFirstRawReply === "string")
     );
   }
   if (entry.kind !== "launch" || !keys(entry, [...common, "launch"]) || !record(entry.launch))

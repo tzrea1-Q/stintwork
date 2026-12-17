@@ -5,6 +5,7 @@ import { codexSchema, claudeSchema } from "../../server/test/question-schemas";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
+import { claudePlan } from "../src/plan-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { fixtureEvents } from "./timeline.fixture";
@@ -42,13 +43,18 @@ test("three single-choice questions advance by click and send answers once", asy
   item.stints = [summarizeStint(active)];
   const received: unknown[] = [];
   await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-  await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+  let live = false;
+  await page.routeWebSocket("**/api/live", (socket) => {
+    live = true;
+    socket.send(JSON.stringify(snapshot));
+  });
   await page.route("**/api/stints/*/questions/*", (route) => {
     if (route.request().method() === "POST") received.push(route.request().postDataJSON());
     return route.fulfill({ json: {} });
   });
   await page.goto(`/?view=pipeline&item=${item.slug}`);
-  const area = page.getByRole("region", { name: en.conversation.requests });
+  await expect.poll(() => live).toBe(true);
+  const area = page.getByRole("region", { name: en.needsYou.yourAttention, exact: true });
   await area.getByRole("radio", { name: "Apple" }).click();
   await area.getByRole("radio", { name: "Tea" }).click();
   await expect(area.getByRole("radio", { name: "Red" })).toBeVisible();
@@ -91,20 +97,46 @@ for (const language of ["en", "zh-CN"] as const) {
           ...fixtureEvents().filter((event) => event.type !== "permission_request"),
           {
             type: "permission_request",
-            requestId: "plan",
-            toolCallId: "plan-tool",
+            requestId: "306e0323-903d-43ab-a8ac-e21c1ece9b89",
+            attemptId: "8fcc0892-e1d7-43f2-ae3c-16cbc40ee339",
+            binding: "live",
+            toolCallId: "plan-review:01a243d8-1a3d-7921-972f-29f35508d6b6",
             title: "Implement this plan?",
             kind: "switch_mode",
-            details: JSON.stringify({ rawInput: { plan: "# Plan\nEdit the fixture." } }),
+            details: JSON.stringify({
+              toolCallId: "plan-review:01a243d8-1a3d-7921-972f-29f35508d6b6",
+              kind: "switch_mode",
+              status: "pending",
+              title: "Implement this plan?",
+              rawInput: {
+                plan: "### Clarify 决策已明确，待写入 `docs/adr/`\n\n对采用 ADR 顺序编号的项目，Agent 创建决策记录时从同一本地克隆的各工作树共享取号，允许留空号；仅在 Stintwork 发起的本地合并或 GitHub PR 合并新增或加重重号时，列出编号和冲突路径并阻止合入，由待合入分支修正后重试。\n",
+              },
+            }),
             automatic: false,
             options: [
-              { optionId: "implement_plan", name: "Implement", kind: "allow_once" },
-              { optionId: "revise_plan", name: "Revise", kind: "reject_once" },
+              { optionId: "implement_plan", name: "Yes, implement this plan", kind: "allow_once" },
+              {
+                optionId: "revise_plan",
+                name: "No, and tell Codex what to do differently",
+                kind: "reject_once",
+              },
             ],
           },
+          claudePlan,
           request("codex", codexSchema),
           request("claude", claudeSchema),
         ];
+        const questions = events.filter((event) => event.type === "question_request");
+        const plans = events.filter((event) => event.type === "permission_request");
+        events.splice(
+          0,
+          events.length,
+          ...events.filter(
+            (event) => event.type !== "question_request" && event.type !== "permission_request",
+          ),
+          ...questions,
+          ...plans,
+        );
         const active = {
           ...recoveryStint("resumed"),
           id: "large-live",
@@ -115,8 +147,13 @@ for (const language of ["en", "zh-CN"] as const) {
         item.activeStint = active;
         item.stints = [summarizeStint(active)];
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        let live = false;
+        await page.routeWebSocket("**/api/live", (socket) => {
+          live = true;
+          socket.send(JSON.stringify(snapshot));
+        });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
+        await expect.poll(() => live).toBe(true);
         const conversation = page.getByRole("region", { name: t.conversation.title });
         const working = conversation.locator("[data-working-row]");
         await expect(working).toBeVisible();
@@ -127,16 +164,18 @@ for (const language of ["en", "zh-CN"] as const) {
         expect((await working.boundingBox())?.y).toBeLessThan(
           (await questionRow.boundingBox())?.y ?? 0,
         );
-        const area = page.getByRole("region", { name: t.conversation.requests });
+        const area = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
         await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
         const composer = page.getByRole("group", { name: t.conversation.reply });
         await expect(composer.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
-        await expect(composer.getByRole("button", { name: t.conversation.submit })).toBeDisabled();
+        await expect(
+          area.getByRole("button", { name: t.conversation.submit, exact: true }),
+        ).toBeDisabled();
         await expect(composer.getByRole("button", { name: t.conversation.stopTurn })).toBeVisible();
         await expect(area.getByRole("textbox")).toHaveCount(0);
         await expect(composer.getByRole("textbox")).toHaveAttribute(
           "placeholder",
-          t.conversation.chooseOption,
+          t.conversation.requestReplyPlaceholder,
         );
         await area.getByRole("radio", { name: t.conversation.other }).check();
         await composer.getByRole("textbox").fill("Custom answer");
@@ -157,8 +196,57 @@ for (const language of ["en", "zh-CN"] as const) {
           path: info.outputPath(`claude-${language}-${width}-${scheme}.png`),
         });
         await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-        await expect(area.getByText("Edit the fixture.")).toBeVisible();
+        await expect(area.getByRole("heading", { name: /Clarify 决策已明确/ })).toBeVisible();
+        const plan = area.getByRole("region", { name: t.conversation.plan, exact: true });
+        const planBody = plan.getByRole("region", { name: t.conversation.planContent });
+        await expect
+          .poll(async () => {
+            const [requests, reply] = await Promise.all([
+              area.boundingBox(),
+              composer.boundingBox(),
+            ]);
+            return !!requests && !!reply && requests.y + requests.height <= reply.y + 1;
+          })
+          .toBe(true);
+        await expect(planBody).toHaveAttribute("tabindex", "0");
+        await expect(planBody).toContainText("由待合入分支修正后重试");
+        const wording = area.getByRole("button", { name: t.conversation.agentWording });
+        await expect(wording).toHaveAttribute("aria-expanded", "false");
         await page.screenshot({ path: info.outputPath(`plan-${language}-${width}-${scheme}.png`) });
+        await wording.focus();
+        await page.keyboard.press("Enter");
+        await expect(area.getByText("Implement this plan?")).toBeVisible();
+        await page.keyboard.press("Enter");
+        await expect(wording).toHaveAttribute("aria-expanded", "false");
+        const revise = area.getByRole("button", { name: t.conversation.revise, exact: true });
+        await revise.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+          area.getByRole("textbox", { name: t.conversation.revisePlaceholder }),
+        ).toBeFocused();
+        await page.screenshot({
+          path: info.outputPath(`plan-revise-${language}-${width}-${scheme}.png`),
+        });
+        await assertLayout(page);
+        await area.getByRole("button", { name: t.conversation.nextRequest }).click();
+        await expect(area.getByRole("heading", { name: "Proposed plan" })).toBeVisible();
+        const more = area.getByRole("button", { name: t.conversation.approvalMore });
+        await more.focus();
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("menuitem", { name: "Yes, and use auto mode" })).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({
+          path: info.outputPath(`claude-plan-options-${language}-${width}-${scheme}.png`),
+        });
+        await page.keyboard.press("Escape");
+        await expect(more).toBeFocused();
+        await area.getByRole("button", { name: t.conversation.revise, exact: true }).click();
+        await expect(
+          area.getByRole("textbox", { name: t.conversation.revisePlaceholder }),
+        ).toBeFocused();
+        await page.screenshot({
+          path: info.outputPath(`claude-plan-revise-${language}-${width}-${scheme}.png`),
+        });
         await assertLayout(page);
       });
     }
@@ -207,9 +295,14 @@ for (const language of ["en", "zh-CN"] as const) {
       item.activeStint = active;
       item.stints = [summarizeStint(active)];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      let live = false;
+      await page.routeWebSocket("**/api/live", (socket) => {
+        live = true;
+        socket.send(JSON.stringify(snapshot));
+      });
       await page.goto(`/?view=pipeline&item=${item.slug}`);
-      const area = page.getByRole("region", { name: t.conversation.requests });
+      await expect.poll(() => live).toBe(true);
+      const area = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
       await expect(
         area.getByRole("button", {
           name: stage === "clarify" ? t.conversation.writeDocuments : t.conversation.implement,

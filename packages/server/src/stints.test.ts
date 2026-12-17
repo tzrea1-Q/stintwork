@@ -87,6 +87,7 @@ async function fixture(
   );
   const project = createProjectServer(root, join(root, "web"), {
     launchAgent,
+    modelCatalogPath: join(parent, "model-catalog.json"),
     ...options,
   });
   const tracked = { parent, project, socket: undefined as WebSocket | undefined };
@@ -432,7 +433,23 @@ test("starting settings are logged before launch and passed to the agent", async
     )?.events ?? [];
   expect(
     events.filter((event) => event.type === "other" && event.kind === "settings_requested"),
-  ).toHaveLength(3);
+  ).toEqual([
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "model", value: "m", source: "manual" },
+    },
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "reasoning_effort", value: "high", source: "manual" },
+    },
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "speed", value: "on", source: "manual" },
+    },
+  ]);
 });
 
 test("a fresh catalog backfills the newest recorded stint without launching an agent", async () => {
@@ -2135,7 +2152,7 @@ test.each([
       .spyOn(briefPreview, "prepareStintBrief")
       .mockImplementation(async (...args) => {
         const result = await originalBrief(...args);
-        if (++calls === 2 && (boundary === "brief" || boundary === "brief-failure")) {
+        if (++calls === 3 && (boundary === "brief" || boundary === "brief-failure")) {
           entered();
           await blocked;
           if (boundary === "brief-failure") throw new Error("Brief failed");
@@ -2354,10 +2371,15 @@ test("a form can be declined through the public action", async () => {
   expect(await result.json()).toEqual({ requestId, outcome: "decline", answers: {} });
 });
 
-test.each(["implement", "revise"] as const)(
-  "plan %s uses its offered permission option and revise sends the next reply",
-  async (action) => {
-    const optionId = action === "implement" ? "implement_plan" : "revise_plan";
+test.each([
+  ["implement", "implement_plan", "switch_mode", "reject_once"],
+  ["revise", "revise_plan", "switch_mode", "reject_once"],
+  ["revise", "agent-reject", "switch_mode", "reject_once"],
+  ["revise", "claude-reject", "other", "reject_once"],
+  ["revise", "agent-reject-always", "other", "reject_always"],
+] as const)(
+  "plan %s uses its offered permission option %s and revise sends the next reply",
+  async (action, optionId, kind, rejectKind) => {
     const { project } = await fixture(
       createFakeAgentLauncher(
         [
@@ -2365,13 +2387,17 @@ test.each(["implement", "revise"] as const)(
             type: "permission",
             toolCall: {
               toolCallId: "plan",
-              kind: "switch_mode",
+              kind,
               title: "Implement this plan?",
               rawInput: { plan: "# Proposed plan\n\nMake it work." },
             },
             options: [
               { optionId: "implement_plan", name: "Implement", kind: "allow_once" },
-              { optionId: "revise_plan", name: "Revise", kind: "reject_once" },
+              {
+                optionId: action === "revise" ? optionId : "revise_plan",
+                name: "Revise",
+                kind: rejectKind,
+              },
             ],
             expectedOptionId: optionId,
           },
@@ -2418,7 +2444,7 @@ test.each(["implement", "revise"] as const)(
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ optionId: "revise_plan", attemptId: request?.attemptId }),
+          body: JSON.stringify({ optionId, attemptId: request?.attemptId }),
         },
       );
       expect(generic.status).toBe(400);
@@ -2441,6 +2467,7 @@ test.each(["implement", "revise"] as const)(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
+          optionId,
           attemptId: request?.attemptId,
           ...(action === "revise" ? { text: "Change the design" } : {}),
         }),

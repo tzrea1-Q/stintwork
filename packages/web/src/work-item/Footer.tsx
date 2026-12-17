@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { RequestArea } from "./requests/RequestArea";
 import { developerRequests } from "./requests/queue";
 import type { DrawerState } from "./useDrawerState";
+import { nextStartPreventsManualStart } from "./next-start";
 export function Footer({
   state,
   conversation = false,
@@ -37,20 +38,31 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
-  const requestsPending = conversation && developerRequests(item, workflows).length > 0;
-  const composer =
+  if (conversation && item.merged) return null;
+  const shipRequest = conversation && stage?.gate === "merge" && !item.merged;
+  const nextPending =
+    !!item.nextStart &&
+    ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
+  const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
+  const requestsPending =
     conversation &&
-    (!starting || item.hasCloseStageProgress) &&
-    (!!item.activeStint || requestsPending);
+    (shipRequest ||
+      developerRequests(item, workflows).length > 0 ||
+      nextPending ||
+      item.sequence?.state === "paused" ||
+      item.sequence?.state === "waiting");
+  const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
-    showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint);
+    showStageAction &&
+    !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&
+    !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
     return gateAction.confirmationDialog;
   const secondaryActions = (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 [&_.brief-action]:contents [&_.brief-action>p]:order-last [&_.brief-action>p]:min-w-0 [&_.brief-action>p]:basis-full [&_.brief-action>p]:truncate [&_.brief-action>p]:text-xs">
-      {showStageAction && !(conversation && item.stints.length === 0 && !item.activeStint) && (
+      {stageAction && item.sequence?.state !== "paused" && (
         <section
           aria-label={t.stints.stageStintSection}
           className={
@@ -71,7 +83,7 @@ export function Footer({
           />
         </section>
       )}
-      {nextTicket && (
+      {nextTicket && item.sequence?.state !== "paused" && (
         <div
           className={
             startPrimary && !requestsPending
@@ -127,19 +139,24 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col lg:max-h-[60%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:has([data-permission-id])]:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] [&:has([data-queued-replies])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >
       {gateAction.confirmationDialog}
-      <div className={conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-col" : undefined}>
+      <div
+        className={
+          conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col" : undefined
+        }
+      >
         {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
-        {((requestsPending && !item.activeStint) ||
-          ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
-          <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>
-            {secondaryActions}
-          </div>
-        )}
+        {!nextWorking &&
+          ((requestsPending && !item.activeStint) ||
+            ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
+            <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>
+              {secondaryActions}
+            </div>
+          )}
       </div>
     </m.footer>
   );

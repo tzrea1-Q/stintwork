@@ -27,6 +27,19 @@ test("replayed attempts preserve a hidden work-group boundary", () => {
   expect(result?.events).toEqual([{ type: "other", kind: "attempt_boundary", update: {} }]);
 });
 
+test("a fix stint retains its finding ids when its log is replayed and summarized", () => {
+  const entry = JSON.parse(
+    JSON.stringify({
+      ...started,
+      stint: { ...started.stint, kind: "fix", findingIds: ["review:1"] },
+    }),
+  );
+  expect(isStintLogEntry(entry)).toBe(true);
+  const stint = foldStintLog([entry]);
+  expect(stint && summarizeStint(stint)).toMatchObject({ kind: "fix", findingIds: ["review:1"] });
+  expect(isStintLogEntry({ ...entry, stint: { ...entry.stint, findingIds: [1] } })).toBe(false);
+});
+
 test("an interrupted log entry atomically restores waiting recovery state", () => {
   const entries: StintLogEntry[] = [
     started,
@@ -44,8 +57,19 @@ test("an interrupted log entry atomically restores waiting recovery state", () =
   expect(entries.every(isStintLogEntry)).toBe(true);
   expect(foldStintLog(entries)).toMatchObject({
     waiting: true,
+    turnStopped: true,
     recovery: { progress: { phase: "waiting", reply: undefined }, interruptRequestedAt: undefined },
   });
+  expect(
+    foldStintLog([
+      ...entries,
+      {
+        type: "event",
+        at: "2026-12-02T00:00:03Z",
+        event: { type: "conversation_state", state: "working" },
+      },
+    ]),
+  ).toMatchObject({ waiting: false, turnStopped: false });
 });
 
 test("stint log folding retains structured notes, old English and future message codes", () => {
@@ -195,7 +219,7 @@ test("committed warnings preserve commit identities, with no arbitrary content f
   expect(stint && summarizeStint(stint).checkpointWarnings).toEqual([warning]);
 });
 
-const started: StintLogEntry = {
+const started: Extract<StintLogEntry, { type: "started" }> = {
   type: "started",
   at: "2026-10-09T10:00:00Z",
   stint: {
@@ -1024,4 +1048,50 @@ test("message chunk timestamps track the last update in live and replay", () => 
     { type: "message", id: "1", text: "Hello world", at: "2026-10-09T10:00:02Z" },
   ]);
   expect(replay?.events).toEqual(live?.events);
+});
+
+test("a started log retains and validates its approval cause", () => {
+  if (started.type !== "started") throw new Error("Expected started fixture");
+  const entry = {
+    ...started,
+    stint: { ...started.stint, cause: { stage: "clarify", commit: "abc" } },
+  };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(foldStintLog([entry])?.cause).toEqual({ stage: "clarify", commit: "abc" });
+  const fallback = {
+    ...entry,
+    stint: { ...entry.stint, cause: { ...entry.stint.cause, modelFallback: "old", model: "new" } },
+  };
+  expect(isStintLogEntry(fallback)).toBe(true);
+  expect(foldStintLog([fallback])?.cause).toEqual({
+    stage: "clarify",
+    commit: "abc",
+    modelFallback: "old",
+    model: "new",
+  });
+  expect(
+    isStintLogEntry({
+      ...fallback,
+      stint: { ...fallback.stint, cause: { ...fallback.stint.cause, model: 4 } },
+    }),
+  ).toBe(false);
+  expect(
+    isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { stage: "clarify" } } }),
+  ).toBe(false);
+});
+
+test("a creation cause survives replay and rejects invalid values", () => {
+  if (started.type !== "started") throw new Error("Expected started fixture");
+  const entry = {
+    ...started,
+    stint: { ...started.stint, cause: { stage: "clarify", commit: "abc", create: true as const } },
+  };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(foldStintLog([entry])?.cause).toEqual({ stage: "clarify", commit: "abc", create: true });
+  expect(
+    isStintLogEntry({
+      ...entry,
+      stint: { ...entry.stint, cause: { ...entry.stint.cause, create: false } },
+    }),
+  ).toBe(false);
 });

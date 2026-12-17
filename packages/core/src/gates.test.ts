@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { deriveAttentionItems } from "./attention.js";
-import { gateReadiness, workflowGate, type GateRecord } from "./gates.js";
+import { gateReadiness, gateStints, workflowGate, type GateRecord } from "./gates.js";
 import { indexProject } from "./project.js";
 import type { StintSummary } from "./stints.js";
 import { createMemoryRepoFiles } from "./work-items.js";
@@ -44,6 +44,23 @@ function stint(stage: StageId, overrides: Partial<StintSummary> = {}): StintSumm
     ...overrides,
   };
 }
+
+test("gate stints include this stage since its previous gate or reopen, in order", () => {
+  const workItem = item("implement");
+  workItem.stages.tickets = { approved: { by: "You", at: "2026-10-09T10:01:00Z", commit: "a" } };
+  workItem.stages.implement = { reopened: { at: "2026-10-09T10:02:00Z" } };
+  workItem.stints = [
+    stint("implement", { id: "later", ticket: 2, startedAt: "2026-10-09T10:04:00Z" }),
+    stint("implement", {
+      id: "failed",
+      status: "preparation-failed",
+      startedAt: "2026-10-09T10:03:30Z",
+    }),
+    stint("implement", { id: "first", ticket: 1, startedAt: "2026-10-09T10:03:00Z" }),
+    stint("implement", { id: "old", startedAt: "2026-10-09T10:01:30Z" }),
+  ];
+  expect(gateStints(workItem).map(({ id }) => id)).toEqual(["first", "later"]);
+});
 
 test("GitHub readiness requires fresh complete detail and current preceding approvals", () => {
   const workItem = item("implement");

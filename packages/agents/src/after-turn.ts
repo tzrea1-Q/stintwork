@@ -6,6 +6,8 @@ export type AfterTurnRequest = {
   resultField: string;
   errorField: string;
   rawReplyField?: string;
+  firstRawReplyField?: string;
+  repair?: (rawReply: string) => string;
   parseError: string;
 };
 
@@ -31,6 +33,7 @@ export async function collectAfterTurnRequests(
     cancel: () => Promise<void>;
     onRequest?: (request: AfterTurnRequest, results: Readonly<Record<string, unknown>>) => void;
     onResult?: (request: AfterTurnRequest, results: Readonly<Record<string, unknown>>) => void;
+    onRepair?: (request: AfterTurnRequest, rawReply: string) => void;
   },
 ): Promise<Record<string, unknown>> {
   options.signal?.throwIfAborted();
@@ -85,16 +88,18 @@ export async function collectAfterTurnRequests(
       current = request;
       options.onRequest?.(request, results);
       results[request.resultField] = null;
+      let persistenceFailed = false;
+      let lastReply = "";
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
           options.signal?.throwIfAborted();
           if (expired || now() >= deadline) throw new Error(`${request.name} timed out.`);
           try {
             const text = await Promise.race([options.prompt(request.prompt), failure, timeout]);
+            lastReply = text;
             if (request.rawReplyField) results[request.rawReplyField] = text;
             const parsed = request.parse(text);
             results[request.resultField] = parsed;
-            if (parsed === null) results[request.errorField] = request.parseError;
             break;
           } catch (error) {
             const backoffMs = 500 * 2 ** attempt;
@@ -114,7 +119,24 @@ export async function collectAfterTurnRequests(
             ]);
           }
         }
+        if (results[request.resultField] === null && request.repair) {
+          const first = lastReply;
+          if (request.firstRawReplyField) results[request.firstRawReplyField] = first;
+          persistenceFailed = true;
+          options.onRepair?.(request, first);
+          persistenceFailed = false;
+          if (expired || now() >= deadline) throw new Error(`${request.name} timed out.`);
+          const reply = await Promise.race([
+            options.prompt(request.repair(first)),
+            failure,
+            timeout,
+          ]);
+          if (request.rawReplyField) results[request.rawReplyField] = reply;
+          results[request.resultField] = request.parse(reply);
+        }
+        if (results[request.resultField] === null) results[request.errorField] = request.parseError;
       } catch (error) {
+        if (persistenceFailed) throw error;
         options.signal?.throwIfAborted();
         results[request.resultField] = null;
         results[request.errorField] =

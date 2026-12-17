@@ -213,6 +213,7 @@ export function GateView({
   workflows?: WorkflowDefinitions;
 }) {
   const { t } = useLanguage();
+  const [showMet, setShowMet] = useState(false);
   const localAction = useGateAction(item, workflows);
   const {
     saving,
@@ -286,8 +287,18 @@ export function GateView({
               aria-label={t.stints.gateConditions(stageName(workflows[item.workflow], current, t))}
               className="space-y-2"
             >
-              {gate.conditions.map((condition) => (
-                <li key={condition.id} className="rounded-xl border border-border p-3">
+              {(current.gate === "evidence"
+                ? [
+                    ...gate.conditions.filter((condition) => !condition.ready),
+                    ...gate.conditions.filter((condition) => condition.ready),
+                  ]
+                : gate.conditions
+              ).map((condition) => (
+                <li
+                  key={condition.id}
+                  hidden={current.gate === "evidence" && condition.ready && !showMet}
+                  className="rounded-xl border border-border p-3"
+                >
                   <div className="flex items-start gap-2">
                     {condition.ready ? (
                       <CheckCircle2
@@ -309,11 +320,27 @@ export function GateView({
                       </StatusChip>
                     </span>
                   </div>
-                  {!condition.ready && <p>{translateCoreText(condition.action, t)}</p>}
+                  {!condition.ready && current.gate !== "evidence" && (
+                    <p>{translateCoreText(condition.action, t)}</p>
+                  )}
                 </li>
               ))}
             </ul>
           )}
+          {details &&
+            current.gate === "evidence" &&
+            gate.conditions.some((condition) => condition.ready) && (
+              <button
+                type="button"
+                className="text-muted-foreground underline"
+                aria-expanded={showMet}
+                onClick={() => setShowMet(!showMet)}
+              >
+                {t.conversation.closeStage.metConditions(
+                  gate.conditions.filter((condition) => condition.ready).length,
+                )}
+              </button>
+            )}
         </div>
       )}
       {details && (

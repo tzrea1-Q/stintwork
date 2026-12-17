@@ -10,16 +10,16 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
+  permissionPlanDetails,
   stintSettings,
   stintConfigOptions,
   isPermissionLevel,
   type AgentProfile,
-  type PermissionLevel,
   type Stint,
   type StintSetting,
 } from "@stintwork/core";
-import { ArrowUp, Clock3, LoaderCircle, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
@@ -30,16 +30,15 @@ export function Composer({
   stint,
   agent,
   agents = [],
-  projectPermissionLevel = "edit-freely",
   mode = "plain",
   question,
+  requestKind,
   recoveryBlocked = false,
   onOptimisticReply,
 }: {
   stint: Stint;
   agent: string;
   agents?: readonly AgentProfile[];
-  projectPermissionLevel?: PermissionLevel;
   recoveryBlocked?: boolean;
   mode?: "plain" | "reply" | "finish";
   question?: {
@@ -52,6 +51,7 @@ export function Composer({
       change: (value: string) => void;
     };
   };
+  requestKind?: "plan" | "permission" | "question";
   onOptimisticReply?: (
     reply: { stintId: string; id: string; text: string },
     rejected?: boolean,
@@ -76,11 +76,13 @@ export function Composer({
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [settingsPending, setSettingsPending] = useState(false);
+  const pendingDescription = useId();
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
   const selectedLevel = settings.pending.permissionLevel ?? settings.applied.permissionLevel;
   const level = isPermissionLevel(selectedLevel) ? selectedLevel : "edit-freely";
   async function changeSetting(setting: StintSetting, value: string) {
+    if (settingsPending) return;
     setSettingsPending(true);
     setError("");
     try {
@@ -462,9 +464,12 @@ export function Composer({
             aria-label={t.conversation.reply}
             placeholder={
               question
-                ? (question.input?.placeholder ?? t.conversation.chooseOption)
+                ? t.conversation.requestReplyPlaceholder
                 : permission
-                  ? t.conversation.permissionReplyPlaceholder
+                  ? requestKind === "plan" ||
+                    (!requestKind && permissionPlanDetails(permissions[0]?.details) !== undefined)
+                    ? t.conversation.requestReplyPlaceholder
+                    : t.conversation.permissionReplyPlaceholder
                   : t.conversation.replyPlaceholder(agent)
             }
             rows={1}
@@ -515,20 +520,16 @@ export function Composer({
           )}
         <div className="flex min-w-0 items-center justify-between gap-2" data-composer-footer>
           <div
-            className="flex min-w-0 flex-1 items-center justify-end gap-1 overflow-x-auto text-xs text-muted-foreground"
+            className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-muted-foreground"
             data-composer-controls
           >
-            {level !== projectPermissionLevel && (
-              <PermissionMenu
-                value={level}
-                disabled={settingsPending || !!closed}
-                onChange={(value) => void changeSetting("permissionLevel", value)}
-              />
-            )}
             <ModelPicker
               agents={agents}
               agentName={agent}
               advertised={configOptions}
+              pendingDescription={
+                Object.keys(settings.pending).length ? pendingDescription : undefined
+              }
               fixedAgent
               disabled={settingsPending || !!closed}
               value={{
@@ -560,37 +561,20 @@ export function Composer({
                   void changeSetting("speed", choice.speed);
               }}
             />
-            {!stint.waiting && Object.keys(settings.pending).length > 0 && (
-              <span role="status" className="shrink-0">
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        title={t.conversation.settingsNextTurn}
-                        className="rounded p-1 focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <Clock3 className="size-3.5" aria-hidden="true" />
-                        <span className="sr-only">{t.conversation.settingsNextTurn}</span>
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t.conversation.settingsNextTurn}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+            <PermissionMenu
+              value={level}
+              disabled={!!closed}
+              onChange={(value) => void changeSetting("permissionLevel", value)}
+            />
+            {Object.keys(settings.pending).length > 0 && (
+              <span id={pendingDescription} role="status" className="shrink-0 whitespace-nowrap">
+                {t.conversation.settingsAfterTurn}
               </span>
             )}
           </div>
           {mode !== "finish" &&
             (question ? (
               <div className="flex items-center gap-2">
-                <Button
-                  type="submit"
-                  form={question.form}
-                  variant="primary"
-                  disabled={!question.ready || !!closed}
-                >
-                  {t.conversation.submit}
-                </Button>
                 {canInterrupt && (
                   <TooltipProvider>
                     <Tooltip>

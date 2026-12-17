@@ -62,6 +62,44 @@ const diff: WorkItemDiff = {
 };
 const item = { slug: "first", title: "First work item" };
 
+test("risky file instructions appear only when there are risky files", () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(diff)));
+  const { rerender } = render(
+    <ReviewOverlay item={{ ...item, riskyPaths: [] }} onClose={() => {}} />,
+  );
+  expect(screen.getByRole("heading", { name: "Risky files on the branch" })).toBeInTheDocument();
+  expect(screen.getByText("No risky paths in the merge-base-to-head diff.")).toBeInTheDocument();
+  expect(screen.queryByText(/Remove risky files in a follow-up commit/)).not.toBeInTheDocument();
+  rerender(
+    <ReviewOverlay
+      item={{ ...item, riskyPaths: [{ path: ".env", blob: "blob", reasons: ["likely-secret"] }] }}
+      onClose={() => {}}
+    />,
+  );
+  expect(screen.getByText(/Remove risky files in a follow-up commit/)).toBeInTheDocument();
+  expect(screen.queryByText("No risky files on the branch")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("No risky paths in the merge-base-to-head diff."),
+  ).not.toBeInTheDocument();
+});
+
+test("opening a Review evidence target selects and reveals its section", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(diff)));
+  const scroll = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { value: scroll, configurable: true });
+  try {
+    render(<ReviewOverlay item={item} onClose={() => {}} target="checks" />);
+    expect(screen.getByRole("button", { name: "Findings" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+  } finally {
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+  }
+});
+
 test("review defaults to Diff and file navigation returns to it without losing findings", async () => {
   const user = userEvent.setup();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(diff)));

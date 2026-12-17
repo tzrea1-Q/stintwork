@@ -7,6 +7,7 @@ import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/t
 import {
   type Brief,
   coreText,
+  CoreTextError,
   coreTextWire,
   foldStintLog,
   type ProjectSnapshot,
@@ -163,7 +164,7 @@ test.each(["file", "index"] as const)(
     let index = "";
     vi.spyOn(briefPreview, "prepareStintBrief").mockImplementation(async (...args) => {
       const result = await prepare(...args);
-      if (++calls === 2) {
+      if (++calls === 3) {
         const inherited = await readFile(file, "utf8");
         expect(inherited).toContain("agent: codex");
         if (change === "file") await writeFile(file, `${inherited}# developer edit\n`);
@@ -174,7 +175,7 @@ test.each(["file", "index"] as const)(
       return result;
     });
     const response = await start(project);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ reasonMessage: { code: "workflow.dirtyFile" } });
     expect(await readFile(file, "utf8")).toBe(bytes);
@@ -195,7 +196,7 @@ test("a failed brief after inheriting stage agents leaves the workflow clean so 
   let calls = 0;
   vi.spyOn(briefPreview, "prepareStintBrief").mockImplementation(async (...args) => {
     const result = await prepare(...args);
-    if (++calls === 2)
+    if (++calls === 3)
       return { reason: coreText({ code: "server.stopping" }), status: 409 as const };
     return result;
   });
@@ -208,6 +209,16 @@ test("a failed brief after inheriting stage agents leaves the workflow clean so 
   const { stint } = await retry.json();
   expect((await ended(project, stint.id)).status).toBe("finished");
   expect(await readFile(join(worktree, path), "utf8")).toContain("review:\n    agent: codex");
+});
+
+test("an early thrown brief refusal returns typed guidance", async () => {
+  const { project } = await fixture();
+  vi.spyOn(briefPreview, "prepareStintBrief").mockRejectedValueOnce(
+    new CoreTextError({ code: "server.stopping" }),
+  );
+  const response = await start(project);
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ reasonMessage: { code: "server.stopping" } });
 });
 
 test("a thrown brief failure preserves developer edits after inherited agents", async () => {
@@ -224,7 +235,7 @@ test("a thrown brief failure preserves developer edits after inherited agents", 
   let edited = "";
   vi.spyOn(briefPreview, "prepareStintBrief").mockImplementation(async (...args) => {
     const result = await prepare(...args);
-    if (++calls === 2) {
+    if (++calls === 3) {
       edited = `${await readFile(file, "utf8")}# developer edit\n`;
       await writeFile(file, edited);
       throw new Error("brief failed");
@@ -250,7 +261,7 @@ test("a failed inherited setup commit preserves the workflow and reports the bri
   let bytes = "";
   vi.spyOn(briefPreview, "prepareStintBrief").mockImplementation(async (...args) => {
     const result = await prepare(...args);
-    if (++calls === 2) {
+    if (++calls === 3) {
       bytes = await readFile(file, "utf8");
       const hook = join(root, ".git/hooks/pre-commit");
       await writeFile(hook, "#!/bin/sh\nexit 1\n");

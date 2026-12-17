@@ -129,15 +129,29 @@ for (const language of ["en", "zh-CN"] as const) {
           expect((bounds?.y ?? height) + (bounds?.height ?? height)).toBeLessThanOrEqual(height);
         }
       };
-      const permission = page.locator("[data-permission-id]");
+      const permission = area.locator("[data-permission-id]");
       await expect(
         permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
       ).toBeVisible();
       await expect(
         permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
       ).not.toBeFocused();
-      await permission.getByRole("button", { name: t.conversation.approvalMore }).click();
-      await page.getByRole("menuitem", { name: t.conversation.approvalShowDetails }).click();
+      const requestScroll = permission.locator("[data-approval-detail]").first();
+      await expect(requestScroll).toHaveText(`echo ${"long-command ".repeat(100)}`);
+      expect(await requestScroll.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(
+        true,
+      );
+      const actions = permission.locator("[data-request-actions]");
+      for (const position of [0, 1]) {
+        await requestScroll.evaluate((node, fraction) => {
+          node.scrollTop = fraction * node.scrollHeight;
+        }, position);
+        await expect(actions).toBeInViewport({ ratio: 1 });
+        await expect(
+          actions.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeVisible();
+      }
+      await permission.getByRole("button", { name: t.conversation.approvalShowDetails }).click();
       await expect(page.getByRole("dialog").getByText(t.needsYou.fullPermissionJson)).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);

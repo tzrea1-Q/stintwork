@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerFooterControls.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
-import { ChevronUp, FilePenLine, ShieldCheck, ShieldQuestion, Zap } from "lucide-react";
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/runtimeModeConfig.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+import { ChevronUp, FilePenLine, Lock, ShieldOff, Zap } from "lucide-react";
 import type { PermissionLevel, stintConfigOptions } from "@stintwork/core";
 import { useLanguage } from "../i18n/language";
 import {
@@ -23,7 +24,7 @@ export function PermissionMenu({
 }) {
   const { t } = useLanguage();
   const icon = (level: PermissionLevel) =>
-    level === "ask" ? ShieldQuestion : level === "autonomous" ? ShieldCheck : FilePenLine;
+    level === "ask" ? Lock : level === "autonomous" ? ShieldOff : FilePenLine;
   const Icon = icon(value);
   return (
     <DropdownMenu>
@@ -35,7 +36,7 @@ export function PermissionMenu({
           className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-xs text-muted-foreground hover:bg-foreground/[0.09]"
         >
           <Icon className="size-3.5 shrink-0" />
-          <span className="hidden sm:inline">{t.stints.permissionLevels[value]}</span>
+          <span>{t.stints.permissionLevels[value]}</span>
           <ChevronUp className="hidden size-3 sm:block" />
         </button>
       </DropdownMenuTrigger>
@@ -51,7 +52,7 @@ export function PermissionMenu({
                 <ItemIcon className="size-4 shrink-0" />
                 <span>
                   <span className="block">{t.stints.permissionLevels[level]}</span>
-                  <span className="block text-xs text-muted-foreground">
+                  <span className="block whitespace-nowrap text-xs text-muted-foreground">
                     {t.stints.modelPicker.permissionDescriptions[level]}
                   </span>
                 </span>
@@ -67,15 +68,11 @@ export function PermissionMenu({
 export function ModelPickerFooter({
   option,
   speed,
-  level,
   changeSpeed,
-  changePermission,
 }: {
   option?: ReturnType<typeof stintConfigOptions>[number];
   speed?: string;
-  level: PermissionLevel;
   changeSpeed: (value: string) => void;
-  changePermission: (value: PermissionLevel) => void;
 }) {
   const { t } = useLanguage();
   const labels = t.stints.modelPicker;
@@ -124,7 +121,6 @@ export function ModelPickerFooter({
           </button>
         ))}
       </div>
-      <PermissionMenu value={level} onChange={changePermission} />
     </div>
   );
 }

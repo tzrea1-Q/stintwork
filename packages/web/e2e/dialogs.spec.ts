@@ -149,6 +149,52 @@ for (const language of ["en", "zh-CN"] as const) {
           });
         });
 
+        test("automatic folder naming, editing, restoration and conflict", async ({
+          page,
+        }, testInfo) => {
+          await page.route("**/api/work-items/preview", async (route) => {
+            const input = route.request().postDataJSON();
+            await route.fulfill(
+              input.slug === "taken"
+                ? {
+                    status: 409,
+                    json: {
+                      reason: "Taken",
+                      reasonMessage: { code: "creation.exists", params: { slug: "taken" } },
+                    },
+                  }
+                : { json: { slug: input.slug ?? "xiu-fu-deng-lu" } },
+            );
+          });
+          await page.goto("/?view=pipeline");
+          await page
+            .locator(".board-toolbar-actions")
+            .getByRole("button", { name: t.board.createWorkItem, exact: true })
+            .click();
+          const dialog = page.getByRole("dialog", { name: t.planning.create.title });
+          await dialog
+            .getByRole("textbox", { name: t.planning.create.titleLabel })
+            .fill("修复登录");
+          await expect(dialog.getByText(".scratch/xiu-fu-deng-lu/", { exact: true })).toBeVisible();
+          await expect(dialog.getByRole("textbox", { name: t.slugInput.label })).toHaveCount(0);
+          await capture(page, dialog, testInfo, "folder-automatic");
+          await dialog.getByRole("button", { name: t.slugInput.edit }).focus();
+          await page.keyboard.press("Enter");
+          const folder = dialog.getByRole("textbox", { name: t.slugInput.label });
+          await expect(folder).toHaveValue("xiu-fu-deng-lu");
+          await folder.fill("taken");
+          await expect(dialog.getByRole("alert")).toBeVisible();
+          await expect(dialog.getByText(t.planning.create.checking, { exact: true })).toHaveCount(
+            0,
+          );
+          await capture(page, dialog, testInfo, "folder-conflict");
+          await dialog.getByRole("button", { name: t.slugInput.restore }).focus();
+          await page.keyboard.press("Enter");
+          await expect(dialog.getByText(".scratch/xiu-fu-deng-lu/", { exact: true })).toBeVisible();
+          await expect(folder).toHaveCount(0);
+          await capture(page, dialog, testInfo, "folder-restored");
+        });
+
         test("create: empty, checking, long content, pending save and refusal", async ({
           page,
         }, testInfo) => {
@@ -183,6 +229,7 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           await expect(confirm).toBeDisabled();
           await expect(dialog.getByRole("status")).toHaveText(t.planning.create.enterTitle);
+          await expect(dialog.getByRole("button", { name: t.slugInput.edit })).toHaveCount(0);
           await capture(page, dialog, testInfo, "create-empty");
           for (const [label, selection] of [
             [t.planning.create.workflow, t.workflows.feature.name],
@@ -608,14 +655,17 @@ for (const language of ["en", "zh-CN"] as const) {
             testInfo,
             "brief-model-open",
           );
+          await page.keyboard.press("Escape");
+          await expect(agent).toBeFocused();
           await page.getByRole("button", { name: t.conversation.settingsPermission }).click();
           await expect(
             page.getByRole("menuitemradio", { name: new RegExp(t.stints.permissionLevels.ask) }),
           ).toBeVisible();
           await page.keyboard.press("Escape");
           await expect(page.locator('[role="menu"]')).toBeHidden();
-          await page.keyboard.press("Escape");
-          await expect(agent).toBeFocused();
+          await expect(
+            page.getByRole("button", { name: t.conversation.settingsPermission }),
+          ).toBeFocused();
           await expect(dialog).toBeVisible();
           await reachable(page, start);
           const content = dialog.locator(".brief-preview-content");
@@ -677,6 +727,117 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(dialog.getByRole("alert")).toHaveText("Fixture brief refusal.");
           await expect(start).toBeDisabled();
           await capture(page, dialog, testInfo, "brief-error");
+        });
+
+        test("review keeps scrolling inside its panes", async ({ page }, testInfo) => {
+          snapshot = {
+            ...dialogSnapshot,
+            workItems: [
+              {
+                ...dialogItem,
+                stage: "review",
+                column: "review",
+                headCommit: dialogDiff.headCommit,
+                riskyPaths: [],
+                stints: [dialogReview],
+              },
+            ],
+          };
+          await page.route("**/api/work-items/dialog-item/diff", (route) =>
+            route.fulfill({ json: dialogDiff }),
+          );
+          await page.goto("/?item=dialog-item");
+          const trigger = page
+            .getByRole("main", { name: dialogItem.title, exact: true })
+            .getByRole("button", { name: t.stints.openReview, exact: true });
+          await trigger.focus();
+          await page.keyboard.press("Enter");
+          const dialog = page.locator(".review-overlay");
+          const header = dialog.locator(".review-header");
+          const diff = dialog.locator(".review-diff");
+          const evidence = dialog.locator(".review-evidence");
+          await expect(diff).toBeVisible();
+          await expect(dialog.getByRole("button", { name: t.review.diff.close })).toBeFocused();
+          if (width < 768)
+            await dialog.getByRole("button", { name: t.review.diff.findings, exact: true }).click();
+          const risk = dialog.locator('[data-review-target="risky-paths"]');
+          const findings = dialog.locator('[data-review-target="findings"] > h3');
+          await expect(risk).toContainText(t.review.risks.empty);
+          await expect(risk).not.toContainText(t.review.risks.explanation);
+          const riskBox = await risk.boundingBox();
+          const findingsBox = await findings.boundingBox();
+          expect(riskBox && findingsBox && findingsBox.y >= riskBox.y + riskBox.height).toBe(true);
+          await capture(page, dialog, testInfo, "review-scroll-start");
+          const wheelToEnd = async (region: Locator) => {
+            await region.hover();
+            await page.mouse.wheel(0, 100000);
+            await expect
+              .poll(() =>
+                region.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop)),
+              )
+              .toBeLessThanOrEqual(1);
+            await page.mouse.wheel(0, 100000);
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                ),
+            );
+          };
+          await wheelToEnd(evidence);
+          await expect(header).toBeInViewport();
+          if (width >= 768) {
+            await expect(diff).toBeInViewport();
+            await expect(evidence).toBeInViewport();
+            expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+          }
+          if (width < 768)
+            await dialog.getByRole("button", { name: t.review.diff.diff, exact: true }).click();
+          const evidencePosition = await evidence.evaluate((el) => el.scrollTop);
+          await wheelToEnd(diff);
+          await expect(header).toBeInViewport();
+          await expect(diff).toBeInViewport();
+          if (width >= 768) {
+            await expect(evidence).toBeInViewport();
+            expect(await evidence.evaluate((el) => el.scrollTop)).toBe(evidencePosition);
+            expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+            const diffPosition = await diff.evaluate((el) => el.scrollTop);
+            await evidence.hover();
+            await page.mouse.wheel(0, 100000);
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                ),
+            );
+            expect(await diff.evaluate((el) => el.scrollTop)).toBe(diffPosition);
+            expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+          }
+          await capture(page, dialog, testInfo, "review-scroll-end");
+          await page.keyboard.press("Escape");
+          await expect(trigger).toBeFocused();
+          snapshot = {
+            ...snapshot,
+            workItems: [
+              {
+                ...snapshot.workItems[0],
+                riskyPaths: [{ path: ".env", blob: "a".repeat(40), reasons: ["likely-secret"] }],
+              },
+            ],
+          };
+          await page.reload();
+          await trigger.click();
+          if (width < 768)
+            await dialog.getByRole("button", { name: t.review.diff.findings, exact: true }).click();
+          await expect(risk).toContainText(t.review.risks.explanation);
+          const populatedRiskBox = await risk.boundingBox();
+          const populatedFindingsBox = await findings.boundingBox();
+          expect(
+            populatedRiskBox &&
+              populatedFindingsBox &&
+              populatedFindingsBox.y >= populatedRiskBox.y + populatedRiskBox.height,
+          ).toBe(true);
+          await capture(page, dialog, testInfo, "review-risky-files");
         });
 
         test("review: loading, empty, long diff scrolling, refusal and retry", async ({

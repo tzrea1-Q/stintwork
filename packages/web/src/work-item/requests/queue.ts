@@ -2,6 +2,7 @@
 
 import {
   gateReadiness,
+  gateStints,
   pendingStintPermissions,
   pendingStintQuestions,
   type AttentionItem,
@@ -45,9 +46,22 @@ export function developerRequests(
         request,
       })),
     );
-  requests.push(
-    ...permissions.filter((request) => request.kind === "switch_mode").map(permissionRequest),
-  );
+  requests.push(...permissions.map(permissionRequest));
+  if (active)
+    requests.sort((a, b) => {
+      const position = (request: DeveloperRequest) =>
+        active.events.findIndex(
+          (event) =>
+            (request.kind === "permission" &&
+              event.type === "permission_request" &&
+              (event.logicalRequestId ?? event.requestId) ===
+                (request.request.logicalRequestId ?? request.request.requestId)) ||
+            (request.kind === "question" &&
+              event.type === "question_request" &&
+              event.requestId === request.request.requestId),
+        );
+      return position(a) - position(b);
+    });
 
   const proposals =
     item.memoryProposals ??
@@ -59,19 +73,30 @@ export function developerRequests(
   const stage = workflows[item.workflow].stages.find((entry) => entry.id === item.stage);
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : gate.stageStint;
+  const stageStints = gateStints(item, workflows);
+  const finishedTickets =
+    stage?.column === "implement" &&
+    !active &&
+    stageStints.length > 0 &&
+    stageStints.some((stint) => stint.ticket !== null) &&
+    stageStints.at(-1)?.status === "finished" &&
+    !!stageStints.at(-1)?.checkpointCommit &&
+    !!stageStints.at(-1)?.handoff &&
+    item.tickets.every((ticket) => ticket.resolved);
+  const closableStageStint =
+    stageStint &&
+    stageStint.ticket === null &&
+    ((stageStint.status === "running" && !!active && (active.waiting || active.finishing)) ||
+      stageStint.status === "finished" ||
+      stageStint.status === "stopped");
   const close =
     !!item.stage &&
     (item.hasCloseStageProgress ||
       (!item.merged &&
         stage &&
         stage.gate !== "merge" &&
-        stage.gate !== "evidence" &&
         gate.nextStage &&
-        stageStint &&
-        stageStint.ticket === null &&
-        ((stageStint.status === "running" && !!active && (active.waiting || active.finishing)) ||
-          stageStint.status === "finished" ||
-          stageStint.status === "stopped")));
+        (finishedTickets || closableStageStint || (!active && stage.skill === null))));
   if (close)
     requests.push({
       kind: "close-stage",
@@ -134,17 +159,21 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
 }
 
 export function conversationAttentionItems(snapshot: ProjectSnapshot) {
-  const closeItems = new Set(
+  const closeItems = new Map(
     additionalRequests(snapshot)
       .filter(({ request }) => request.kind === "close-stage")
-      .map(({ workItem }) => workItem.slug),
+      .map(({ workItem }) => [
+        workItem.slug,
+        new Set(gateStints(workItem, snapshot.workflows).map(({ id }) => id)),
+      ]),
   );
   return snapshot.attentionItems.filter(
     (item) =>
       !(
         item.workItem &&
         closeItems.has(item.workItem) &&
-        item.ticket === null &&
+        (item.ticket === null ||
+          (!!item.stintId && closeItems.get(item.workItem)?.has(item.stintId))) &&
         ["memory-proposal", "gate-ready", "handoff-unresolved"].includes(item.kind)
       ),
   );

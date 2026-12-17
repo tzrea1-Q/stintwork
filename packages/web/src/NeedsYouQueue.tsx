@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { stageAgent, type AttentionItem, type ProjectSnapshot } from "@stintwork/core";
+import {
+  stageAgent,
+  permissionPlanDetails,
+  type AttentionItem,
+  type ProjectSnapshot,
+} from "@stintwork/core";
 import { PermissionAnswer } from "./PermissionAnswer";
 import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react";
 import { m } from "motion/react";
@@ -303,7 +308,7 @@ export function NeedsYouQueue({
                         (event) =>
                           event.type === "permission_request" &&
                           event.requestId === item.requestId &&
-                          event.kind === "switch_mode",
+                          permissionPlanDetails(event.details) !== undefined,
                       )
                       ? 2
                       : 0;
@@ -534,7 +539,7 @@ export function NeedsYouQueue({
                         (event) =>
                           event.type === "permission_request" &&
                           event.requestId === item.requestId &&
-                          event.kind === "switch_mode",
+                          permissionPlanDetails(event.details) !== undefined,
                       ) && (
                         <PermissionAnswer
                           onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}

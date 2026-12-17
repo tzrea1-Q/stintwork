@@ -8,17 +8,19 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  evidenceStale,
   pendingStintPermissions,
   pendingStintQuestions,
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
 import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
+import { FindingCard, FindingsRail, reviewFindings } from "../ReviewFindings";
 import {
   CoreTextError,
   readResponseJson,
@@ -42,6 +44,7 @@ import {
 import { formatDuration } from "./timeline/duration";
 import { InspectionPanel } from "./InspectionPanel";
 import type { DrawerState } from "./useDrawerState";
+import { nextStartPreventsManualStart } from "./next-start";
 
 export function conversationSegments(stints: StintSummary[], active: Stint | null) {
   const byId = new Map(stints.map((stint) => [stint.id, stint]));
@@ -49,12 +52,22 @@ export function conversationSegments(stints: StintSummary[], active: Stint | nul
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-export function segmentLabel(stint: StintSummary, state: DrawerState) {
+export function segmentLabel(stint: StintSummary & { cause?: Stint["cause"] }, state: DrawerState) {
   const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
   return [
+    stint.cause?.automaticFix
+      ? state.t.conversation.nextStart.automaticFix
+      : stint.cause?.reReview
+        ? state.t.conversation.nextStart.reReview
+        : stint.kind === "fix"
+          ? state.t.conversation.nextStart.fix
+          : null,
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+    stint.cause?.automaticFix
+      ? state.t.conversation.nextStart.findingCount(stint.findingIds?.length ?? 0)
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -103,6 +116,13 @@ function Segment({
     state.t.stints.staleHistory,
   ]);
   const recorded = active ?? replay;
+  const report =
+    stint.kind !== "fix" && stint.findings
+      ? reviewFindings([stint], state.item.reviewDecisions, state.item, state.reviewStageId)
+      : null;
+  const cause = recorded?.cause;
+  const label = segmentLabel({ ...stint, cause }, state);
+  const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
     recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
   if (stint.status === "preparation-failed")
@@ -124,8 +144,38 @@ function Segment({
         className="mb-3 border-b border-border pb-2 text-muted-foreground"
         label={
           <>
-            {segmentLabel(stint, state)} ·{" "}
-            <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+            {label} · <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+            {stint.kind === "fix" && (
+              <span className="block text-sm font-normal">
+                {state.t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0)}
+              </span>
+            )}
+            {cause && (
+              <span className="block text-sm font-normal">
+                {cause.create
+                  ? state.t.conversation.nextStart.createCause
+                  : cause.automaticFix
+                    ? state.t.conversation.nextStart.automaticFixCause
+                    : cause.reReview
+                      ? state.t.conversation.nextStart.reReviewCause
+                      : cause.reviewNote
+                        ? state.t.conversation.nextStart.sendBackCause
+                        : cause.resume && stint.ticket !== null
+                          ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                          : cause.ticket === undefined
+                            ? state.t.conversation.nextStart.cause(
+                                causeStage
+                                  ? stageName(state.workflow, causeStage, state.t)
+                                  : cause.stage,
+                              )
+                            : state.t.conversation.nextStart.ticketCause(cause.ticket)}
+              </span>
+            )}
+            {cause?.modelFallback && cause.model && (
+              <span className="block text-sm font-normal">
+                {state.t.conversation.nextStart.fallback(cause.modelFallback, cause.model)}
+              </span>
+            )}
           </>
         }
       >
@@ -177,6 +227,22 @@ function Segment({
       )}
       {error && <p role="alert">{error}</p>}
       {!active && <HandoffCard stint={stint} compact />}
+      {report && (
+        <section aria-label={state.t.stints.reviewFindings}>
+          <h4>{state.t.stints.reviewFindings}</h4>
+          <FindingsRail
+            {...report}
+            anchor={(finding) => `conversation-${stint.id}-${finding.id}`}
+          />
+          {report.findings.map((finding) => (
+            <FindingCard
+              key={finding.id}
+              finding={finding}
+              anchor={`conversation-${stint.id}-${finding.id}`}
+            />
+          ))}
+        </section>
+      )}
       {state.item.reviewDecisions
         ?.filter(
           (decision) =>
@@ -246,6 +312,16 @@ function Segment({
             typeof approval.commit !== "string"
           )
             return null;
+          const failedChecks = "failedChecks" in approval ? approval.failedChecks : undefined;
+          const exception =
+            failedChecks &&
+            typeof failedChecks === "object" &&
+            "reason" in failedChecks &&
+            typeof failedChecks.reason === "string" &&
+            "checks" in failedChecks &&
+            Array.isArray(failedChecks.checks)
+              ? { reason: failedChecks.reason, checks: failedChecks.checks }
+              : undefined;
           return (
             <div className="my-6 space-y-2 text-center text-sm text-muted-foreground">
               {next && (
@@ -269,6 +345,24 @@ function Segment({
                 <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
                 <code>{approval.commit.slice(0, 7)}</code>
               </p>
+              {exception && (
+                <div>
+                  <p>{state.t.conversation.closeStage.failedChecksApproved}</p>
+                  {exception.checks.map((check: unknown) =>
+                    check &&
+                    typeof check === "object" &&
+                    "name" in check &&
+                    "commit" in check &&
+                    typeof check.name === "string" &&
+                    typeof check.commit === "string" ? (
+                      <p key={JSON.stringify([check.name, check.commit])}>
+                        {check.name} · {check.commit}
+                      </p>
+                    ) : null,
+                  )}
+                  <p className="whitespace-pre-wrap">{exception.reason}</p>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -290,6 +384,7 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
+  const { language } = useLanguage();
   const segments = conversationSegments(item.stints, item.activeStint);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -300,6 +395,23 @@ export function Conversation({
   const disclosureAnchor = useRef<{ summary: HTMLElement; offset: number } | null>(null);
   const touchY = useRef<number | null>(null);
   const [atEnd, setAtEnd] = useState(true);
+  const previousActive = useRef<string | undefined>();
+  useLayoutEffect(() => {
+    const intent = item.nextStart;
+    const attemptId = intent?.attempts.at(-1)?.id;
+    const activeId =
+      item.activeStint?.id === attemptId
+        ? attemptId
+        : item.stints.find(
+            (stint) => stint.id === attemptId && stint.status !== "preparation-failed",
+          )?.id;
+    if (activeId && activeId !== previousActive.current) {
+      following.current = true;
+      if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+      setAtEnd(true);
+    }
+    previousActive.current = activeId;
+  }, [item.activeStint?.id, item.nextStart, item.stints]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A different work item starts at its latest row.
   useLayoutEffect(() => {
     following.current = true;
@@ -533,29 +645,68 @@ export function Conversation({
             {segments.length ? (
               <ol>
                 {segments.map((stint, index) => (
-                  <Segment
-                    key={stint.id}
-                    stint={stint}
-                    state={state}
-                    last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
-                  />
+                  <Fragment key={stint.id}>
+                    <Segment
+                      stint={stint}
+                      state={state}
+                      last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
+                    />
+                    {index === segments.length - 1 &&
+                      item.checks?.map((check) => (
+                        <li key={check.name} className="py-2 text-sm text-muted-foreground">
+                          {check.name} · {t.review.checks.statuses[check.status]}
+                          {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
+                          {" · "}
+                          <span>{t.review.checks.duration(check.durationMs)}</span>
+                          {check.status === "failed" && (
+                            <>
+                              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                                {check.outputExcerpt.split("\n").slice(-10).join("\n")}
+                              </pre>
+                              <a
+                                className="underline"
+                                href={`/api/work-items/${encodeURIComponent(item.slug)}/checks/output?name=${encodeURIComponent(check.name)}&commit=${encodeURIComponent(check.commit)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {t.review.checks.fullOutput(check.name)}
+                              </a>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                  </Fragment>
                 ))}
               </ol>
             ) : (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>
-                {state.showStageAction && state.stage && !item.activeStint && (
-                  <>
-                    <StageBriefPreview
-                      conversational
-                      item={item}
-                      agents={state.agents}
-                      workflows={state.workflows}
-                      githubReadOnly={state.githubReadOnly}
-                    />
-                  </>
-                )}
+                {!item.merged &&
+                  state.showStageAction &&
+                  state.stage &&
+                  !item.activeStint &&
+                  item.sequence?.state !== "paused" &&
+                  !nextStartPreventsManualStart(item.nextStart, item.reviewRound) && (
+                    <>
+                      <StageBriefPreview
+                        conversational
+                        item={item}
+                        agents={state.agents}
+                        workflows={state.workflows}
+                        githubReadOnly={state.githubReadOnly}
+                      />
+                    </>
+                  )}
               </div>
+            )}
+            {item.merged && (
+              <p
+                className="my-6 border-t border-border pt-4 text-center text-sm text-muted-foreground"
+                title={item.merged.commit}
+              >
+                {t.conversation.merged(item.merged.pr, item.merged.commit.slice(0, 7))} ·{" "}
+                <time dateTime={item.merged.at}>{fullTime(item.merged.at, language)}</time>
+              </p>
             )}
           </div>
         </section>

@@ -52,17 +52,25 @@ for (const language of ["en", "zh-CN"] as const) {
           }),
         );
         await page.route("**/api/work-items/preview", (route) =>
-          route.fulfill({ json: { slug: route.request().postDataJSON().slug ?? "idea" } }),
+          route.fulfill({
+            json: { slug: route.request().postDataJSON().slug ?? "xiu-fu-deng-lu" },
+          }),
         );
         await page.goto("/?view=pipeline");
         await page.getByRole("button", { name: t.board.createWorkItem }).click();
         const create = page.getByRole("dialog", { name: t.planning.create.title });
         await create.getByRole("textbox", { name: t.planning.create.titleLabel }).fill("修复登录");
+        await expect(create.getByText(".scratch/xiu-fu-deng-lu/", { exact: true })).toBeVisible();
+        await create.getByRole("button", { name: t.slugInput.edit }).click();
         const folder = create.getByRole("textbox", { name: t.slugInput.label });
+        await folder.fill("invalid folder");
         await expect(folder).toHaveAttribute("aria-invalid", "true");
         await expect(folder).toHaveAccessibleDescription(t.slugInput.hint);
+        await expect(create.getByText(t.slugInput.invalid)).toBeVisible();
         await folder.fill("fix-login");
-        await expect(create.getByRole("button", { name: t.planning.create.submit })).toBeEnabled();
+        await expect(
+          create.getByRole("button", { name: t.planning.create.submit, exact: true }),
+        ).toBeEnabled();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("creation.png") });
         await page.keyboard.press("Escape");

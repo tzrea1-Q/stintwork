@@ -1,8 +1,139 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtInWorkflows } from "@stintwork/core";
+import { builtInWorkflows, permissionPlanDetails } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
+import { claudePlan } from "../../plan-test-fixtures";
+
+test("open requests retain their arrival order across kinds", () => {
+  const permission = recoveryPermission("live");
+  const question = {
+    type: "question_request" as const,
+    requestId: "q",
+    message: "Choose",
+    questions: [],
+    schema: {},
+  };
+  const snapshot = recoverySnapshot({
+    ...recoveryStint("resumed"),
+    events: [permission, question, claudePlan],
+  });
+  expect(
+    developerRequests(snapshot.workItems[0], snapshot.workflows)
+      .filter((request) => request.kind === "permission" || request.kind === "question")
+      .map((request) => request.request.requestId),
+  ).toEqual([permission.requestId, "q", claudePlan.requestId]);
+});
+
+test("plan requests are identified by plan text, not tool kind", () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  const active = item.activeStint;
+  if (!active) throw new Error("expected active stint");
+  item.activeStint = {
+    ...active,
+    events: [
+      { ...claudePlan, kind: "other" },
+      {
+        ...claudePlan,
+        requestId: "no-plan",
+        kind: "switch_mode",
+        details: JSON.stringify({ rawInput: { planFilePath: "/plan.md" } }),
+      },
+    ],
+  };
+  const requests = developerRequests(item, snapshot.workflows).filter(
+    (entry) => entry.kind === "permission",
+  );
+  expect(requests).toHaveLength(2);
+  expect(requests[0].request.requestId).toBe("claude-plan");
+  expect(permissionPlanDetails(requests[0].request.details)).toBeDefined();
+  expect(requests[1].request.requestId).toBe("no-plan");
+  expect(permissionPlanDetails(requests[1].request.details)).toBeUndefined();
+});
+
+test("a stage without a skill offers its gate without a stint", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "clarify";
+  item.activeStint = null;
+  item.stints = [];
+  const workflow = builtInWorkflows.feature;
+  const workflows = {
+    ...builtInWorkflows,
+    feature: {
+      ...workflow,
+      stages: workflow.stages.map((stage, index) =>
+        index === 0 ? { ...stage, skill: null } : stage,
+      ),
+    },
+  };
+  expect(developerRequests(item, workflows).map(({ kind }) => kind)).toContain("close-stage");
+});
+
+test("a finished Review stint offers the shared approval banner", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.activeStint = null;
+  item.stints = [
+    {
+      ...recoveryStint(),
+      id: "review",
+      stage: "review",
+      ticket: null,
+      status: "finished",
+      endedAt: "2026-10-26T11:00:00Z",
+      checkpointCommit: "abcdef",
+    },
+  ];
+  expect(developerRequests(item, builtInWorkflows).map(({ kind }) => kind)).toContain(
+    "close-stage",
+  );
+});
+
+test("finished Implement ticket stints offer one close-stage request", () => {
+  const snapshot = recoverySnapshot(recoveryStint());
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.activeStint = null;
+  item.stints = [1, 2, 3].map((ticket) => ({
+    ...recoveryStint(),
+    id: `s${ticket}`,
+    stage: "implement",
+    ticket,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abcdef",
+    handoff: {
+      stint: `s${ticket}`,
+      agent: "codex",
+      stoppedAt: "Done",
+      unresolved: "None",
+      nextStep: "Approve",
+    },
+  }));
+  expect(developerRequests(item, builtInWorkflows).map(({ kind }) => kind)).toEqual([
+    "close-stage",
+  ]);
+  snapshot.attentionItems = [
+    {
+      kind: "handoff-unresolved",
+      id: "ticket",
+      workItem: item.slug,
+      ticket: 2,
+      stintId: "s2",
+      agent: "codex",
+      title: "Unresolved",
+      details: "Question",
+      raisedAt: "2026-10-26T11:00:00Z",
+    },
+  ];
+  expect(conversationAttentionItems(snapshot)).toEqual([]);
+});
 
 test("an approved stage offers the next stint in Needs you", () => {
   const previous = {
@@ -51,7 +182,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
     },
   ];
   const queue = () => developerRequests(item, builtInWorkflows, snapshot.attentionItems);
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -59,7 +190,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       { type: "developer_message", id: "reply", text: "answer", delivery: "queued" },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -146,6 +277,7 @@ test("orders permission then questions before replies and removes expired questi
     logicalRequestId: "plan",
     toolCallId: "plan",
     kind: "switch_mode" as const,
+    details: JSON.stringify({ rawInput: { plan: "# Plan" } }),
   };
   const stint = {
     ...recoveryStint("resumed"),
@@ -156,6 +288,7 @@ test("orders permission then questions before replies and removes expired questi
   const item = snapshot.workItems[0];
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
     "question",
+    "permission",
     "permission",
     "close-stage",
   ]);
@@ -172,6 +305,7 @@ test("orders permission then questions before replies and removes expired questi
     ],
   };
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
     "permission",
     "close-stage",
   ]);

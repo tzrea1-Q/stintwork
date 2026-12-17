@@ -114,13 +114,18 @@ function actions(status: ReviewDecision["status"] = "open", failure?: string) {
       ok: true,
       json: async () =>
         _url.endsWith("send-back")
-          ? { decisions: [{ ...decision, status: "sent-back" }], stage: "implement" }
+          ? {
+              decisions: [{ ...decision, status: "sent-back" }],
+              stage: "review",
+              stageName: "Review",
+            }
           : { decision: { ...decision, ...body } },
     };
   });
   vi.stubGlobal("fetch", fetch);
   render(
     <ReviewOverlay
+      fixAgent="Codex"
       item={item(
         [{ commit: "reviewed", findings: [finding] }],
         status === "open" ? [] : [decision],
@@ -180,7 +185,7 @@ test("accept requires a nonblank reason, stores it, and updates the pinned findi
   expect(screen.getByRole("link", { name: finding.title })).toBeInTheDocument();
 });
 
-test("send back posts the open findings action and confirms the next implement brief", async () => {
+test("send back posts the open findings action and confirms a fix in Review", async () => {
   const user = userEvent.setup();
   const fetch = actions();
   await screen.findByRole("article", { name: finding.title });
@@ -190,7 +195,7 @@ test("send back posts the open findings action and confirms the next implement b
     "/api/work-items/example/findings/send-back",
     expect.objectContaining({ method: "POST", body: "{}" }),
   );
-  expect(screen.getByText(/Implement reopened/)).toHaveTextContent("next implement brief");
+  expect(screen.getByText("Findings sent back for a fix in Review · Codex.")).toBeVisible();
   expect(sendBack).toBeDisabled();
   expect(screen.getByRole("article", { name: finding.title })).toHaveTextContent(
     "Standards · major · sent-back",
@@ -454,3 +459,63 @@ test.each(["renamed", "added"] as const)(
     expect(card.closest("tr")).toBeNull();
   },
 );
+
+test("no implementation stage disables send back but keeps finding decisions available", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => diff }));
+  render(
+    <ReviewOverlay
+      item={{
+        ...item([{ commit: "reviewed", findings: [finding] }]),
+        sendBackReason: "no-implementation-stage",
+      }}
+      onClose={() => {}}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Send back" })).toBeDisabled();
+  expect(
+    screen.getByText("This workflow has no implementation stage to fix findings."),
+  ).toBeVisible();
+  expect(
+    within(await screen.findByRole("article", { name: finding.title })).getByRole("button", {
+      name: "Resolve",
+    }),
+  ).toBeEnabled();
+});
+
+test("the no implementation stage refusal is explained", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, options?: RequestInit) =>
+      options?.method
+        ? new Response(JSON.stringify({ code: "no-implementation-stage" }), { status: 409 })
+        : new Response(JSON.stringify(diff)),
+    ),
+  );
+  render(
+    <ReviewOverlay item={item([{ commit: "reviewed", findings: [finding] }])} onClose={() => {}} />,
+  );
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Send back" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This workflow has no implementation stage to fix findings.",
+  );
+});
+
+test("localizes a failed repair and keeps both replies in the disclosure", async () => {
+  const user = userEvent.setup();
+  show([
+    {
+      commit: "reviewed",
+      findings: null,
+      error: "stint.findingsRepairFailed",
+      firstRawReply: "first reply",
+      rawReply: "second reply",
+    },
+  ]);
+  const rail = within(screen.getByRole("region", { name: "Findings" }));
+  expect(rail.getByRole("alert")).toHaveTextContent(
+    "The corrected findings report could not be read.",
+  );
+  await user.click(rail.getByText("Raw findings reply"));
+  expect(rail.getByText("first reply")).toBeVisible();
+  expect(rail.getByText("second reply")).toBeVisible();
+});

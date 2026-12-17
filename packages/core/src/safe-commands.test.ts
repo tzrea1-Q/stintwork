@@ -332,3 +332,26 @@ test("conflicting command fields require a decision", () => {
     ),
   ).toBeNull();
 });
+
+test.each([
+  [
+    "pnpm --config.verify-deps-before-run=false smoke:package > /tmp/readingtime-01-package.log 2>&1",
+    true,
+  ],
+  ["pnpm test >> /tmp/test.log", true],
+  ["pnpm test 2> /private/tmp/test.log", true],
+  ["pnpm test | tee /var/folders/ab/log", true],
+  ["pnpm test > /private/var/folders/ab/log", true],
+  ["pnpm test > /tmpfoo/log", false],
+  ["pnpm test > /tmp/../etc/log", false],
+  ["pnpm test > /var/folders-x/log", false],
+])("temporary command output remains bounded: %s", (command, allowed) => {
+  expect(
+    permissionPaths("edit-freely", { kind: "execute", rawInput: { command } }, "/worktree", [
+      "/tmp",
+      "/private/tmp",
+      "/var/folders/ab",
+      "/private/var/folders/ab",
+    ]) !== null,
+  ).toBe(allowed);
+});

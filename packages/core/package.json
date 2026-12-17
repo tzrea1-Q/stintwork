@@ -15,6 +15,7 @@
     "build": "node scripts/bundle-workflows.mjs && tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "transliteration": "2.7.0",
     "yaml": "2.9.0"
   }
 }

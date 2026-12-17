@@ -5,10 +5,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 import { Board } from "./Board";
 import { CommandPalette } from "./CommandPalette";
 import { CreateWorkItem } from "./CreateWorkItem";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
+import { en } from "./i18n/en";
+import { zhCN } from "./i18n/zh-CN";
+import { chooseAgent } from "./model-picker-test-helper";
 import { chooseOption } from "./select-test-helper";
 
 const contents = {
@@ -37,6 +41,236 @@ function fetcher() {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+test("creates and starts the selected workflow's first stage with its default agent", async () => {
+  const fetch = fetcher();
+  const user = userEvent.setup();
+  const created = vi.fn();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={created} />);
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), "Team workflow");
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const submit = screen.getByRole("button", { name: "Create and start Design with Codex" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items");
+  expect(call).toBeDefined();
+  expect(JSON.parse((call as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+    start: { agent: "codex", startId: expect.stringMatching(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) },
+  });
+  expect(created).toHaveBeenCalledWith("server-preview");
+});
+
+test("sends the selected model, effort and speed with creation", async () => {
+  const options = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: "a",
+      options: [
+        { value: "a", name: "Alpha" },
+        { value: "b", name: "Beta" },
+      ],
+    },
+    {
+      id: "reasoning_effort",
+      name: "Effort",
+      currentValue: "low",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    },
+    {
+      id: "fast-mode",
+      name: "Speed",
+      currentValue: "off",
+      options: [
+        { value: "off", name: "Off" },
+        { value: "on", name: "On" },
+      ],
+    },
+  ];
+  const fetch = vi.fn(async (path: string) =>
+    response(
+      path === "/api/agents/models"
+        ? { agents: { codex: { options, effortsByModel: {}, probedAt: "2026-01-01" } } }
+        : path.endsWith("/preview")
+          ? { slug: "idea" }
+          : { slug: "idea" },
+      path === "/api/work-items" ? 201 : 200,
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const project = snapshot();
+  project.agents = [codexProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await user.click(screen.getByRole("button", { name: "Model" }));
+  await user.click(await screen.findByRole("option", { name: /Beta/ }));
+  await user.click(screen.getByRole("radio", { name: "High" }));
+  await user.click(screen.getByRole("radio", { name: "Fast" }));
+  await user.click(screen.getByRole("button", { name: "Permission level" }));
+  await user.click(screen.getByRole("menuitemradio", { name: /Autonomous/ }));
+  await user.keyboard("{Escape}");
+  const submit = screen.getByRole("button", { name: "Create and start Clarify with Beta" });
+  expect(screen.queryByText("Agent", { exact: true })).not.toBeInTheDocument();
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items");
+  expect(
+    JSON.parse((call as unknown as [string, RequestInit])[1].body as string).start,
+  ).toMatchObject({
+    agent: "codex",
+    model: "b",
+    reasoning_effort: "high",
+    speed: "on",
+    permissionLevel: "autonomous",
+  });
+});
+
+test("permission selection returns focus and the separate model picker retains its Escape behavior", async () => {
+  const options = [
+    { id: "model", name: "Model", currentValue: "a", options: [{ value: "a", name: "Alpha" }] },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      response({ agents: { codex: { options, effortsByModel: {}, probedAt: "2026-01-01" } } }),
+    ),
+  );
+  const project = snapshot();
+  project.agents = [codexProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "New work item" });
+  const model = within(dialog).getByRole("button", { name: /^Model$/ });
+  await user.click(model);
+  const permission = await screen.findByRole("button", { name: "Permission level" });
+  await user.click(permission);
+  await user.click(screen.getByRole("menuitemradio", { name: /^Autonomous/ }));
+  await waitFor(() => expect(permission).toHaveFocus());
+  expect(model).toHaveAttribute("aria-expanded", "false");
+  await user.click(model);
+  expect(model).toHaveAttribute("aria-expanded", "true");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(model).toHaveFocus());
+  expect(dialog).toBeVisible();
+  expect(model).toHaveAttribute("aria-expanded", "false");
+});
+
+test("creation defaults to the project's last-used model and otherwise the first stage's default model", async () => {
+  const entry = (model: string, name: string) => ({
+    options: [
+      { id: "model", name: "Model", currentValue: model, options: [{ value: model, name }] },
+    ],
+    effortsByModel: {},
+  });
+  const agents = {
+    codex: entry("codex-model", "GPT-5.5"),
+    claude: entry("claude-model", "Claude Opus 5.5"),
+  };
+  const project = snapshot();
+  project.agents = [codexProfile, claudeProfile];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response({ agents, lastChoice: { agent: "claude", model: "claude-model" } })),
+  );
+  const rendered = render(
+    <CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Create and start Clarify with Claude Opus 5.5" }),
+  ).toBeDisabled();
+  rendered.unmount();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response({ agents })),
+  );
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  expect(
+    await screen.findByRole("button", { name: "Create and start Clarify with GPT-5.5" }),
+  ).toBeDisabled();
+});
+
+test("workflow and agent choices name the first stage", async () => {
+  fetcher();
+  const project = snapshot();
+  project.agents = [codexProfile, claudeProfile];
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  expect(screen.getByRole("button", { name: /Create and start Clarify with/ })).toBeDisabled();
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), "Team workflow");
+  expect(screen.getByRole("button", { name: "Create and start Design with Codex" })).toBeDisabled();
+  await chooseAgent(user, within(screen.getByRole("dialog")), /Claude Code/);
+  expect(
+    screen.getByRole("button", { name: "Create and start Design with Claude Code" }),
+  ).toBeDisabled();
+});
+
+test.each([
+  ["Bug", "Create and start Diagnose with Codex"],
+  ["Quick", "Create and start Do with Codex"],
+])("%s uses the workflow's first stage", async (workflow, label) => {
+  fetcher();
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await chooseOption(user, screen.getByRole("combobox", { name: "Workflow" }), workflow);
+  expect(screen.getByRole("button", { name: label })).toBeDisabled();
+});
+
+test("retries the same creation with the same startId and plain creation omits start", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, options: RequestInit) => {
+      if (path.endsWith("/preview")) return response({ slug: "idea" });
+      bodies.push(JSON.parse(options.body as string));
+      return bodies.length < 3
+        ? response({ reason: "Offline" }, 503)
+        : response({ slug: "idea" }, 201);
+    }),
+  );
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const start = screen.getByRole("button", { name: /Create and start Clarify/ });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  await screen.findByRole("alert");
+  await user.click(start);
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[0].start).toEqual(bodies[1].start);
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(bodies).toHaveLength(3));
+  expect(bodies[2]).not.toHaveProperty("start");
+});
+
+test("a first stage without a skill offers Create and sends an idempotent start request", async () => {
+  const project = snapshot();
+  project.workflows.feature = {
+    ...project.workflows.feature,
+    stages: project.workflows.feature.stages.map((stage, index) =>
+      index === 0 ? { ...stage, skill: null } : stage,
+    ),
+  };
+  const fetch = fetcher();
+  const user = userEvent.setup();
+  render(<CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  const create = screen.getByRole("button", { name: "Create" });
+  await waitFor(() => expect(create).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "Model" })).not.toBeInTheDocument();
+  await user.click(create);
+  const call = fetch.mock.calls.find(([path]) => path === "/api/work-items") as unknown as [
+    string,
+    RequestInit,
+  ];
+  expect(JSON.parse(call[1].body as string)).toMatchObject({
+    start: { agent: expect.any(String), startId: expect.any(String) },
+  });
+});
 
 test.each([
   [
@@ -225,52 +459,28 @@ test.each([
   expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });
 
-test("the folder-name hint is hidden when the title derives an ASCII slug", async () => {
-  fetcher();
-  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
-  await userEvent.setup().type(screen.getByRole("textbox", { name: "Title" }), "Fix login");
-  expect(screen.getByRole("textbox", { name: "Folder name" })).toHaveValue("fix-login");
-  expect(
-    screen.queryByText(
-      "Enter a folder name using lowercase English letters, digits and single hyphens (up to 48 characters).",
-    ),
-  ).not.toBeInTheDocument();
-});
-
 test.each([
-  [
-    "en",
-    "New work item",
-    "Title",
-    "Folder name",
-    "Enter a folder name using lowercase English letters, digits and single hyphens (up to 48 characters).",
-  ],
-  [
-    "zh-CN",
-    "新建工作项",
-    "标题",
-    "文件夹名称",
-    "请输入文件夹名称，使用小写英文字母、数字和单个连字符，最多 48 个字符。",
-  ],
+  ["en", "New work item", "Title", "Folder name", "Edit", "Create"],
+  ["zh-CN", "新建工作项", "标题", "文件夹名称", "编辑", "创建"],
 ])(
-  "%s enables a Chinese-only title only after a valid folder name",
-  async (language, createLabel, titleLabel, folderLabel, hint) => {
+  "%s previews Chinese titles automatically and validates edited names",
+  async (language, createLabel, titleLabel, folderLabel, edit, create) => {
     localStorage.setItem(languageStorageKey, language);
     const user = userEvent.setup();
     const project = snapshot();
-    const fetch = vi.fn(async (_path: string, options: RequestInit) => {
-      try {
-        const creation = prepareWorkItemCreation(
-          JSON.parse(options.body as string),
-          project.workflows,
-          "",
-        );
-        return response({ slug: creation.slug });
-      } catch (cause) {
-        return response({ reason: (cause as Error).message }, 400);
-      }
-    });
-    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_path: string, options: RequestInit) => {
+        try {
+          return response({
+            slug: prepareWorkItemCreation(JSON.parse(options.body as string), project.workflows, "")
+              .slug,
+          });
+        } catch (cause) {
+          return response({ reason: (cause as Error).message }, 400);
+        }
+      }),
+    );
     render(
       <LanguageProvider>
         <CreateWorkItem snapshot={project} onClose={vi.fn()} onCreated={vi.fn()} />
@@ -278,30 +488,28 @@ test.each([
     );
     const dialog = within(screen.getByRole("dialog", { name: createLabel }));
     await user.type(dialog.getByRole("textbox", { name: titleLabel }), "修复登录");
+    await dialog.findByText(".scratch/xiu-fu-deng-lu/");
+    expect(dialog.getByRole("button", { name: create })).toBeEnabled();
+    expect(dialog.queryByRole("textbox", { name: folderLabel })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: edit }));
     const folder = dialog.getByRole("textbox", { name: folderLabel });
-    expect(folder).toHaveValue("");
-    expect(folder).toHaveAttribute("aria-invalid", "true");
-    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
-    expect(folder).toHaveAccessibleDescription(hint);
-    expect(
-      dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-    ).toBeDisabled();
+    expect(folder).toHaveValue("xiu-fu-deng-lu");
+    expect(folder).toHaveAccessibleDescription(
+      language === "en" ? en.slugInput.hint : zhCN.slugInput.hint,
+    );
     for (const invalid of ["修复", "Fix-login", "fix--login", "a".repeat(49)]) {
       await user.clear(folder);
       await user.type(folder, invalid);
-      expect(
-        dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-      ).toBeDisabled();
+      expect(dialog.getByRole("button", { name: create })).toBeDisabled();
       expect(folder).toHaveAttribute("aria-invalid", "true");
+      expect(
+        dialog.queryByText(language === "en" ? "Checking the folder name…" : "正在检查文件夹名称…"),
+      ).not.toBeInTheDocument();
     }
     await user.clear(folder);
     await user.type(folder, "fix-login");
-    await waitFor(() =>
-      expect(
-        dialog.getByRole("button", { name: language === "en" ? "Create" : "创建" }),
-      ).toBeEnabled(),
-    );
-    expect(await dialog.findByText(".scratch/fix-login/")).toBeInTheDocument();
+    await dialog.findByText(".scratch/fix-login/");
+    expect(dialog.getByRole("button", { name: create })).toBeEnabled();
   },
 );
 
@@ -334,12 +542,12 @@ test.each([
     await user.keyboard("c");
     const dialog = within(screen.getByRole("dialog", { name: createLabel }));
     const title = dialog.getByRole("textbox", { name: titleLabel });
-    const folder = dialog.getByRole("textbox", { name: folderLabel });
-    await user.type(title, "导出看板为 CSV");
-    expect(folder).toHaveValue("csv");
-    await user.clear(title);
     await user.type(title, "修复登录");
-    expect(folder).toHaveValue("");
+    await dialog.findByText(".scratch/xiu-fu-deng-lu/");
+    await user.click(dialog.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }));
+    const folder = dialog.getByRole("textbox", { name: folderLabel });
+    expect(folder).toHaveValue("xiu-fu-deng-lu");
+    await user.clear(folder);
     await user.type(folder, "fix-login");
     await dialog.findByText(".scratch/fix-login/");
     await user.clear(title);
@@ -428,6 +636,7 @@ test.each([
       </LanguageProvider>,
     );
     await user.type(screen.getByRole("textbox", { name: titleLabel }), "修复登录");
+    await user.click(screen.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }));
     await user.type(screen.getByRole("textbox", { name: folderLabel }), "fix-login");
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(
@@ -507,7 +716,7 @@ test("Chinese create controls submit a mixed Chinese title using the existing sl
   await chooseOption(user, dialog.getByRole("combobox", { name: "里程碑（可选）" }), "First");
   expect(dialog.getByRole("combobox", { name: "里程碑（可选）" })).toHaveTextContent("First");
   await user.type(dialog.getByRole("textbox", { name: "意图（可选）" }), "Developer intent 原文");
-  expect(await dialog.findByText(".scratch/api/")).toBeInTheDocument();
+  expect(await dialog.findByText(".scratch/zhong-wen-ji-hua-api/")).toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "取消" })).toBeInTheDocument();
   await user.click(dialog.getByRole("button", { name: "创建" }));
   expect(fetch).toHaveBeenLastCalledWith(
@@ -522,7 +731,7 @@ test("Chinese create controls submit a mixed Chinese title using the existing sl
     }),
   );
   expect(onCreated).toHaveBeenCalledOnce();
-  expect(success).toHaveBeenCalledWith("工作项已创建。");
+  expect(success).toHaveBeenCalledWith("工作项已创建。 .scratch/zhong-wen-ji-hua-api/");
   success.mockRestore();
 });
 
@@ -598,7 +807,8 @@ test.each(["c", "palette", "button"])(
     const dialog = screen.getByRole("dialog", { name: "New work item" });
     expect(within(dialog).getByRole("textbox", { name: "Title" })).toHaveFocus();
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith("/api/agents/models");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "New work item" })).not.toBeInTheDocument();
   },
@@ -686,6 +896,7 @@ test.each([
   const dialog = within(screen.getByRole("dialog", { name: "New work item" }));
   await user.type(dialog.getByRole("textbox", { name: "Title" }), "Idea");
   expect(await dialog.findByRole("alert")).toHaveTextContent(reason);
+  expect(dialog.queryByText("Checking the folder name…")).not.toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
 });
 
@@ -745,11 +956,13 @@ test("stale previews cannot enable confirmation for a newer title", async () => 
   await user.clear(title);
   await user.type(title, "New");
   await waitFor(() => expect(pending).toHaveLength(2));
+  expect(dialog.getByText("Checking the folder name…")).toBeInTheDocument();
   await act(async () => pending[0](response({ slug: "old" })));
   expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
   expect(dialog.queryByText(".scratch/old/")).not.toBeInTheDocument();
   await act(async () => pending[1](response({ slug: "new" })));
   expect(await dialog.findByText(".scratch/new/")).toBeInTheDocument();
+  expect(dialog.queryByText("Checking the folder name…")).not.toBeInTheDocument();
   expect(dialog.getByRole("button", { name: "Create" })).toBeEnabled();
 });
 
@@ -770,9 +983,9 @@ test("places a preview refusal immediately after the folder field", async () => 
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Idea" } });
   const error = await screen.findByRole("alert");
   expect(error).toHaveTextContent("Work item idea already exists.");
-  expect(
-    screen.getByRole("textbox", { name: "Folder name" }).closest("label")?.nextElementSibling,
-  ).toBe(error);
+  expect(screen.getByRole("button", { name: "Edit" }).closest("div")?.nextElementSibling).toBe(
+    error,
+  );
 });
 
 test.each([
@@ -823,9 +1036,11 @@ test.each([
     target: { value: "Idea" },
   });
   const error = await screen.findByRole("alert");
-  expect(screen.getByRole("textbox", { name: field }).closest("label")?.nextElementSibling).toBe(
-    error,
-  );
+  expect(screen.queryByRole("textbox", { name: field })).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: language === "en" ? "Edit" : "编辑" }).closest("div")
+      ?.nextElementSibling,
+  ).toBe(error);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
 
@@ -860,3 +1075,32 @@ test.each(["Cancel", "Escape"])(
     await waitFor(() => expect(trigger).toHaveFocus());
   },
 );
+
+test("shows an automatic path and lets the developer edit and restore it", async () => {
+  const user = userEvent.setup();
+  fetcher();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await screen.findByText(".scratch/server-preview/");
+  expect(screen.queryByRole("textbox", { name: "Folder name" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Folder name" })).toHaveValue("server-preview");
+  await user.click(screen.getByRole("button", { name: "Restore automatic naming" }));
+  expect(screen.queryByRole("textbox", { name: "Folder name" })).not.toBeInTheDocument();
+});
+
+test("announces the folder preview without including editing actions", async () => {
+  const user = userEvent.setup();
+  fetcher();
+  render(<CreateWorkItem snapshot={snapshot()} onClose={vi.fn()} onCreated={vi.fn()} />);
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("Enter a title to preview the folder name.");
+  expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Idea");
+  await screen.findByText(".scratch/server-preview/", { exact: true });
+  expect(status).toHaveTextContent(".scratch/server-preview/");
+  expect(within(status).queryByRole("button")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(within(status).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Restore automatic naming" })).toBeInTheDocument();
+});

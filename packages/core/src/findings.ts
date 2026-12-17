@@ -14,7 +14,9 @@ export type ReviewFindings = {
   commit: string;
   findings: ReviewFinding[] | null;
   error?: string;
+  errorDetail?: string;
   rawReply?: string;
+  firstRawReply?: string;
 };
 
 export function isFindingContent(value: unknown): value is Omit<ReviewFinding, "id"> {
@@ -44,6 +46,8 @@ export function isReviewFindings(value: unknown): value is ReviewFindings {
     typeof report.commit === "string" &&
     !!report.commit.trim() &&
     (report.rawReply === undefined || typeof report.rawReply === "string") &&
+    (report.errorDetail === undefined || typeof report.errorDetail === "string") &&
+    (report.firstRawReply === undefined || typeof report.firstRawReply === "string") &&
     (report.findings === null
       ? typeof report.error === "string" && !!report.error.trim()
       : report.error === undefined &&

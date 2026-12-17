@@ -8,11 +8,15 @@
 import {
   pendingStintPermissions,
   pendingStintQuestions,
+  isPermissionLevel,
+  permissionPlanDetails,
+  settingOption,
+  stintConfigOptions,
   type AgentProfile,
   type Stint,
   type StintEvent,
 } from "@stintwork/core";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Eye } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -41,6 +45,39 @@ export function Timeline({
   ) => ReactNode;
 }) {
   const { t } = useLanguage();
+  const [catalogOptions, setCatalogOptions] = useState<ReturnType<typeof stintConfigOptions>>([]);
+  const hasSettings = stint.events.some(
+    (event) =>
+      event.type === "other" &&
+      ["settings_carried", "settings_applied"].includes(event.kind) &&
+      ["model", "reasoning_effort"].includes(String(event.update.setting)),
+  );
+  useEffect(() => {
+    if (!hasSettings) return;
+    const controller = new AbortController();
+    void fetch("/api/agents/models", { signal: controller.signal })
+      .then((response) => response.json())
+      .then((body) => {
+        const entry = body.agents?.[stint.agent];
+        const options = Array.isArray(entry?.options) ? entry.options : [];
+        const efforts =
+          entry?.effortsByModel && typeof entry.effortsByModel === "object"
+            ? Object.values(entry.effortsByModel)
+            : [];
+        setCatalogOptions(
+          stintConfigOptions([
+            {
+              type: "other",
+              kind: "config_option_update",
+              update: { configOptions: [...options, ...efforts] },
+            },
+          ]),
+        );
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [stint.agent, hasSettings]);
+  const advertised = [...stint.events].reverse().flatMap((event) => stintConfigOptions([event]));
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
@@ -56,11 +93,51 @@ export function Timeline({
       row.events[0].type === "tool_call" &&
       next?.kind === "message" &&
       next.event.type === "permission_request" &&
-      next.event.kind !== "switch_mode" &&
+      permissionPlanDetails(next.event.details) === undefined &&
       next.event.toolCallId === row.events[0].toolCallId
     )
       return null;
     if (row.kind === "message") {
+      if (
+        row.event.type === "other" &&
+        ["settings_carried", "settings_applied"].includes(row.event.kind)
+      ) {
+        const { setting, value } = row.event.update;
+        const label =
+          setting === "model"
+            ? t.stints.modelPicker.model
+            : setting === "speed"
+              ? t.stints.modelPicker.speed
+              : setting === "permissionLevel"
+                ? t.conversation.settingsPermission
+                : t.stints.modelPicker.effort;
+        const raw = String(value);
+        const optionName =
+          setting === "model" || setting === "reasoning_effort" || setting === "speed"
+            ? [...advertised, ...catalogOptions]
+                .filter((option) => settingOption([option], setting))
+                .flatMap((option) => option.options)
+                .find((option) => option.value === raw)?.name
+            : undefined;
+        const valueLabel =
+          setting === "permissionLevel" && isPermissionLevel(value)
+            ? t.stints.permissionLevels[value]
+            : setting === "speed" && raw === "on"
+              ? t.stints.modelPicker.fast
+              : setting === "speed" && raw === "off"
+                ? t.stints.modelPicker.standard
+                : setting === "reasoning_effort" && raw === "xhigh" && optionName
+                  ? "Extra High"
+                  : (optionName ?? raw);
+        return (
+          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
+            {label}: {valueLabel} ·{" "}
+            {row.event.kind === "settings_carried"
+              ? t.conversation.settingsCarried
+              : t.conversation.settingsApplied}
+          </p>
+        );
+      }
       if (row.event.type === "other" && row.event.kind === "settings_unavailable") {
         const { setting, value, currentValue, valueName, currentName } = row.event.update;
         const label =
@@ -82,7 +159,7 @@ export function Timeline({
       const previous = siblings[index - 1];
       if (
         row.event.type === "permission_request" &&
-        row.event.kind !== "switch_mode" &&
+        permissionPlanDetails(row.event.details) === undefined &&
         previous?.kind === "work-single" &&
         previous.events[0].type === "tool_call" &&
         previous.events[0].toolCallId === row.event.toolCallId
@@ -106,11 +183,29 @@ export function Timeline({
           />
         );
       }
-      if (row.event.type === "question_request" || row.event.type === "question_answer")
+      if (row.event.type === "question_request") {
+        const requestId = row.event.requestId;
+        if (
+          stint.events.some(
+            (event) => event.type === "question_answer" && event.requestId === requestId,
+          )
+        )
+          return null;
+      }
+      if (row.event.type === "question_request" || row.event.type === "question_answer") {
+        const requestId = row.event.requestId;
         return (
           <QuestionEntry
             key={`${row.event.type}:${row.event.requestId}:${index}`}
             event={row.event}
+            request={
+              row.event.type === "question_answer"
+                ? stint.events.find(
+                    (event): event is Extract<StintEvent, { type: "question_request" }> =>
+                      event.type === "question_request" && event.requestId === requestId,
+                  )
+                : undefined
+            }
             waiting={
               row.event.type === "question_request" &&
               !replay &&
@@ -122,6 +217,7 @@ export function Timeline({
             }
           />
         );
+      }
       const afterWork =
         previous?.kind === "work-live" ||
         previous?.kind === "work-toggle" ||

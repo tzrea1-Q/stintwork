@@ -16,6 +16,7 @@ export function useModelCatalog({
   agent,
   advertisedLength,
   onView,
+  defer = false,
 }: {
   fixedAgent: boolean;
   open: boolean;
@@ -23,6 +24,7 @@ export function useModelCatalog({
   agent: string;
   advertisedLength: number;
   onView: (agent: string) => void;
+  defer?: boolean;
 }) {
   const labels = useLanguage().t.stints.modelPicker;
   const [catalogReady, setCatalogReady] = useState(false);
@@ -74,7 +76,7 @@ export function useModelCatalog({
     [labels.failed, labels.loginRequired, labels.missingCli],
   );
   useEffect(() => {
-    if ((fixedAgent && !open) || readCatalog.current) return;
+    if (((fixedAgent || defer) && !open) || readCatalog.current) return;
     readCatalog.current = true;
     void (async () => {
       try {
@@ -87,7 +89,7 @@ export function useModelCatalog({
         setCatalogReady(true);
       }
     })();
-  }, [fixedAgent, open]);
+  }, [fixedAgent, open, defer]);
   function browse(agent: string) {
     loadGeneration.current++;
     setDownload(undefined);

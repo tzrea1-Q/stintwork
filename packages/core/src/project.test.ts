@@ -305,6 +305,43 @@ test("local stint history is associated only with a validated GitHub identity", 
   ).toHaveLength(1);
 });
 
+test("bound GitHub items use workflow titles when present and otherwise keep the issue title", () => {
+  const github = {
+    repository: "Example/Project",
+    repositoryId: "R_test",
+    scanned: 1,
+    cursor: null,
+    complete: true,
+    pages: [],
+    warnings: [],
+    items: [
+      {
+        id: "I_1",
+        number: 1,
+        title: "Issue title",
+        url: "https://github.com/Example/Project/issues/1",
+        complete: true,
+        bound: true,
+      },
+    ],
+  };
+  const files = (workflow: string) =>
+    createMemoryRepoFiles({
+      "docs/agents/issue-tracker.md": "# Issue tracker: GitHub",
+      ".stintwork/github/example/project/1/workflow.yaml": workflow,
+    });
+  expect(
+    indexProject(files("workflow: feature\nstage: clarify\ntitle: 创建标题\n"), {
+      name: "project",
+      github,
+    }).workItems[0].title,
+  ).toBe("创建标题");
+  expect(
+    indexProject(files("workflow: feature\nstage: clarify\n"), { name: "project", github })
+      .workItems[0].title,
+  ).toBe("Issue title");
+});
+
 test("GitHub ticket snapshots preserve status and dependency information", () => {
   const files = createMemoryRepoFiles({
     "docs/agents/issue-tracker.md": "# Issue tracker: GitHub",

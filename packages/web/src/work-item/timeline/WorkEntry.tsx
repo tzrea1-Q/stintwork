@@ -33,8 +33,10 @@ type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edi
 export function QuestionEntry({
   event,
   waiting = false,
+  request,
 }: {
   waiting?: boolean;
+  request?: Extract<StintEvent, { type: "question_request" }>;
   event: Extract<StintEvent, { type: "question_request" | "question_answer" }>;
 }) {
   const { t } = useLanguage();
@@ -43,7 +45,7 @@ export function QuestionEntry({
       ? `${t.conversation.inputRequested} · ${event.message}`
       : event.outcome === "expired"
         ? t.conversation.inputExpired
-        : `${t.conversation.inputAnswered} · ${
+        : `${t.conversation.inputAnswered} · ${event.outcome === "accept" || event.outcome === "decline" ? `${t.conversation.developer} · ` : ""}${
             event.outcome === "accept"
               ? Object.values(event.answers)
                   .map((answer) => (Array.isArray(answer) ? answer.join(", ") : String(answer)))
@@ -66,6 +68,11 @@ export function QuestionEntry({
   return (
     <div className="flex min-h-(--conversation-row-height) min-w-0 items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
       <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+      {request && (
+        <span>
+          {t.conversation.inputRequested} · {request.message} ·{" "}
+        </span>
+      )}
       <span>{label}</span>
     </div>
   );

@@ -53,7 +53,7 @@ export function requestPanelFixture() {
   item.column = "clarify";
   item.activeStint = pending;
   item.stints = [summarizeStint(pending)];
-  return { snapshot, pending };
+  return { snapshot, pending, liveQueue: ["permission", "close-stage"] };
 }
 
 export function finishRequestPanel(

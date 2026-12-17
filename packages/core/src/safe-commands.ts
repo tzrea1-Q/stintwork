@@ -38,10 +38,10 @@ function checkPaths(words: string[]): string[] | null {
       args = args.slice(1);
     if (args[0] === "run")
       return args.length === 2 &&
-        ["test", "lint", "typecheck", "format:check", "build"].includes(args[1])
+        ["test", "lint", "typecheck", "format:check", "build", "smoke:package"].includes(args[1])
         ? []
         : null;
-    if (["test", "lint", "typecheck", "format:check", "build"].includes(args[0]))
+    if (["test", "lint", "typecheck", "format:check", "build", "smoke:package"].includes(args[0]))
       return args.length === 1 ? [] : null;
     if (args[0] === "exec") args = args.slice(1);
     [binary, ...args] = args;
@@ -69,6 +69,8 @@ function checkPaths(words: string[]): string[] | null {
 function commandPaths(words: string[]): string[] | null {
   const [binary, ...args] = words;
   if (binary === "echo") return [];
+  if (binary === "tee")
+    return args.length && args.every((arg) => !arg.startsWith("-")) ? args : null;
   if (
     args.length === 1 &&
     ((args[0] === "--version" && ["node", "pnpm", "git"].includes(binary)) ||
@@ -101,7 +103,10 @@ function commandPaths(words: string[]): string[] | null {
   return checkPaths(words);
 }
 
-export function safeCommandPaths(command: unknown): string[] | null {
+export function safeCommandPaths(
+  command: unknown,
+  temporaryDirectories: readonly string[] = [],
+): string[] | null {
   const forbidden = /[\p{Cc}$`~\\(){}*?[\]#]/u;
   if (Array.isArray(command))
     return command.length > 0 &&
@@ -116,10 +121,11 @@ export function safeCommandPaths(command: unknown): string[] | null {
     forbidden.test(command.replaceAll("$?", ""))
   )
     return null;
-  const tokens = /2>&1(?= |\||&&|;|$)|(?:[^ "'|&<>;]+|"[^"\n]*"|'[^'\n]*')+|&&|\||;/gy;
+  const tokens = /2>&1(?= |\||&&|;|$)|2>>|2>|>>|>|(?:[^ "'|&<>;]+|"[^"\n]*"|'[^'\n]*')+|&&|\||;/gy;
   const paths: string[] = [];
   let words: string[] = [];
   let stderrRedirected = false;
+  let redirect = false;
   let offset = 0;
   while (offset < command.length) {
     if (command[offset] === " ") {
@@ -130,7 +136,17 @@ export function safeCommandPaths(command: unknown): string[] | null {
     const token = tokens.exec(command)?.[0];
     if (!token) return null;
     offset = tokens.lastIndex;
-    if (token === "&&" || token === "|" || token === ";") {
+    if (redirect) {
+      if (/^(?:2>>|2>|>>|>|&&|\||;|2>&1)$/.test(token)) return null;
+      const target = token.replace(/"([^"]*)"|'([^']*)'/g, "$1$2");
+      if (!temporaryDirectories.some((root) => target.startsWith(`${root.replace(/\/$/, "")}/`)))
+        return null;
+      paths.push(target);
+      redirect = false;
+    } else if (token === ">" || token === ">>" || token === "2>" || token === "2>>") {
+      if (!words.length || stderrRedirected) return null;
+      redirect = true;
+    } else if (token === "&&" || token === "|" || token === ";") {
       const targets = commandPaths(words);
       if (targets === null) return null;
       paths.push(...targets);
@@ -149,6 +165,7 @@ export function safeCommandPaths(command: unknown): string[] | null {
       words.push(token.replace(/"([^"]*)"|'([^']*)'/g, "$1$2"));
     }
   }
+  if (redirect) return null;
   const targets = commandPaths(words);
   return targets === null ? null : [...paths, ...targets];
 }

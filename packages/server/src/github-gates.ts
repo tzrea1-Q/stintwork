@@ -9,7 +9,7 @@ import {
   githubTicketsDependencyReady,
   orderTickets,
   gateReadiness,
-  stageUnresolvedHandoff,
+  failedChecksApproval,
   evidenceStale,
   workflowGate,
   readWorkflow,
@@ -35,6 +35,7 @@ import { saveGithubWorkflow } from "./workflow-writes.js";
 import { resolveGithubWorkflow } from "./github-snapshot.js";
 import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
+import { gateClosingSet } from "./close-stage-proposals.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 
 export async function verifyGithubGateIdentity(
@@ -306,6 +307,10 @@ export function addGithubGateRoutes(
           );
         if (action === "approve" && current !== stage.id) return refuse("gate.notCurrentStage");
         let unresolved: string | undefined;
+        let failedChecks:
+          | { reason: string; checks: { name: string; commit: string }[] }
+          | undefined;
+        let evidenceHead: string | undefined;
         if (action === "approve") {
           const snapshot = getSnapshot();
           const workItem = snapshot.workItems.find((entry) => entry.slug === slug);
@@ -313,14 +318,25 @@ export function addGithubGateRoutes(
           else if (stage.column === "clarify") readMemoryProposals(project.files, snapshot);
           if (!workItem || workItem.stage !== stage.id) return refuse("gate.notCurrentStage");
           const gate = gateReadiness({ ...workItem, gateWriteActive: false }, workflows);
-          if (!gate.ready) {
+          const exception =
+            stage.gate === "evidence" && "failedChecksReason" in body
+              ? failedChecksApproval(workItem, gate, body.failedChecksReason)
+              : undefined;
+          if (exception && "code" in exception)
+            return context.json({ code: exception.code, conditions: gate.conditions }, 409);
+          if (exception && "checks" in exception) failedChecks = exception;
+          if (failedChecks) evidenceHead = workItem.headCommit;
+          if (!gate.ready && !failedChecks) {
             refresh();
             return context.json(
               coreTextWire({ reason: gate.reason, conditions: gate.conditions }),
               409,
             );
           }
-          unresolved = stageUnresolvedHandoff(workItem, stage.id);
+          unresolved =
+            gateClosingSet(workItem, workflows)
+              .unresolvedItems.map((entry) => entry.unresolved)
+              .join("\n") || undefined;
           if (unresolved && (!("confirmUnresolved" in body) || body.confirmUnresolved !== true))
             return context.json(
               { reason: unresolved, reasonCode: "unresolved-confirmation-required", unresolved },
@@ -456,6 +472,8 @@ export function addGithubGateRoutes(
         const head = () =>
           execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim();
         const commit = head();
+        if (failedChecks && evidenceHead !== commit)
+          return context.json({ code: "evidence-stale" }, 409);
         if (commit !== body.reviewedHead) return refuse("gate.headChanged");
         let by = "Developer";
         try {
@@ -472,6 +490,7 @@ export function addGithubGateRoutes(
           at: new Date().toISOString(),
           commit,
           ...(unresolved ? { unresolvedConfirmed: true as const } : {}),
+          ...(failedChecks ? { failedChecks } : {}),
           remote: { version: 3 as const, parentId: item.id, digest: observed },
         };
         const workflowCommit = await saveGithubWorkflow(
@@ -498,7 +517,11 @@ export function addGithubGateRoutes(
               workflows,
             );
           },
-          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}`,
+          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
+            failedChecks
+              ? `\n\nFailed checks: ${JSON.stringify(failedChecks.checks)}\nReason: ${JSON.stringify(failedChecks.reason)}`
+              : ""
+          }`,
         );
         const parent = execFileSync("git", ["rev-parse", `${workflowCommit}^`], {
           cwd: directory,

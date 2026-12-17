@@ -27,7 +27,10 @@ export type EvidenceContext = {
 /** Only the latest Review stint supplies current evidence; older stints remain history. */
 export function latestReviewStint(stints: readonly StintSummary[], stageId = "review") {
   return (
-    stints.find(({ stage, status }) => stage === stageId && status !== "preparation-failed") ?? null
+    stints.find(
+      ({ stage, status, kind }) =>
+        stage === stageId && status !== "preparation-failed" && kind !== "fix",
+    ) ?? null
   );
 }
 
@@ -56,6 +59,38 @@ export type ReviewGateCondition = {
   action: CoreText;
 };
 
+export function failedChecksApproval(
+  item: ProjectSnapshot["workItems"][number],
+  gate: { reason: CoreText | null; conditions: { id: string; ready: boolean }[] },
+  reason: unknown,
+): { code: string } | { reason: string; checks: { name: string; commit: string }[] } {
+  if (gate.conditions.some((condition) => condition.id === "findings" && !condition.ready))
+    return { code: "findings-undecided" };
+  if (gate.conditions.some((condition) => condition.id === "freshness" && !condition.ready))
+    return { code: "evidence-stale" };
+  const unmet = gate.conditions.filter((condition) => !condition.ready);
+  const results = (item.checkCommands ?? []).map((command) =>
+    item.checks?.find((check) => check.name === command.name && check.command === command.command),
+  );
+  if (
+    gate.reason?.code !== "gate.runChecks" ||
+    unmet.length !== 1 ||
+    unmet[0].id !== "checks" ||
+    item.checkExecution?.endedAt === null ||
+    !results.some((result) => result?.status === "failed") ||
+    results.some((result) => result?.status !== "failed" && result?.status !== "passed")
+  )
+    return { code: "failed-checks-not-eligible" };
+  if (typeof reason !== "string" || !reason.trim())
+    return { code: "failed-checks-reason-required" };
+  return {
+    reason: reason.trim(),
+    checks: results.flatMap((result) =>
+      result?.status === "failed" ? [{ name: result.name, commit: result.commit }] : [],
+    ),
+  };
+}
+
 export function reviewGateConditions(
   item: ProjectSnapshot["workItems"][number],
   stageReason: CoreText | null,
@@ -67,62 +102,112 @@ export function reviewGateConditions(
       (result) => result.name === command.name && result.command === command.command,
     ),
   );
+  const undecided = report?.findings?.filter(
+    (finding) =>
+      !item.reviewDecisions?.some(
+        (decision) =>
+          decision.kind === "finding" &&
+          decision.id === finding.id &&
+          (decision.status === "resolved" || decision.status === "accepted"),
+      ),
+  );
+  const failedChecks = checks.filter((result) => result?.status === "failed");
+  // ponytail: recognise common test summaries only; use structured reporter output when available.
+  const failedCount =
+    failedChecks.length === 1
+      ? /(?:\btests:?\s+(\d+)\s+failed\b|\b(\d+)\s+failing tests?\b)/i.exec(
+          failedChecks[0]?.outputExcerpt ?? "",
+        )
+      : null;
+  const reviewReady = stageReason === null && report?.findings != null;
+  const checksReady =
+    item.checkCommands !== undefined &&
+    item.checkExecution?.endedAt !== null &&
+    checks.every((result) => result?.status === "passed");
+  const fresh =
+    !!item.headCommit &&
+    !item.reviewEvidenceError &&
+    !!report &&
+    !evidenceStale(item, report.commit) &&
+    checks.every((result) => !!result && !evidenceStale(item, result.commit));
+  const memoryReady = !item.reviewEvidenceError && item.memoryProposals?.length === 0;
+  const unhandledRisks = item.riskyPaths?.filter(
+    (risk) => !riskyPathAccepted(risk, item.reviewDecisions),
+  );
+  const risksReady = !item.reviewEvidenceError && unhandledRisks?.length === 0;
   const conditions: ReviewGateCondition[] = [
     {
       id: "review",
-      label: coreText({ code: "gate.reviewFinished" }),
-      ready: stageReason === null && report?.findings != null,
+      label: coreText({
+        code: reviewReady
+          ? "gate.reviewFinished"
+          : report?.findings == null
+            ? "gate.findingsMissing"
+            : "gate.reviewMissing",
+      }),
+      ready: reviewReady,
       action: stageReason ?? coreText({ code: "gate.recordFindings" }),
     },
     {
       id: "findings",
-      label: coreText({ code: "gate.findingsDecided" }),
-      ready:
-        report?.findings?.every((finding) =>
-          item.reviewDecisions?.some(
-            (decision) =>
-              decision.kind === "finding" &&
-              decision.id === finding.id &&
-              (decision.status === "resolved" || decision.status === "accepted"),
-          ),
-        ) ?? false,
+      label: undecided?.length
+        ? coreText({ code: "gate.findingsUndecided", params: { count: String(undecided.length) } })
+        : coreText({ code: undecided ? "gate.findingsDecided" : "gate.findingsMissing" }),
+      ready: undecided?.length === 0,
       action: coreText({ code: "gate.decideFindings" }),
     },
     {
       id: "checks",
-      label: coreText({ code: "gate.checksPassing" }),
-      ready:
-        item.checkCommands !== undefined &&
-        item.checkExecution?.endedAt !== null &&
-        checks.every((result) => result?.status === "passed"),
+      label:
+        failedCount && Number(failedCount[1] ?? failedCount[2]) > 0
+          ? coreText({
+              code: "gate.checksFailedTests",
+              params: {
+                name: failedChecks[0]?.name ?? "",
+                count: failedCount[1] ?? failedCount[2],
+              },
+            })
+          : failedChecks.length
+            ? coreText({
+                code: "gate.checksFailedNames",
+                params: { names: failedChecks.map((check) => check?.name).join(", ") },
+              })
+            : coreText({ code: checksReady ? "gate.checksPassing" : "gate.checksMissing" }),
+      ready: checksReady,
       action: coreText({ code: "gate.runChecks" }),
     },
     {
       id: "freshness",
-      label: coreText({ code: "gate.evidenceFresh" }),
-      ready:
-        !!item.headCommit &&
-        !item.reviewEvidenceError &&
-        !!report &&
-        !evidenceStale(item, report.commit) &&
-        checks.every((result) => !!result && !evidenceStale(item, result.commit)),
+      label: coreText({ code: fresh ? "gate.evidenceFresh" : "gate.evidenceStale" }),
+      ready: fresh,
       action:
         (item.reviewEvidenceError ? { text: item.reviewEvidenceError } : null) ??
         coreText({ code: "gate.refreshEvidence" }),
     },
     {
       id: "memory",
-      label: coreText({ code: "gate.memoryDecided" }),
-      ready: !item.reviewEvidenceError && item.memoryProposals?.length === 0,
+      label: memoryReady
+        ? coreText({ code: "gate.memoryDecided" })
+        : item.memoryProposals?.length
+          ? coreText({
+              code: "gate.memoryPending",
+              params: { count: String(item.memoryProposals.length) },
+            })
+          : coreText({ code: "gate.memoryUnavailable" }),
+      ready: memoryReady,
       action: coreText({ code: "gate.decideMemory" }),
     },
     {
       id: "risky-paths",
-      label: coreText({ code: "gate.riskyPathsHandled" }),
-      ready:
-        !item.reviewEvidenceError &&
-        item.riskyPaths !== undefined &&
-        item.riskyPaths.every((risk) => riskyPathAccepted(risk, item.reviewDecisions)),
+      label: risksReady
+        ? coreText({ code: "gate.riskyPathsHandled" })
+        : unhandledRisks?.length
+          ? coreText({
+              code: "gate.riskyPathsPending",
+              params: { count: String(unhandledRisks.length) },
+            })
+          : coreText({ code: "gate.riskyPathsUnavailable" }),
+      ready: risksReady,
       action: coreText({ code: "gate.handleRiskyPaths" }),
     },
   ];

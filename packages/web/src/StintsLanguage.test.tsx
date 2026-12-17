@@ -143,7 +143,6 @@ test("Chinese resume brief uses glossary permission names and preserves the prom
     expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-  await user.keyboard("{Escape}");
   await choosePermission(user, sheet, "问询");
   const requests = vi.mocked(fetch).mock.calls.length;
   act(() => changeLanguage("en"));

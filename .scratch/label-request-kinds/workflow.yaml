@@ -1,0 +1,5 @@
+title: 在请求区标注请求类型
+workflow: feature
+stage: clarify
+intent: 请求区现在只显示请求内容，比如记忆提案只显示 `GLOSSARY.md`，看不出这是哪类请求。给每类请求（权限、代理提问、结束
+  stint、记忆提案、阶段审批）加上类型标签，中英文都要有。

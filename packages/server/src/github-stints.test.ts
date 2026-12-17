@@ -249,6 +249,7 @@ async function setup(
   return {
     root,
     git,
+    app,
     preview,
     start,
     startStage: () =>
@@ -313,6 +314,64 @@ test.each(["older-ready", "older-blocked"] as const)(
     expect(fixture.github.items[0].detail?.tickets[0].blocked).toBe(order === "older-ready");
   },
 );
+
+test.each(["stale", "incomplete", "ambiguous", "unknown"] as const)(
+  "GitHub close-stage preview pauses for %s ticket detail",
+  async (state) => {
+    const fixture = await setup({}, "tickets", true);
+    const detail = await readGithubTickets(fixture.root, "Example/Project", "I_1", 1);
+    fixture.github.items[0].detail = {
+      ...detail,
+      tickets: detail.tickets.map((ticket) => ({ ...ticket, labels: ["ready-for-agent"] })),
+      fetchedAt: new Date().toISOString(),
+    };
+    fixture.source.refresh();
+    const preview = async () =>
+      (await fixture.app.request("/api/work-items/github-1/close-stage")).json();
+    expect((await preview()).next).toMatchObject({
+      stage: "implement",
+      ticket: 2,
+      willStart: true,
+    });
+    if (state === "stale") fixture.github.items[0].detailFailed = true;
+    else if (state === "unknown") delete fixture.github.items[0].detail;
+    else {
+      const cached = fixture.github.items[0].detail;
+      if (!cached) throw new Error("missing cached detail");
+      cached.complete = false;
+      if (state === "ambiguous") cached.warnings = ["Issue #2: text blockers unknown."];
+    }
+    fixture.source.refresh();
+    expect((await preview()).next).toEqual({
+      stage: "implement",
+      agent: null,
+      willStart: false,
+      reason: "tracker-unavailable",
+    });
+    expect(indexStints(createNodeRepoFiles(fixture.root)).stints).toHaveLength(0);
+  },
+);
+
+test("GitHub sequence resume refuses stale ticket detail without starting a stint", async () => {
+  const fixture = await setup({}, "implement", true);
+  await ensureWorktree(fixture.root, "github-1");
+  const detail = await readGithubTickets(fixture.root, "Example/Project", "I_1", 1);
+  fixture.github.items[0].detail = {
+    ...detail,
+    tickets: detail.tickets.map((ticket) => ({ ...ticket, labels: ["ready-for-agent"] })),
+    fetchedAt: new Date().toISOString(),
+  };
+  fixture.github.items[0].detailFailed = true;
+  fixture.source.refresh();
+  const response = await fixture.app.request("/api/work-items/github-1/sequence/resume", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ state: "paused", reason: "tracker-unavailable" });
+  expect(indexStints(createNodeRepoFiles(fixture.root)).stints).toHaveLength(0);
+});
 
 test("newer failed detail keeps stale state and refuses an older start", async () => {
   const fixture = await setup();
@@ -893,6 +952,7 @@ test("GitHub revalidation failure remains in history after the start response", 
   const original = briefPreview.prepareStintBrief;
   const revalidate = vi.spyOn(briefPreview, "prepareStintBrief");
   revalidate
+    .mockImplementationOnce(original)
     .mockImplementationOnce(original)
     .mockRejectedValueOnce(new Error("GitHub revalidation failed"));
   try {

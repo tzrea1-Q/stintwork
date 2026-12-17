@@ -56,6 +56,7 @@ export type GithubBriefSource = {
 };
 
 import { readProjectLanguage } from "./project-language.js";
+import { chosenModelAgent, chosenModelChoice } from "./next-start-settings.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function addBriefPreviewRoute(
@@ -81,7 +82,14 @@ export function addBriefPreviewRoute(
     refresh();
     if ("reason" in result)
       return context.json(coreTextWire({ reason: result.reason }), result.status);
-    return context.json(coreTextWire(result.brief));
+    const choice = chosenModelChoice(
+      indexStints(readProjectFiles().files).stints.filter(
+        (stint) => stint.workItem === context.req.param("slug"),
+      ),
+    );
+    return context.json(
+      coreTextWire({ ...result.brief, ...(choice ? { modelChoice: choice } : {}) }),
+    );
   });
   app.get("/api/work-items/:slug/tickets/:ticket/brief-preview", async (context) => {
     context.header("Cache-Control", "no-store");
@@ -99,7 +107,14 @@ export function addBriefPreviewRoute(
     refresh();
     if ("reason" in result)
       return context.json(coreTextWire({ reason: result.reason }), result.status);
-    return context.json(coreTextWire(result.brief));
+    const choice = chosenModelChoice(
+      indexStints(readProjectFiles().files).stints.filter(
+        (stint) => stint.workItem === context.req.param("slug"),
+      ),
+    );
+    return context.json(
+      coreTextWire({ ...result.brief, ...(choice ? { modelChoice: choice } : {}) }),
+    );
   });
 }
 
@@ -112,6 +127,7 @@ export async function prepareStintBrief(
   chosenAgent?: string,
   chosenLevel?: PermissionLevel,
   githubSource?: GithubBriefSource,
+  fix?: { noteId: string } | { reviewStintId: string; findingIds: string[] },
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -310,7 +326,11 @@ export async function prepareStintBrief(
     };
   if (!stage) return { reason: coreText({ code: "server.stageNotFound" }), status: 409 as const };
   const agent =
-    chosenAgent ?? stageAgent(workItem, stage.id, [...registry.values()], snapshot.workflows);
+    chosenAgent ??
+    chosenModelAgent(
+      indexStints(project.files).stints.filter((stint) => stint.workItem === slug),
+    ) ??
+    stageAgent(workItem, stage.id, [...registry.values()], snapshot.workflows);
   const registered = registry.get(agent);
   if (registered) await refreshAgentAvailability(registered);
   let permissionLevel: PermissionLevel;
@@ -352,7 +372,7 @@ export async function prepareStintBrief(
   let reviewNotes: DeveloperNote[];
   try {
     reviewNotes =
-      stage.column === "implement"
+      stage.column === "implement" || fix
         ? parseReviewDeveloperNotes(files.read(`.scratch/${slug}/review.yaml`))
         : [];
   } catch (error) {
@@ -362,12 +382,21 @@ export async function prepareStintBrief(
     language: readProjectLanguage(root) ?? "en",
     files,
     workItem,
-    stage,
+    stage: fix
+      ? {
+          ...stage,
+          ...snapshot.workflows[workItem.workflow].stages.find(
+            (entry) => entry.column === "implement",
+          ),
+          id: stage.id,
+          name: stage.name,
+        }
+      : stage,
     ticket,
     lastHandoff: previous?.handoff,
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
-      reviewNotes,
+      fix ? reviewNotes.filter((note) => "noteId" in fix && note.id === fix.noteId) : reviewNotes,
     ),
     checkpointCommit,
     changedPaths,
@@ -405,9 +434,23 @@ export async function prepareStintBrief(
       agent,
       permissionLevel,
       warnings: policy?.warnings ?? [],
-      ...(stage.gate === "evidence"
+      ...(stage.gate === "evidence" && !fix
         ? {
             prompt: `${brief.prompt}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
+          }
+        : {}),
+      ...(fix && "reviewStintId" in fix
+        ? {
+            prompt: `${brief.prompt}\n\n## Review findings\nFrom review — address these findings in ${snapshot.workflows[workItem.workflow].stages.find((entry) => entry.column === "implement")?.name ?? "implementation"}:\n\n${(
+              workItem.stints.find((stint) => stint.id === fix.reviewStintId)?.findings?.findings ??
+              []
+            )
+              .filter((finding) => fix.findingIds.includes(finding.id))
+              .map(
+                (finding) =>
+                  `### ${finding.title}\nFinding ${finding.id} · ${finding.axis} · ${finding.severity}\n${finding.path}:${finding.line}\n${finding.body}`,
+              )
+              .join("\n\n")}`,
           }
         : {}),
     },

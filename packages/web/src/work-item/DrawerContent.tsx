@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { stageAgent } from "@stintwork/core";
+import { agentName } from "../agent-name";
 import { m } from "motion/react";
 import { ChecksPanel } from "../ChecksPanel";
 import { ReviewOverlay } from "../ReviewOverlay";
@@ -25,6 +27,7 @@ export function DrawerContent({ state }: { state: DrawerState }) {
     activeTab,
     changeTab,
   } = state;
+  const implementationStage = state.workflow.stages.find((stage) => stage.column === "implement");
   return (
     <>
       <Header state={state} />
@@ -57,8 +60,20 @@ export function DrawerContent({ state }: { state: DrawerState }) {
           open={reviewOpen}
           onExitComplete={() => setReviewMounted(false)}
           reviewStageId={reviewStageId}
+          target={state.reviewTarget}
           item={item}
-          onClose={() => setReviewOpen(false)}
+          fixAgent={
+            implementationStage
+              ? agentName(
+                  stageAgent(item, implementationStage.id, state.agents, state.workflows),
+                  state.agents,
+                )
+              : undefined
+          }
+          onClose={() => {
+            setReviewOpen(false);
+            state.setReviewTarget(undefined);
+          }}
           checks={<ChecksPanel item={item} shipPaused={shipPaused} />}
         />
       )}

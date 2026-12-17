@@ -13,13 +13,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentRegistry } from "@stintwork/agents";
+import {
+  createAgentRegistry,
+  type RegisteredAgent,
+  readExecutableIdentity,
+  systemProcesses,
+} from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
 import { type ProjectSnapshot, parseRoadmap } from "@stintwork/core";
 import { ensureWorktree } from "@stintwork/git";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createProjectServer } from "./index.js";
+import { readStartIntent, writeStartIntent } from "./next-start.js";
 
 const roadmap =
   "# Roadmap\nHand-written introduction.\n\n## First\nId: first\nStatus: active\nOwner: Developer\n\nNotes remain.\n";
@@ -32,7 +38,7 @@ function git(root: string, ...args: string[]) {
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
-function fixture() {
+function fixture(secondModel = false) {
   const parent = mkdtempSync(join(tmpdir(), "stintwork-create-"));
   const root = join(parent, "project");
   mkdirSync(join(root, ".stintwork"), { recursive: true });
@@ -45,32 +51,221 @@ function fixture() {
   git(root, "config", "user.email", "tests@example.invalid");
   git(root, "add", ".");
   git(root, "commit", "-qm", "Fixture");
-  const project = createProjectServer(root, join(root, "web"), {
-    agentRegistry: createAgentRegistry([
-      {
-        ...fakeAgentProfiles.codex,
-        launch: createFakeAgentLauncher(
-          [
-            {
-              type: "expect-prompt",
-              includes: "What the developer asked for:\nKeep the current look.",
-            },
-            { type: "expect-prompt", includes: ".scratch/new-idea/" },
-            { type: "message", text: "Intent received." },
-          ],
-          [
-            {
-              type: "message",
-              text: "## Where I stopped\nClarified the idea.\n## Unresolved\nNone\n## Suggested next\nWrite the spec.",
-            },
-          ],
-        ),
+  const agent: RegisteredAgent = {
+    ...fakeAgentProfiles.codex,
+    launch: createFakeAgentLauncher(
+      [
+        {
+          type: "expect-prompt",
+          includes: "What the developer asked for:\nKeep the current look.",
+        },
+        { type: "expect-prompt", includes: ".scratch/new-idea/" },
+        { type: "message", text: "Intent received." },
+      ],
+      [
+        {
+          type: "message",
+          text: "## Where I stopped\nClarified the idea.\n## Unresolved\nNone\n## Suggested next\nWrite the spec.",
+        },
+      ],
+      { settingsControls: true },
+    ),
+  };
+  const claude = {
+    ...fakeAgentProfiles.claude,
+    launch: createFakeAgentLauncher(
+      [],
+      [
+        {
+          type: "message",
+          text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nSpec",
+        },
+      ],
+      { settingsControls: true, profile: "claude" },
+    ),
+  };
+  const registry = createAgentRegistry(secondModel ? [agent, claude] : [agent]);
+  const modelCatalogPath = join(parent, "catalog.json");
+  writeFileSync(
+    modelCatalogPath,
+    JSON.stringify({
+      codex: {
+        options: [
+          {
+            id: "model",
+            name: "Model",
+            type: "select",
+            currentValue: "model-a",
+            options: (secondModel ? ["model-a"] : ["model-a", "model-b"]).map((value) => ({
+              value,
+              name: value,
+            })),
+          },
+          {
+            id: "reasoning_effort",
+            name: "Effort",
+            type: "select",
+            currentValue: "low",
+            options: ["low", "high"].map((value) => ({ value, name: value })),
+          },
+          {
+            id: "fast-mode",
+            name: "Speed",
+            type: "select",
+            currentValue: "off",
+            options: ["off", "on"].map((value) => ({ value, name: value })),
+          },
+        ],
+        effortsByModel: {},
       },
-    ]),
+      claude: {
+        options: [
+          {
+            id: "model",
+            name: "Model",
+            type: "select",
+            currentValue: "model-b",
+            options: [{ value: "model-b", name: "Claude model" }],
+          },
+        ],
+        effortsByModel: {},
+      },
+    }),
+  );
+  const project = createProjectServer(root, join(root, "web"), {
+    agentRegistry: registry,
+    modelCatalogPath,
   });
   fixtures.push({ parent, project });
-  return { root, project };
+  return { root, project, agent, registry, parent };
 }
+
+test("creation with a second agent's model carries that agent and model to the next stage", async () => {
+  const { project } = fixture(true);
+  const post = (path: string, body: unknown) =>
+    project.app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const created = await action(project, {
+    title: "New Idea",
+    workflow: "feature",
+    start: { model: "model-b", startId: "model-choice" },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+  expect((await created.json()).nextStart).toMatchObject({
+    agent: "claude",
+    settings: { model: "model-b" },
+  });
+  await expect
+    .poll(
+      async () => {
+        const intent = await (
+          await project.app.request("/api/work-items/new-idea/next-start")
+        ).json();
+        return { state: intent?.state, lastFailure: intent?.lastFailure ?? null };
+      },
+      { timeout: 10000 },
+    )
+    .toEqual({ state: "started", lastFailure: null });
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/project")).json()).workItems.find(
+          (item: { slug: string }) => item.slug === "new-idea",
+        )?.activeStint?.waiting,
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  const preview = await (await project.app.request("/api/work-items/new-idea/close-stage")).json();
+  expect(preview.next).toMatchObject({ stage: "spec", agent: "claude" });
+  const approved = await post("/api/work-items/new-idea/close-stage", {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+  });
+  expect(approved.status, await approved.clone().text()).toBe(200);
+  await expect
+    .poll(
+      async () => await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+      { timeout: 10000 },
+    )
+    .toMatchObject({
+      agent: "claude",
+      settings: { model: "model-b" },
+      targetStage: "spec",
+      state: "started",
+    });
+});
+
+test("a work item without a model choice starts the next stage with its configured agent", async () => {
+  const { root, project } = fixture(true);
+  mkdirSync(join(root, ".stintwork/workflows"), { recursive: true });
+  writeFileSync(
+    join(root, ".stintwork/workflows/feature.yaml"),
+    `id: feature
+name: Feature
+defaultAgent: codex
+stages:
+  - { id: clarify, name: Clarify, column: clarify, skill: /clarify, gate: manual }
+  - { id: spec, name: Spec, column: spec, skill: /spec, gate: manual, agent: claude }
+  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }
+`,
+  );
+  git(root, "add", ".stintwork/workflows/feature.yaml");
+  git(root, "commit", "-qm", "Configure workflow");
+  const created = await action(project, {
+    title: "New Idea",
+    workflow: "feature",
+    intent: "Keep the current look.",
+    start: { agent: "codex", startId: "no-choice" },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/project")).json()).workItems.find(
+          (item: { slug: string }) => item.slug === "new-idea",
+        )?.activeStint?.waiting,
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  const preview = await (await project.app.request("/api/work-items/new-idea/close-stage")).json();
+  expect(preview.next).toMatchObject({ stage: "spec", agent: "claude" });
+  const approved = await project.app.request("/api/work-items/new-idea/close-stage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ decisions: {}, previewHashes: {}, unresolvedConfirmed: false }),
+  });
+  expect(approved.status, await approved.clone().text()).toBe(200);
+  await expect
+    .poll(
+      async () => await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+      { timeout: 10000 },
+    )
+    .toMatchObject({ agent: "claude", targetStage: "spec" });
+});
+
+test("a selected second agent requiring sign-in keeps the authorized creation start", async () => {
+  const { project, registry } = fixture(true);
+  const agent = registry.get("claude");
+  expect(agent).toBeDefined();
+  if (!agent) throw new Error("Missing Claude fixture");
+  agent.availability = { available: false, canStart: true, kind: "login-required" };
+  const created = await action(project, {
+    title: "New Idea",
+    workflow: "feature",
+    start: { model: "model-b", startId: "login-choice" },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+  await expect
+    .poll(
+      async () => await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+      { timeout: 10000 },
+    )
+    .toMatchObject({ agent: "claude", state: "failed", lastFailure: { code: "login-required" } });
+});
 function action(
   project: ReturnType<typeof createProjectServer>,
   input: unknown = {
@@ -88,6 +283,7 @@ function action(
   });
 }
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const client of clients.splice(0)) client.terminate();
   for (const { parent, project } of fixtures.splice(0)) {
     await project.stop();
@@ -120,13 +316,10 @@ test("previews and creates a Chinese-only title with an explicit slug in one com
 });
 
 test.each([true, false])(
-  "public creation validates a missing or invalid folder name (preview=%s)",
+  "public creation validates an invalid folder name (preview=%s)",
   async (preview) => {
     const { project } = fixture();
-    for (const input of [
-      { title: "修复登录", workflow: "bug" },
-      { title: "修复登录", slug: "bad--name", workflow: "bug" },
-    ]) {
+    for (const input of [{ title: "修复登录", slug: "bad--name", workflow: "bug" }]) {
       const response = await action(project, input, preview);
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({
@@ -309,6 +502,535 @@ test("the fake ACP agent receives the intent in the first stint", async () => {
     .toBe("finished");
 });
 
+test("create and start returns a durable intent and repeated submission does not start twice", async () => {
+  const { project } = fixture();
+  const input = {
+    title: "New Idea",
+    workflow: "feature",
+    milestone: "first",
+    intent: "Keep the current look.",
+    start: { agent: "codex", startId: "creation-request-1" },
+  };
+  const created = await action(project, input);
+  expect(created.status).toBe(201);
+  expect(await created.json()).toMatchObject({
+    slug: "new-idea",
+    nextStart: { stage: "clarify", agent: "codex" },
+  });
+  const repeated = await action(project, input);
+  expect(repeated.status).toBe(200);
+  expect(await repeated.json()).toMatchObject({
+    slug: "new-idea",
+    nextStart: { stage: "clarify", agent: "codex" },
+  });
+  await expect
+    .poll(async () => {
+      const snapshot = (await (
+        await project.app.request("/api/project")
+      ).json()) as ProjectSnapshot;
+      return snapshot.workItems.find(({ slug }) => slug === "new-idea")?.nextStart?.state;
+    })
+    .toBe("started");
+});
+
+test.each([
+  { workflow: "bug", stage: "diagnose", skill: "/diagnosing-bugs" },
+  { workflow: "quick", stage: "do", skill: "/implement" },
+  { workflow: "team", stage: "triage", skill: "/triage" },
+])(
+  "create and start uses the first YAML stage for $workflow",
+  async ({ workflow, stage, skill }) => {
+    const { root, project, agent } = fixture();
+    if (workflow === "team") {
+      mkdirSync(join(root, ".stintwork/workflows"));
+      writeFileSync(
+        join(root, ".stintwork/workflows/team.yaml"),
+        `id: team
+name: Team
+defaultAgent: codex
+stages:
+  - { id: triage, name: Triage, column: clarify, skill: /triage, gate: manual }
+  - { id: build, name: Build, column: implement, skill: /build, gate: manual }
+  - { id: check, name: Check, column: review, skill: /check, gate: evidence }
+  - { id: release, name: Release, column: ship, skill: null, gate: merge }
+`,
+      );
+      git(root, "add", ".stintwork/workflows/team.yaml");
+      git(root, "commit", "-qm", "Add workflow");
+    }
+    writeFileSync(join(root, ".stintwork/config"), "permissionLevel: ask\n");
+    git(root, "add", ".stintwork/config");
+    git(root, "commit", "-qm", "Set permissions");
+    const options: Parameters<typeof agent.launch>[0][] = [];
+    const launch = createFakeAgentLauncher(
+      [],
+      [
+        {
+          type: "message",
+          text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+        },
+      ],
+      { settingsControls: true },
+    );
+    agent.launch = (value) => {
+      options.push(value);
+      return launch(value);
+    };
+    const response = await action(project, {
+      title: "New Idea",
+      workflow,
+      start: { agent: "codex", startId: `first-${workflow}` },
+    });
+    expect(response.status, await response.clone().text()).toBe(201);
+    expect((await response.json()).nextStart).toMatchObject({ stage, agent: "codex" });
+    await expect.poll(() => options.length, { timeout: 10000 }).toBe(1);
+    expect(options[0].prompt).toContain(skill);
+    expect(options[0].permissionLevel).toBe("ask");
+    expect(git(root, "remote")).toBe("");
+    expect(git(root, "for-each-ref", "--format=%(refname)", "refs/remotes")).toBe("");
+  },
+);
+
+test("creation applies chosen settings, retains defaults, and compares retries", async () => {
+  const { project } = fixture();
+  const input = {
+    title: "New Idea",
+    workflow: "feature",
+    intent: "Keep the current look.",
+    start: {
+      agent: "codex",
+      startId: "chosen",
+      model: "model-b",
+      reasoning_effort: "high",
+      permissionLevel: "autonomous",
+    },
+  };
+  const created = await action(project, input);
+  expect(created.status).toBe(201);
+  expect((await created.json()).nextStart.settings).toMatchObject({
+    model: "model-b",
+    reasoning_effort: "high",
+    speed: "off",
+    permissionLevel: "autonomous",
+  });
+  expect((await action(project, input)).status).toBe(200);
+  expect(
+    (await action(project, { ...input, start: { ...input.start, permissionLevel: "ask" } })).status,
+  ).toBe(409);
+  expect(
+    (await action(project, { ...input, start: { ...input.start, permissionLevel: "invalid" } }))
+      .status,
+  ).toBe(400);
+  expect(
+    (await action(project, { ...input, start: { agent: "codex", startId: "chosen" } })).status,
+  ).toBe(409);
+  expect(
+    (await action(project, { ...input, start: { ...input.start, model: "model-a" } })).status,
+  ).toBe(409);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const snapshot = await (await project.app.request("/api/project")).json();
+  const stint = snapshot.workItems.find((item: { slug: string }) => item.slug === "new-idea")
+    .stints[0];
+  await expect
+    .poll(async () =>
+      JSON.stringify(
+        (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.events,
+      ),
+    )
+    .toContain('"kind":"settings_applied","update":{"setting":"reasoning_effort","value":"high"}');
+  const events = (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint.events;
+  expect(events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "settings_applied",
+        update: expect.objectContaining({ setting: "model", value: "model-b" }),
+      }),
+      expect.objectContaining({
+        kind: "settings_applied",
+        update: expect.objectContaining({ setting: "reasoning_effort", value: "high" }),
+      }),
+    ]),
+  );
+});
+
+test("creation rejects an invalid chosen model without creating an item", async () => {
+  const { root, project } = fixture();
+  const response = await action(project, {
+    title: "New Idea",
+    workflow: "feature",
+    start: { agent: "codex", startId: "invalid", model: "invalid" },
+  });
+  expect(response.status).toBe(400);
+  expect(existsSync(join(root, ".scratch/new-idea"))).toBe(false);
+});
+
+test("concurrent submissions with the same start id create one item and one stint", async () => {
+  const { root, project } = fixture();
+  const input = {
+    title: "New Idea",
+    workflow: "feature",
+    intent: "Keep the current look.",
+    start: { agent: "codex", startId: "same-request" },
+  };
+  const responses = await Promise.all([action(project, input), action(project, input)]);
+  expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+    )
+    .toBe("started");
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.filter(({ slug }) => slug === "new-idea")).toHaveLength(1);
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
+  expect(
+    git(root, "log", "--oneline", "--all", "--grep=Create work item new-idea").split("\n"),
+  ).toHaveLength(1);
+  expect(
+    (
+      await action(project, {
+        ...input,
+        slug: "new-idea",
+        start: { ...input.start, startId: "other-request" },
+      })
+    ).status,
+  ).toBe(409);
+});
+
+test("restart discards a pending creation intent when creation never committed", async () => {
+  const { root, project } = fixture();
+  const parent = git(root, "rev-parse", "HEAD");
+  writeStartIntent(root, {
+    workItem: "new-idea",
+    cause: { create: true, stage: "clarify", commit: parent },
+    targetStage: "clarify",
+    agent: "codex",
+    startId: "crash-before",
+    settings: { permissionLevel: "edit-freely" },
+    state: "close-pending",
+    attempts: [],
+  });
+  await project.app.request("/api/project");
+  expect(readStartIntent(root, "new-idea")).toBeUndefined();
+});
+
+test("restart leaves an existing work item without a create intent inert", async () => {
+  const { root, project } = fixture();
+  mkdirSync(join(root, ".scratch/new-idea"), { recursive: true });
+  writeFileSync(
+    join(root, ".scratch/new-idea/workflow.yaml"),
+    "title: New Idea\nworkflow: feature\nstage: clarify\n",
+  );
+  git(root, "add", ".scratch/new-idea/workflow.yaml");
+  git(root, "commit", "-qm", "Existing item");
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(0);
+  expect(
+    await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+  ).toBeNull();
+});
+
+test("a failed creation commit removes its pending intent", async () => {
+  const { root, project } = fixture();
+  const hook = join(root, ".git/hooks/pre-commit");
+  writeFileSync(
+    hook,
+    "#!/bin/sh\ncp .stintwork/local/next-start/new-idea.json .git/pending-create.json\nexit 1\n",
+  );
+  chmodSync(hook, 0o755);
+  const response = await action(project, {
+    title: "New Idea",
+    workflow: "feature",
+    start: { agent: "codex", startId: "failed-commit" },
+  });
+  expect(response.status).toBe(503);
+  expect(JSON.parse(readFileSync(join(root, ".git/pending-create.json"), "utf8"))).toMatchObject({
+    state: "close-pending",
+    startId: "failed-commit",
+    cause: { create: true },
+  });
+  expect(existsSync(join(root, ".scratch/new-idea"))).toBe(false);
+  expect(readStartIntent(root, "new-idea")).toBeUndefined();
+});
+
+test("restart starts a committed pending creation once and does not start another stint on another restart", async () => {
+  const { root, project, registry, parent } = fixture();
+  const base = git(root, "rev-parse", "HEAD");
+  writeStartIntent(root, {
+    workItem: "new-idea",
+    cause: { create: true, stage: "clarify", commit: base },
+    targetStage: "clarify",
+    agent: "codex",
+    startId: "crash-after",
+    settings: { permissionLevel: "edit-freely" },
+    state: "close-pending",
+    attempts: [],
+  });
+  mkdirSync(join(root, ".scratch/new-idea"), { recursive: true });
+  writeFileSync(
+    join(root, ".scratch/new-idea/workflow.yaml"),
+    "title: New Idea\nworkflow: feature\nstage: clarify\nintent: Keep the current look.\n",
+  );
+  git(root, "add", ".scratch/new-idea/workflow.yaml");
+  git(
+    root,
+    "commit",
+    "-qm",
+    "Create work item new-idea",
+    "-m",
+    "Stintwork-Create-Start: crash-after",
+  );
+  await project.app.request("/api/project");
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+      { timeout: 10000 },
+    )
+    .toBe("started");
+  const intent = await (await project.app.request("/api/work-items/new-idea/next-start")).json();
+  await project.stop();
+  const restarted = createProjectServer(root, join(root, "web"), { agentRegistry: registry });
+  fixtures.push({ parent, project: restarted });
+  const snapshot = (await (await restarted.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
+  expect(
+    await (await restarted.app.request("/api/work-items/new-idea/next-start")).json(),
+  ).toMatchObject({ state: "started", stintId: intent.stintId });
+});
+
+test("create and start prepares an agent when no source confirmation is needed", async () => {
+  const { project, agent } = fixture();
+  agent.availability = { available: false, canStart: true, kind: "not-prepared" };
+  const prepare = vi.fn(async () => ({
+    source: "installed" as const,
+    reason: "compatible" as const,
+  }));
+  agent.prepare = prepare;
+  expect(
+    (
+      await action(project, {
+        title: "New Idea",
+        workflow: "feature",
+        intent: "Keep the current look.",
+        start: { agent: "codex", startId: "prepare-create" },
+      })
+    ).status,
+  ).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+      { timeout: 10000 },
+    )
+    .toBe("started");
+  expect(prepare).toHaveBeenCalledTimes(1);
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
+});
+
+test("create and start waits for source confirmation before preparation", async () => {
+  const { project, agent } = fixture();
+  agent.availability = { available: false, canStart: true, kind: "not-prepared" };
+  const download = vi.fn();
+  let releasePreparation!: () => void;
+  const preparationGate = new Promise<void>((resolve) => {
+    releasePreparation = resolve;
+  });
+  let elapsedMs = 0;
+  agent.prepare = async (options) => {
+    const selection = {
+      source: "installed" as const,
+      reason: "missing" as const,
+      executable: {
+        path: process.execPath,
+        version: "1.0.0",
+        identity: readExecutableIdentity(process.execPath)?.identity,
+        elapsedMs: ++elapsedMs,
+      },
+    };
+    await options.beforePrepare?.(
+      { ...selection, agent: "codex", adapterVersion: "1.0.0", phase: "selected" },
+      options.signal as AbortSignal,
+    );
+    download();
+    await preparationGate;
+    return selection;
+  };
+  expect(
+    (
+      await action(project, {
+        title: "New Idea",
+        workflow: "feature",
+        intent: "Keep the current look.",
+        start: { agent: "codex", startId: "confirm-create" },
+      })
+    ).status,
+  ).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())
+          ?.lastFailure?.code,
+      { timeout: 10000 },
+    )
+    .toBe("agent-not-prepared");
+  expect(download).not.toHaveBeenCalled();
+  const blockedSnapshot = (await (
+    await project.app.request("/api/project")
+  ).json()) as ProjectSnapshot;
+  const original = await (await project.app.request("/api/work-items/new-idea/next-start")).json();
+  vi.spyOn(systemProcesses, "read").mockReturnValue([]);
+  const retry = (body: unknown) =>
+    project.app.request("/api/work-items/new-idea/next-start/retry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const preview = await retry({});
+  expect(preview.status).toBe(409);
+  const { preparation } = await preview.json();
+  expect(preparation).toMatchObject({
+    source: "installed",
+    reason: "missing",
+    agent: "codex",
+    adapterVersion: "1.0.0",
+  });
+  expect(download).not.toHaveBeenCalled();
+  const responses = await Promise.all([
+    retry({ confirm: true, preparation }),
+    retry({ confirm: true, preparation }),
+  ]);
+  expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+  expect(await responses.find((response) => response.status === 409)?.json()).toEqual({
+    code: "intent-not-retryable",
+  });
+  releasePreparation();
+  await expect
+    .poll(
+      async () =>
+        (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+      { timeout: 10000 },
+    )
+    .toBe("started");
+  expect(blockedSnapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(0);
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(
+    await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+  ).toMatchObject({
+    startId: original.startId,
+    state: "started",
+  });
+  const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+  expect(snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints).toHaveLength(1);
+});
+
+test.each(["login-required", "start-failed"] as const)(
+  "a %s create start can be retried",
+  async (kind) => {
+    const { project, agent } = fixture();
+    const launch = agent.launch;
+    if (kind === "login-required") agent.availability = { available: false, canStart: true, kind };
+    else agent.launch = createFakeAgentLauncher([], [], { startupError: "Startup failed" });
+    const input = {
+      title: "New Idea",
+      workflow: "feature",
+      intent: "Keep the current look.",
+      start: { agent: "codex", startId: `retry-${kind}` },
+    };
+    expect((await action(project, input)).status).toBe(201);
+    await expect
+      .poll(
+        async () =>
+          (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+        { timeout: 10000 },
+      )
+      .toBe("failed");
+    expect(
+      await (await project.app.request("/api/work-items/new-idea/next-start")).json(),
+    ).toMatchObject({ lastFailure: { code: kind } });
+    agent.availability = { available: true };
+    agent.launch = launch;
+    vi.spyOn(systemProcesses, "read").mockReturnValue([]);
+    const retry = await project.app.request("/api/work-items/new-idea/next-start/retry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(retry.status).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (await (await project.app.request("/api/work-items/new-idea/next-start")).json())?.state,
+        { timeout: 10000 },
+      )
+      .toBe("started");
+    const snapshot = (await (await project.app.request("/api/project")).json()) as ProjectSnapshot;
+    const stints = snapshot.workItems.find(({ slug }) => slug === "new-idea")?.stints ?? [];
+    expect(stints.filter(({ status }) => status !== "preparation-failed")).toHaveLength(1);
+    expect(stints.filter(({ status }) => status === "preparation-failed")).toHaveLength(
+      kind === "start-failed" ? 1 : 0,
+    );
+  },
+);
+
+test.each([
+  { skill: "/design", expected: { stage: "design", agent: "codex" } },
+  { skill: null, expected: null },
+])("creation follows the custom first stage with skill $skill", async ({ skill, expected }) => {
+  const { root, project } = fixture();
+  mkdirSync(join(root, ".stintwork/workflows"));
+  writeFileSync(
+    join(root, ".stintwork/workflows/team.yaml"),
+    JSON.stringify({
+      id: "team",
+      name: "Team",
+      defaultAgent: "codex",
+      stages: [
+        { id: "design", name: "Design", column: "spec", skill, gate: "manual" },
+        { id: "deliver", name: "Deliver", column: "ship", skill: null, gate: "merge" },
+      ],
+    }),
+  );
+  const response = await action(project, {
+    title: "New Idea",
+    workflow: "team",
+    intent: "Keep the current look.",
+    start: { agent: "codex", startId: "custom-start" },
+  });
+  expect(response.status).toBe(201);
+  const body = await response.json();
+  if (expected) expect(body.nextStart).toMatchObject(expected);
+  else {
+    expect(body).toMatchObject({ nextStart: null, firstStageSkill: null });
+    const repeated = await action(project, {
+      title: "New Idea",
+      workflow: "team",
+      intent: "Keep the current look.",
+      start: { agent: "codex", startId: "custom-start" },
+    });
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toMatchObject({
+      slug: "new-idea",
+      commit: body.commit,
+      nextStart: null,
+      firstStageSkill: null,
+    });
+  }
+});
+
+test("plain creation keeps its existing response shape", async () => {
+  const { project } = fixture();
+  const response = await action(project);
+  expect(response.status).toBe(201);
+  expect(Object.keys(await response.json()).sort()).toEqual(["commit", "slug"]);
+});
+
 test("creation uses custom loaded workflows and may omit milestone and intent", async () => {
   const { root, project } = fixture();
   mkdirSync(join(root, ".stintwork/workflows"));
@@ -340,23 +1062,62 @@ test("creation uses custom loaded workflows and may omit milestone and intent", 
   );
 });
 
-test.each(["", "---", "中文", "Title\nBreak"])(
-  "refuses invalid titles before any writes: %s",
+test.each(["", "Title\nBreak"])("refuses invalid titles before any writes: %s", async (title) => {
+  const { root, project } = fixture();
+  for (const preview of [true, false])
+    expect((await action(project, { title, workflow: "feature" }, preview)).status).toBe(400);
+  expect(existsSync(join(root, ".scratch"))).toBe(false);
+  expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test.each(["中文", "---"])(
+  "creates a valid title that formerly had no ASCII name: %s",
   async (title) => {
     const { root, project } = fixture();
-    for (const preview of [true, false])
-      expect((await action(project, { title, workflow: "feature" }, preview)).status).toBe(400);
-    expect(existsSync(join(root, ".scratch"))).toBe(false);
-    expect(git(root, "status", "--porcelain")).toBe("");
+    const now = new Date();
+    const date = [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+    const slug = title === "中文" ? "zhong-wen" : `work-item-${date}`;
+    const input = { title, workflow: "feature" };
+    expect(await (await action(project, input, true)).json()).toEqual({ slug });
+    const created = await action(project, input);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ slug });
+    expect(readFileSync(join(root, `.scratch/${slug}/workflow.yaml`), "utf8")).toContain(
+      `title: ${title}`,
+    );
   },
 );
 
+test("automatic naming refuses dirty existing work items", async () => {
+  const { root, project } = fixture();
+  const input = { title: "New Idea", workflow: "feature" };
+  expect((await action(project, input)).status).toBe(201);
+  writeFileSync(
+    join(root, ".scratch/new-idea/workflow.yaml"),
+    "title: changed\nworkflow: feature\nstage: clarify\n",
+  );
+  for (const preview of [true, false])
+    expect((await action(project, input, preview)).status).toBe(409);
+  expect(existsSync(join(root, ".scratch/new-idea-2"))).toBe(false);
+});
+
 test("duplicates and concurrent confirmations never overwrite an existing work item", async () => {
   const { root, project } = fixture();
-  const responses = await Promise.all([action(project), action(project)]);
+  const input = {
+    title: "New Idea",
+    slug: "new-idea",
+    workflow: "feature",
+    milestone: "first",
+    intent: "Keep the current look.",
+  };
+  const responses = await Promise.all([action(project, input), action(project, input)]);
   expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
   const original = readFileSync(join(root, ".scratch/new-idea/workflow.yaml"), "utf8");
-  const refused = await action(project, undefined, true);
+  const refused = await action(project, input, true);
   expect(refused.status).toBe(409);
   expect((await refused.json()).reason).toContain("already exists");
   expect(readFileSync(join(root, ".scratch/new-idea/workflow.yaml"), "utf8")).toBe(original);
@@ -372,7 +1133,14 @@ test("a slug already owned by a worktree cannot be created again in the main che
     "workflow: feature\nstage: clarify\n",
   );
   for (const preview of [true, false]) {
-    const refused = await action(project, undefined, preview);
+    expect(
+      (await action(project, { title: "New Idea", workflow: "feature" }, preview)).status,
+    ).toBe(409);
+    const refused = await action(
+      project,
+      { title: "New Idea", slug: "new-idea", workflow: "feature" },
+      preview,
+    );
     expect(refused.status).toBe(409);
     expect((await refused.json()).reason).toContain("already exists");
   }
@@ -513,4 +1281,46 @@ test("preview and create give a Git-only duplicate its code without writes", asy
   }
   expect(git(root, "rev-parse", "HEAD")).toBe(before);
   expect(git(root, "status", "--porcelain")).toBe("");
+});
+
+test("automatic names are reselected if the previewed path is taken", async () => {
+  const { root, project } = fixture();
+  const input = { title: "修复登录", workflow: "bug" };
+  expect(await (await action(project, input, true)).json()).toEqual({ slug: "xiu-fu-deng-lu" });
+  expect((await action(project, input)).status).toBe(201);
+  const created = await action(project, input);
+  expect(created.status).toBe(201);
+  expect(await created.json()).toMatchObject({ slug: "xiu-fu-deng-lu-2" });
+  expect(existsSync(join(root, ".scratch/xiu-fu-deng-lu-2/workflow.yaml"))).toBe(true);
+});
+
+test("automatic suffixes shorten long names and skip taken paths while edited names remain exact", async () => {
+  const { project } = fixture();
+  const title = "a".repeat(48);
+  expect((await action(project, { title, workflow: "bug" })).status).toBe(201);
+  expect((await action(project, { title, workflow: "bug" })).status).toBe(201);
+  const preview = await action(project, { title, workflow: "bug" }, true);
+  expect(await preview.json()).toEqual({ slug: `${"a".repeat(46)}-3` });
+  const conflict = await action(project, { title, slug: title, workflow: "bug" }, true);
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toMatchObject({ reasonMessage: { code: "creation.exists" } });
+});
+
+test("retrying a suffixed creation with the same start ID returns the original item", async () => {
+  const { root, project } = fixture();
+  expect((await action(project, { title: "New Idea", workflow: "feature" })).status).toBe(201);
+  const input = {
+    title: "New Idea",
+    workflow: "feature",
+    start: { agent: "codex", startId: "suffixed-retry" },
+  };
+  const first = await action(project, input);
+  expect(first.status).toBe(201);
+  expect(await first.json()).toMatchObject({ slug: "new-idea-2" });
+  const retry = await action(project, input);
+  expect(retry.status).toBe(200);
+  expect(await retry.json()).toMatchObject({ slug: "new-idea-2" });
+  const mismatch = await action(project, { ...input, start: { ...input.start, model: "model-b" } });
+  expect(mismatch.status).toBe(409);
+  expect(existsSync(join(root, ".scratch/new-idea-3"))).toBe(false);
 });

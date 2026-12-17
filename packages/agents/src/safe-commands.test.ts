@@ -107,3 +107,37 @@ test("a safe command still forwards when the agent offers no allow-once option",
   expect(forwarded).toBe(true);
   expect(events).toContainEqual(expect.objectContaining({ type: "permission", automatic: false }));
 });
+
+test("temporary output is approved only when its real path stays temporary", async () => {
+  const root = await mkdtemp(join(tmpdir(), "stintwork-safe-output-"));
+  fixtures.push(root);
+  const cwd = join(root, "worktree");
+  await mkdir(cwd);
+  await symlink("/etc", join(root, "escape"));
+  const events: StintLogEvent[] = [];
+  const commands = [
+    `pnpm test > ${join(root, "test.log")}`,
+    `pnpm test > ${join(root, "escape", "stintwork.log")}`,
+  ];
+  const stint = createFakeAgentLauncher(
+    commands.map((command, index) => ({
+      type: "permission" as const,
+      toolCall: { toolCallId: String(index), kind: "execute" as const, rawInput: { command } },
+      options: [{ optionId: "once", name: "Allow", kind: "allow_once" as const }],
+      expectedOptionId: "once",
+    })),
+    [],
+    { profile: "codex" },
+  )({
+    agent: "codex",
+    cwd,
+    prompt: "Work",
+    permissionLevel: "edit-freely",
+    onEvent: (event) => events.push(event),
+    onPermission: async () => ({ outcome: { outcome: "selected", optionId: "once" } }),
+  });
+  await stint.done;
+  expect(
+    events.filter((event) => event.type === "permission").map((event) => event.automatic),
+  ).toEqual([true, false]);
+});

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
 import { collectAfterTurnRequests } from "./after-turn.js";
-import { findingsFormat, findingsRequest, parseFindings } from "./findings.js";
+import { explainFindings, findingsFormat, findingsRequest, parseFindings } from "./findings.js";
 
 const block = `## Finding
 Axis: Standards
@@ -84,7 +84,61 @@ test.each(["Not formatted", "No findings"])(
     expect(results).toEqual({
       findings: reply === "No findings" ? [] : null,
       findingsRawReply: reply,
-      ...(reply === "No findings" ? {} : { findingsError: findingsRequest.parseError }),
+      ...(reply === "No findings"
+        ? {}
+        : { findingsError: findingsRequest.parseError, findingsFirstRawReply: reply }),
     });
   },
 );
+
+test("accepts the walkthrough report verbatim", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const reply = await readFile(
+    new URL("./fixtures/walkthrough-findings.md", import.meta.url),
+    "utf8",
+  );
+  expect(parseFindings(reply)).toEqual([
+    expect.objectContaining({ axis: "Spec", severity: "minor", line: 3 }),
+    expect.objectContaining({ axis: "Spec", severity: "minor", line: 18 }),
+  ]);
+});
+
+test("accepts spaced fields, case-insensitive names, and line ranges", () => {
+  const reply = block
+    .replace("Axis:", "aXiS:")
+    .replace("Severity:", "sEVERITY:")
+    .replace("Path:", "pATH:")
+    .replace("Line: 12", "lINE: L12-14")
+    .replace("Title:", "tITLE:")
+    .replaceAll("\n", "  \n\n");
+  expect(parseFindings(reply)?.[0]).toMatchObject({
+    axis: "Standards",
+    severity: "major",
+    line: 12,
+  });
+  expect(parseFindings(block.replace("Line: 12", "Line: 12-14"))?.[0].line).toBe(12);
+});
+
+test.each(["Axis", "Severity", "Path", "Line", "Title"])(
+  "rejects a missing %s field even with blank lines",
+  (field) => {
+    expect(parseFindings(block.replace(new RegExp(`^${field}:.*\\n`, "m"), "\n"))).toBeNull();
+  },
+);
+
+test("rejects an empty body after blank lines", () => {
+  expect(parseFindings(block.replace(/### Body[\s\S]*/, "### Body\n  \n"))).toBeNull();
+});
+
+test("explains the first invalid block or field to the agent", () => {
+  expect(explainFindings(block.replace("Severity: major\n", ""))).toContain(
+    "block 1: missing Severity line",
+  );
+  expect(
+    explainFindings(`${block}\n\n${block.replace("Axis: Standards", "Axis: Unknown")}`),
+  ).toContain("block 2: invalid Axis");
+  expect(findingsRequest.repair?.(block.replace("Severity: major\n", ""))).toContain(
+    "block 1: missing Severity line",
+  );
+  expect(findingsRequest.repair?.("bad")).toContain(findingsFormat);
+});
