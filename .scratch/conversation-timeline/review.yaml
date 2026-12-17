@@ -1,0 +1,7 @@
+decisions:
+  - id: memory-proposal:["ab0b557d-259b-4ade-a585-7b1f70c8478d","GLOSSARY.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-17T11:06:15.103Z
