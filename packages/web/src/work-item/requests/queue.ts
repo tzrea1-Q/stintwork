@@ -4,6 +4,7 @@ import {
   gateReadiness,
   gateStints,
   pendingStintPermissions,
+  permissionPlanDetails,
   pendingStintQuestions,
   type AttentionItem,
   type ProjectSnapshot,
@@ -39,7 +40,10 @@ export function developerRequests(
   attentionItems: readonly AttentionItem[] = [],
 ): DeveloperRequest[] {
   const active = item.activeStint;
-  const permissions = active ? pendingStintPermissions(active) : [];
+  const pendingPermissions = active ? pendingStintPermissions(active) : [];
+  const permissions = pendingPermissions.filter(
+    (request) => permissionPlanDetails(request.details) !== undefined,
+  );
   const permissionRequest = (request: Permission): DeveloperRequest => ({
     kind: "permission",
     id: `permission:${JSON.stringify([active?.id, request.logicalRequestId ?? request.requestId])}`,
@@ -85,6 +89,7 @@ export function developerRequests(
     active.waiting &&
     !active.finishing &&
     requests.length === 0 &&
+    pendingPermissions.length === 0 &&
     unmetStageConditions(gate).length > 0
   ) {
     requests.push({ kind: "reply", id: `reply:${active.id}`, excerpt: "", rowId: null });

@@ -1081,6 +1081,9 @@ export const en = {
     approvalShowDetails: "Show details",
     waitingYourAnswer: "Waiting for your answer",
     waitingAnswer: "Waiting for an answer",
+    permissionApprove: "Approve",
+    permissionMore: "More",
+    permissionAnswering: "Answering…",
     waitingApproval: "Waiting for approval",
     approvalCut: (count: number) =>
       `… ${count.toLocaleString()} characters in the middle are not shown. The text ends with:`,
@@ -1115,6 +1118,7 @@ export const en = {
     noTicketsYet: "No tickets yet",
     viewFullMessage: "View full message",
     replyMore: "More",
+    declineAndRedirect: (agent: string) => `Send a message to decline and redirect ${agent}`,
     replyPlaceholder: (agent: string) => `Reply to ${agent}…`,
     permissionReplyPlaceholder:
       "Answer the permission request above; replies are queued until then",

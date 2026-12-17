@@ -16,7 +16,7 @@ import {
   type Stint,
   type StintEvent,
 } from "@stintwork/core";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -25,6 +25,7 @@ import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
 import { QuestionEntry, WorkEntry } from "./WorkEntry";
+import { PendingPermissionStep } from "./PendingPermissionStep";
 import { summarizeToolGroup } from "./summary";
 
 export function Timeline({
@@ -78,6 +79,13 @@ export function Timeline({
     return () => controller.abort();
   }, [stint.agent, hasSettings]);
   const advertised = [...stint.events].reverse().flatMap((event) => stintConfigOptions([event]));
+  const pendingIds = pendingStintPermissions(stint).map(
+    (request) => request.logicalRequestId ?? request.requestId,
+  );
+  const previousPending = useRef(new Set(pendingIds));
+  useEffect(() => {
+    previousPending.current = new Set(pendingIds);
+  });
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
@@ -167,12 +175,22 @@ export function Timeline({
         const permission = row.event;
         const waiting =
           !replay &&
-          pendingStintPermissions(stint).some(
+          pendingStintPermissions(stint).find(
             (request) =>
               request.requestId === permission.requestId &&
               request.attemptId === permission.attemptId,
           );
-        if (waiting) return renderEvent(row.event, index, false, previous.events[0]);
+        if (waiting)
+          return (
+            <PendingPermissionStep
+              key={`${permission.requestId}:${permission.attemptId}`}
+              stintId={stint.id}
+              arrived={!previousPending.current.has(waiting.logicalRequestId ?? waiting.requestId)}
+              request={waiting}
+              tool={previous.events[0]}
+              agent={agentName(stint.agent, profile ? [profile] : [])}
+            />
+          );
         return (
           <WorkEntry
             key={`permission-step:${index}`}
@@ -182,6 +200,27 @@ export function Timeline({
             approval={renderEvent(row.event, index, false, previous.events[0])}
           />
         );
+      }
+      if (
+        row.event.type === "permission_request" &&
+        !replay &&
+        permissionPlanDetails(row.event.details) === undefined
+      ) {
+        const permission = row.event;
+        const request = pendingStintPermissions(stint).find(
+          (entry) =>
+            entry.requestId === permission.requestId && entry.attemptId === permission.attemptId,
+        );
+        if (request)
+          return (
+            <PendingPermissionStep
+              key={`${request.requestId}:${request.attemptId}`}
+              stintId={stint.id}
+              arrived={!previousPending.current.has(request.logicalRequestId ?? request.requestId)}
+              request={request}
+              agent={agentName(stint.agent, profile ? [profile] : [])}
+            />
+          );
       }
       if (row.event.type === "question_request") {
         const requestId = row.event.requestId;

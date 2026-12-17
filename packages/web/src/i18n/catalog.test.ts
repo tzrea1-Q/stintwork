@@ -117,6 +117,7 @@ const samples: Record<string, unknown[][]> = {
   "conversation.queued": [[1], [2]],
   "conversation.approvalCut": [[1]],
   "conversation.queuedCount": [[0], [1], [2]],
+  "conversation.declineAndRedirect": [["Codex"], ["Agent 原文"]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [
     ["Clarify", "Codex"],
@@ -450,4 +451,21 @@ test("Antigravity readiness and login guidance is localized", () => {
   expect(zhCN.coreText["agent.antigravityVersion"]({ reason: "below-tested-range" })).toContain(
     "低于测试版本",
   );
+});
+
+test("pending permission labels are localized", () => {
+  expect([
+    en.conversation.waitingApproval,
+    en.conversation.decline,
+    en.conversation.permissionApprove,
+    en.conversation.permissionMore,
+    en.conversation.permissionAnswering,
+  ]).toEqual(["Waiting for approval", "Decline", "Approve", "More", "Answering…"]);
+  expect([
+    zhCN.conversation.waitingApproval,
+    zhCN.conversation.decline,
+    zhCN.conversation.permissionApprove,
+    zhCN.conversation.permissionMore,
+    zhCN.conversation.permissionAnswering,
+  ]).toEqual(["等待批准", "拒绝", "批准", "更多", "正在回答…"]);
 });

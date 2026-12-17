@@ -22,7 +22,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
     setRetrying(false);
     setRefusal("");
     setPreparation(null);
-  }, [intent?.state, intent?.attempts.length]);
+  }, [intent?.state, intent?.attempts.length, intent?.lastFailure?.code]);
   useEffect(() => {
     if (preparation && !retrying) action.current?.focus();
   }, [preparation, retrying]);

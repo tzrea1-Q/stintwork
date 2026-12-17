@@ -114,7 +114,7 @@ for (const language of ["en", "zh-CN"] as const) {
           .first();
         const heading = live.getByRole("heading", { level: 3 });
         const requestArea = drawer
-          .getByRole("region", { name: t.conversation.requests })
+          .getByRole("region", { name: t.conversation.title })
           .locator("[data-permission-id]");
         const workflow = f.snapshot.workflows[f.snapshot.workItems[0].workflow];
         const stage = workflow.stages.find((entry) => entry.id === f.stint.stage);
@@ -131,7 +131,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await divider.click();
         const latest = drawer.getByRole("button", { name: t.timeline.latest });
         if (await latest.isVisible()) await latest.click();
-        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
+        await expect(
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeDisabled();
 
         await expect(
           drawer.getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/, exact: true }),
@@ -173,14 +175,18 @@ for (const language of ["en", "zh-CN"] as const) {
             .getByText(t.stints.recovery.states.resuming, { exact: true }),
           "The full recovery badge must remain visible with its active stint heading",
         ).toBeInViewport({ ratio: 1 });
-        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
+        await expect(
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeDisabled();
         await expect(
           requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toHaveAttribute("aria-disabled", "true");
         await expect(
           requestArea.getByRole("button", { name: t.conversation.approvalDecline }),
         ).toHaveAttribute("aria-disabled", "true");
-        await expect(requestArea.getByText(t.needsYou.reconnectingPermission)).toBeVisible();
+        await expect(
+          requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toBeDisabled();
         await capture(page, info, "slow-load-reconnecting", ".work-item-drawer");
         const details = live.getByText(t.stints.recovery.details, { exact: true });
         await details.focus();

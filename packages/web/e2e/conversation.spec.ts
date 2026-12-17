@@ -433,9 +433,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.keyboard.press("Enter");
       await expect(live.locator("p").filter({ hasText: "Thinking here" })).toBeVisible();
       const permission = main
-        .getByRole("region", { name: t.conversation.requests })
+        .getByRole("region", { name: t.conversation.title })
         .locator("[data-permission-id]");
-      await expect(permission.locator("[data-approval-detail]").first()).toHaveText("echo hello");
+      await expect(permission.locator("[title]").first()).toHaveText("echo hello");
       await permission
         .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
         .click();

@@ -13,7 +13,6 @@ import {
   stageAgent,
   type PermissionLevel,
 } from "@stintwork/core";
-import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
@@ -34,8 +33,6 @@ import { ReplyPanel } from "./ReplyPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
 import { ShipActions } from "../../ShipActions";
-import { PermissionAnswer } from "../../PermissionAnswer";
-import { ApprovalText } from "../ApprovalText";
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -155,7 +152,20 @@ export function RequestArea({
     change: (value: string) => void;
   }>();
   useEffect(() => {
-    const select = (event: Event) => setSelected((event as CustomEvent<string>).detail);
+    const select = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setSelected(id);
+      if (id.startsWith("permission:"))
+        requestAnimationFrame(() => {
+          const row = [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
+            (entry) => entry.dataset.permissionKey === id,
+          );
+          row?.scrollIntoView?.({ block: "nearest" });
+          row
+            ?.querySelector<HTMLButtonElement>("[data-permission-primary]")
+            ?.focus({ preventScroll: true });
+        });
+    };
     window.addEventListener("stintwork:request", select);
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
@@ -217,6 +227,33 @@ export function RequestArea({
       )?.focus({ preventScroll: true });
     }
   });
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const selector =
+        event.code === "KeyA"
+          ? "[data-permission-primary]"
+          : event.code === "KeyD"
+            ? "[data-permission-decline]"
+            : undefined;
+      if (!selector) return;
+      const row = document.querySelector<HTMLElement>("[data-permission-id]");
+      const button = row?.querySelector<HTMLButtonElement>(selector);
+      if (button && !button.disabled) {
+        event.preventDefault();
+        button.click();
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
   const stacked =
@@ -357,10 +394,7 @@ export function RequestArea({
                   ? "min-h-0 max-h-full flex-1"
                   : stackedPlan
                     ? "min-h-0 max-h-[max(38dvh,9rem)]"
-                    : current.kind === "permission" &&
-                        permissionPlanDetails(current.request.details) === undefined
-                      ? "min-h-36 max-h-[min(40dvh,14rem)]"
-                      : "min-h-0 max-h-[max(40dvh,9rem)]"
+                    : "min-h-0 max-h-[max(40dvh,9rem)]"
               }
               density="spacious"
               variant={
@@ -374,7 +408,6 @@ export function RequestArea({
                 ref={panel}
                 tabIndex={-1}
                 data-request-body
-                data-permission-id={current.kind === "permission" ? current.id : undefined}
                 className="flex min-h-0 flex-1 flex-col"
                 onKeyDown={(event) => {
                   if (
@@ -409,46 +442,9 @@ export function RequestArea({
                       {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
                       {active.id}
                     </p>
-                    {(current.kind === "question" ||
-                      permissionPlanDetails(current.request.details) === undefined) &&
-                      pager}
+                    {current.kind === "question" && pager}
                   </div>
                 )}
-                {current.kind === "permission" &&
-                  active &&
-                  permissionPlanDetails(current.request.details) === undefined && (
-                    <>
-                      <div
-                        data-request-scroll
-                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                      >
-                        <div className="min-w-0">
-                          <span
-                            className="block truncate"
-                            data-truncate
-                            title={`${t.conversation.waitingApproval} · ${permissionSubject(current.request, undefined, active.events).split("\n")[0]}`}
-                          >
-                            {t.conversation.waitingApproval} ·{" "}
-                            {
-                              permissionSubject(current.request, undefined, active.events).split(
-                                "\n",
-                              )[0]
-                            }
-                          </span>
-                          <ApprovalText
-                            text={permissionSubject(current.request, undefined, active.events)}
-                          />
-                        </div>
-                      </div>
-                      <PermissionAnswer
-                        composer
-                        onSuccess={advance}
-                        stintId={active.id}
-                        request={current.request}
-                        profile={state.agents.find((agent) => agent.id === active.agent)}
-                      />
-                    </>
-                  )}
                 {current.kind === "question" && active && (
                   <QuestionPanel
                     key={current.id}
