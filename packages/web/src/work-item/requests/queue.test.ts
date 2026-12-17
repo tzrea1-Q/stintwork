@@ -5,6 +5,67 @@ import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recov
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
 import { claudePlan } from "../../plan-test-fixtures";
 
+test("offers a reply for a waiting stage with unmet output, but not when ready or blocked by a request", () => {
+  const stint = { ...recoveryStint("resumed"), stage: "tickets", waiting: true, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "tickets";
+  item.tickets = [];
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toContain(
+    "reply",
+  );
+  item.activeStint = { ...stint, events: [recoveryPermission("live")] };
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).not.toContain(
+    "reply",
+  );
+  item.activeStint = stint;
+  item.stage = "spec";
+  item.activeStint = { ...stint, stage: "spec" };
+  expect(item.spec).not.toBeNull();
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).not.toContain(
+    "reply",
+  );
+  item.spec = null;
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toContain(
+    "reply",
+  );
+});
+
+test("a waiting implementation stage offers reply only while a ticket is unresolved", () => {
+  const stint = { ...recoveryStint("resumed"), stage: "implement", waiting: true, events: [] };
+  const snapshot = recoverySnapshot(stint);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.tickets = [
+    {
+      number: 1,
+      slug: "one",
+      title: "One",
+      status: "ready-for-agent",
+      resolved: false,
+      blockedBy: [],
+      blocked: false,
+      comments: [],
+      body: "",
+      path: "one.md",
+    },
+  ];
+  expect(
+    developerRequests(item, snapshot.workflows).some((request) => request.kind === "reply"),
+  ).toBe(true);
+  item.activeStint = { ...stint, ticket: 1 };
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toEqual([
+    "reply",
+    "close-stage",
+  ]);
+  item.tickets[0].resolved = true;
+  expect(
+    developerRequests(item, snapshot.workflows).some((request) => request.kind === "reply"),
+  ).toBe(false);
+});
+
 test("open requests retain their arrival order across kinds", () => {
   const permission = recoveryPermission("live");
   const question = {

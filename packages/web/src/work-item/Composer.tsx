@@ -25,6 +25,7 @@ import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
 import { ModelPicker, PermissionMenu } from "./ModelPicker";
+import { postReply } from "./reply";
 
 export function Composer({
   stint,
@@ -33,6 +34,7 @@ export function Composer({
   mode = "plain",
   question,
   requestKind,
+  attention = false,
   recoveryBlocked = false,
   onOptimisticReply,
 }: {
@@ -52,6 +54,7 @@ export function Composer({
     };
   };
   requestKind?: "plan" | "permission" | "question";
+  attention?: boolean;
   onOptimisticReply?: (
     reply: { stintId: string; id: string; text: string },
     rejected?: boolean,
@@ -268,12 +271,12 @@ export function Composer({
       onOptimisticReply?.(reply);
     }
     try {
-      const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
-        method: "POST",
-        ...(action === "replies"
-          ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(key.current) }
-          : {}),
-      });
+      const response =
+        action === "replies" && key.current
+          ? await postReply(stint.id, key.current)
+          : await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
+              method: "POST",
+            });
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
         const code = body && typeof body === "object" && "code" in body ? body.code : undefined;
@@ -455,7 +458,7 @@ export function Composer({
             void interrupt();
           }
         }}
-        className="relative z-10 min-w-0 w-full shrink-0 space-y-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring"
+        className={`relative z-10 min-w-0 w-full shrink-0 space-y-2 rounded-xl border bg-card p-2 focus-within:border-ring ${attention ? "border-attention" : "border-input"}`}
       >
         {mode !== "finish" && (
           <Textarea

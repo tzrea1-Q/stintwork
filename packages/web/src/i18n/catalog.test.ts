@@ -27,6 +27,7 @@ const samples: Record<string, unknown[][]> = {
   "coreText.gate.memoryPending": [[{ count: "1" }], [{ count: "2" }]],
   "coreText.gate.riskyPathsPending": [[{ count: "1" }], [{ count: "2" }]],
   "conversation.nextStart.findingCount": [[1], [3]],
+  "conversation.replyWaiting": [["Codex"]],
   "conversation.reviewRound.reviewing": [["Codex"]],
   "conversation.reviewRound.fixingManual": [
     [1, "Codex"],

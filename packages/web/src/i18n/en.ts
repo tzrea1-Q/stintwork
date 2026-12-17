@@ -1097,6 +1097,10 @@ export const en = {
     finishing: "Finishing…",
     developer: "You",
     reply: "Reply to the agent",
+    replyWaiting: (agent: string) => `${agent} is waiting for your reply`,
+    noTicketsYet: "No tickets yet",
+    viewFullMessage: "View full message",
+    replyMore: "More",
     replyPlaceholder: (agent: string) => `Reply to ${agent}…`,
     permissionReplyPlaceholder:
       "Answer the permission request above; replies are queued until then",

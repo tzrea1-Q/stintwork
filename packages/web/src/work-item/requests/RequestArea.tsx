@@ -30,6 +30,7 @@ import { ReviewRound } from "./ReviewRound";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
+import { ReplyPanel } from "./ReplyPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
 import { ShipActions } from "../../ShipActions";
@@ -123,6 +124,7 @@ export function RequestArea({
   const [compactPlans, setCompactPlans] = useState<Set<string>>(() => new Set());
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
   const allRequests = developerRequests(item, workflows);
+  const hasReplyPanel = allRequests.some((request) => request.kind === "reply");
   const requests = allRequests.filter((request) => !answered.has(request.id));
   useEffect(() => {
     setCompactPlans((previous) => {
@@ -158,15 +160,27 @@ export function RequestArea({
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
   useEffect(() => {
-    if (selected === `reply:${item.activeStint?.id}`) {
+    if (selected === `reply:${item.activeStint?.id}` && !hasReplyPanel) {
       document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
     }
-  }, [selected, item.activeStint?.id]);
+  }, [selected, item.activeStint?.id, hasReplyPanel]);
   const index = Math.max(
     0,
     requests.findIndex((request) => request.id === selected),
   );
   const current = requests[index];
+  const replyVisible = current?.kind === "reply";
+  useEffect(() => {
+    if (!replyVisible) return;
+    const focused = document.activeElement;
+    if (
+      !(focused instanceof HTMLElement) ||
+      !focused.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")
+    )
+      document
+        .querySelector<HTMLTextAreaElement>("[data-composer-reply]")
+        ?.focus({ preventScroll: true });
+  }, [replyVisible]);
   const advance = () => {
     if (
       current &&
@@ -312,18 +326,20 @@ export function RequestArea({
             (!item.reviewRound || item.reviewRound.phase === "waiting") && (
               <NextStartBanner key={item.nextStart?.startId} state={state} />
             )}
-          {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-            <CloseStageCard
-              key={closeRequest.id}
-              state={state}
-              onJump={jump}
-              onSelect={() => setSelected(closeRequest.id)}
-              openRequest={selected === closeRequest.id}
-              pager={current?.kind === "close-stage" ? pager : undefined}
-            />
-          )}
+          {closeRequest &&
+            current?.kind !== "reply" &&
+            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+              <CloseStageCard
+                key={closeRequest.id}
+                state={state}
+                onJump={jump}
+                onSelect={() => setSelected(closeRequest.id)}
+                openRequest={selected === closeRequest.id}
+                pager={current?.kind === "close-stage" ? pager : undefined}
+              />
+            )}
         </div>
-        {current && current.kind !== "close-stage" && (
+        {current && current.kind !== "close-stage" && current.kind !== "reply" && (
           <RequestAttachment
             {...(active
               ? {
@@ -498,6 +514,17 @@ export function RequestArea({
           </RequestAttachment>
         )}
       </section>
+      {current?.kind === "reply" && active && (
+        <ComposerBanner.Attachment>
+          <ComposerBanner.Root density="spacious" variant="warning">
+            <ReplyPanel
+              state={state}
+              stint={active}
+              onApprove={() => closeRequest && setSelected(closeRequest.id)}
+            />
+          </ComposerBanner.Root>
+        </ComposerBanner.Attachment>
+      )}
       {active ? (
         <div className="shrink-0">
           <Composer
@@ -506,7 +533,25 @@ export function RequestArea({
             recoveryBlocked={item.recoveryCleanupBlocked}
             agent={agentName(active.agent, state.agents)}
             agents={state.agents}
-            onOptimisticReply={onOptimisticReply}
+            attention={replyVisible}
+            onOptimisticReply={(reply, rejected) => {
+              if (current?.kind === "reply") {
+                const id = current.id;
+                setAnswered((previous) => {
+                  const next = new Set(previous);
+                  if (rejected) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+              } else if (rejected) {
+                setAnswered((previous) => {
+                  const next = new Set(previous);
+                  next.delete(`reply:${reply.stintId}`);
+                  return next;
+                });
+              }
+              onOptimisticReply?.(reply, rejected);
+            }}
             requestKind={
               current?.kind === "question"
                 ? "question"
