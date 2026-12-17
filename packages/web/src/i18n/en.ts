@@ -831,6 +831,7 @@ export const en = {
     latest: "Jump to latest",
   },
   conversation: {
+    next: "Next",
     merged: (pr: string | undefined, commit: string) =>
       pr === undefined ? `Merged locally at ${commit}` : `Merged pull request #${pr} at ${commit}`,
     settingsAgentHint: "The agent is chosen per stage.",

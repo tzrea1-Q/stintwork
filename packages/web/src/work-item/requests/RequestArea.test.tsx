@@ -455,6 +455,7 @@ test.each(["focused empty", "unfocused draft"])(
 test("a conversation without a stint changes the work item permission with the keyboard", async () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   snapshot.workItems[0].permissionLevel = "ask";
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
@@ -500,6 +501,7 @@ test("idle model control shows the stage agent without loading the model catalog
 test("a failed idle permission change keeps the previous choice visible", async () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   snapshot.workItems[0].permissionLevel = "ask";
   const fetcher = vi
     .spyOn(globalThis, "fetch")
@@ -523,6 +525,7 @@ test("the idle composer explains replies in Chinese", async () => {
   localStorage.setItem("stintwork.language", "zh-CN");
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(

@@ -189,9 +189,11 @@ export function TicketBriefPreview({
   workflows,
   githubReadOnly,
   conversational = false,
+  hideCaption = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
+  hideCaption?: boolean;
   ticket: Ticket;
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
@@ -201,6 +203,7 @@ export function TicketBriefPreview({
       key={`${item.slug}:${item.stage}:${ticket.number}`}
       item={item}
       ticket={ticket}
+      hideCaption={hideCaption}
       githubReadOnly={githubReadOnly}
       workflows={workflows}
       conversational={conversational}
@@ -214,9 +217,11 @@ export function StageBriefPreview({
   githubReadOnly,
   conversational = false,
   agents = [],
+  hideCaption = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
+  hideCaption?: boolean;
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
   agents?: AgentProfile[];
@@ -229,6 +234,7 @@ export function StageBriefPreview({
       githubReadOnly={githubReadOnly}
       conversational={conversational}
       agents={agents}
+      hideCaption={hideCaption}
     />
   );
 }
@@ -240,9 +246,11 @@ function StintBriefAction({
   githubReadOnly = false,
   conversational = false,
   agents = [],
+  hideCaption = false,
 }: {
   item: BoardWorkItem;
   githubReadOnly?: boolean;
+  hideCaption?: boolean;
   ticket?: Ticket;
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
@@ -302,7 +310,7 @@ function StintBriefAction({
             ? t.conversation.startStage(translatedStageName(workflow, stage, t))
             : t.stints.startStint}
       </Button>
-      {!ticket && stage && !reason && (
+      {!hideCaption && !ticket && stage && !reason && (
         <p
           className="basis-full text-xs text-muted-foreground"
           data-truncate

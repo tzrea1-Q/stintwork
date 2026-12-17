@@ -134,7 +134,9 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(closePreviews).toBe(0);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation-history.png") });
-        await expect(main.getByRole("button", { name: t.stints.openReview })).toBeVisible();
+        await expect(
+          main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
+        ).toBeVisible();
         await main.getByRole("button", { name: t.conversation.details }).click();
         await expect(main.getByRole("tab", { name: t.detailTabs.overview })).toBeVisible();
         await assertLayout(page);

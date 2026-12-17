@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { briefAvailability, stageAgent } from "@stintwork/core";
 import { m } from "motion/react";
+import { agentName } from "../agent-name";
 import { StageBriefPreview, TicketBriefPreview, useBriefPreviewStarting } from "../BriefPreview";
 import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
@@ -8,6 +10,26 @@ import { RequestArea } from "./requests/RequestArea";
 import { developerRequests } from "./requests/queue";
 import type { DrawerState } from "./useDrawerState";
 import { nextStartPreventsManualStart } from "./next-start";
+export function showStartCard({
+  conversation,
+  active,
+  start,
+  requests,
+  starting,
+  message,
+  available,
+}: {
+  conversation: boolean;
+  active: boolean;
+  start: boolean;
+  requests: boolean;
+  starting: boolean;
+  message: boolean;
+  available: boolean;
+}) {
+  return conversation && !active && start && !requests && !starting && !message && available;
+}
+
 export function Footer({
   state,
   conversation = false,
@@ -58,6 +80,16 @@ export function Footer({
     !(conversation && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
+  const startCard = showStartCard({
+    conversation,
+    active: !!item.activeStint,
+    start: !!(stageAction || nextTicket),
+    requests: !!requestsPending,
+    starting,
+    message: !!(gateAction.message || gateAction.error),
+    available:
+      !githubReadOnly && !!stage && briefAvailability(item, nextTicket, workflows) === null,
+  });
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
     return gateAction.confirmationDialog;
   const secondaryActions = (
@@ -149,8 +181,63 @@ export function Footer({
           conversation ? "mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col" : undefined
         }
       >
-        {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
-        {!nextWorking &&
+        {startCard &&
+          stage &&
+          (() => {
+            const heading = nextTicket
+              ? `${t.conversation.next} · ${t.stints.briefTicket(nextTicket.number, !!item.github)} · ${nextTicket.title}`
+              : `${t.conversation.next} · ${stageName(workflow, stage, t)}`;
+            const description = `${agentName(stageAgent(item, stage.id, state.agents, workflows), state.agents)} · ${t.conversation.stageOutput[stage.column]}`;
+            return (
+              <div
+                data-start-card
+                className="flex min-w-0 flex-col gap-3 rounded-xl border border-input bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p
+                    className="truncate text-sm font-medium text-foreground"
+                    data-truncate
+                    title={heading}
+                  >
+                    {heading}
+                  </p>
+                  <p
+                    className="truncate text-xs text-muted-foreground"
+                    data-truncate
+                    title={description}
+                  >
+                    {description}
+                  </p>
+                </div>
+                <div className="shrink-0 [&_.brief-action]:mb-0 [&_.brief-action]:block [&_.brief-action>button]:w-full [&_.brief-action>button]:border-transparent [&_.brief-action>button]:bg-primary [&_.brief-action>button]:text-primary-foreground">
+                  {nextTicket ? (
+                    <TicketBriefPreview
+                      conversational
+                      hideCaption
+                      item={item}
+                      ticket={nextTicket}
+                      workflows={workflows}
+                      githubReadOnly={githubReadOnly}
+                    />
+                  ) : (
+                    <StageBriefPreview
+                      conversational
+                      hideCaption
+                      item={item}
+                      agents={state.agents}
+                      workflows={workflows}
+                      githubReadOnly={githubReadOnly}
+                    />
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        {!startCard && composer && (
+          <RequestArea state={state} onOptimisticReply={onOptimisticReply} />
+        )}
+        {!startCard &&
+          !nextWorking &&
           ((requestsPending && !item.activeStint) ||
             ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
             <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>

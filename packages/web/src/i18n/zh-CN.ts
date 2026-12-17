@@ -832,6 +832,7 @@ export const zhCN: Catalog = {
     latest: "跳转到最新内容",
   },
   conversation: {
+    next: "下一步",
     merged: (pr, commit) =>
       pr === undefined ? `已在本地合并，提交 ${commit}` : `已合并拉取请求 #${pr}，提交 ${commit}`,
     settingsAgentHint: "Agent 在每个阶段选择。",
