@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { once } from "node:events";
+import { WebSocket } from "ws";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findingsFormat, findingsRequest, handoffRequest } from "@stintwork/agents";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
-import type { ProjectSnapshot, Stint } from "@stintwork/core";
+import { applyStintLogEntry, type ProjectSnapshot, type Stint } from "@stintwork/core";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -30,6 +32,7 @@ async function fixture(
   findingsSteps?: FakeAgentStep[],
   noImplementation = false,
   repairReply = reply,
+  work: FakeAgentStep[] = [{ type: "message", text: "Review complete." }],
 ) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-review-findings-"));
   const root = join(parent, "project");
@@ -65,7 +68,7 @@ async function fixture(
         { type: "expect-prompt", includes: ".scratch/example/issues/01-limit.md" },
         { type: "expect-prompt", includes: `Review diff range: ${main}...` },
         { type: "expect-prompt", includes: findingsFormat },
-        { type: "message", text: "Review complete." },
+        ...work,
       ],
       [],
       {
@@ -227,4 +230,76 @@ test("a failed findings request preserves its reason without losing the handoff"
   expect(stint.findings?.findings).toBeNull();
   expect(stint.findings?.error).toBe("stint.findingsIncomplete");
   expect(stint.findings?.errorDetail).toContain("Findings unavailable");
+});
+
+test("live ACP messages, a reconnect mid-report and reopened history agree on message identity and origin", async () => {
+  const chunk = (messageId: string, text: string): FakeAgentStep => ({
+    type: "update",
+    update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } },
+  });
+  const { project } = await fixture(
+    "No findings",
+    [
+      chunk("one", "No "),
+      { type: "delay", milliseconds: 800 },
+      { type: "thought", text: "Checking the report" },
+      chunk("one", "findings"),
+    ],
+    true,
+    "No findings",
+    [
+      chunk("one", "Sa"),
+      { type: "thought", text: "Checking" },
+      chunk("one", "me"),
+      chunk("two", "Same"),
+      chunk("three", handoff),
+    ],
+  );
+  const server = await project.start();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  const url = `ws://127.0.0.1:${address.port}/api/live`;
+  function connect() {
+    const socket = new WebSocket(url);
+    const state: { stint: Stint | null; socket: WebSocket } = { stint: null, socket };
+    socket.on("message", (frame) => {
+      const data = JSON.parse(frame.toString());
+      if (data.type === "stint") state.stint = applyStintLogEntry(state.stint, data.entry);
+      else if (data.workItems?.[0]?.activeStint) state.stint = data.workItems[0].activeStint;
+    });
+    return state;
+  }
+  const live = connect();
+  let reconnect: ReturnType<typeof connect> | undefined;
+  try {
+    await once(live.socket, "message");
+    const history = review(project);
+    await expect
+      .poll(() => live.stint?.events.at(-1))
+      .toMatchObject({ collection: "findings", text: "No " });
+    reconnect = connect();
+    await once(reconnect.socket, "message");
+    expect(reconnect.stint?.events).toEqual(live.stint?.events);
+    const reopened = await history;
+    await expect.poll(() => reconnect?.stint?.status).toBe("finished");
+    expect(live.stint?.events).toEqual(reopened.events);
+    expect(reconnect.stint?.events).toEqual(reopened.events);
+    expect(
+      reopened.events.flatMap((event) =>
+        event.type === "message" && !event.message ? [[event.collection, event.text]] : [],
+      ),
+    ).toEqual([
+      [undefined, "Same"],
+      [undefined, "Same"],
+      [undefined, handoff],
+      ["handoff", handoff],
+      ["findings", "No findings"],
+    ]);
+    expect(reopened.findings?.rawReply).toBe("No findings");
+  } finally {
+    live.socket.terminate();
+    reconnect?.socket.terminate();
+  }
 });

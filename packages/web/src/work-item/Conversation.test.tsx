@@ -881,7 +881,19 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
     endedAt: "2026-10-26T11:00:00Z",
     checkpointCommit: "abc",
   };
-  const review = { ...base, id: "review", findings: { commit: "abc", findings: [] } };
+  const review = {
+    ...base,
+    id: "review",
+    events: [
+      { type: "message" as const, id: "partial", collection: "findings" as const, text: "Part 1" },
+    ],
+    findings: {
+      commit: "abc",
+      findings: null,
+      error: "stint.findingsIncomplete",
+      errorDetail: "Connection lost",
+    },
+  };
   const fix = {
     ...base,
     id: "fix",
@@ -933,9 +945,19 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
     "href",
     expect.stringContaining("/checks/output?"),
   );
+  const user = (await import("@testing-library/user-event")).default.setup();
+  expect(within(conversation).queryByText("Fix handoff text")).toBeNull();
+  await user.click(within(conversation).getByRole("button", { name: "Handoff" }));
   expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
-  expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
+  await user.click(
+    await within(conversation).findByRole("button", { name: en.conversation.fixBrief }),
+  );
+  expect(within(conversation).getByText("Fix brief text")).toBeVisible();
   expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
+  expect(within(conversation).queryByText("Part 1")).toBeNull();
+  await user.click(within(conversation).getByRole("button", { name: en.review.findings.rawReply }));
+  expect(within(conversation).getByText("Part 1")).toBeVisible();
+  expect(within(conversation).getByText("Connection lost")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

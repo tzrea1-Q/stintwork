@@ -119,6 +119,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           conversation.getByText(t.conversation.nextStart.findingsSentBack(1)),
         ).toBeVisible();
+        await expect(conversation.getByText("Input validated.")).toHaveCount(0);
+        await conversation.getByRole("button", { name: t.stints.handoff, exact: true }).click();
         await expect(conversation.getByText("Input validated.")).toBeVisible();
         await expect(conversation.getByText(t.conversation.fixBrief)).toBeVisible();
         await expect(

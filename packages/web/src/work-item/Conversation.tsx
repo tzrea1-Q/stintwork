@@ -33,6 +33,7 @@ import { StintStream } from "../StintStream";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { CodeBlock } from "../ui/CodeBlock";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
 import {
   deriveTimelineRows,
@@ -86,7 +87,10 @@ function Segment({
   const { language } = useLanguage();
   const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
   const [replay, setReplay] = useState<Stint | null>(null);
-  const [error, setError] = useErrorText();
+  const [error, setError] = useErrorText({
+    read: state.t.stints.readHistoryFailed,
+    stale: state.t.stints.staleHistory,
+  });
   useEffect(() => {
     if (active || stint.status === "preparation-failed") return;
     const controller = new AbortController();
@@ -98,29 +102,34 @@ function Segment({
           signal: controller.signal,
         });
         const body = await readResponseJson(response);
-        if (!response.ok) throw new CoreTextError(body, state.t.stints.readHistoryFailed);
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setError(body.reasonMessage ? new CoreTextError(body, body.reason) : { key: "read" });
+          return;
+        }
         if (stint.status !== "running" && body.stint.status === "running")
-          throw new Error(state.t.stints.staleHistory);
-        if (!controller.signal.aborted) setReplay(body.stint);
-      } catch (cause) {
-        if (!controller.signal.aborted)
-          setError(cause instanceof Error ? cause : state.t.stints.readHistoryFailed);
+          setError({ key: "stale" });
+        else setReplay(body.stint);
+      } catch {
+        if (!controller.signal.aborted) setError({ key: "read" });
       }
     })();
     return () => controller.abort();
-  }, [
-    active,
-    stint.id,
-    stint.status,
-    setError,
-    state.t.stints.readHistoryFailed,
-    state.t.stints.staleHistory,
-  ]);
+  }, [active, stint.id, stint.status, setError]);
   const recorded = active ?? replay;
   const report =
     stint.kind !== "fix" && stint.findings
       ? reviewFindings([stint], state.item.reviewDecisions, state.item, state.reviewStageId)
       : null;
+  let handoff = "";
+  let findings = "";
+  for (const event of recorded?.events ?? []) {
+    if (event.type !== "message") continue;
+    if (event.collection === "handoff") handoff += event.text;
+    if (event.collection === "findings") findings += event.text;
+  }
+  // An interrupted request can leave only a partial reply and an error.
+  if (findings && report?.reports[0]) report.reports[0].rawReply ??= findings;
   const cause = recorded?.cause;
   const label = segmentLabel({ ...stint, cause }, state);
   const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
@@ -222,12 +231,16 @@ function Segment({
             const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
             return stage ? stageName(state.workflow, stage, state.t) : stint.stage;
           })()}
-          briefIntent={state.item.intent}
           profile={state.agents.find((agent) => agent.id === stint.agent)}
         />
       )}
       {error && <p role="alert">{error}</p>}
-      {!active && <HandoffCard stint={stint} compact />}
+      {(!active || handoff || stint.handoff) && <HandoffCard stint={stint} compact raw={handoff} />}
+      {findings && !report && (
+        <AnimatedDisclosure label={state.t.review.findings.rawReply}>
+          <CodeBlock>{findings}</CodeBlock>
+        </AnimatedDisclosure>
+      )}
       {report && (
         <section aria-label={state.t.stints.reviewFindings}>
           <h4>{state.t.stints.reviewFindings}</h4>

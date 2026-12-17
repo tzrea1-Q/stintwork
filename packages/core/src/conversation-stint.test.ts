@@ -74,6 +74,37 @@ test("reply delivery transitions fold into the original message in order", () =>
   ]);
 });
 
+test("duplicate delivery of a queued message preserves edits, distinct repetitions and delivery state", () => {
+  const message = {
+    type: "developer_message",
+    id: "a",
+    text: "Draft",
+    delivery: "queued",
+  } as const;
+  let events = mergeStintEvent([message], { type: "reply_edit", id: "a", text: "Same" });
+  events = mergeStintEvent(events, { ...message, id: "b", text: "Same" });
+  events = mergeStintEvent(events, { type: "reply_delivery", id: "a", delivery: "uncertain" });
+  expect(mergeStintEvent(events, message)).toEqual([
+    { ...message, text: "Same", delivery: "uncertain" },
+    { ...message, id: "b", text: "Same" },
+  ]);
+});
+
+test("later fragments and replacements keep the origin of the first fragment", () => {
+  const answer = { type: "message", id: "a", text: "No" } as const;
+  const report = { ...answer, id: "b", collection: "findings" } as const;
+  let events = mergeStintEvent([answer], report);
+  events = mergeStintEvent(
+    events,
+    { type: "message_delta", id: "a", text: " findings" },
+    "handoff",
+  );
+  expect(mergeStintEvent(events, { ...answer, id: "b", text: "No findings" })).toEqual([
+    { ...answer, text: "No findings" },
+    { ...report, text: "No findings" },
+  ]);
+});
+
 test("reconstructs queued replies and marks only the interrupted turn uncertain", async () => {
   const { reconstructReplies } = await import("./stints.js");
   const entries: StintLogEntry[] = [

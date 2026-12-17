@@ -279,9 +279,10 @@ export function createAgentLauncher(
     void failure.catch(() => {});
     let chunk: { type: "message_delta" | "thought_delta"; id: string } | undefined;
     let nextMessage = 0;
+    const messageIds = new Map<string, string>();
     const toolKinds = new Map<string, string>();
     const afterTurnCancellation = new AbortController();
-    let afterTurnMessages: string[] | undefined;
+    let afterTurnMessages: Map<string, string> | undefined;
     let workTurn: Promise<{ stopReason: string }> | undefined;
     let workActive = false;
     let turnInterrupt: Promise<boolean> | undefined;
@@ -388,13 +389,22 @@ export function createAgentLauncher(
                 (kind === "agent_message_chunk" || kind === "agent_thought_chunk") &&
                 update.content.type === "text"
               ) {
-                if (kind === "agent_message_chunk" && afterTurnMessages !== undefined) {
-                  if (chunk?.type !== "message_delta") afterTurnMessages.push("");
-                  afterTurnMessages[afterTurnMessages.length - 1] += update.content.text;
-                }
                 const type = kind === "agent_message_chunk" ? "message_delta" : "thought_delta";
-                chunk = chunk?.type === type ? chunk : { type, id: String(++nextMessage) };
-                onEvent({ ...chunk, text: update.content.text });
+                // Some adapters omit ids. Only anonymous, consecutive chunks share that fallback.
+                const id =
+                  (update.messageId != null
+                    ? messageIds.get(update.messageId)
+                    : chunk?.type === type
+                      ? chunk.id
+                      : undefined) ?? String(++nextMessage);
+                if (update.messageId != null) messageIds.set(update.messageId, id);
+                chunk = update.messageId == null ? { type, id } : undefined;
+                if (type === "message_delta" && afterTurnMessages)
+                  afterTurnMessages.set(
+                    id,
+                    (afterTurnMessages.get(id) ?? "") + update.content.text,
+                  );
+                onEvent({ type, id, text: update.content.text });
               } else {
                 chunk = undefined;
                 for (const event of normalizeStintUpdate(update, toolKinds)) onEvent(event);
@@ -1009,6 +1019,7 @@ export function createAgentLauncher(
             }
             onPhase?.("work", { reply: action.id });
             chunk = undefined;
+            messageIds.clear();
             workActive = true;
             workTurn = acp.prompt({
               sessionId: acpId as string,
@@ -1070,14 +1081,15 @@ export function createAgentLauncher(
             },
             async prompt(text) {
               chunk = undefined;
-              afterTurnMessages = [];
+              messageIds.clear();
+              afterTurnMessages = new Map();
               await acp.prompt({
                 sessionId: acpId as string,
                 prompt: [
                   { type: "text", text: [text, languageInstruction].filter(Boolean).join("\n\n") },
                 ],
               });
-              return joinAfterTurnMessages(afterTurnMessages);
+              return joinAfterTurnMessages([...afterTurnMessages.values()]);
             },
             async cancel() {
               cancelPermission();

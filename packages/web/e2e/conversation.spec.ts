@@ -116,6 +116,11 @@ for (const language of ["en", "zh-CN"] as const) {
           ).toBeVisible();
           if (stint.ticket !== null)
             await expect(segments.nth(index)).toContainText(t.stints.briefTicket(stint.ticket));
+          if (stint.handoff)
+            await segments
+              .nth(index)
+              .getByRole("button", { name: t.stints.handoff, exact: true })
+              .click();
           await expect(segments.nth(index)).toContainText(
             index === 3 ? t.stints.noHandoff : `Closure ${index}`,
           );

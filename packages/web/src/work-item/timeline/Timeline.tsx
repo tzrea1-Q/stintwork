@@ -229,10 +229,16 @@ export function Timeline({
             previous.event.type === "permission" ||
             previous.event.type === "question_request" ||
             previous.event.type === "question_answer"));
-      return renderEvent(row.event, index, afterWork, undefined, previous?.kind === "turn-fold");
+      return renderEvent(row.event, index, afterWork, undefined, row.final);
     }
     if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;
     if (row.kind === "attempt-fold") return null;
+    if (row.kind === "turn-fold" && !row.rows.length && row.duration !== undefined)
+      return (
+        <p key={`duration:${index}`} className="text-sm text-muted-foreground">
+          {t.timeline.workedFor(formatDuration(row.duration, t))}
+        </p>
+      );
     if (row.kind === "turn-fold")
       return (
         <AnimatedDisclosure

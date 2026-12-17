@@ -492,3 +492,80 @@ test("Chinese rail localizes chrome while custom workflow and stage names remain
   );
   expect(screen.getByRole("button", { name: "批准 Design 自定义" })).toBeInTheDocument();
 });
+
+test("switching language updates delivery, errors and copy feedback without resending or changing the exchange", async () => {
+  const { Composer } = await import("./work-item/Composer");
+  const { en } = await import("./i18n/en");
+  const { zhCN } = await import("./i18n/zh-CN");
+  const user = userEvent.setup();
+  const stint: Stint = {
+    ...running,
+    waiting: true,
+    events: [
+      { type: "developer_message", id: "a", text: "Repeat 原文", delivery: "uncertain" },
+      { type: "developer_message", id: "b", text: "Repeat 原文", delivery: "undelivered" },
+      { type: "message", id: "answer", text: "## Where I stopped\nAnswer 原文" },
+      { type: "developer_message", id: "c", text: "Later 原文", delivery: "queued" },
+    ],
+  };
+  function Exchange() {
+    const { setLanguage, t } = useLanguage();
+    return (
+      <>
+        <button type="button" onClick={() => setLanguage("en")}>
+          English
+        </button>
+        <StintStream stint={stint} conversation briefStage={t.workflows.feature.stages.implement} />
+        <Composer stint={stint} agent="Codex" />
+      </>
+    );
+  }
+  const replies = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/replies")) {
+        replies();
+        return new Response(JSON.stringify({ code: "ended" }), { status: 409 });
+      }
+      return new Response("{}");
+    }),
+  );
+  const view = render(
+    <LanguageProvider>
+      <Exchange />
+    </LanguageProvider>,
+  );
+  await user.click(
+    screen.getByRole("button", {
+      name: zhCN.conversation.stageBrief(zhCN.workflows.feature.stages.implement),
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: zhCN.timeline.copyMessage }));
+  await user.type(
+    screen.getByRole("textbox", { name: zhCN.conversation.reply }),
+    "Draft 原文{Enter}",
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(zhCN.conversation.replyEnded);
+  for (const t of [zhCN, en]) {
+    if (t === en) await user.click(screen.getByRole("button", { name: "English" }));
+    expect(
+      screen.getByRole("button", {
+        name: t.conversation.stageBrief(t.workflows.feature.stages.implement),
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(view.container.querySelector("pre")?.textContent).toBe(brief.prompt);
+    expect(screen.getByRole("alert")).toHaveTextContent(t.conversation.replyEnded);
+    expect(screen.getByText(t.stints.copied)).toHaveAttribute("role", "status");
+    expect(screen.getByText(t.conversation.deliveryUncertain)).toBeVisible();
+    expect(screen.getByText(t.conversation.undelivered)).toBeVisible();
+    expect(screen.getByText(t.conversation.queuedCount(1))).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("Later 原文")).toBeVisible();
+    expect(screen.getAllByText("Repeat 原文")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Where I stopped" })).toBeVisible();
+    expect(screen.getByText("Answer 原文")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: t.conversation.reply })).toHaveValue("Draft 原文");
+    expect(replies).toHaveBeenCalledTimes(1);
+  }
+  sessionStorage.removeItem(`stintwork.reply.${stint.id}`);
+});

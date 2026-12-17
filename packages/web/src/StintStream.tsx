@@ -39,7 +39,6 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
-import { localizeHandoffHeadings } from "./work-item/timeline/rows";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { permissionSubject } from "./work-item/permission-subject";
 import { ApprovalText } from "./work-item/ApprovalText";
@@ -54,13 +53,13 @@ import { blur, shift, spring, useReducedMotionSafe } from "./ui/motion";
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 function CopyMessage({ text, at }: { text: string; at?: string }) {
   const { t, language } = useLanguage();
-  const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState<boolean>();
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setMessage(t.stints.copied);
+      setCopied(true);
     } catch {
-      setMessage(t.timeline.copyMessageFailed);
+      setCopied(false);
     }
   }
   return (
@@ -81,7 +80,7 @@ function CopyMessage({ text, at }: { text: string; at?: string }) {
         </time>
       )}
       <span role="status" className="sr-only">
-        {message}
+        {copied === undefined ? "" : copied ? t.stints.copied : t.timeline.copyMessageFailed}
       </span>
     </div>
   );
@@ -300,14 +299,12 @@ export function StintStream({
   profile,
   conversation = false,
   briefStage,
-  briefIntent,
 }: {
   stint: Stint;
   replay?: boolean;
   profile?: AgentProfile;
   conversation?: boolean;
   briefStage?: string;
-  briefIntent?: string;
 }) {
   const { t } = useLanguage();
   const reduced = useReducedMotionSafe();
@@ -323,28 +320,12 @@ export function StintStream({
     ]
       .filter(Boolean)
       .join("\n");
-  const briefRequest =
-    /^What the developer asked for:\s*\n([\s\S]*?)(?=\n\n(?:Work item folder:|Read first:)|(?![\s\S]))/m
-      .exec(briefText)?.[1]
-      ?.trim() ||
-    briefIntent?.trim() ||
-    briefText
-      .split("\n")
-      .find((line) => line.trim() && !line.trim().startsWith("/"))
-      ?.trim();
   const ids = stint.events.filter((event) => event.type === "message").map((event) => event.id);
   const known = useRef(new Set(ids));
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
   const waitingForQuestion = pendingStintQuestions(stint).length > 0;
-  const handoffMessages = new Set<StintEvent>();
-  let collectingHandoff = false;
-  for (const entry of stint.events) {
-    if (entry.type === "conversation_state") collectingHandoff = entry.state === "finishing";
-    else if (entry.type === "developer_message") collectingHandoff = false;
-    else if (entry.type === "message" && collectingHandoff) handoffMessages.add(entry);
-  }
   const renderEvent = (
     event: StintEvent,
     index: number,
@@ -605,24 +586,7 @@ export function StintStream({
                     : undefined
               }
             >
-              {event.type === "message"
-                ? (() => {
-                    const recorded =
-                      stint.handoff &&
-                      [
-                        ["Where I stopped", stint.handoff.stoppedAt],
-                        ["Unresolved", stint.handoff.unresolved],
-                        ["Suggested next", stint.handoff.nextStep],
-                      ].some(
-                        ([heading, section]) =>
-                          event.text.includes(`## ${heading}`) && event.text.includes(section),
-                      );
-                    const text = renderCoreText(event.message, event.text, t);
-                    return handoffMessages.has(event) || recorded
-                      ? localizeHandoffHeadings(text, t.stints)
-                      : text;
-                  })()
-                : event.text}
+              {event.type === "message" ? renderCoreText(event.message, event.text, t) : event.text}
             </Markdown>
             {conversation && event.type === "message" && showMessageMeta && (
               <CopyMessage text={renderCoreText(event.message, event.text, t)} at={event.at} />
@@ -636,7 +600,7 @@ export function StintStream({
             <span className="sr-only">{t.conversation.developer}</span>
             <p className="m-0 whitespace-pre-wrap">{event.text}</p>
             {event.delivery && (
-              <small className="text-muted-foreground">
+              <small role="status" className="text-muted-foreground">
                 {event.delivery === "queued"
                   ? t.conversation.queued(
                       stint.events
@@ -657,9 +621,10 @@ export function StintStream({
                         : t.conversation.undelivered}
               </small>
             )}
-            {event.delivery === "uncertain" && stint.status === "running" && !stint.finishing && (
-              <SendAgain stintId={stint.id} text={event.text} />
-            )}
+            {event.delivery === "uncertain" &&
+              !replay &&
+              stint.status === "running" &&
+              !stint.finishing && <SendAgain stintId={stint.id} text={event.text} />}
           </div>
         )}
         {event.type === "tool_call" && (
@@ -799,30 +764,18 @@ export function StintStream({
         {conversation ? (
           <>
             {briefText && (
-              <details className="group/brief ml-auto mb-4 w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-base">
-                <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                  <span className="sr-only">{t.conversation.developer}: </span>
-                  <span className="block font-medium">
-                    {stint.kind === "fix"
-                      ? t.conversation.fixBrief
-                      : t.conversation.stageBrief(briefStage ?? stint.stage)}
-                  </span>
-                  {briefRequest && (
-                    <span className="line-clamp-3 whitespace-pre-wrap group-open/brief:hidden">
-                      {briefRequest}
-                    </span>
-                  )}
-                  <span className="text-muted-foreground group-open/brief:hidden">
-                    {t.conversation.showBrief}
-                  </span>
-                  <span className="hidden text-muted-foreground group-open/brief:inline">
-                    {t.conversation.hideBrief}
-                  </span>
-                </summary>
-                <Markdown className="text-base leading-relaxed [&_:not(pre)>code]:text-sm">
+              <AnimatedDisclosure
+                className="mb-2 text-muted-foreground"
+                label={
+                  stint.kind === "fix"
+                    ? t.conversation.fixBrief
+                    : t.conversation.stageBrief(briefStage ?? stint.stage)
+                }
+              >
+                <CodeBlock className="whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
                   {briefText}
-                </Markdown>
-              </details>
+                </CodeBlock>
+              </AnimatedDisclosure>
             )}
             <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
           </>

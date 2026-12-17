@@ -113,7 +113,7 @@ export function stageVisits(
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =
-  | { kind: "message"; event: StintEvent }
+  | { kind: "message"; event: StintEvent; final?: boolean }
   | { kind: "work-toggle" | "work-live" | "work-single"; events: WorkEvent[] }
   | { kind: "worktree-setup"; events: StintEvent[]; duration?: number }
   | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number }
@@ -137,32 +137,6 @@ function isSetup(event: StintEvent): boolean {
   );
 }
 
-/** Translate only handoff headings for display; the recorded machine headings remain unchanged. */
-export function localizeHandoffHeadings(
-  text: string,
-  labels: { whereIStopped: string; unresolved: string; suggestedNext: string },
-) {
-  const headings: Record<string, string> = {
-    "Where I stopped": labels.whereIStopped,
-    Unresolved: labels.unresolved,
-    "Suggested next": labels.suggestedNext,
-  };
-  let fence = "";
-  return text
-    .split("\n")
-    .map((line) => {
-      const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-      if (marker) {
-        if (!fence) fence = marker;
-        else if (marker[0] === fence[0] && marker.length >= fence.length) fence = "";
-        return line;
-      }
-      const match = !fence && /^(## )(Where I stopped|Unresolved|Suggested next)(\s*)$/.exec(line);
-      return match ? `${match[1]}${headings[match[2]]}${match[3]}` : line;
-    })
-    .join("\n");
-}
-
 /** Group work on either side of messages, retaining pending permission records outside folds. */
 export function deriveTimelineRows(
   stint: Pick<Stint, "events" | "status" | "waiting" | "finishing"> &
@@ -181,78 +155,12 @@ export function deriveTimelineRows(
   if (stint.status === "preparation-failed") return [{ kind: "attempt-fold" }];
   const rows: TimelineRow[] = [];
   const setup: StintEvent[] = [];
-  const handoff = stint.handoff;
-  const handoffMessages = new Set<StintEvent>();
-  if (handoff) {
-    for (let start = stint.events.length - 1; start >= 0; start--) {
-      const first = stint.events[start];
-      if (first.type !== "message" || !/^## Where I stopped\s*$/m.test(first.text)) continue;
-      let text = "";
-      let previous = "";
-      const messages: StintEvent[] = [];
-      for (let index = start; index < stint.events.length; index++) {
-        const event = stint.events[index];
-        if (event.type === "developer_message" || event.type === "conversation_state") break;
-        if (event.type !== "message") continue;
-        const part = event.text.replace(/\r\n?/g, "\n");
-        text +=
-          messages.length && part.startsWith("#") && !previous.endsWith("\n") ? `\n${part}` : part;
-        previous = part;
-        messages.push(event);
-        if (
-          ["Where I stopped", "Unresolved", "Suggested next"].every((heading) =>
-            text.split("\n").some((line) => line.trim() === `## ${heading}`),
-          ) &&
-          [handoff.stoppedAt, handoff.unresolved, handoff.nextStep].every((section) =>
-            text.includes(section.replace(/\r\n?/g, "\n")),
-          )
-        ) {
-          for (const message of messages) handoffMessages.add(message);
-          break;
-        }
-      }
-      if (handoffMessages.size) break;
-    }
-  }
   const requests = new Set(
     stint.events
       .filter((event) => event.type === "permission_request")
       .map((event) => event.requestId),
   );
   const pendingPermission = pendingStintPermissions(stint).length > 0;
-  // Agent message ids are numeric; setup messages may also precede the first work marker.
-  const firstWorkMarker = stint.events.findIndex(
-    (event) => event.type === "conversation_state" && event.state === "working",
-  );
-  const firstAgentOutput = stint.events.findIndex(
-    (event) =>
-      event.type === "thought" ||
-      event.type === "tool_call" ||
-      event.type === "file_edit" ||
-      event.type === "plan" ||
-      event.type === "permission_request" ||
-      event.type === "question_request" ||
-      event.type === "question_answer" ||
-      event.type === "developer_message" ||
-      (event.type === "message" && !isSetup(event) && /^\d+$/.test(event.id)) ||
-      (event.type === "conversation_state" && event.state !== "working"),
-  );
-  const firstBoundary =
-    firstWorkMarker < 0
-      ? firstAgentOutput
-      : firstAgentOutput < 0
-        ? firstWorkMarker
-        : Math.min(firstWorkMarker, firstAgentOutput);
-  const preparationEnd =
-    firstBoundary < 0
-      ? stint.events.some(isSetup)
-        ? stint.events.length
-        : -1
-      : firstBoundary === firstAgentOutput &&
-          stint.events[firstBoundary].type !== "message" &&
-          !stint.events.slice(0, firstBoundary).some(isSetup)
-        ? -1
-        : firstBoundary;
   const pendingQuestions = new Set<string>();
   for (const event of stint.events) {
     if (event.type === "question_request") pendingQuestions.add(event.requestId);
@@ -279,36 +187,42 @@ export function deriveTimelineRows(
   };
   const flushTurn = (finished: boolean, endedAt?: string | null) => {
     flushWork(!finished);
-    if (finished) {
-      const queued = turn.filter(
-        (row) =>
-          row.kind === "message" &&
-          row.event.type === "developer_message" &&
-          row.event.delivery === "queued",
-      );
-      turn = turn.filter((row) => !queued.includes(row));
-      const last = turn
-        .map((row) => row.kind === "message" && row.event.type === "message")
-        .lastIndexOf(true);
-      const finalMessage = last < 0 ? undefined : turn[last];
-      const folded = finalMessage ? turn.filter((_, index) => index !== last) : turn;
+    if (!finished) rows.push(...turn);
+    else if (turn.length) {
       const duration = startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : NaN;
-      if (turn.length) {
-        rows.push({
-          kind: "turn-fold",
-          rows: folded,
-          ...(Number.isFinite(duration) && duration >= 0 ? { duration } : {}),
-        });
-        startedAt = undefined;
+      startedAt = undefined;
+      let fold: Extract<TimelineRow, { kind: "turn-fold" }> | undefined;
+      let firstFold: typeof fold;
+      const start = rows.length;
+      let lastMessage: Extract<TimelineRow, { kind: "message" }> | undefined;
+      for (const row of turn) {
+        if (
+          row.kind === "message" &&
+          (row.event.type === "message" || row.event.type === "developer_message")
+        ) {
+          rows.push(row);
+          if (row.event.type === "message") lastMessage = row;
+          fold = undefined;
+        } else {
+          if (!fold) {
+            fold = { kind: "turn-fold", rows: [] };
+            firstFold ??= fold;
+            rows.push(fold);
+          }
+          fold.rows.push(row);
+        }
       }
-      if (finalMessage) rows.push(finalMessage);
-      rows.push(...queued);
-    } else rows.push(...turn);
+      if (lastMessage) lastMessage.final = true;
+      if (Number.isFinite(duration) && duration >= 0) {
+        if (firstFold) firstFold.duration = duration;
+        else rows.splice(start, 0, { kind: "turn-fold", rows: [], duration });
+      }
+    }
     turn = [];
   };
   const requestedSettings = new Map<unknown, unknown>();
-  for (const [index, event] of stint.events.entries()) {
-    if (handoffMessages.has(event)) continue;
+  for (const event of stint.events) {
+    if (event.type === "message" && event.collection) continue;
     let appliedChoice = false;
     if (event.type === "other") {
       const { setting, value, source } = event.update;
@@ -331,7 +245,7 @@ export function deriveTimelineRows(
       rows.push({ kind: "message", event });
       continue;
     }
-    if (isSetup(event) || (event.type === "message" && index < preparationEnd)) {
+    if (isSetup(event)) {
       setup.push(event);
       continue;
     }
@@ -390,21 +304,10 @@ export function deriveTimelineRows(
       work.push(lastWork);
     }
     flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
-    if (event.type === "developer_message") {
-      // A queued reply has not started another turn yet.
-      if (event.delivery === "queued") turn.push({ kind: "message", event });
-      else {
-        flushTurn(true);
-        rows.push({ kind: "message", event });
-      }
-    } else if (
-      event.type === "permission_request" ||
-      event.type === "question_request" ||
-      event.type === "question_answer" ||
-      event.type === "permission" ||
-      event.type === "plan"
-    ) {
-      turn.push({ kind: "message", event });
+    // A queued reply has not started another turn yet.
+    if (event.type === "developer_message" && event.delivery !== "queued") {
+      flushTurn(true);
+      rows.push({ kind: "message", event });
     } else {
       if (!startedAt && event.type === "message" && event.at) startedAt = event.at;
       turn.push({ kind: "message", event });
