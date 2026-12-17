@@ -997,6 +997,11 @@ export const en = {
       approvalFailed: "Could not approve the stage.",
       approved: (stage: string, next: string) => `Approved ${stage} → ${next}`,
     },
+    codexInputMessage: "Codex needs your input to continue.",
+    codexNone: "None of the above",
+    codexNoneDescription: "Provide a different answer in the note field.",
+    codexNote: "Additional answer or note",
+    codexRecommended: "Recommended",
     inputRequested: "Input requested",
     inputAnswered: "Input answered",
     inputExpired:

@@ -9,6 +9,7 @@ import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
 import { Textarea } from "../../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
+import { questionDisplayText } from "../timeline/question-answer";
 import { derivePendingUserInputProgress, type Answers } from "./pendingUserInput";
 
 type QuestionRequest = Extract<StintEvent, { type: "question_request" }>;
@@ -252,7 +253,7 @@ export function QuestionPanel({
               className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
             >
               <span className="min-w-0 text-foreground">
-                {codex ? question.prompt : question.title}
+                {questionDisplayText(codex ? question.prompt : question.title, t)}
               </span>
               <TooltipProvider>
                 <Tooltip>
@@ -284,7 +285,10 @@ export function QuestionPanel({
             {!collapsed && (
               <>
                 <p className="my-3 text-base font-medium">
-                  {(codex ? question.title : question.prompt) || request.message}
+                  {questionDisplayText(
+                    (codex ? question.title : question.prompt) || request.message,
+                    t,
+                  )}
                 </p>
                 {questions.length > 1 && (
                   <div className="flex items-center gap-2">
@@ -341,7 +345,7 @@ export function QuestionPanel({
                     >
                       <input
                         type={question.multiSelect ? "checkbox" : "radio"}
-                        aria-label={option.label}
+                        aria-label={`${questionDisplayText(option.label.replace(/ \(Recommended\)$/, ""), t)}${option.label.endsWith(" (Recommended)") ? ` (${t.conversation.codexRecommended})` : ""}`}
                         aria-describedby={
                           option.description ? `question-${question.id}-${optionIndex}` : undefined
                         }
@@ -362,13 +366,20 @@ export function QuestionPanel({
                         }}
                       />
                       <span className="min-w-0 flex-1">
-                        <span>{option.label}</span>
+                        <span>
+                          {questionDisplayText(option.label.replace(/ \(Recommended\)$/, ""), t)}
+                        </span>
+                        {option.label.endsWith(" (Recommended)") && (
+                          <small className="ml-2 text-xs text-muted-foreground">
+                            {t.conversation.codexRecommended}
+                          </small>
+                        )}
                         {option.description && (
                           <small
                             id={`question-${question.id}-${optionIndex}`}
                             className="block text-sm text-muted-foreground"
                           >
-                            {option.description}
+                            {questionDisplayText(option.description, t)}
                           </small>
                         )}
                       </span>
@@ -403,7 +414,7 @@ export function QuestionPanel({
             )}
           </>
         ) : (
-          <p>{request.message}</p>
+          <p>{questionDisplayText(request.message, t)}</p>
         )}
       </div>
       {question && !onInput && (

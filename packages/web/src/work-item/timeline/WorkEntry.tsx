@@ -27,6 +27,13 @@ import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { Activity } from "./LiveProgress";
 import { readableToolOutput } from "../../tool-output";
 import { liveThoughtLine, liveWorkEntryLabel } from "./summary";
+import {
+  getQuestionAnswerPreview,
+  getQuestionAnswerText,
+  getQuestionTextPreview,
+  hasQuestionAnswer,
+  questionDisplayText,
+} from "./question-answer";
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 
@@ -40,24 +47,10 @@ export function QuestionEntry({
   event: Extract<StintEvent, { type: "question_request" | "question_answer" }>;
 }) {
   const { t } = useLanguage();
-  const label =
-    event.type === "question_request"
-      ? `${t.conversation.inputRequested} · ${event.message}`
-      : event.outcome === "expired"
-        ? t.conversation.inputExpired
-        : `${t.conversation.inputAnswered} · ${event.outcome === "accept" || event.outcome === "decline" ? `${t.conversation.developer} · ` : ""}${
-            event.outcome === "accept"
-              ? Object.values(event.answers)
-                  .map((answer) => (Array.isArray(answer) ? answer.join(", ") : String(answer)))
-                  .join(", ")
-              : event.outcome === "decline"
-                ? t.conversation.declined
-                : t.stints.cancelled
-          }`;
-  if (waiting && event.type === "question_request") {
-    const message = `${t.conversation.waitingYourAnswer} · ${event.message}`;
+  if (event.type === "question_request") {
+    const message = `${waiting ? t.conversation.waitingYourAnswer : t.conversation.inputRequested} · ${questionDisplayText(event.message, t)}`;
     return (
-      <div className="flex min-w-0 items-center gap-1 text-xs text-attention-foreground">
+      <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
         <requestKinds.question.icon className="size-3 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate" data-truncate title={message}>
           {message}
@@ -65,16 +58,72 @@ export function QuestionEntry({
       </div>
     );
   }
-  return (
-    <div className="flex min-h-(--conversation-row-height) min-w-0 items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
+  const answers = event.answers ?? {};
+  const heading =
+    getQuestionTextPreview(request, t) ||
+    (request ? questionDisplayText(request.message, t) : t.conversation.inputRequested);
+  const preview =
+    event.outcome === "accept"
+      ? getQuestionAnswerPreview(answers, t)
+      : event.outcome === "decline"
+        ? t.conversation.declined
+        : event.outcome === "expired"
+          ? t.conversation.inputExpired
+          : t.stints.cancelled;
+  const label = (
+    <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
       <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
-      {request && (
-        <span>
-          {t.conversation.inputRequested} · {request.message} ·{" "}
+      <span className="min-w-0 truncate" data-truncate title={heading}>
+        {heading}
+      </span>
+      {preview && (
+        <span className="min-w-0 truncate text-foreground" data-truncate title={preview}>
+          {preview}
         </span>
       )}
-      <span>{label}</span>
-    </div>
+    </span>
+  );
+  if (!request || event.outcome !== "accept" || !hasQuestionAnswer(answers, t))
+    return <div className="min-h-(--conversation-row-height)">{label}</div>;
+  return (
+    <AnimatedDisclosure label={label}>
+      <div className="ml-7 space-y-2">
+        {request.questions
+          .filter((question) => !question.id.endsWith("_note"))
+          .map((question) => {
+            const answer = getQuestionAnswerText(answers[question.id], t);
+            const note = getQuestionAnswerText(answers[`${question.id}_note`], t);
+            if (!answer && !note) return null;
+            return (
+              <div key={question.id} className="space-y-1 text-sm">
+                <p className="whitespace-pre-wrap text-muted-foreground">
+                  {questionDisplayText(question.title || question.prompt, t)}
+                </p>
+                {answer && <p className="ml-3 whitespace-pre-wrap">{answer}</p>}
+                {note && <p className="ml-3 whitespace-pre-wrap">{note}</p>}
+              </div>
+            );
+          })}
+        {Object.entries(answers).map(([id, value]) => {
+          if (
+            !id.endsWith("_note") ||
+            request.questions.some((question) => question.id === id.slice(0, -5))
+          )
+            return null;
+          const note = getQuestionAnswerText(value, t);
+          return (
+            note && (
+              <div key={id} className="space-y-1 text-sm">
+                <p className="whitespace-pre-wrap text-muted-foreground">
+                  {t.conversation.codexNote}
+                </p>
+                <p className="ml-3 whitespace-pre-wrap">{note}</p>
+              </div>
+            )
+          );
+        })}
+      </div>
+    </AnimatedDisclosure>
   );
 }
 
