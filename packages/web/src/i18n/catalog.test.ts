@@ -14,6 +14,12 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.visit.created": [[1], [2]],
+  "conversation.visit.resolved": [
+    [1, 1],
+    [2, 2],
+  ],
+  "conversation.visit.stints": [[1], [2]],
   "review.findings.sendBack": [["Finding"]],
   "review.checks.fullOutput": [["Test"]],
   "conversation.closeStage.approvalBlocked": [["Finding"]],

@@ -258,7 +258,7 @@ test("accepts a merged record and refuses an unresolved index conflict", async (
   expect(git("ls-files", "-u", "--", path).split("\n")).toHaveLength(3);
 });
 
-test("local approve reopen approve matches main workflow bytes", async () => {
+test("local reapproval preserves the superseded approval in the workflow", async () => {
   const root = repo();
   mkdirSync(join(root, ".scratch/local"), { recursive: true });
   const path = join(root, ".scratch/local/workflow.yaml");
@@ -292,7 +292,6 @@ test("local approve reopen approve matches main workflow bytes", async () => {
         }),
       action,
     );
-  // main's workflowGate writes these exact bytes for the same fixed inputs.
   expect(readFileSync(path, "utf8")).toBe(`workflow: feature
 stage: tickets
 stages:
@@ -305,6 +304,11 @@ stages:
       by: Test
       at: 2026-01-02T00:00:00Z
       commit: b
+    superseded:
+      - approved:
+          by: Test
+          at: 2026-01-01T00:00:00Z
+          commit: a
 `);
 });
 

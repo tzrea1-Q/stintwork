@@ -1024,6 +1024,20 @@ export const en = {
       `${stage}: the agent will write documents; nothing is implemented or merged.`,
     planAccepted: "Plan · Accepted",
     startStage: (stage: string) => `Start ${stage} stint`,
+    visit: {
+      passed: "Passed",
+      stale: "Stale approval",
+      unknown: "Approval unverified",
+      missing: "Gate result unavailable",
+      noHistory: "Stint history unavailable",
+      reopened: "Reopened",
+      spec: "Spec produced",
+      created: (count: number) => `${count} ${count === 1 ? "ticket" : "tickets"} created`,
+      resolved: (count: number, total: number) =>
+        `${count}/${total} ${total === 1 ? "ticket" : "tickets"} resolved`,
+      noCount: "Ticket count unavailable",
+      stints: (count: number) => `${count} ${count === 1 ? "stint" : "stints"}`,
+    },
     stageOutput: {
       clarify: "Clarify the problem and record decisions.",
       spec: "Write the specification and tickets.",

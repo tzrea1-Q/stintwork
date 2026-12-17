@@ -6,11 +6,110 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  approvalReopenState,
+  type GateWorkItem,
   pendingStintPermissions,
   permissionPlanDetails,
   type Stint,
   type StintEvent,
+  type StintSummary,
+  type WorkflowDefinition,
 } from "@stintwork/core";
+
+type Decision = Record<string, unknown> & { at: string };
+type Visit = {
+  stage: string;
+  stints: StintSummary[];
+  approved?: Decision;
+  reopened?: Decision;
+  result?: "passed" | "stale" | "unknown";
+};
+
+export function stageVisits(
+  item: GateWorkItem,
+  workflow: WorkflowDefinition,
+  segments: StintSummary[],
+) {
+  const events: {
+    stage: string;
+    time: number;
+    stint?: StintSummary;
+    approved?: Decision;
+    reopened?: Decision;
+    superseded?: boolean;
+  }[] = segments.map((stint) => ({
+    stage: stint.stage,
+    time: item.activeStint?.id === stint.id ? Infinity : Date.parse(stint.startedAt),
+    stint,
+  }));
+  for (const { id: stage, gate } of workflow.stages) {
+    const record = item.stages[stage];
+    if (!record || gate === "merge") continue;
+    const earlier: unknown[] = Array.isArray(record.superseded) ? record.superseded : [];
+    for (const entry of [...earlier, record]) {
+      if (!entry || typeof entry !== "object") continue;
+      for (const field of ["approved", "reopened"] as const) {
+        const decision = (entry as Record<string, unknown>)[field];
+        if (
+          !decision ||
+          typeof decision !== "object" ||
+          !("at" in decision) ||
+          typeof decision.at !== "string" ||
+          !Number.isFinite(Date.parse(decision.at))
+        )
+          continue;
+        events.push({
+          stage,
+          time: Date.parse(decision.at),
+          [field]: decision,
+          superseded: entry !== record,
+        });
+      }
+    }
+  }
+  const visits: Visit[] = [];
+  function visitFor(stage: string, reopen = false): Visit {
+    const last = visits.at(-1);
+    if (!reopen && last?.stage === stage && !last.approved) return last;
+    const visit: Visit = { stage, stints: [] };
+    visits.push(visit);
+    return visit;
+  }
+  for (const { stage, stint, approved, reopened, superseded } of events.sort(
+    (left, right) => left.time - right.time,
+  )) {
+    const last = visits.at(-1);
+    if (reopened && last?.approved) {
+      const next = workflow.stages[workflow.stages.findIndex(({ id }) => id === last.stage) + 1];
+      if (next) visitFor(next.id);
+    }
+    const visit = visitFor(stage, !!reopened);
+    if (stint) visit.stints.push(stint);
+    if (reopened) visit.reopened = reopened;
+    if (approved) {
+      visit.approved = approved;
+      const state = approvalReopenState(item.stages, workflow.stages, stage);
+      visit.result =
+        superseded ||
+        state === "stale" ||
+        approved.state === "stale" ||
+        approved.remoteState === "stale"
+          ? "stale"
+          : state === "unknown" ||
+              approved.state === "unknown" ||
+              approved.remoteState === "unknown" ||
+              (item.github && approved.remoteState !== "current") ||
+              typeof approved.by !== "string" ||
+              !approved.by.trim() ||
+              typeof approved.commit !== "string" ||
+              !approved.commit.trim()
+            ? "unknown"
+            : "passed";
+    }
+  }
+  if (item.stage) visitFor(item.stage);
+  return visits;
+}
 
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =

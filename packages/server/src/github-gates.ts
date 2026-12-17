@@ -493,6 +493,10 @@ export function addGithubGateRoutes(
           ...(failedChecks ? { failedChecks } : {}),
           remote: { version: 3 as const, parentId: item.id, digest: observed },
         };
+        const tickets = (await currentDetail)?.tickets.map(({ number, state, stateReason }) => ({
+          number,
+          resolved: state === "closed" && stateReason === "completed",
+        }));
         const workflowCommit = await saveGithubWorkflow(
           directory,
           github,
@@ -510,7 +514,7 @@ export function addGithubGateRoutes(
             if (head() !== commit) throw new Error("gate-head-changed");
             return workflowGate(
               source,
-              { workflow, stage: current as string },
+              { workflow, stage: current as string, tickets },
               stage.id,
               action,
               record,

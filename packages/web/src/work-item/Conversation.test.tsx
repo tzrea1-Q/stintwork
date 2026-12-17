@@ -71,7 +71,9 @@ test.each([
     window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
     const view = render(<Board snapshot={snapshot} />);
     const main = screen.getByRole("main", { name: item.title });
-    expect(within(main).getByText("Shipped")).toBeVisible();
+    expect(
+      within(main).getByRole("button", { name: /Ship.*Merged.*Shipped/, expanded: false }),
+    ).toBeVisible();
     expect(within(main).getByText(expected, { exact: false })).toBeVisible();
     expect(
       within(main).getByText(expected, { exact: false }).querySelector("time"),
@@ -377,7 +379,7 @@ test("inspection sheet closes with Escape and returns focus to its header toggle
   vi.unstubAllGlobals();
 });
 
-test("approved stages remain visible in the timeline", async () => {
+test("a passed Quick visit folds before Review's first stint and expands by keyboard", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
@@ -407,7 +409,13 @@ test("approved stages remain visible in the timeline", async () => {
     .mockResolvedValue(new Response(JSON.stringify({ stint })));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  const row = screen.getByRole("button", { name: /Do.*1 stint.*Passed/, expanded: false });
+  expect(screen.queryByText(/Approved Do → Review/)).toBeNull();
+  row.focus();
+  const user = (await import("@testing-library/user-event")).default.setup();
+  await user.keyboard("{Enter}");
   expect(await screen.findByText(/Approved Do → Review/)).toBeVisible();
+  expect(row).toHaveFocus();
   expect(screen.getByRole("heading", { name: /^Review$/ })).toHaveClass(
     "text-base",
     "before:bg-border",
@@ -419,9 +427,52 @@ test("approved stages remain visible in the timeline", async () => {
   );
   expect(screen.getByText(en.conversation.stageOutput.review)).toBeVisible();
   expect(screen.getByText("Developer", { exact: false })).toBeVisible();
+  await user.keyboard(" ");
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(row).toHaveFocus();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
+});
+
+test("a reopen invalidates downstream gates without borrowing today's ticket counts", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { createMemoryRepoFiles, indexProject } = await import("@stintwork/core");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const [item] = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/spec.md": "# First",
+      ".scratch/first/issues/01-one.md": "# One\nStatus: resolved\nBlocked by: none",
+      ".scratch/first/workflow.yaml": `workflow: feature
+stage: implement
+stages:
+  spec:
+    approved: { by: Dev, at: 2026-10-01, commit: first }
+  tickets:
+    approved: { by: Dev, at: 2026-10-02, commit: second, ticketCounts: { total: 2, resolved: 0 } }
+  implement:
+    approved: { by: Dev, at: 2026-10-03, commit: third }
+    reopened: { by: Dev, at: 2026-10-05, commit: fifth }
+  review:
+    approved: { by: Dev, at: 2026-10-04, commit: fourth }
+`,
+    }),
+    { name: "Fixture" },
+  ).workItems;
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  const history = within(screen.getByRole("region", { name: "Conversation" }));
+  expect(history.getByRole("button", { name: /Spec.*Spec produced.*Passed/ })).toBeVisible();
+  expect(history.getByRole("button", { name: /Tickets.*2 tickets created.*Passed/ })).toBeVisible();
+  const old = history.getByRole("button", {
+    name: /Implement.*Ticket count unavailable.*Stale approval/,
+  });
+  expect(history.getByRole("button", { name: /Review.*Stale approval/ })).toBeVisible();
+  expect(history.getByRole("heading", { name: "Implement" })).toBeVisible();
+  await userEvent.setup().click(old);
+  expect(history.getByText("third")).toBeVisible();
+  expect(history.getAllByText(en.conversation.visit.noHistory).length).toBeGreaterThan(0);
+  view.unmount();
 });
 
 test("follows growth and anchors a disclosure until navigation returns to the end", async () => {
@@ -922,6 +973,11 @@ test("the conversation records approval over failed checks", async () => {
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  const row = conversation.getByRole("button", {
+    name: /Review.*Approved with failed checks/,
+    expanded: false,
+  });
+  await (await import("@testing-library/user-event")).default.setup().click(row);
   expect(conversation.getByText("Known failure")).toBeVisible();
   expect(conversation.getByText(/Test.*1234567/)).toBeVisible();
   view.unmount();

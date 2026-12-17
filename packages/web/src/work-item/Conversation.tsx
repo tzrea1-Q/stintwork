@@ -14,7 +14,7 @@ import {
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
 import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
@@ -40,6 +40,7 @@ import {
   followAfterScroll,
   resolveDisclosureScrollTop,
   resolveTimelineIsAtEnd,
+  stageVisits,
 } from "./timeline/rows";
 import { formatDuration } from "./timeline/duration";
 import { InspectionPanel } from "./InspectionPanel";
@@ -292,81 +293,177 @@ function Segment({
             </span>
           </p>
         )}
-      {last &&
-        (() => {
-          const approval = state.item.stages[stint.stage]?.approved;
-          const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
-          const next =
-            state.workflow.stages[
-              state.workflow.stages.findIndex((entry) => entry.id === stint.stage) + 1
-            ];
-          if (
-            !stage ||
-            !approval ||
-            typeof approval !== "object" ||
-            !("by" in approval) ||
-            !("at" in approval) ||
-            !("commit" in approval) ||
-            typeof approval.by !== "string" ||
-            typeof approval.at !== "string" ||
-            typeof approval.commit !== "string"
-          )
-            return null;
-          const failedChecks = "failedChecks" in approval ? approval.failedChecks : undefined;
-          const exception =
-            failedChecks &&
-            typeof failedChecks === "object" &&
-            "reason" in failedChecks &&
-            typeof failedChecks.reason === "string" &&
-            "checks" in failedChecks &&
-            Array.isArray(failedChecks.checks)
-              ? { reason: failedChecks.reason, checks: failedChecks.checks }
-              : undefined;
-          return (
-            <div className="my-6 space-y-2 text-center text-sm text-muted-foreground">
-              {next && (
-                <>
-                  <h3 className="flex items-center gap-3 text-base font-semibold text-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-                    <span className="rounded-full bg-muted px-3 py-1">
-                      {stageName(state.workflow, next, state.t)}
-                    </span>
-                  </h3>
-                  <p>{state.t.conversation.stageOutput[next.column]}</p>
-                </>
-              )}
-              <p>
-                <span>
-                  {state.t.conversation.closeStage.approved(
-                    stageName(state.workflow, stage, state.t),
-                    next ? stageName(state.workflow, next, state.t) : "",
-                  )}
-                </span>{" "}
-                · {approval.by} ·{" "}
-                <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
-                <code>{approval.commit.slice(0, 7)}</code>
-              </p>
-              {exception && (
-                <div>
-                  <p>{state.t.conversation.closeStage.failedChecksApproved}</p>
-                  {exception.checks.map((check: unknown) =>
-                    check &&
-                    typeof check === "object" &&
-                    "name" in check &&
-                    "commit" in check &&
-                    typeof check.name === "string" &&
-                    typeof check.commit === "string" ? (
-                      <p key={JSON.stringify([check.name, check.commit])}>
-                        {check.name} · {check.commit}
-                      </p>
-                    ) : null,
-                  )}
-                  <p className="whitespace-pre-wrap">{exception.reason}</p>
-                </div>
-              )}
-            </div>
-          );
-        })()}
     </li>
+  );
+}
+
+function StageVisit({
+  visit,
+  state,
+  current,
+}: {
+  visit: ReturnType<typeof stageVisits>[number];
+  state: DrawerState;
+  current: boolean;
+}) {
+  const { t, workflow } = state;
+  const { language } = useLanguage();
+  const copy = t.conversation.visit;
+  const { approved: approval, reopened, stints, result } = visit;
+  const position = workflow.stages.findIndex((entry) => entry.id === visit.stage);
+  const stage = workflow.stages[position];
+  const next = workflow.stages[position + 1];
+  const name = stage ? stageName(workflow, stage, t) : visit.stage;
+  const merged = current && state.item.merged;
+  const history = (
+    <>
+      {reopened && (
+        <p className="py-2 text-sm text-muted-foreground wrap-anywhere">
+          {copy.reopened} · {typeof reopened.by === "string" && reopened.by} ·{" "}
+          <time dateTime={reopened.at}>{fullTime(reopened.at, language)}</time> ·{" "}
+          {typeof reopened.commit === "string" && reopened.commit}
+        </p>
+      )}
+      {stints.length ? (
+        <ol>
+          {stints.map((stint, index) => (
+            <Segment
+              key={stint.id}
+              stint={stint}
+              state={state}
+              last={current && index === stints.length - 1}
+            />
+          ))}
+        </ol>
+      ) : (
+        !current && <p className="py-2 text-sm text-muted-foreground">{copy.noHistory}</p>
+      )}
+    </>
+  );
+  if (merged && stage?.gate === "merge")
+    return (
+      <AnimatedDisclosure
+        className="border-b border-border py-2 wrap-anywhere"
+        label={
+          <>
+            <strong>{name}</strong> ·{" "}
+            <span>
+              {t.conversation.merged(merged.pr, merged.commit.slice(0, 7))} ·{" "}
+              <time dateTime={merged.at}>{fullTime(merged.at, language)}</time>
+            </span>{" "}
+            · <Badge variant="success">{t.card.shipped}</Badge>
+          </>
+        }
+      >
+        {history}
+        <code>{merged.commit}</code>
+      </AnimatedDisclosure>
+    );
+  if (!approval || !result)
+    return (
+      <>
+        <div className="my-4 space-y-2 text-center text-sm text-muted-foreground">
+          <h3 className="flex items-center gap-3 text-base font-semibold text-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+            <span className="rounded-full bg-muted px-3 py-1 wrap-anywhere">{name}</span>
+          </h3>
+          {!current || merged ? (
+            <Badge variant="warning">{copy.missing}</Badge>
+          ) : (
+            stage && <p>{t.conversation.stageOutput[stage.column]}</p>
+          )}
+        </div>
+        {history}
+      </>
+    );
+  const counts = approval.ticketCounts;
+  let outcome = stints.length ? copy.stints(stints.length) : copy.noHistory;
+  if (stage.gate === "spec" && result !== "unknown") outcome = copy.spec;
+  else if (
+    stage.gate === "tickets" ||
+    (stage.column === "implement" &&
+      (counts || workflow.stages.some((entry) => entry.gate === "tickets")))
+  ) {
+    outcome = copy.noCount;
+    if (
+      counts &&
+      typeof counts === "object" &&
+      "total" in counts &&
+      "resolved" in counts &&
+      typeof counts.total === "number" &&
+      Number.isSafeInteger(counts.total) &&
+      counts.total > 0 &&
+      typeof counts.resolved === "number" &&
+      Number.isSafeInteger(counts.resolved) &&
+      counts.resolved >= 0 &&
+      counts.resolved <= counts.total
+    ) {
+      outcome =
+        stage.gate === "tickets"
+          ? copy.created(counts.total)
+          : copy.resolved(counts.resolved, counts.total);
+    }
+  }
+  const failedChecks = approval.failedChecks;
+  const exception =
+    failedChecks &&
+    typeof failedChecks === "object" &&
+    "reason" in failedChecks &&
+    typeof failedChecks.reason === "string" &&
+    "checks" in failedChecks &&
+    Array.isArray(failedChecks.checks)
+      ? { reason: failedChecks.reason, checks: failedChecks.checks }
+      : undefined;
+  return (
+    <AnimatedDisclosure
+      className="border-b border-border py-2 wrap-anywhere"
+      label={
+        <span className="flex flex-wrap items-center gap-2">
+          <strong>{name}</strong> · {outcome} ·{" "}
+          <Badge variant={result === "passed" && !exception ? "success" : "warning"}>
+            {copy[result]}
+          </Badge>
+          {exception && (
+            <Badge variant="warning">{t.conversation.closeStage.failedChecksApproved}</Badge>
+          )}
+        </span>
+      }
+    >
+      {history}
+      <div className="my-4 space-y-2 text-sm text-muted-foreground">
+        <p>
+          <span>
+            {result === "unknown"
+              ? copy.unknown
+              : state.t.conversation.closeStage.approved(
+                  name,
+                  next ? stageName(state.workflow, next, state.t) : "",
+                )}
+          </span>{" "}
+          · {typeof approval.by === "string" && approval.by} ·{" "}
+          <time dateTime={approval.at}>{fullTime(approval.at, language)}</time> ·{" "}
+          <code>{typeof approval.commit === "string" && approval.commit}</code>
+          {approval.unresolvedConfirmed === true && <> · {t.stints.unresolvedConfirmed}</>}
+        </p>
+        {exception && (
+          <div>
+            {exception.checks.map((check: unknown) =>
+              check &&
+              typeof check === "object" &&
+              "name" in check &&
+              "commit" in check &&
+              typeof check.name === "string" &&
+              typeof check.commit === "string" ? (
+                <p key={JSON.stringify([check.name, check.commit])}>
+                  {check.name} · {check.commit}
+                </p>
+              ) : null,
+            )}
+            <p className="whitespace-pre-wrap">{exception.reason}</p>
+          </div>
+        )}
+      </div>
+      );
+    </AnimatedDisclosure>
   );
 }
 
@@ -386,6 +483,7 @@ export function Conversation({
   const { item, t } = state;
   const { language } = useLanguage();
   const segments = conversationSegments(item.stints, item.activeStint);
+  const visits = stageVisits(item, state.workflow, segments);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -639,50 +737,48 @@ export function Conversation({
         >
           <div
             ref={content}
-            className={`mx-auto w-full max-w-4xl shrink-0 ${segments.length ? "" : "flex min-h-full flex-1 flex-col items-center justify-center text-center"}`}
+            className={`mx-auto w-full max-w-4xl shrink-0 ${segments.length || visits.length > 1 || item.merged ? "" : "flex min-h-full flex-1 flex-col items-center justify-center text-center"}`}
           >
             <h2 className="sr-only">{t.conversation.title}</h2>
-            {segments.length ? (
+            {visits.map((visit, index) => (
+              <StageVisit
+                key={`${item.slug}:${visit.stage}:${visit.approved?.at ?? visit.reopened?.at ?? visit.stints[0]?.id ?? "current"}`}
+                state={state}
+                visit={visit}
+                current={index === visits.length - 1 && visit.stage === item.stage}
+              />
+            ))}
+            {!!item.checks?.length && (
               <ol>
-                {segments.map((stint, index) => (
-                  <Fragment key={stint.id}>
-                    <Segment
-                      stint={stint}
-                      state={state}
-                      last={!segments.slice(index + 1).some((later) => later.stage === stint.stage)}
-                    />
-                    {index === segments.length - 1 &&
-                      item.checks?.map((check) => (
-                        <li key={check.name} className="py-2 text-sm text-muted-foreground">
-                          {check.name} · {t.review.checks.statuses[check.status]}
-                          {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
-                          {" · "}
-                          <span>{t.review.checks.duration(check.durationMs)}</span>
-                          {check.status === "failed" && (
-                            <>
-                              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
-                                {check.outputExcerpt.split("\n").slice(-10).join("\n")}
-                              </pre>
-                              <a
-                                className="underline"
-                                href={`/api/work-items/${encodeURIComponent(item.slug)}/checks/output?name=${encodeURIComponent(check.name)}&commit=${encodeURIComponent(check.commit)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                {t.review.checks.fullOutput(check.name)}
-                              </a>
-                            </>
-                          )}
-                        </li>
-                      ))}
-                  </Fragment>
+                {item.checks.map((check) => (
+                  <li key={check.name} className="py-2 text-sm text-muted-foreground">
+                    {check.name} · {t.review.checks.statuses[check.status]}
+                    {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
+                    {" · "}
+                    <span>{t.review.checks.duration(check.durationMs)}</span>
+                    {check.status === "failed" && (
+                      <>
+                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                          {check.outputExcerpt.split("\n").slice(-10).join("\n")}
+                        </pre>
+                        <a
+                          className="underline"
+                          href={`/api/work-items/${encodeURIComponent(item.slug)}/checks/output?name=${encodeURIComponent(check.name)}&commit=${encodeURIComponent(check.commit)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {t.review.checks.fullOutput(check.name)}
+                        </a>
+                      </>
+                    )}
+                  </li>
                 ))}
               </ol>
-            ) : (
+            )}
+            {!segments.length && !item.merged && (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>
-                {!item.merged &&
-                  state.showStageAction &&
+                {state.showStageAction &&
                   state.stage &&
                   !item.activeStint &&
                   item.sequence?.state !== "paused" &&
@@ -699,7 +795,7 @@ export function Conversation({
                   )}
               </div>
             )}
-            {item.merged && (
+            {item.merged && state.stage?.gate !== "merge" && (
               <p
                 className="my-6 border-t border-border pt-4 text-center text-sm text-muted-foreground"
                 title={item.merged.commit}

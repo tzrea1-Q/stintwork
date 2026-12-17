@@ -144,7 +144,11 @@ test("GitHub reopen and re-approval preserve the reopened record", () => {
     "approve",
     approved,
   );
-  expect(parse(afterApproval).stages.clarify).toEqual({ approved, reopened });
+  expect(parse(afterApproval).stages.clarify).toEqual({
+    approved,
+    reopened,
+    superseded: [{ approved: original }],
+  });
 });
 
 test("gate refusal carries a stable message without changing its English reason", () => {
@@ -382,7 +386,7 @@ test("gate records preserve versioned GitHub evidence in YAML", () => {
     workflow: "feature",
     stage: "review",
     github: { issueId: "I_1" },
-    stages: { implement: { approved: record } },
+    stages: { implement: { approved: { ...record, ticketCounts: { total: 1, resolved: 1 } } } },
   });
 });
 
