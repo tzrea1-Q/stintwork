@@ -8,3 +8,6 @@ intent: "Make the work item conversation a timeline of stages: finished stages
   Stintwork string is in the developer's language. Exit: the long
   readingtime-shaped conversation reaches its Review stage within 2,500 px at
   1440 px, and the maintainer accepts the walkthrough."
+stages:
+  clarify:
+    agent: codex
