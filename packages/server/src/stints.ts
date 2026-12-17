@@ -948,6 +948,38 @@ export function addStintRoutes(
     }
   });
   const resumingSequences = new Set<string>();
+  function resolveTicketScope(
+    value: unknown,
+    tickets: Parameters<typeof selectNextTicket>[0],
+    round: number,
+  ): NonNullable<StartIntent["scope"]> | null {
+    if (value === undefined) return { kind: "all" };
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const scope = value as Record<string, unknown>;
+    if (scope.kind === "all") return { kind: "all" };
+    if (!tickets) return null;
+    if (
+      scope.kind === "ticket" &&
+      Number.isSafeInteger(scope.ticket) &&
+      (scope.ticket as number) > 0
+    ) {
+      const ticket = scope.ticket as number;
+      return selectNextTicket(tickets, { kind: "ticket", ticket }).kind === "ready"
+        ? { kind: "ticket", ticket }
+        : null;
+    }
+    if (scope.kind === "round") {
+      const ready = tickets
+        .filter(
+          (ticket) =>
+            selectNextTicket(tickets, { kind: "ticket", ticket: ticket.number }).kind === "ready",
+        )
+        .map((ticket) => ticket.number)
+        .sort((a, b) => a - b);
+      return ready.length ? { kind: "round", tickets: ready, round } : null;
+    }
+    return null;
+  }
   app.post("/api/work-items/:slug/sequence/resume", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -957,6 +989,9 @@ export function addStintRoutes(
     )
       return context.json({ code: "invalid-resume" }, 400);
     const slug = context.req.param("slug");
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return context.json({ code: "invalid-resume" }, 400);
     if (resumingSequences.has(slug)) return context.json({ code: "resume-in-progress" }, 409);
     resumingSequences.add(slug);
     try {
@@ -986,7 +1021,13 @@ export function addStintRoutes(
         );
       }
       if (status.reason === "tracker-unavailable") return context.json(status, 409);
-      const selection = selectNextTicket(item.tickets);
+      const scope = resolveTicketScope(
+        (body as Record<string, unknown>).scope,
+        item.tickets,
+        item.nextStart?.scope?.kind === "round" ? item.nextStart.scope.round + 1 : 1,
+      );
+      if (!scope) return context.json({ code: "invalid-scope" }, 400);
+      const selection = selectNextTicket(item.tickets, scope);
       const ticket =
         status.reason === "stint-ended" || status.reason === "stint-failed"
           ? status.ticket
@@ -1010,6 +1051,7 @@ export function addStintRoutes(
         cause: { stage: item.stage, commit, ticket, resume: true },
         targetStage: item.stage,
         ticket,
+        scope,
         agent,
         settings: workItemSettings(
           slug,
@@ -1269,7 +1311,7 @@ export function addStintRoutes(
         trackerUnavailable(item, snapshot, true) ||
         !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
           ? { kind: "tracker-unavailable" }
-          : selectNextTicket(item.tickets);
+          : selectNextTicket(item.tickets, current?.scope);
       appendStintLog(log, {
         type: "event",
         at: new Date().toISOString(),
@@ -1289,6 +1331,7 @@ export function addStintRoutes(
       cause: { stage: item.stage, ticket: previous.ticket, commit: previous.checkpointCommit },
       targetStage: item.stage,
       ticket: selection.ticket,
+      ...(prior?.scope ? { scope: prior.scope } : {}),
       agent,
       settings: workItemSettings(
         workItem,
@@ -1899,6 +1942,15 @@ export function addStintRoutes(
               ? {}
               : { failedChecksReason: body.failedChecksReason }),
           };
+      const implementTarget =
+        snapshot.workflows[item.workflow].stages.find((stage) => stage.id === preview.nextStage)
+          ?.column === "implement";
+      const scope =
+        implementTarget && item.tickets.length
+          ? resolveTicketScope(body.scope, item.tickets, 1)
+          : undefined;
+      if (scope === null) return context.json({ code: "invalid-scope" }, 400);
+      const scopedSelection = scope ? selectNextTicket(item.tickets, scope) : undefined;
       const approved = await request(gatePath, gateBody);
       if (!approved.ok) {
         const refusal = (await approved.json().catch(() => ({}))) as {
@@ -1971,7 +2023,10 @@ export function addStintRoutes(
         workItem: slug,
         cause: { stage: progress.stage, commit },
         targetStage: target.id,
-        ...(choice.ticket === undefined ? {} : { ticket: choice.ticket }),
+        ...(choice.ticket === undefined
+          ? {}
+          : { ticket: scopedSelection?.kind === "ready" ? scopedSelection.ticket : choice.ticket }),
+        ...(scope ? { scope } : {}),
         agent,
         settings,
         startId: randomUUID(),

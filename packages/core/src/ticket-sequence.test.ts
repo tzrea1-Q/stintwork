@@ -55,3 +55,26 @@ test("reports resolved, unavailable, unknown, cyclic and unresolved blockers", (
     tickets: [1],
   });
 });
+
+test("a frozen round does not include tickets unblocked during that round", () => {
+  const scope = { kind: "round" as const, tickets: [1, 3], round: 1 };
+  expect(
+    selectNextTicket(
+      [ticket(1, "resolved"), ticket(2, "ready-for-agent", [1]), ticket(3, "ready-for-agent")],
+      scope,
+    ),
+  ).toEqual({ kind: "ready", ticket: 3 });
+  expect(
+    selectNextTicket(
+      [ticket(1, "resolved"), ticket(2, "ready-for-agent", [1]), ticket(3, "resolved")],
+      scope,
+    ),
+  ).toEqual({ kind: "round-done", round: 1 });
+  expect(selectNextTicket([ticket(1, "resolved")], scope)).toEqual({ kind: "tracker-unavailable" });
+  expect(
+    selectNextTicket([ticket(1, "resolved"), ticket(2, "ready-for-agent")], {
+      kind: "ticket",
+      ticket: 1,
+    }),
+  ).toEqual({ kind: "ticket-done", ticket: 1 });
+});

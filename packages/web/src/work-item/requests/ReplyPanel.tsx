@@ -70,7 +70,10 @@ export function ReplyPanel({
         </DropdownMenu>
       </div>
       {excerpt && (
-        <blockquote title={excerpt} className="line-clamp-4 whitespace-pre-wrap text-base text-foreground">
+        <blockquote
+          title={excerpt}
+          className="line-clamp-4 whitespace-pre-wrap text-base text-foreground"
+        >
           “{excerpt}”
         </blockquote>
       )}

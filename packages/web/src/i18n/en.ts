@@ -845,6 +845,11 @@ export const en = {
     settingsApplied: "Applied",
     sequence: {
       pausedTitle: "Ticket sequence paused",
+      continueAll: (count: number) => `Continue ${count} tickets in order`,
+      continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
+      continueTicket: (number: string) => `Continue ticket ${number}`,
+      roundDone: (round: number) => `Round ${round} done`,
+      ticketDone: (ticket: string) => `Ticket ${ticket} done`,
       waitingTitle: "Waiting for your reply",
       withFix: (reason: string) =>
         `${reason} Fix the tickets' status or dependencies, then resume.`,
@@ -880,6 +885,15 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
+      approveAll: (count: number, agent: string) =>
+        `Approve and implement ${count} tickets in order · ${agent}`,
+      approveRound: (numbers: string, agent: string) =>
+        `Approve round · tickets ${numbers} · ${agent}`,
+      scopeLabel: "Ticket scope",
+      scopeAll: (count: number) => `All tickets (${count})`,
+      scopeRound: (numbers: string) => `This round (${numbers})`,
+      scopeTicket: (number: string) => `One ticket (${number})`,
+      executionOrder: "Execution order",
       startingFix: (count: number, agent: string) =>
         `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
       failedFix: (count: number, agent: string) =>

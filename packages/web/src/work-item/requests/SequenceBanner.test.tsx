@@ -113,6 +113,65 @@ test("a failed start keeps the login explanation available", () => {
   expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
 });
 
+test.each([
+  ["All tickets (3)", "Continue 3 tickets in order", { kind: "all" }],
+  ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round" }],
+  ["One ticket (01)", "Continue ticket 01", { kind: "ticket", ticket: 1 }],
+] as const)("continues with %s", async (choice, label, scope) => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const ticket = (number: number, blockedBy: number[]) => ({
+    number,
+    blockedBy,
+    status: "ready-for-agent",
+    resolved: false,
+    blocked: false,
+    slug: String(number),
+    title: String(number),
+    path: String(number),
+    body: "",
+    comments: [],
+  });
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: en,
+          item: {
+            slug: "first",
+            tickets: [ticket(1, []), ticket(2, [1]), ticket(3, [])],
+            sequence: { state: "paused", reason: "round-done", round: 1 },
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText("Round 1 done")).toBeVisible();
+  await userEvent.click(screen.getByRole("radio", { name: choice }));
+  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
+  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await userEvent.click(screen.getByRole("button", { name: label }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ scope });
+});
+
+test("explains a completed ticket", () => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t: zhCN,
+          item: { slug: "first", sequence: { state: "paused", reason: "ticket-done", ticket: 2 } },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText("工单 02 已完成")).toBeVisible();
+});
+
 test("blocked tickets include instructions in English", () => {
   render(
     <SequenceBanner
