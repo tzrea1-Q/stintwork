@@ -68,6 +68,9 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto("/?view=pipeline");
         await expect.poll(() => connected).toBe(true);
+        await expect(
+          page.getByRole("button", { name: t.board.createWorkItem, exact: true }),
+        ).toBeVisible();
         await page.keyboard.press("c");
         const dialog = page.getByRole("dialog", { name: t.planning.create.title });
         await dialog.getByRole("textbox", { name: t.planning.create.titleLabel }).fill("New item");

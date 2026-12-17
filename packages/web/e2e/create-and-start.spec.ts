@@ -129,6 +129,9 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           await page.goto("/?view=pipeline");
           await expect.poll(() => !!socket).toBe(true);
+          await expect(
+            page.getByRole("button", { name: t.board.createWorkItem, exact: true }),
+          ).toBeVisible();
           await page.keyboard.press("c");
           const dialog = page.getByRole("dialog", { name: t.planning.create.title });
           await expect(
