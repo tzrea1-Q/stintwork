@@ -381,11 +381,13 @@ test("a gate change during brief preparation refuses the stale stint start", asy
   const { root, project } = await fixture();
   const prepare = briefPreview.prepareStintBrief;
   let release: (() => void) | undefined;
+  let calls = 0;
   vi.spyOn(briefPreview, "prepareStintBrief").mockImplementation(async (...args) => {
     const result = await prepare(...args);
-    await new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    if (++calls === 1)
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
     return result;
   });
   const starting = project.app.request("/api/stints", {

@@ -953,6 +953,7 @@ test("GitHub revalidation failure remains in history after the start response", 
   const revalidate = vi.spyOn(briefPreview, "prepareStintBrief");
   revalidate
     .mockImplementationOnce(original)
+    .mockImplementationOnce(original)
     .mockRejectedValueOnce(new Error("GitHub revalidation failed"));
   try {
     const response = await start();

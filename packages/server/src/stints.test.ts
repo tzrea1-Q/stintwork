@@ -87,6 +87,7 @@ async function fixture(
   );
   const project = createProjectServer(root, join(root, "web"), {
     launchAgent,
+    modelCatalogPath: join(parent, "model-catalog.json"),
     ...options,
   });
   const tracked = { parent, project, socket: undefined as WebSocket | undefined };
@@ -432,7 +433,23 @@ test("starting settings are logged before launch and passed to the agent", async
     )?.events ?? [];
   expect(
     events.filter((event) => event.type === "other" && event.kind === "settings_requested"),
-  ).toHaveLength(3);
+  ).toEqual([
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "model", value: "m", source: "manual" },
+    },
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "reasoning_effort", value: "high", source: "manual" },
+    },
+    {
+      type: "other",
+      kind: "settings_requested",
+      update: { setting: "speed", value: "on", source: "manual" },
+    },
+  ]);
 });
 
 test("a fresh catalog backfills the newest recorded stint without launching an agent", async () => {
@@ -2135,7 +2152,7 @@ test.each([
       .spyOn(briefPreview, "prepareStintBrief")
       .mockImplementation(async (...args) => {
         const result = await originalBrief(...args);
-        if (++calls === 2 && (boundary === "brief" || boundary === "brief-failure")) {
+        if (++calls === 3 && (boundary === "brief" || boundary === "brief-failure")) {
           entered();
           await blocked;
           if (boundary === "brief-failure") throw new Error("Brief failed");

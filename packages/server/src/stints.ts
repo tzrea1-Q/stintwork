@@ -4528,6 +4528,8 @@ export function addStintRoutes(
           `${JSON.stringify({ type: "result", status: response.status, body: await response.json() })}\n`,
         );
       });
+    } catch (error) {
+      return context.json(coreTextWire({ reason: errorText(error) }), 503);
     } finally {
       if (githubStart) workflowWrites.delete(slug);
     }

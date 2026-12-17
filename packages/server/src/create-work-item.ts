@@ -204,11 +204,11 @@ export function addWorkItemCreationRoutes(
         const prepare = () => {
           if (detectSetup(createNodeRepoFiles(root)).tracker === "github-issues")
             throw new WorkItemCreationRefusal({ code: "creation.githubTracker" });
+          const base = deriveWorkItemSlug(request.title, request.slug);
           const project = readProjectFiles();
           if (project.warnings.some(({ path }) => path === ".git"))
             throw new WorkItemCreationRefusal({ code: "roadmap.worktreesUnreadable" });
           const snapshot = indexProject(project.files, { name: "" });
-          const base = deriveWorkItemSlug(request.title, request.slug);
           let creation: ReturnType<typeof prepareWorkItemCreation>;
           for (let suffix = 1; ; suffix++) {
             const tail = suffix === 1 ? "" : `-${suffix}`;
