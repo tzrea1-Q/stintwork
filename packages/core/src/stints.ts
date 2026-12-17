@@ -1076,6 +1076,13 @@ export function indexStints(files: RepoFiles): { stints: Stint[]; warnings: Warn
   try {
     for (const path of files.list(prefix).filter((path) => path.endsWith(".jsonl"))) {
       try {
+        const cached = files.readStintLog?.(path);
+        if (cached) {
+          warnings.push(...cached.warnings);
+          if (cached.stint) stints.push(cached.stint);
+          else warnings.push({ path, message: "Stint log has no usable start; skipped" });
+          continue;
+        }
         const entries: StintLogEntry[] = [];
         for (const line of (files.read(path) ?? "").split("\n").filter(Boolean)) {
           try {

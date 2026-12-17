@@ -10,9 +10,11 @@ import {
   type ProjectSnapshot,
   type RepoFiles,
   type ReviewDecision,
+  type Stint,
 } from "@stintwork/core";
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 import { checkpointChangedPaths, checkpointFileDiff } from "@stintwork/git";
 import type { Hono } from "hono";
@@ -21,10 +23,42 @@ import type { ProjectFilesReader } from "./work-item-files.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 
+export async function decideMemoryProposals(
+  worktree: string,
+  slug: string,
+  entries: { id: string; status: "accepted" | "rejected"; reason: string }[],
+  rejections: { path: string; baseCommit: string }[],
+) {
+  let by = "Developer";
+  try {
+    by =
+      (
+        await promisify(execFile)("git", ["config", "--get", "user.name"], {
+          cwd: worktree,
+          encoding: "utf8",
+        })
+      ).stdout.trim() || by;
+  } catch (error) {
+    if ((error as { code?: number }).code !== 1) throw error;
+  }
+  const at = new Date().toISOString();
+  const decisions: ReviewDecision[] = entries.map((entry) => ({
+    ...entry,
+    kind: "memory-proposal",
+    by,
+    at,
+  }));
+  const commit = await saveWorkItemReview(worktree, slug, decisions, rejections);
+  return { decisions, commit };
+}
+
 export function createMemoryProposalReader(root: string) {
   const changes = new Map<string, { path: string; diff: string }[]>();
-  return (files: RepoFiles, snapshot: ProjectSnapshot) => {
-    const stints = indexStints(files).stints;
+  return (
+    files: RepoFiles,
+    snapshot: ProjectSnapshot,
+    stints: readonly Stint[] = indexStints(files).stints,
+  ) => {
     for (const item of snapshot.workItems) {
       item.memoryProposals = [];
       item.memoryProposalError = snapshot.warnings.find(
@@ -120,32 +154,18 @@ export function addMemoryProposalRoutes(
     if (!proposals.length) return context.json({ code: "proposals-changed", path: body.path }, 409);
     writing.add(slug);
     try {
-      let by = "Developer";
-      try {
-        by =
-          execFileSync("git", ["config", "--get", "user.name"], {
-            cwd: worktree,
-            encoding: "utf8",
-          }).trim() || by;
-      } catch (error) {
-        if ((error as { status?: number }).status !== 1) throw error;
-      }
-      const at = new Date().toISOString();
-      const decisions: ReviewDecision[] = proposals.map((proposal) => ({
+      const entries = proposals.map((proposal) => ({
         id: `memory-proposal:${JSON.stringify([proposal.stintId, proposal.path])}`,
-        kind: "memory-proposal",
         status: body.status as "accepted" | "rejected",
         reason: "",
-        by,
-        at,
       }));
       const first = stints.find((stint) => stint.id === group.proposals[0].stintId);
       if (!first) return context.json({ code: "proposals-changed", path: body.path }, 409);
-      await saveWorkItemReview(
+      const { decisions } = await decideMemoryProposals(
         worktree,
         slug,
-        decisions,
-        body.status === "rejected" ? { path: group.path, baseCommit: first.baseCommit } : undefined,
+        entries,
+        body.status === "rejected" ? [{ path: group.path, baseCommit: first.baseCommit }] : [],
       );
       refresh();
       return context.json({ decisions });
@@ -233,34 +253,14 @@ export function addMemoryProposalRoutes(
       );
     writing.add(slug);
     try {
-      let by = "Developer";
-      try {
-        by =
-          execFileSync("git", ["config", "--get", "user.name"], {
-            cwd: worktree,
-            encoding: "utf8",
-          }).trim() || by;
-      } catch (error) {
-        if ((error as { status?: number }).status !== 1) throw error;
-      }
-      const decision: ReviewDecision = {
-        id: proposal.id,
-        kind: "memory-proposal",
-        status,
-        reason,
-        by,
-        at: new Date().toISOString(),
-      };
-      const commit = await saveWorkItemReview(
+      const { decisions, commit } = await decideMemoryProposals(
         worktree,
         slug,
-        decision,
-        status === "rejected"
-          ? { path: proposal.path, baseCommit: proposal.baseCommit }
-          : undefined,
+        [{ id: proposal.id, status, reason }],
+        status === "rejected" ? [{ path: proposal.path, baseCommit: proposal.baseCommit }] : [],
       );
       refresh();
-      return context.json(coreTextWire({ decision, commit }));
+      return context.json(coreTextWire({ decision: decisions[0], commit }));
     } catch (error) {
       refresh();
       return context.json(coreTextWire({ reason: errorText(error, true) }), 409);

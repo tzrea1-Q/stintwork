@@ -423,10 +423,9 @@ test.each([
       ).status,
     ).toBe(409);
     if (scenario === "retry") {
-      const original = reviewWrites.saveWorkItemReview;
-      vi.spyOn(reviewWrites, "saveWorkItemReview")
-        .mockImplementationOnce((...args) => original(...args))
-        .mockRejectedValueOnce(new Error("injected memory failure"));
+      vi.spyOn(reviewWrites, "saveWorkItemReview").mockRejectedValueOnce(
+        new Error("injected memory failure"),
+      );
       const failed = await post("/api/work-items/first/close-stage", request);
       expect(await failed.json()).toMatchObject({
         code: "memory-failed",
@@ -439,7 +438,10 @@ test.each([
       const resumed = await server.app.request("/api/work-items/first/close-stage");
       expect(await resumed.json()).toMatchObject({
         progress: { stintIds: ids },
-        proposals: [{ path: "AGENTS.md", stintId: ids[1] }],
+        proposals: expect.arrayContaining([
+          expect.objectContaining({ path: "AGENTS.md", stintId: ids[1] }),
+          expect.objectContaining({ path: "GLOSSARY.md", stintId: ids[0] }),
+        ]),
       });
       const result = await server.app.request("/api/work-items/first/close-stage", {
         method: "POST",
@@ -718,6 +720,10 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
         await mkdir(dirname(join(root, path)), { recursive: true });
         await writeFile(join(root, path), content);
       }
+      if (scenario === "concurrent") {
+        await mkdir(join(root, ".scratch/other"), { recursive: true });
+        await writeFile(join(root, ".scratch/other/spec.md"), "# Other\nBefore\n");
+      }
       git(root, "add", ".");
       git(root, "commit", "-qm", "fixture");
       let handoffPrompts = 0;
@@ -749,6 +755,7 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
         return project;
       };
       let project = open();
+      if (scenario === "concurrent") await project.start();
       const post = (path: string, body: unknown) =>
         project.app.request(path, {
           method: "POST",
@@ -774,12 +781,9 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
         ),
         unresolvedConfirmed: false,
       };
-      const originalReview = reviewWrites.saveWorkItemReview;
       const originalWorkflow = workflowWrites.saveWorkItemWorkflow;
       if (scenario === "memory") {
-        const spy = vi.spyOn(reviewWrites, "saveWorkItemReview");
-        spy.mockImplementationOnce((...args) => originalReview(...args));
-        spy.mockImplementationOnce(async () => {
+        vi.spyOn(reviewWrites, "saveWorkItemReview").mockImplementationOnce(async () => {
           throw new Error("injected memory failure");
         });
       }
@@ -808,10 +812,33 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
             timeout: 10000,
           })
           .toBe(1);
-        const duplicate = await post("/api/work-items/first/close-stage", request);
-        expect(duplicate.status).toBe(409);
-        expect(await duplicate.json()).toEqual({ code: "close-in-progress" });
-        release?.();
+        try {
+          const duplicate = await post("/api/work-items/first/close-stage", request);
+          expect(duplicate.status).toBe(409);
+          expect(await duplicate.json()).toEqual({ code: "close-in-progress" });
+          await writeFile(join(root, ".scratch/other/spec.md"), "# Other\nUpdated\n");
+          await expect
+            .poll(
+              async () => {
+                const snapshot = await (await project.app.request("/api/project")).json();
+                return snapshot.workItems.find((item: { slug: string }) => item.slug === "other")
+                  ?.spec?.text;
+              },
+              { timeout: 10000 },
+            )
+            .toContain("Updated");
+          const current = await (
+            await project.app.request("/api/work-items/first/close-stage")
+          ).json();
+          expect(current.progress.steps).toEqual(
+            expect.arrayContaining([
+              { id: "memory", status: "done" },
+              { id: "approval", status: "pending" },
+            ]),
+          );
+        } finally {
+          release?.();
+        }
       }
       let response = await first;
       if (scenario !== "concurrent") {
@@ -867,7 +894,9 @@ test.each(["memory", "approval", "restart", "no-checkpoint", "concurrent"] as co
         `${stint.baseCommit}..HEAD`,
       ).split("\n");
       expect(subjects.filter((line) => line.startsWith("Checkpoint: stint "))).toHaveLength(1);
-      expect(subjects.filter((line) => line.startsWith("Record memory-proposal "))).toHaveLength(2);
+      expect(subjects.filter((line) => line.startsWith("Record memory-proposal "))).toHaveLength(1);
+      const messages = git(stint.worktree.path, "log", "--format=%B", `${stint.baseCommit}..HEAD`);
+      expect(messages.match(/Record memory-proposal /g)).toHaveLength(2);
       expect(subjects.filter((line) => line.startsWith("Approve clarify gate"))).toHaveLength(1);
       const review = await readFile(
         join(stint.worktree.path, ".scratch/first/review.yaml"),

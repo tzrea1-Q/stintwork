@@ -14,7 +14,9 @@ export async function saveWorkItemReview(
   worktree: string,
   slug: string,
   decision: ReviewDecision | readonly ReviewDecision[],
-  rejection?: { path: string; baseCommit: string },
+  rejection?:
+    | { path: string; baseCommit: string }
+    | readonly { path: string; baseCommit: string }[],
   sendBack?: { workflow?: string; note: DeveloperNote; workflowPath?: string },
 ) {
   const existing = createNodeRepoFiles(worktree).read(`.scratch/${slug}/review.yaml`);

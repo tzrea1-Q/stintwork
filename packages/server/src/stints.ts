@@ -45,6 +45,7 @@ import {
 } from "@stintwork/core";
 
 import { execFile, execFileSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -100,7 +101,11 @@ import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
 import { assertWorkflowUnchanged } from "./workflow-writes.js";
 import { addGateRoutes } from "./gates.js";
-import { addMemoryProposalRoutes, createMemoryProposalReader } from "./memory-proposals.js";
+import {
+  addMemoryProposalRoutes,
+  createMemoryProposalReader,
+  decideMemoryProposals,
+} from "./memory-proposals.js";
 import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { addShipRoutes } from "./ship.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
@@ -214,14 +219,26 @@ export function addStintRoutes(
   readProjectFiles: ProjectFilesReader,
   options: StintServerOptions,
   broadcast: (message: StintLiveMessage) => void,
-  refresh: (paths?: readonly string[]) => void,
+  refreshNow: (paths?: readonly string[]) => void,
   isChecking: (slug: string) => boolean = () => false,
   readReviewEvidence?: ReviewEvidenceReader,
   warn: (warning: Warning) => void = () => {},
   githubSource?: GithubBriefSource,
   refreshGithubDetail?: (number: number) => Promise<boolean>,
   checks?: ReturnType<typeof createChecks>,
+  approvalWatcher?: (slug: string, paths?: readonly string[]) => void,
 ) {
+  const approvalRefresh = new AsyncLocalStorage<{ dirty: boolean; active: boolean }>();
+  const refresh = (paths?: readonly string[]) => {
+    const scope = approvalRefresh.getStore();
+    if (scope?.active) scope.dirty = true;
+    else refreshNow(paths);
+  };
+  const flushApproval = () => {
+    const scope = approvalRefresh.getStore();
+    if (scope) scope.dirty = false;
+    refreshNow();
+  };
   const registry = options.agentRegistry ?? createAgentRegistry();
   const catalog = createModelCatalog(options.modelCatalogPath);
   function workItemSettings(slug: string, ...args: Parameters<typeof nextStartSettings>) {
@@ -464,10 +481,11 @@ export function addStintRoutes(
       return context.json({ code: "next-start-unavailable" }, 503);
     }
   });
-  app.get("/api/work-items/:slug/close-stage", (context) => {
+  app.get("/api/work-items/:slug/close-stage", async (context) => {
     const slug = context.req.param("slug");
     const project = readProjectFiles();
-    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    const indexed = indexStints(project.files);
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot, indexed);
     const item = snapshot.workItems.find((entry) => entry.slug === slug);
     if (!item) return context.json({ code: "work-item-not-found" }, 404);
     let progress: CloseProgress | undefined;
@@ -483,13 +501,15 @@ export function addStintRoutes(
     const stages = snapshot.workflows[item.workflow].stages;
     const position = stages.findIndex((stage) => stage.id === item.stage);
     const stage = stages[position];
-    if (stage?.gate === "evidence") readReviewEvidence?.(project, snapshot);
+    if (stage?.gate === "evidence") readReviewEvidence?.(project, snapshot, indexed.stints);
     let closing: ReturnType<typeof gateClosingSet>;
+    const indexedStints = indexed.stints;
+    await yieldImmediate();
     try {
       closing = gateClosingSet(
         item,
         snapshot.workflows,
-        indexStints(project.files).stints,
+        indexedStints,
         project.worktreePaths.get(slug),
         stage?.gate === "evidence",
       );
@@ -497,8 +517,8 @@ export function addStintRoutes(
       return context.json({ code: "preview-failed", error: String(error) }, 409);
     }
     const selectedIds = new Set(closing.stints.map(({ id }) => id));
-    const selected = indexStints(project.files)
-      .stints.filter(({ id }) => selectedIds.has(id))
+    const selected = indexedStints
+      .filter(({ id }) => selectedIds.has(id))
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
     const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
     const blockers: string[] = [];
@@ -552,7 +572,7 @@ export function addStintRoutes(
           item,
           snapshot.workflows,
           [...registry.values()],
-          indexStints(project.files).stints.filter((entry) => entry.workItem === slug),
+          indexedStints.filter((entry) => entry.workItem === slug),
         ),
         blockers,
         proposals,
@@ -1454,6 +1474,15 @@ export function addStintRoutes(
   }
   const closingStages = new Set<string>();
   const readCloseProposals = createMemoryProposalReader(root);
+  app.use("/api/work-items/:slug/close-stage", async (context, next) => {
+    if (context.req.method !== "POST") return next();
+    const scope = { dirty: false, active: true };
+    try {
+      await approvalRefresh.run(scope, next);
+    } finally {
+      scope.active = false;
+    }
+  });
   app.post("/api/work-items/:slug/close-stage", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -1516,6 +1545,7 @@ export function addStintRoutes(
       else delete step.error;
       currentStep = id;
       save();
+      if (status !== "pending") flushApproval();
     };
     const fail = (id: CloseStepId, code: string, extra: Record<string, unknown> = {}) => {
       if (progress && code === "memory-file-conflict" && typeof extra.path === "string")
@@ -1525,7 +1555,8 @@ export function addStintRoutes(
     };
     try {
       let project = readProjectFiles();
-      let snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      let indexed = indexStints(project.files);
+      let snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot, indexed);
       let item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return context.json({ code: "work-item-not-found" }, 404);
       progress = readCloseProgress(root, slug);
@@ -1548,8 +1579,23 @@ export function addStintRoutes(
         nextStage: string;
         blockers: string[];
       };
-      const stints = indexStints(project.files).stints;
+      const stints = indexed.stints;
       const ids = gateClosingSet(item, snapshot.workflows).stints.map(({ id }) => id);
+      const approvalWorktree = project.worktreePaths.get(slug);
+      approvalWatcher?.(slug, [
+        join(root, ".stintwork/local/close-stage", `${slug}.json`),
+        join(root, ".stintwork/local/next-start", `${slug}.json`),
+        ...ids.map((id) => join(root, ".stintwork/local/stints", `${id}.jsonl`)),
+        ...(approvalWorktree
+          ? [
+              join(approvalWorktree, ".scratch", slug),
+              ...(slug.startsWith("github-") ? [join(approvalWorktree, ".stintwork/github")] : []),
+              ...["GLOSSARY.md", "AGENTS.md", "CLAUDE.md", "docs/adr", "docs/agents"].map((path) =>
+                join(approvalWorktree, path),
+              ),
+            ]
+          : []),
+      ]);
       const savedIds = progress ? (progress.stintIds ?? [progress.stintId]) : ids;
       if (progress && JSON.stringify(ids) !== JSON.stringify(savedIds)) {
         if (!ids.length) {
@@ -1643,7 +1689,8 @@ export function addStintRoutes(
         "accept" | "reject"
       >;
       save();
-      refresh();
+      flushApproval();
+      await yieldImmediate();
       if (progress.steps.find((step) => step.id === "handoff")?.status !== "done")
         mark("handoff", "pending");
       if (progress.steps.find((step) => step.id === "checkpoint")?.status !== "done")
@@ -1670,9 +1717,11 @@ export function addStintRoutes(
         if (running?.cleanupReason)
           return fail("handoff", "cleanup-blocked", { cleanupReason: running.cleanupReason });
         project = readProjectFiles();
-        stint = indexStints(project.files).stints.find((entry) => entry.id === progress?.stintId);
+        indexed = indexStints(project.files);
+        const finishedStints = indexed.stints;
+        stint = finishedStints.find((entry) => entry.id === progress?.stintId);
         selected = savedIds
-          .map((id) => indexStints(project.files).stints.find((entry) => entry.id === id))
+          .map((id) => finishedStints.find((entry) => entry.id === id))
           .filter((entry): entry is Stint => !!entry);
       }
       if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
@@ -1680,6 +1729,7 @@ export function addStintRoutes(
       if (!stint.handoff || !latest?.handoff) return fail("handoff", "handoff-missing");
       if (progress.steps.find((step) => step.id === "handoff")?.status !== "done")
         mark("handoff", "done");
+      await yieldImmediate();
       if (!stint.checkpointCommit || !latest.checkpointCommit)
         return fail("checkpoint", "no-checkpoint", {
           reason:
@@ -1687,7 +1737,9 @@ export function addStintRoutes(
         });
       if (progress.steps.find((step) => step.id === "checkpoint")?.status !== "done")
         mark("checkpoint", "done");
-      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      await yieldImmediate();
+      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot, indexed);
+      await yieldImmediate();
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return fail("approval", "work-item-not-found");
       const closing = gateClosingSet(
@@ -1735,48 +1787,43 @@ export function addStintRoutes(
         )
           return fail("memory", "memory-file-conflict", { path: group.path });
       }
-      snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
-      readCloseProposals(project.files, snapshot);
+      readCloseProposals(project.files, snapshot, indexed.stints);
+      await yieldImmediate();
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item || item.memoryProposalError) return fail("memory", "proposals-unavailable");
+      const memoryDecisions: { id: string; status: "accepted" | "rejected"; reason: string }[] = [];
+      const memoryRejections: { path: string; baseCommit: string }[] = [];
       for (const group of groups) {
         const undecided = group.proposals.filter((proposal) => !proposal.decided);
         if (!undecided.length) continue;
-        if (group.proposals.length > 1) {
-          const result = await request(
-            `/api/work-items/${encodeURIComponent(slug)}/memory-proposals/group-decision`,
-            {
-              path: group.path,
-              hash: group.hash,
-              status: progress.decisions[group.path] === "reject" ? "rejected" : "accepted",
-            },
-          );
-          if (!result.ok) {
-            const failure = (await result.json()) as { code?: string; path?: string };
-            return fail("memory", failure.code ?? "memory-failed", { path: group.path });
-          }
-          continue;
+        const status = progress.decisions[group.path] === "reject" ? "rejected" : "accepted";
+        for (const proposal of undecided) {
+          const id = `memory-proposal:${JSON.stringify([proposal.stintId, proposal.path])}`;
+          if (!item.memoryProposals?.some((entry) => entry.id === id))
+            return fail("memory", "proposals-unavailable");
+          memoryDecisions.push({ id, status, reason: "" });
         }
-        const proposal = undecided[0];
-        const id = `memory-proposal:${JSON.stringify([proposal.stintId, proposal.path])}`;
-        if (
-          item.reviewDecisions?.some(
-            (entry) =>
-              entry.kind === "memory-proposal" && entry.id === id && entry.status !== "open",
-          )
-        )
-          continue;
-        const decision = progress.decisions[proposal.path] === "reject" ? "rejected" : "accepted";
-        save();
-        const result = await request(
-          `/api/work-items/${encodeURIComponent(slug)}/memory-proposals/decision`,
-          { id, status: decision },
-        );
-        if (!result.ok) return fail("memory", "memory-failed");
-        save();
+        if (status === "rejected") {
+          const first = selected.find((entry) => entry.id === group.proposals[0].stintId);
+          if (!first) return fail("memory", "proposals-unavailable");
+          memoryRejections.push({ path: group.path, baseCommit: first.baseCommit });
+        }
+      }
+      if (memoryDecisions.length) {
+        if (item.activeStint || active.has(slug) || workflowWrites.has(slug))
+          return fail("memory", "memory-failed");
+        workflowWrites.add(slug);
+        try {
+          await decideMemoryProposals(worktree, slug, memoryDecisions, memoryRejections);
+        } catch {
+          return fail("memory", "memory-failed");
+        } finally {
+          workflowWrites.delete(slug);
+        }
       }
       if (progress.steps.find((step) => step.id === "memory")?.status !== "done")
         mark("memory", "done");
+      await yieldImmediate();
       mark("approval", "pending");
       let pendingIntent = readStartIntent(root, slug);
       if (
@@ -1820,6 +1867,7 @@ export function addStintRoutes(
         return fail("approval", "next-start-unresolved");
       project = readProjectFiles();
       snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      await yieldImmediate();
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return fail("approval", "work-item-not-found");
       if (item.stage !== progress.stage || item.stages[progress.stage]?.approved) {
@@ -1872,6 +1920,7 @@ export function addStintRoutes(
       if (githubNumber && result.approval !== "current")
         return fail("approval", "approval-unverified");
       mark("approval", "done");
+      await yieldImmediate();
       const choice = nextStageChoice(
         item,
         snapshot.workflows,
@@ -1953,7 +2002,10 @@ export function addStintRoutes(
       );
     } finally {
       closingStages.delete(slug);
-      if (progress) refresh();
+      approvalWatcher?.(slug);
+      const scope = approvalRefresh.getStore();
+      if (scope) scope.active = false;
+      if (progress || scope?.dirty) flushApproval();
     }
   });
 
@@ -4943,6 +4995,7 @@ export function addStintRoutes(
     },
     {
       agentForModel,
+      refreshForApproval: refresh,
       isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
       hasCleanupBlock: (slug: string) => !!active.get(slug)?.startupCleanupBlocked,
       workflowWrites,
