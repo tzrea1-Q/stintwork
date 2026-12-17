@@ -84,7 +84,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(conversation.getByText(t.conversation.codexNote, { exact: true })).toHaveCount(
           0,
         );
-        const answer = conversation.getByText("Two columns", { exact: true, selector: "p" });
+        const answer = conversation.locator("p").filter({ hasText: /^Two columns$/ });
         await expect(answer.locator("xpath=following-sibling::*[1]")).toHaveText(
           "Use a narrow panel",
         );

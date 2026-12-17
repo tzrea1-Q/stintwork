@@ -1040,6 +1040,8 @@ export const en = {
     revise: "Revise",
     revisePlaceholder: "Describe what should change…",
     plan: "Proposed plan",
+    collapsePlan: "Collapse plan",
+    expandPlan: "Expand plan",
     planContent: "Plan content",
     acceptedMemory: "Accepted memory proposal",
     rejectedMemory: "Rejected memory proposal",

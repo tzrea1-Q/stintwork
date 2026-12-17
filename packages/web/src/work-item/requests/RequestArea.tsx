@@ -120,10 +120,17 @@ export function RequestArea({
   ) => void;
 }) {
   const { item, workflows, t } = state;
+  const [compactPlans, setCompactPlans] = useState<Set<string>>(() => new Set());
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
   const allRequests = developerRequests(item, workflows);
   const requests = allRequests.filter((request) => !answered.has(request.id));
   useEffect(() => {
+    setCompactPlans((previous) => {
+      const remaining = new Set(
+        [...previous].filter((id) => allRequests.some((request) => request.id === id)),
+      );
+      return remaining.size === previous.size ? previous : remaining;
+    });
     setAnswered((previous) => {
       const remaining = new Set(
         [...previous].filter((id) => allRequests.some((request) => request.id === id)),
@@ -209,6 +216,9 @@ export function RequestArea({
   useEffect(() => {
     if (stacked && currentId && area.current) area.current.scrollTop = area.current.scrollHeight;
   }, [stacked, currentId]);
+  const isPlan =
+    current?.kind === "permission" && permissionPlanDetails(current.request.details) !== undefined;
+  const expandedPlan = !!isPlan && !compactPlans.has(current.id);
   const stackedPlan =
     stacked &&
     current?.kind === "permission" &&
@@ -318,7 +328,7 @@ export function RequestArea({
             {...(active
               ? {
                   className:
-                    current.kind === "question"
+                    current.kind === "question" || isPlan
                       ? "min-h-0 max-h-full shrink-0 mb-0"
                       : "min-h-min shrink-0 mb-0",
                 }
@@ -327,12 +337,14 @@ export function RequestArea({
             <ComposerBanner.Root
               detached
               className={
-                stackedPlan
-                  ? "min-h-0 max-h-[max(38dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
-                  : current.kind === "permission" &&
-                      permissionPlanDetails(current.request.details) === undefined
-                    ? "min-h-36 max-h-[min(40dvh,14rem)]"
-                    : "min-h-0 max-h-[max(40dvh,9rem)]"
+                expandedPlan
+                  ? "min-h-0 max-h-full flex-1"
+                  : stackedPlan
+                    ? "min-h-0 max-h-[max(38dvh,9rem)]"
+                    : current.kind === "permission" &&
+                        permissionPlanDetails(current.request.details) === undefined
+                      ? "min-h-36 max-h-[min(40dvh,14rem)]"
+                      : "min-h-0 max-h-[max(40dvh,9rem)]"
               }
               density="spacious"
               variant={
@@ -438,7 +450,15 @@ export function RequestArea({
                       key={current.id}
                       stintId={active.id}
                       request={current.request}
-                      stacked={stackedPlan}
+                      expanded={expandedPlan}
+                      onToggleSize={() =>
+                        setCompactPlans((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(current.id)) next.delete(current.id);
+                          else next.add(current.id);
+                          return next;
+                        })
+                      }
                       onAnswered={advance}
                       permissionLevel={(() => {
                         const level = stintSettings(

@@ -1024,6 +1024,8 @@ export const zhCN: Catalog = {
     revise: "修改",
     revisePlaceholder: "描述需要修改的内容…",
     plan: "建议的计划",
+    collapsePlan: "收起计划",
+    expandPlan: "展开计划",
     planContent: "计划内容",
     acceptedMemory: "已接受记忆提案",
     rejectedMemory: "已拒绝记忆提案",

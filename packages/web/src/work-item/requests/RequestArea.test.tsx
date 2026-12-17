@@ -70,30 +70,34 @@ test.each(["permission", "question", "plan"] as const)(
   },
 );
 
-test("stacked stage and plan cards share the request scroller while the plan keeps room for content", () => {
-  const active = { ...recoveryStint("resumed"), waiting: true, events: [claudePlan] };
+test("plan size is retained per request and new plans start expanded", async () => {
+  const second = { ...claudePlan, requestId: "second-plan", toolCallId: "second-tool" };
+  const active = { ...recoveryStint("resumed"), waiting: true, events: [claudePlan, second] };
   const snapshot = recoverySnapshot(active);
   snapshot.workItems[0].hasCloseStageProgress = true;
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
-  const stage = within(area).getByRole("region", { name: "Approve and move to Review" });
-  const dock = within(area).getByRole("region", { name: "Your attention" });
-  const surface = dock.closest<HTMLElement>("[data-composer-banner-surface]");
-  const body = dock.querySelector<HTMLElement>("[data-request-scroll]");
+  const first = within(area).getByRole("button", { name: "Collapse plan" });
+  expect(first).toHaveAttribute("aria-expanded", "true");
   expect(area).toHaveClass("overflow-y-auto");
-  expect(area.firstElementChild).toHaveClass("shrink-0");
-  expect(area.firstElementChild).toContainElement(stage);
-  expect(surface).toHaveClass(
-    "min-h-0",
-    "max-h-[max(38dvh,9rem)]",
-    "[&:has([data-plan-revising])]:max-h-none",
+  await userEvent.click(first);
+  expect(within(area).getByRole("button", { name: "Expand plan" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
-  expect(dock).toHaveClass("min-h-0");
-  expect(dock.querySelector("[data-plan-approval]")).toHaveClass("min-h-0");
-  expect(body).toHaveClass("border-t", "pt-2");
-  expect(body).toHaveClass("min-h-16", "flex-1", "max-h-[max(30dvh,4rem)]");
-  expect(body).not.toContainElement(within(dock).getByRole("button", { name: "Revise" }));
+  expect(area).toHaveClass("overflow-y-auto");
+  expect(area.querySelector("[data-composer-banner-surface]")).toBeTruthy();
+  await userEvent.click(within(area).getByRole("button", { name: "Next request" }));
+  expect(within(area).getByRole("button", { name: "Collapse plan" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await userEvent.click(within(area).getByRole("button", { name: "Previous request" }));
+  expect(within(area).getByRole("button", { name: "Expand plan" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -557,7 +561,6 @@ test("plan approval uses the applied stint permission level rather than a pendin
   const requests = await screen.findByRole("region", { name: "Requests" });
   const composer = screen.getByRole("group", { name: "Reply to the agent" });
   expect(requests).toHaveClass("min-h-0");
-  // The Requests region is the only scroller, so sticky card headers stick to it.
   expect(requests).toHaveClass("overflow-y-auto");
   expect(requests.firstElementChild).not.toHaveClass("overflow-y-auto");
   const plan = requests.querySelector("[data-plan-approval]");
