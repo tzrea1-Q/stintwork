@@ -1,6 +1,6 @@
 title: Conversation timeline
 workflow: feature
-stage: tickets
+stage: implement
 intent: "Make the work item conversation a timeline of stages: finished stages
   fold into one outcome row, stints show what the agent said once, system facts
   become one-line event rows, a Review round is one card, checks are readable,
@@ -20,3 +20,8 @@ stages:
       by: tzrea1-Q
       at: 2026-12-17T11:24:48.513Z
       commit: b1fc0a8dda0e183f03cb316c969e11d62ab1586a
+  tickets:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-17T12:12:44.754Z
+      commit: ac1d60f21bb346786c03ad525e4bae83fbe2c1a3
