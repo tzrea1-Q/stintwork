@@ -98,12 +98,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(
         conversation.getByText(t.coreText["agent.preparationConnectionClosed"]),
       ).toBeVisible();
-      const group = conversation
-        .getByRole("button", {
-          name: `${t.timeline.execute(100)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(100).toLowerCase() : t.timeline.edit(100)}`,
-          exact: true,
-        })
-        .first();
+      const group = conversation.getByRole("button", {
+        name: t.timeline.workedFor(language === "en" ? "5 s" : "5 秒"),
+      });
       await group.focus();
       await expect(group).toBeFocused();
       await page.keyboard.press("Enter");
@@ -119,7 +116,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });
       if (await latestAfterAnswer.isVisible()) await latestAfterAnswer.click();
       await expect(queue.getByText("Fixture reply")).toBeVisible();
-      const completedTurn = conversation.getByRole("button", { name: t.timeline.worked });
+      const completedTurn = conversation.getByRole("button", { name: t.timeline.worked }).last();
       await expect(completedTurn).toBeVisible();
       await completedTurn.click();
       await expect(conversation.getByText("Latest fixture message")).toBeVisible();

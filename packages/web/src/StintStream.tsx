@@ -421,6 +421,7 @@ export function StintStream({
       return conversation ? (
         <AnimatedDisclosure
           key={event.id}
+          workRow
           label={
             <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
               <ListChecks className="size-4 shrink-0" aria-hidden="true" />

@@ -13,6 +13,7 @@ Measured on 2026-12-17 in `e2e/create-with-model.spec.ts`. The test opens the Mo
 - When it fails, a trace of `focusin`, `focusout` and `HTMLElement.prototype.focus` shows only the search input losing focus. No `focus()` call follows, from Radix or anyone else. The popover content is gone from the DOM afterwards.
 - When it passes, the same trace shows Radix's `onCloseAutoFocus` calling `focus()` on the Model button.
 - `e2e/dialogs.spec.ts` fails the same way for the Permission level dropdown in the brief dialog (line ~668).
+- `e2e/agent-preparation.spec.ts` (Model picker in the Brief preview dialog, line ~233) passes 98/98 alone but failed 45 cases in a full-suite run, at the same Escape-then-focus assertion.
 
 So in the failing case, Radix's close autofocus never runs. A first fix restored focus from `AnimatePresence`'s `onExitComplete` in `ui/Popover.tsx`, `ui/DropdownMenu.tsx` and `ui/Dialog.tsx`. It passed its unit tests but changed nothing in the browser and was reverted. Find out why the close autofocus is skipped. Candidates:
 

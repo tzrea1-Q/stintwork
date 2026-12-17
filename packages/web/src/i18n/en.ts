@@ -810,6 +810,7 @@ export const en = {
     minute: "min",
     hour: "h",
     thinking: "Thinking…",
+    runningCommand: (program: string) => `Running ${program}`,
     workingFor: (duration: string) => `Working for ${duration}`,
     elapsedSeconds: (seconds: number) => `${seconds}s`,
     elapsedMinutes: (minutes: number, seconds: string) => `${minutes}m ${seconds}s`,

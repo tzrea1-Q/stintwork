@@ -281,7 +281,21 @@ export function Timeline({
               ? t.timeline.worked
               : t.timeline.workedFor(formatDuration(row.duration, t))
           }
-          className="[&>summary]:border-b [&>summary]:border-border"
+          description={summarizeToolGroup(
+            row.rows.flatMap((child) => ("events" in child ? child.events : [])),
+            t,
+          )}
+          trailing={
+            row.endedAt ? (
+              <time className="ml-auto text-xs text-muted-foreground" dateTime={row.endedAt}>
+                {new Date(row.endedAt).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </time>
+            ) : null
+          }
+          className="[&>summary]:border-b [&>summary]:border-border [&>summary]:text-sm [&>summary]:text-muted-foreground"
         >
           <div data-turn-rows className="flex flex-col gap-(--conversation-row-gap)">
             {row.rows.map((child, childIndex) => renderRow(child, childIndex, row.rows, true))}
@@ -335,11 +349,22 @@ export function Timeline({
         const reads = entries.slice(i, end);
         if (reads.length > 1) {
           rendered.push(
-            <div key={`reads:${i}`} className="min-w-0">
-              <p className="flex min-h-(--conversation-row-height) items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
-                <Eye aria-hidden="true" className="size-4 shrink-0" />
-                {t.timeline.read(reads.length)}
-              </p>
+            <AnimatedDisclosure
+              key={`reads:${i}`}
+              workRow
+              label={
+                <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                  <Eye aria-hidden="true" className="size-4 shrink-0" />
+                  <span
+                    className="min-w-0 truncate"
+                    data-truncate
+                    title={t.timeline.read(reads.length)}
+                  >
+                    {t.timeline.read(reads.length)}
+                  </span>
+                </span>
+              }
+            >
               {reads.map((event, offset) => (
                 <WorkEntry
                   key={
@@ -355,7 +380,7 @@ export function Timeline({
                   worktreePath={stint.worktree.path}
                 />
               ))}
-            </div>,
+            </AnimatedDisclosure>,
           );
         } else
           rendered.push(
@@ -387,15 +412,17 @@ export function Timeline({
         i++;
       }
     }
-    if (entries.length > 1)
-      return (
-        <AnimatedDisclosure key={`work:${key}`} label={summarizeToolGroup(entries, t)}>
+    return (
+      <Fragment key={`work:${key}`}>
+        {entries.length > 1 ? (
           <div className="flex max-h-[min(18rem,50dvh)] flex-col gap-(--conversation-row-gap) overflow-y-auto">
             {rendered}
           </div>
-        </AnimatedDisclosure>
-      );
-    return <Fragment key={`work:${key}`}>{rendered}</Fragment>;
+        ) : (
+          rendered
+        )}
+      </Fragment>
+    );
   };
   return (
     <div data-timeline-rows className="flex flex-col gap-(--conversation-block-gap)">

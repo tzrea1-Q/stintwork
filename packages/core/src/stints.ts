@@ -630,7 +630,9 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
           ? { ...entry.event, raisedAt: entry.event.raisedAt ?? entry.at }
           : entry.event.type === "conversation_state" ||
               entry.event.type === "message" ||
-              entry.event.type === "message_delta"
+              entry.event.type === "message_delta" ||
+              entry.event.type === "tool_call" ||
+              entry.event.type === "tool_call_update"
             ? { ...entry.event, at: entry.event.at ?? entry.at }
             : entry.event,
       ),

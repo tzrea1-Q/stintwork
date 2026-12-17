@@ -52,8 +52,9 @@ test("shows command output and status in a keyboard disclosure", () => {
   summary?.focus();
   expect(summary).toHaveFocus();
   fireEvent.click(summary as HTMLElement);
-  expect(screen.getByText("failure output")).toBeVisible();
-  expect(screen.getByText(/failed/)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Code block" })).toHaveTextContent("failure output");
+  expect(screen.getByRole("region", { name: "Code block" })).toHaveAttribute("tabindex", "0");
+  expect(summary?.querySelector("svg.text-destructive")).toBeInTheDocument();
 });
 
 test("shows file content and thought text on expansion", () => {
@@ -138,7 +139,7 @@ test.each(["read", "edit", "search", "delete", "move", "fetch", "other"])(
     expect(screen.getByText(/file.ts:7/)).toBeVisible();
     expect(screen.getByText("content")).toBeVisible();
     expect(screen.getByText("raw output")).toBeVisible();
-    expect(screen.getByText(/failed/)).toBeVisible();
+    expect(trigger.querySelector("svg.text-destructive")).toBeInTheDocument();
   },
 );
 
@@ -249,4 +250,47 @@ test("an orphaned note has a localized fallback heading", async () => {
   await userEvent.click(screen.getByRole("button", { name: /Which layout/ }));
   expect(screen.getByText("Additional answer or note")).toBeVisible();
   expect(screen.getByText("A note", { selector: "p" })).toBeVisible();
+});
+
+test("running commands show their program and retain full command only in details", () => {
+  render(
+    <WorkEntry
+      live
+      event={{
+        type: "tool_call",
+        toolCallId: "private-id",
+        kind: "execute",
+        command: "npm test --watch",
+        status: "in_progress",
+        output: "result",
+      }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: "npm test --watch" });
+  expect(row.querySelector("[data-truncate]")).toHaveAttribute("title", "Running npm");
+  expect(row.querySelector("svg:last-child")).toHaveClass("shrink-0");
+  expect(screen.queryByText("npm test --watch")).toBeNull();
+  fireEvent.click(row);
+  expect(screen.getByText("npm test --watch")).toBeVisible();
+  expect(screen.getByText("result")).toBeVisible();
+  expect(screen.queryByText(/private-id/)).toBeNull();
+});
+
+test("expanded work shows its timestamp before the chevron", () => {
+  render(
+    <WorkEntry
+      event={{
+        type: "tool_call",
+        toolCallId: "c",
+        command: "echo hi",
+        kind: "execute",
+        at: "2026-01-01T10:00:00Z",
+      }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: "echo hi" });
+  expect(row.querySelector("time")).toBeNull();
+  fireEvent.click(row);
+  expect(row.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T10:00:00Z");
+  expect(row.querySelector("time")?.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
 });

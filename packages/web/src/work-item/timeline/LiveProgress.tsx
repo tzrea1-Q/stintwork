@@ -87,7 +87,7 @@ export function WorkingRow({ startedAt }: { startedAt?: string }) {
   }, []);
   const start = startedAt ? Date.parse(startedAt) : NaN;
   return (
-    <div data-working-row>
+    <div data-working-row className="border-b border-border pb-2">
       <div className="flex h-6 min-w-0 items-baseline gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground tabular-nums">
         {Number.isFinite(start)
           ? t.timeline.workingFor(formatElapsed(now - start, t))

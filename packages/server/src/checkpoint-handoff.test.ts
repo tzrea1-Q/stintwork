@@ -447,6 +447,18 @@ test("a handoff permission waits for the developer, then checkpoints rich events
   expect(git(root, "show", `${stint.checkpointCommit}:handoff-artifact.txt`)).toBe(
     "Handoff artifact",
   );
+  const toolLog = (await entries(root, stint.id)).findLast(
+    (entry) =>
+      entry.type === "event" &&
+      entry.event.type === "tool_call_update" &&
+      entry.event.toolCallId === "edit",
+  );
+  expect(toolLog?.at).toBeTruthy();
+  expect(
+    foldStintLog(await entries(root, stint.id))?.events.find(
+      (event) => event.type === "tool_call" && event.toolCallId === "edit",
+    ),
+  ).toMatchObject({ at: toolLog?.at });
   expect(foldStintLog(await entries(root, stint.id))?.events).toMatchObject([
     { type: "plan", entries: [{ status: "completed" }] },
     { type: "tool_call", title: "Write implementation", status: "completed" },

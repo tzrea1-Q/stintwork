@@ -82,12 +82,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const conversation = page.getByRole("region", { name: t.conversation.title });
         await expect(conversation.getByText("Scene answer")).toBeVisible();
-        const group = conversation
-          .getByRole("button", {
-            name: `${t.timeline.execute(100)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(100).toLowerCase() : t.timeline.edit(100)}`,
-            exact: true,
-          })
-          .first();
+        const group = conversation.getByRole("button", {
+          name: t.timeline.workedFor(language === "en" ? "5 s" : "5 秒"),
+        });
         const message = conversation.getByText("Message 100 continued", { exact: true });
         const permission = page
           .getByRole("region", { name: t.conversation.title })
@@ -107,7 +104,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeVisible();
-        await expect(group).toHaveCSS("border-bottom-width", "0px");
+        await expect(group).toHaveCSS("border-bottom-width", "1px");
         await expect(permission).toHaveCSS("border-bottom-width", "0px");
         const plan = conversation.getByRole("button", {
           name: `${t.timeline.tasks(0, 1)} · Scene task`,
@@ -116,12 +113,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(plan).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(conversation.getByRole("region", { name: t.stints.stintPlan })).toBeVisible();
-        await conversation
-          .getByRole("button", {
-            name: `${t.timeline.execute(1)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.edit(1).toLowerCase() : t.timeline.edit(1)}${t.timeline.groupOtherSeparator}${t.timeline.otherActions(2)}`,
-          })
-          .click();
         await expect(conversation.getByText(t.timeline.read(2))).toBeVisible();
+        await conversation.getByRole("button", { name: t.timeline.read(2) }).click();
         await expect(
           conversation.getByRole("button", { name: t.timeline.readFile("src/a.ts") }),
         ).toBeVisible();

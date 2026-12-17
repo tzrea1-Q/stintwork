@@ -524,11 +524,10 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Performed 1 action" }));
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
   await userEvent.setup().click(screen.getByText("Run"));
-  expect(screen.getByText(/completed/)).toBeVisible();
+  expect(screen.queryByText(/completed/)).toBeNull();
 });
 
 test("folded walkthrough work shows one visible tool directly and keeps nonempty thoughts grouped", async () => {
@@ -571,8 +570,6 @@ test("folded walkthrough work shows one visible tool directly and keeps nonempty
   expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git diff --check" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Read 1 file" })).toBeNull();
-  const group = screen.getByRole("button", { name: "Ran 1 command" });
-  await user.click(group);
   expect(screen.getByRole("button", { name: "Planning document placement" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git status" })).toBeVisible();
 });
@@ -754,7 +751,7 @@ test("an open group stays open as a tool update arrives after the next message",
     />,
   );
   expect(screen.getByText("Command").closest("details")).toHaveAttribute("open");
-  expect(screen.getByText(/completed/)).toBeVisible();
+  expect(screen.queryByText(/completed/)).toBeNull();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -1333,12 +1330,9 @@ test("finished and live steps show commands, grouped read paths, edits and first
   const current = stint(events);
   current.worktree.path = "/worktree";
   const view = render(<StintStream stint={current} conversation />);
-  await user.click(
-    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
-  );
   expect(screen.getByRole("button", { name: "First line of thought" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /1 thought/ })).toBeNull();
-  expect(screen.getByText("Read 2 files")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Read 2 files" }));
   expect(screen.getByRole("button", { name: "Read a.ts" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Read b.ts" })).toBeVisible();
   expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
@@ -1352,9 +1346,6 @@ test("finished and live steps show commands, grouped read paths, edits and first
     <StintStream stint={{ ...current, status: "finished", waiting: false }} conversation replay />,
   );
   await user.click(screen.getByRole("button", { name: "Worked" }));
-  await user.click(
-    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
-  );
   expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
   expect(screen.getByText("Read 2 files")).toBeVisible();
 });
