@@ -1,44 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { createFakeAgentLauncher, sourceNodeArgs } from "@stintwork/agents/testing";
 import {
+  type AgentLauncher,
+  type AgentPreparationOptions,
+  type AgentStintOptions,
+  type AgentStintResult,
+  adapterPins,
   createAgentRegistry,
   createClaudeCodeAgent,
   createCodexAgent,
+  type PreparedAgent,
   ProcessOwnershipError,
   readExecutableIdentity,
-  adapterPins,
-  type AgentLauncher,
-  type AgentStintOptions,
-  type AgentStintResult,
-  type AgentPreparationOptions,
-  type PreparedAgent,
 } from "@stintwork/agents";
+import { createFakeAgentLauncher, sourceNodeArgs } from "@stintwork/agents/testing";
 import {
+  type Brief,
   foldStintLog,
   isStintLogEntry,
-  type Brief,
   type ProjectSnapshot,
   type Stint,
   type StintLiveMessage,
   type StintLogEntry,
 } from "@stintwork/core";
-import { afterEach, expect, test, vi } from "vitest";
 import * as git from "@stintwork/git";
+import { afterEach, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { codexProfile } from "../../agents/src/profiles.js";
-import { codexSchema, claudeSchema } from "../test/question-schemas.js";
-import type { StintServerOptions } from "./stints.js";
-import { createProjectServer } from "./index.js";
-import * as stintHistory from "./stint-history.js";
+import { claudeSchema, codexSchema } from "../test/question-schemas.js";
 import * as briefPreview from "./brief-preview.js";
-import * as workflowWrites from "./workflow-writes.js";
+import { createProjectServer } from "./index.js";
 import * as repoFiles from "./repo-files.js";
+import * as stintHistory from "./stint-history.js";
+import type { StintServerOptions } from "./stints.js";
+import * as workflowWrites from "./workflow-writes.js";
 
 const fixtures: {
   parent: string;
@@ -88,6 +88,7 @@ async function fixture(
   const project = createProjectServer(root, join(root, "web"), {
     launchAgent,
     modelCatalogPath: join(parent, "model-catalog.json"),
+    sourceConfirmationDirectory: parent,
     ...options,
   });
   const tracked = { parent, project, socket: undefined as WebSocket | undefined };

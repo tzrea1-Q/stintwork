@@ -40,6 +40,8 @@ export type AgentPreparationEvent = {
   downloadBytes?: number;
   agent: CachedAgent;
   adapterVersion: string;
+  cacheKey?: string;
+  lockDigest?: string;
   phase: "selected" | "waiting" | "installing" | "verifying" | "smoke" | "ready";
   source: "installed" | "bundled";
   reason: AgentSourceReason;
@@ -726,10 +728,21 @@ export async function prepareAgent(
         throw new CoreTextError({ code: "agent.downloadSizeUnavailable" }, { cause: error });
     }
   }
+  const cacheKey = digest(
+    JSON.stringify({
+      agent,
+      adapter: adapterPins[agent].version,
+      release: profile.identity,
+      source,
+      ...host,
+    }),
+  );
   const progress = (phase: AgentPreparationEvent["phase"], details = {}) =>
     onProgress?.({
       agent,
       adapterVersion: adapterPins[agent].version,
+      cacheKey,
+      lockDigest: profile.lockDigest,
       source,
       reason,
       phase,
@@ -747,6 +760,8 @@ export async function prepareAgent(
       {
         agent,
         adapterVersion: adapterPins[agent].version,
+        cacheKey,
+        lockDigest: profile.lockDigest,
         source,
         reason,
         phase: "selected",
@@ -757,15 +772,6 @@ export async function prepareAgent(
     );
     signal.throwIfAborted();
   };
-  const cacheKey = digest(
-    JSON.stringify({
-      agent,
-      adapter: adapterPins[agent].version,
-      release: profile.identity,
-      source,
-      ...host,
-    }),
-  );
   const rootPath = resolve(options.cacheDirectory ?? agentCacheDirectory(env));
   const project = await realpath(cwd);
   if (inside(project, rootPath))

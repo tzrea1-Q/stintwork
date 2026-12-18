@@ -50,8 +50,12 @@ import { promisify } from "node:util";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
+  agentCacheDirectory,
+  readSourceConfirmations,
+  recordSourceConfirmation,
+  isSourceConfirmed,
   type AgentLauncher,
   type AgentRegistry,
   type AgentStint,
@@ -161,6 +165,7 @@ export type StintServerOptions = {
   recoveryProcessScan?: Parameters<typeof stopStintProcesses>[5];
   prepareAgent?: (options: AgentPreparationOptions) => Promise<PreparedAgent>;
   modelCatalogPath?: string;
+  sourceConfirmationDirectory?: string;
 };
 
 type ActiveStint = {
@@ -239,6 +244,8 @@ export function addStintRoutes(
     if (scope) scope.dirty = false;
     refreshNow();
   };
+  const confirmationDirectory =
+    options.sourceConfirmationDirectory ?? dirname(agentCacheDirectory());
   const registry = options.agentRegistry ?? createAgentRegistry();
   const catalog = createModelCatalog(options.modelCatalogPath);
   function workItemSettings(slug: string, ...args: Parameters<typeof nextStartSettings>) {
@@ -887,7 +894,8 @@ export function addStintRoutes(
     if (intent.lastFailure?.code === "agent-not-prepared") {
       let body: unknown;
       try {
-        body = await context.req.json();
+        const text = await context.req.text();
+        body = text ? JSON.parse(text) : {};
       } catch {
         return context.json({ code: "invalid-retry" }, 400);
       }
@@ -912,9 +920,8 @@ export function addStintRoutes(
               ? undefined
               : agent?.prepare;
         if (!prepare) return context.json({ code: "agent-unavailable" }, 409);
-        let selection: unknown;
         try {
-          selection = await prepare({
+          preparation = await prepare({
             cwd: root,
             beforePrepare: async (event) => {
               throw { preparation: event };
@@ -923,9 +930,11 @@ export function addStintRoutes(
         } catch (error) {
           if (!error || typeof error !== "object" || !("preparation" in error))
             return context.json({ code: "preparation-failed", reason: errorText(error).text }, 409);
-          selection = error.preparation;
+          const selection = error.preparation as AgentPreparationEvent;
+          if (!isSourceConfirmed(await readSourceConfirmations(confirmationDirectory), selection))
+            return context.json({ code: "agent-not-prepared", preparation: selection }, 409);
+          preparation = selection;
         }
-        return context.json({ code: "agent-not-prepared", preparation: selection }, 409);
       }
     }
     const ready =
@@ -3978,7 +3987,11 @@ export function addStintRoutes(
         (agent.availability.kind === "login-required" ||
           (!cause.create &&
             !confirmedPreparation &&
-            ["not-prepared", "incompatible"].includes(agent.availability.kind ?? "")))
+            (agent.availability.kind === "incompatible" ||
+              (agent.availability.kind === "not-prepared" &&
+                !(await readSourceConfirmations(confirmationDirectory)).some(
+                  (r) => r.agent === agent.id,
+                )))))
       )
         return context.json(
           coreTextWire({
@@ -4166,9 +4179,16 @@ export function addStintRoutes(
                 },
                 ...(streaming
                   ? {
-                      beforePrepare: (event, signal) => {
+                      beforePrepare: async (event, signal) => {
                         const key = preparationIdentity(event);
-                        if (confirmedSources.has(key)) return Promise.resolve();
+                        if (
+                          confirmedSources.has(key) ||
+                          isSourceConfirmed(
+                            await readSourceConfirmations(confirmationDirectory),
+                            event,
+                          )
+                        )
+                          return;
                         return new Promise<void>((resolve, reject) => {
                           const abort = () => {
                             state.confirmSource = undefined;
@@ -4179,25 +4199,38 @@ export function addStintRoutes(
                             return;
                           }
                           signal.addEventListener("abort", abort, { once: true });
-                          state.confirmSource = () => {
+                          state.confirmSource = async () => {
                             signal.removeEventListener("abort", abort);
                             state.confirmSource = undefined;
                             confirmedSources.add(key);
+                            await recordSourceConfirmation(confirmationDirectory, event).catch(
+                              () => {},
+                            );
                             resolve();
                           };
                           progress({ ...event, phase: "confirm" });
                         });
                       },
                     }
-                  : confirmedPreparation || cause?.create
+                  : confirmedPreparation || cause
                     ? {
                         beforePrepare: async (event) => {
                           if (
-                            !confirmedPreparation ||
-                            preparationIdentity(event) !==
+                            confirmedPreparation &&
+                            preparationIdentity(event) ===
                               preparationIdentity(confirmedPreparation as AgentPreparationEvent)
-                          )
+                          ) {
+                            await recordSourceConfirmation(confirmationDirectory, event).catch(
+                              () => {},
+                            );
+                          } else if (
+                            !isSourceConfirmed(
+                              await readSourceConfirmations(confirmationDirectory),
+                              event,
+                            )
+                          ) {
                             throw new SourceConfirmationRequired();
+                          }
                         },
                       }
                     : {}),
