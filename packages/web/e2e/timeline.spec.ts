@@ -41,6 +41,9 @@ for (const language of ["en", "zh-CN"] as const) {
       item.activeStint = active;
       item.stints = [summarizeStint(failed), summarizeStint(active)];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.route("**/api/stints/failed-preparation", (route) =>
+        route.fulfill({ json: { stint: failed } }),
+      );
       let socket: import("@playwright/test").WebSocketRoute | undefined;
       await page.routeWebSocket("**/api/live", (live) => {
         socket = live;

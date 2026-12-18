@@ -20,6 +20,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Eye } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
+import { SystemEvent } from "./SystemEvent";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
@@ -130,12 +131,24 @@ export function Timeline({
                   ? "Extra High"
                   : (optionName ?? raw);
         return (
-          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
-            {label}: {valueLabel} ·{" "}
-            {row.event.kind === "settings_carried"
-              ? t.conversation.settingsCarried
-              : t.conversation.settingsApplied}
-          </p>
+          <SystemEvent
+            key={`setting:${index}`}
+            label={
+              label +
+              " · " +
+              (row.event.kind === "settings_carried"
+                ? t.conversation.event.carried
+                : t.conversation.settingsApplied)
+            }
+            context={valueLabel}
+          >
+            <p>
+              {label}: {valueLabel} ·{" "}
+              {row.event.kind === "settings_carried"
+                ? t.conversation.settingsCarried
+                : t.conversation.settingsApplied}
+            </p>
+          </SystemEvent>
         );
       }
       if (row.event.type === "other" && row.event.kind === "settings_unavailable") {
@@ -147,13 +160,18 @@ export function Timeline({
               ? t.stints.modelPicker.speed
               : t.stints.modelPicker.effort;
         return (
-          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
+          <SystemEvent
+            key={`setting:${index}`}
+            warning
+            label={`${label} · ${t.conversation.event.unavailable}`}
+            context={String(valueName || value)}
+          >
             {t.coreText["agent.settingUnavailable"]({
               setting: label,
               value: String(valueName || value),
               current: String(currentName || currentValue || "default"),
             })}
-          </p>
+          </SystemEvent>
         );
       }
       const previous = siblings[index - 1];

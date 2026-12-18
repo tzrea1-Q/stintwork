@@ -11,18 +11,19 @@ import {
   evidenceStale,
   pendingStintPermissions,
   pendingStintQuestions,
+  type MergeRecord,
   type Stint,
   type StintSummary,
 } from "@stintwork/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
-import { Shield } from "lucide-react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
 import { FindingCard, FindingsRail, reviewFindings } from "../ReviewFindings";
 import {
   CoreTextError,
+  eventError,
   readResponseJson,
   renderCoreText,
   useErrorText,
@@ -34,6 +35,7 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
+import { SystemEvent } from "./timeline/SystemEvent";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
 import {
   deriveTimelineRows,
@@ -75,15 +77,7 @@ export function segmentLabel(stint: StintSummary & { cause?: Stint["cause"] }, s
     .join(" · ");
 }
 
-function Segment({
-  stint,
-  state,
-  last,
-}: {
-  stint: StintSummary;
-  state: DrawerState;
-  last: boolean;
-}) {
+function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) {
   const { language } = useLanguage();
   const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
   const [replay, setReplay] = useState<Stint | null>(null);
@@ -92,7 +86,7 @@ function Segment({
     stale: state.t.stints.staleHistory,
   });
   useEffect(() => {
-    if (active || stint.status === "preparation-failed") return;
+    if (active) return;
     const controller = new AbortController();
     setReplay(null);
     setError("");
@@ -135,60 +129,84 @@ function Segment({
   const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
     recorded && deriveTimelineRows(recorded).find((row) => row.kind === "worktree-setup");
-  if (stint.status === "preparation-failed")
-    return (
-      <li className="min-w-0 border-t border-border py-2 text-muted-foreground">
-        <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
-        <AnimatedDisclosure
-          label={`${segmentLabel(stint, state)} · ${state.t.stints.statuses[stint.status]}`}
-        >
-          <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
-          {stint.error && <p>{renderCoreText(stint.errorMessage, stint.error, state.t)}</p>}
-        </AnimatedDisclosure>
-      </li>
-    );
-  return (
-    <li className="min-w-0 border-t border-border py-5">
-      <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
-      <AnimatedDisclosure
-        className="mb-3 border-b border-border pb-2 text-muted-foreground"
-        label={
-          <>
-            {label} · <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
-            {stint.kind === "fix" && (
-              <span className="block text-sm font-normal">
-                {state.t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0)}
-              </span>
+  const { t } = state;
+  const path = (recorded ?? stint).worktree?.path;
+  const failed = stint.status === "preparation-failed";
+  const reason =
+    cause &&
+    (cause.create
+      ? state.t.conversation.nextStart.createCause
+      : cause.automaticFix
+        ? state.t.conversation.nextStart.automaticFixCause
+        : cause.reReview
+          ? state.t.conversation.nextStart.reReviewCause
+          : cause.reviewNote
+            ? state.t.conversation.nextStart.sendBackCause
+            : cause.resume && stint.ticket !== null
+              ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+              : cause.ticket === undefined
+                ? state.t.conversation.nextStart.cause(
+                    causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                  )
+                : state.t.conversation.nextStart.ticketCause(cause.ticket));
+  const fallback =
+    cause?.modelFallback &&
+    cause.model &&
+    t.conversation.nextStart.fallback(cause.modelFallback, cause.model);
+  const sentBack =
+    stint.kind === "fix" &&
+    t.conversation.nextStart.findingsSentBack(stint.findingIds?.length ?? 0);
+  const context = [label, reason, sentBack].filter(Boolean).join(" · ");
+  const start = (
+    <SystemEvent
+      className="mb-2"
+      warning={failed || !!fallback}
+      label={
+        <>
+          <strong className="shrink-0">
+            {failed ? t.stints.statuses["preparation-failed"] : t.conversation.event.started}
+          </strong>
+          {fallback && (
+            <span className="shrink-0 text-attention-foreground">
+              {t.conversation.event.fallback}
+            </span>
+          )}
+          <span className="truncate" data-truncate title={context}>
+            {label}
+            {reason && (
+              <>
+                {" "}
+                · <span>{reason}</span>
+              </>
             )}
-            {cause && (
-              <span className="block text-sm font-normal">
-                {cause.create
-                  ? state.t.conversation.nextStart.createCause
-                  : cause.automaticFix
-                    ? state.t.conversation.nextStart.automaticFixCause
-                    : cause.reReview
-                      ? state.t.conversation.nextStart.reReviewCause
-                      : cause.reviewNote
-                        ? state.t.conversation.nextStart.sendBackCause
-                        : cause.resume && stint.ticket !== null
-                          ? state.t.conversation.nextStart.resumeCause(stint.ticket)
-                          : cause.ticket === undefined
-                            ? state.t.conversation.nextStart.cause(
-                                causeStage
-                                  ? stageName(state.workflow, causeStage, state.t)
-                                  : cause.stage,
-                              )
-                            : state.t.conversation.nextStart.ticketCause(cause.ticket)}
-              </span>
+            {sentBack && (
+              <>
+                {" "}
+                · <span>{sentBack}</span>
+              </>
             )}
-            {cause?.modelFallback && cause.model && (
-              <span className="block text-sm font-normal">
-                {state.t.conversation.nextStart.fallback(cause.modelFallback, cause.model)}
-              </span>
-            )}
-          </>
-        }
-      >
+          </span>
+        </>
+      }
+    >
+      <p>{context}</p>
+      <time dateTime={stint.startedAt}>{fullTime(stint.startedAt, language)}</time>
+      {fallback && <p>{fallback}</p>}
+      {cause?.commit && (
+        <p>
+          <code>{cause.commit}</code>
+        </p>
+      )}
+      {path && (
+        <p>
+          <code>{path}</code>
+        </p>
+      )}
+      {failed && error && <p role="alert">{error}</p>}
+      {failed && stint.error && (
+        <p className="whitespace-pre-wrap">{eventError(stint.errorMessage, stint.error, t)}</p>
+      )}
+      <div>
         <Badge variant="secondary">
           {active && pendingStintPermissions(active).length
             ? state.t.conversation.permissionPending
@@ -200,29 +218,36 @@ function Segment({
                   ? state.t.conversation.waiting
                   : state.t.stints.statuses[stint.status]}
         </Badge>
-        {recorded?.brief?.language && (
+      </div>
+      {recorded?.brief?.language && (
+        <p>
+          {state.t.conversation.agentLanguage}: {t.topBar.languages[recorded.brief.language]}
+        </p>
+      )}
+      {preparation?.kind === "worktree-setup" && (
+        <div>
           <p>
-            {state.t.conversation.agentLanguage}:{" "}
-            {recorded.brief.language === "en" ? "English" : "简体中文"}
+            {state.t.timeline.ready(agentName(stint.agent, state.agents))}
+            {preparation.duration === undefined
+              ? ""
+              : ` · ${formatDuration(preparation.duration, state.t)}`}
           </p>
-        )}
-        {preparation?.kind === "worktree-setup" && (
-          <div>
-            <p>
-              {state.t.timeline.ready(agentName(stint.agent, state.agents))}
-              {preparation.duration === undefined
-                ? ""
-                : ` · ${formatDuration(preparation.duration, state.t)}`}
-            </p>
-            {preparation.events.map((event) =>
-              event.type === "message" ? (
-                <p key={event.id}>{renderCoreText(event.message, event.text, state.t)}</p>
-              ) : null,
-            )}
-          </div>
-        )}
-      </AnimatedDisclosure>
-      {recorded && (
+          {preparation.events.map((event) =>
+            event.type === "message" ? (
+              <p key={event.id} className="whitespace-pre-wrap">
+                {renderCoreText(event.message, event.text, t)}
+              </p>
+            ) : null,
+          )}
+        </div>
+      )}
+    </SystemEvent>
+  );
+  return (
+    <li className="min-w-0 border-t border-border py-2">
+      <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
+      {start}
+      {!failed && recorded && (
         <StintStream
           stint={recorded}
           replay={!active}
@@ -234,8 +259,14 @@ function Segment({
           profile={state.agents.find((agent) => agent.id === stint.agent)}
         />
       )}
-      {error && <p role="alert">{error}</p>}
-      {(!active || handoff || stint.handoff) && <HandoffCard stint={stint} compact raw={handoff} />}
+      {!failed && error && (
+        <SystemEvent label={t.conversation.visit.noHistory} warning>
+          <p role="alert">{error}</p>
+        </SystemEvent>
+      )}
+      {!failed && (!active || handoff || stint.handoff || stint.error) && (
+        <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
+      )}
       {findings && !report && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
           <CodeBlock>{findings}</CodeBlock>
@@ -269,12 +300,22 @@ function Segment({
             if (!Array.isArray(identity)) return null;
             const [stintId, path] = identity;
             return stintId === stint.id && typeof path === "string" ? (
-              <p key={decision.id} className="py-2 text-sm text-muted-foreground">
-                {decision.status === "accepted"
-                  ? state.t.conversation.acceptedMemory
-                  : state.t.conversation.rejectedMemory}{" "}
-                {path}
-              </p>
+              <SystemEvent
+                key={decision.id}
+                label={
+                  decision.status === "accepted"
+                    ? t.conversation.acceptedMemory
+                    : t.conversation.rejectedMemory
+                }
+                context={path}
+              >
+                <code>{path}</code>
+                <p>
+                  {decision.by} ·{" "}
+                  <time dateTime={decision.at}>{fullTime(decision.at, language)}</time>
+                </p>
+                <p className="whitespace-pre-wrap">{decision.reason}</p>
+              </SystemEvent>
             ) : null;
           } catch {
             return null;
@@ -283,30 +324,55 @@ function Segment({
       {state.item.memoryProposals
         ?.filter((proposal) => proposal.stintId === stint.id)
         .map((proposal) => (
-          <p key={proposal.id} className="py-2 text-sm text-muted-foreground">
-            {proposal.path} · <Shield className="inline size-3 text-attention-foreground" />{" "}
-            <span className="text-xs text-attention-foreground">
-              {state.t.conversation.waitingApproval}
-            </span>
-          </p>
+          <SystemEvent
+            key={proposal.id}
+            label={t.conversation.memoryPending(1)}
+            context={proposal.path}
+            warning
+          >
+            <code>{proposal.path}</code>
+          </SystemEvent>
         ))}
-
-      {last &&
-        !state.item.activeStint &&
-        stint.stage === state.item.stage &&
-        stint.status === "finished" &&
-        state.gate.nextStage && (
-          <p className="py-2 text-sm text-muted-foreground">
-            {state.t.stints.conversationGate(
-              state.stage ? stageName(state.workflow, state.stage, state.t) : stint.stage,
-            )}{" "}
-            · <Shield className="inline size-3 text-attention-foreground" />{" "}
-            <span className="text-xs text-attention-foreground">
-              {state.t.conversation.waitingApproval}
-            </span>
-          </p>
-        )}
     </li>
+  );
+}
+
+function MergeEvent({
+  merged,
+  name,
+  children,
+}: {
+  merged: MergeRecord;
+  name?: string;
+  children?: React.ReactNode;
+}) {
+  const { language, t } = useLanguage();
+  const outcome = merged.outside
+    ? t.conversation.event.outside
+    : t.conversation.merged(merged.pr, merged.commit.slice(0, 7));
+  return (
+    <SystemEvent
+      className="border-b border-border py-2"
+      label={
+        <>
+          {name && (
+            <strong data-truncate className="max-w-1/4 shrink-0 truncate" title={name}>
+              {name}
+            </strong>
+          )}
+          <span data-truncate className="truncate" title={outcome}>
+            {outcome}
+          </span>
+          <Badge variant="success">{t.card.shipped}</Badge>
+        </>
+      }
+    >
+      {children}
+      <p>
+        {outcome} · <time dateTime={merged.at}>{fullTime(merged.at, language)}</time>
+      </p>
+      <code>{merged.commit}</code>
+    </SystemEvent>
   );
 }
 
@@ -331,21 +397,16 @@ function StageVisit({
   const history = (
     <>
       {reopened && (
-        <p className="py-2 text-sm text-muted-foreground wrap-anywhere">
-          {copy.reopened} · {typeof reopened.by === "string" && reopened.by} ·{" "}
+        <SystemEvent label={copy.reopened} context={name}>
+          {typeof reopened.by === "string" && reopened.by} ·{" "}
           <time dateTime={reopened.at}>{fullTime(reopened.at, language)}</time> ·{" "}
           {typeof reopened.commit === "string" && reopened.commit}
-        </p>
+        </SystemEvent>
       )}
       {stints.length ? (
         <ol>
-          {stints.map((stint, index) => (
-            <Segment
-              key={stint.id}
-              stint={stint}
-              state={state}
-              last={current && index === stints.length - 1}
-            />
+          {stints.map((stint) => (
+            <Segment key={stint.id} stint={stint} state={state} />
           ))}
         </ol>
       ) : (
@@ -355,22 +416,9 @@ function StageVisit({
   );
   if (merged && stage?.gate === "merge")
     return (
-      <AnimatedDisclosure
-        className="border-b border-border py-2 wrap-anywhere"
-        label={
-          <>
-            <strong>{name}</strong> ·{" "}
-            <span>
-              {t.conversation.merged(merged.pr, merged.commit.slice(0, 7))} ·{" "}
-              <time dateTime={merged.at}>{fullTime(merged.at, language)}</time>
-            </span>{" "}
-            · <Badge variant="success">{t.card.shipped}</Badge>
-          </>
-        }
-      >
+      <MergeEvent merged={merged} name={name}>
         {history}
-        <code>{merged.commit}</code>
-      </AnimatedDisclosure>
+      </MergeEvent>
     );
   if (!approval || !result)
     return (
@@ -427,22 +475,38 @@ function StageVisit({
       ? { reason: failedChecks.reason, checks: failedChecks.checks }
       : undefined;
   return (
-    <AnimatedDisclosure
-      className="border-b border-border py-2 wrap-anywhere"
+    <SystemEvent
+      className="border-b border-border py-2"
+      warning={result !== "passed" || !!exception}
       label={
-        <span className="flex flex-wrap items-center gap-2">
-          <strong>{name}</strong> · {outcome} ·{" "}
-          <Badge variant={result === "passed" && !exception ? "success" : "warning"}>
-            {copy[result]}
+        <>
+          <strong data-truncate className="max-w-1/4 shrink-0 truncate" title={name}>
+            {name}
+          </strong>
+          <span className="truncate" data-truncate title={outcome}>
+            {outcome}
+          </span>
+          <Badge
+            className="shrink-0"
+            variant={result === "passed" && !exception ? "success" : "warning"}
+          >
+            {exception && result === "passed"
+              ? t.conversation.closeStage.failedChecksApproved
+              : copy[result]}
           </Badge>
-          {exception && (
-            <Badge variant="warning">{t.conversation.closeStage.failedChecksApproved}</Badge>
+          {exception && result !== "passed" && (
+            <span className="shrink-0 text-xs text-attention-foreground">
+              {t.conversation.event.failedChecks}
+            </span>
           )}
-        </span>
+        </>
       }
     >
       {history}
       <div className="my-4 space-y-2 text-sm text-muted-foreground">
+        <p>
+          {name} · {outcome}
+        </p>
         <p>
           <span>
             {result === "unknown"
@@ -475,8 +539,7 @@ function StageVisit({
           </div>
         )}
       </div>
-      );
-    </AnimatedDisclosure>
+    </SystemEvent>
   );
 }
 
@@ -494,7 +557,6 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
-  const { language } = useLanguage();
   const segments = conversationSegments(item.stints, item.activeStint);
   const visits = stageVisits(item, state.workflow, segments);
   const viewport = useRef<HTMLElement>(null);
@@ -808,15 +870,7 @@ export function Conversation({
                   )}
               </div>
             )}
-            {item.merged && state.stage?.gate !== "merge" && (
-              <p
-                className="my-6 border-t border-border pt-4 text-center text-sm text-muted-foreground"
-                title={item.merged.commit}
-              >
-                {t.conversation.merged(item.merged.pr, item.merged.commit.slice(0, 7))} ·{" "}
-                <time dateTime={item.merged.at}>{fullTime(item.merged.at, language)}</time>
-              </p>
-            )}
+            {item.merged && state.stage?.gate !== "merge" && <MergeEvent merged={item.merged} />}
           </div>
         </section>
         {!atEnd && (

@@ -212,6 +212,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(row).toHaveAttribute("aria-expanded", "false");
         await row.press("Enter");
         await expect(row).toBeFocused();
+        await conversation
+          .getByRole("button", { name: t.stints.handoff, exact: true })
+          .press("Enter");
         await expect(conversation.getByText(unresolved, { exact: true })).toBeVisible();
         await expect(
           conversation.getByText(

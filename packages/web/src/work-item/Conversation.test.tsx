@@ -75,8 +75,11 @@ test.each([
       within(main).getByRole("button", { name: /Ship.*Merged.*Shipped/, expanded: false }),
     ).toBeVisible();
     expect(within(main).getByText(expected, { exact: false })).toBeVisible();
+    await (await import("@testing-library/user-event")).default
+      .setup()
+      .click(within(main).getByRole("button", { name: /Ship.*Merged.*Shipped/ }));
     expect(
-      within(main).getByText(expected, { exact: false }).querySelector("time"),
+      within(main).getByRole("region", { name: "Conversation" }).querySelector("time"),
     ).toHaveAttribute("datetime", "2026-10-26T11:00:00Z");
     expect(within(main).queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
     expect(within(main).queryByRole("button", { name: /Start .* stint/ })).not.toBeInTheDocument();
@@ -186,15 +189,15 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   const segment = conversation.querySelector(":scope > div > ol > li") as HTMLElement;
   expect(within(segment).getByRole("heading", { level: 3, name: /Codex/ })).toBeInTheDocument();
   expect(within(segment).getByRole("button", { name: /Codex/ })).toBeVisible();
-  expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
   const user = (await import("@testing-library/user-event")).default.setup();
   await user.click(within(segment).getByRole("button", { name: /Codex/ }));
+  expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
   expect(segment).toHaveTextContent("finished");
   expect(within(segment).queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
   expect(await within(segment).findByText("Stint resumed after server restart")).toBeVisible();
-  expect(within(segment).getByText("Recovery details").closest("details")).not.toHaveAttribute(
-    "open",
-  );
+  expect(
+    within(segment).getByText(en.stints.recovery.states.resumed).closest("details"),
+  ).not.toHaveAttribute("open");
   view.rerender(<Board snapshot={structuredClone(snapshot)} />);
   await waitFor(() =>
     expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/api/stints/"))).toHaveLength(
@@ -476,7 +479,7 @@ stages:
 });
 
 test("follows growth and anchors a disclosure until navigation returns to the end", async () => {
-  const { act, fireEvent, render, screen } = await import("@testing-library/react");
+  const { act, fireEvent, render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
   const { recoverySnapshot } = await import("../recovery-test-fixtures");
@@ -551,7 +554,7 @@ test("follows growth and anchors a disclosure until navigation returns to the en
   expect(top).toBe(676);
   fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
   expect(top).toBe(716);
-  const summary = screen.getByText("Recovery details").closest("summary");
+  const summary = within(viewport).getByText(en.stints.recovery.states.resuming).closest("summary");
   if (!summary) throw new Error("Missing recovery disclosure");
   let summaryDocumentTop = top + 200;
   vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
@@ -620,9 +623,16 @@ test("memory decisions remain read-only in their originating stint", async () =>
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const history = screen.getByRole("region", { name: "Conversation" });
-  expect(await within(history).findByText("Accepted memory proposal GLOSSARY.md")).toBeVisible();
-  expect(within(history).getByText("Rejected memory proposal AGENTS.md")).toBeVisible();
-  expect(within(history).queryByRole("button", { name: /memory proposal/i })).toBeNull();
+  const accepted = within(history).getByRole("button", {
+    name: /Accepted memory proposal.*GLOSSARY.md/,
+    expanded: false,
+  });
+  expect(
+    within(history).getByRole("button", { name: /Rejected memory proposal.*AGENTS.md/ }),
+  ).toBeVisible();
+  await (await import("@testing-library/user-event")).default.setup().click(accepted);
+  expect(within(history).getByText(/Developer/)).toBeVisible();
+  expect(within(history).queryByRole("button", { name: /^(Accept|Reject)$/ })).toBeNull();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
@@ -778,6 +788,9 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
     expect(
       within(conversation).getByText(t.conversation.nextStart.cause(t === en ? "Clarify" : "澄清")),
     ).toBeVisible();
+    await (await import("@testing-library/user-event")).default
+      .setup()
+      .click(within(conversation).getByText(t.conversation.event.fallback));
     expect(
       within(conversation).getByText(t.conversation.nextStart.fallback("retired", "default")),
     ).toBeVisible();

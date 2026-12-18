@@ -184,6 +184,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           page.getByText(t.conversation.nextStart.cause(language === "en" ? "Clarify" : "澄清")),
         ).toBeVisible();
+        await page.getByText(t.conversation.event.fallback, { exact: true }).click();
         await expect(
           page.getByText(t.conversation.nextStart.fallback("retired", "default")),
         ).toBeVisible();

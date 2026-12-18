@@ -29,11 +29,11 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
   if (!intent || !["starting", "ready", "blocked", "failed", "uncertain"].includes(intent.state))
     return null;
   const attempt = intent.attempts.at(-1)?.id;
+  const recorded = item.stints?.find((stint) => stint.id === attempt);
   if (
     (intent.state === "starting" || intent.state === "ready") &&
     attempt &&
-    (item.activeStint?.id === attempt ||
-      item.stints?.some((stint) => stint.id === attempt && stint.status !== "preparation-failed"))
+    (item.activeStint?.id === attempt || recorded)
   )
     return null;
   const labels = t.conversation.nextStart;
@@ -43,6 +43,11 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
   const profile = state.agents.find((entry) => entry.id === intent.agent);
   const code = intent.lastFailure?.code;
   const working = intent.state === "starting" || intent.state === "ready" || retrying;
+  const recordedFailure =
+    !working &&
+    intent.state !== "uncertain" &&
+    recorded?.status === "preparation-failed" &&
+    code === "preparation-failed";
   const reason =
     intent.state === "uncertain"
       ? labels.uncertain
@@ -132,15 +137,19 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-1">
           <span className="text-base font-medium text-foreground">
-            {intent.kind === "fix"
-              ? working
-                ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
-                : labels.failedFix(intent.findingIds?.length ?? 0, agent)
-              : working
-                ? labels.starting(name, agent)
-                : labels.failed(name, agent)}
+            {recordedFailure
+              ? `${name} · ${agent}`
+              : intent.kind === "fix"
+                ? working
+                  ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
+                  : labels.failedFix(intent.findingIds?.length ?? 0, agent)
+                : working
+                  ? labels.starting(name, agent)
+                  : labels.failed(name, agent)}
           </span>
-          {!working && <span className="whitespace-pre-wrap break-words">{reason}</span>}
+          {!working && !recordedFailure && (
+            <span className="whitespace-pre-wrap break-words">{reason}</span>
+          )}
           {!working && command && (
             <span className="flex flex-wrap items-center gap-2">
               <code className="break-all">{command}</code>

@@ -46,6 +46,20 @@ test.each([en, zhCN])("starting is quiet and hides when its stint appears", (t) 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+test("a recorded preparation failure keeps the retry without a second failure notice", () => {
+  const item = {
+    ...state.item,
+    stints: [{ id: "attempt", status: "preparation-failed" } as never],
+    nextStart: { ...intent, state: "failed" as const, lastFailure: { code: "preparation-failed" } },
+  };
+  const view = render(<NextStartBanner state={{ ...state, item }} />);
+  expect(screen.queryByText(en.conversation.nextStart.preparationFailed)).toBeNull();
+  expect(screen.getByRole("button", { name: en.conversation.nextStart.retry })).toBeEnabled();
+  const nextStart = { ...item.nextStart, state: "uncertain" as const };
+  view.rerender(<NextStartBanner state={{ ...state, item: { ...item, nextStart } }} />);
+  expect(screen.getByText(en.conversation.nextStart.uncertain)).toBeVisible();
+});
+
 test.each([en, zhCN])("a moved checkpoint explains the manual Review and offers no retry", (t) => {
   const item = {
     ...state.item,

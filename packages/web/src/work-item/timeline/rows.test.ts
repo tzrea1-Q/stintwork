@@ -326,15 +326,8 @@ test("a completed turn retains its duration around a permission record", () => {
     ],
   });
   expect(rows[0]).toMatchObject({ kind: "turn-fold", duration: 14000 });
-  expect(rows[0]).toMatchObject({
-    rows: expect.arrayContaining([
-      expect.objectContaining({
-        kind: "message",
-        event: expect.objectContaining({ type: "permission_request" }),
-      }),
-    ]),
-  });
-  expect(rows[1]).toMatchObject({ kind: "message", event: { text: "Done" } });
+  expect(rows[1]).toMatchObject({ kind: "message", event: { type: "permission_request" } });
+  expect(rows[2]).toMatchObject({ kind: "message", event: { text: "Done" } });
 });
 
 test("preparation duration ends at the first agent turn, falling back to working state", () => {
@@ -618,7 +611,7 @@ test("answering a question resumes the active turn indicator", () => {
   ).toBe(true);
 });
 
-test("finished turns fold plans, questions and permissions between messages", () => {
+test("finished turns keep permission outcomes outside folded plans and questions", () => {
   const events: StintEvent[] = [
     { type: "conversation_state", state: "working", at: "2026-01-01T00:00:03Z" },
     { type: "message", id: "mid", text: "Intermediate" },
@@ -658,15 +651,16 @@ test("finished turns fold plans, questions and permissions between messages", ()
     "turn-fold",
     "message",
     "message",
+    "message",
     "turn-fold",
     "message",
   ]);
   expect(rows[0]).toMatchObject({ event: { text: "Intermediate" } });
   expect(rows[1]).toMatchObject({ duration: 10000 });
-  expect(rows[4]).toMatchObject({ duration: 5000 });
+  expect(rows[5]).toMatchObject({ duration: 5000 });
   expect(JSON.stringify(rows[1])).toContain("question_answer");
-  expect(JSON.stringify(rows[1])).toContain("permission_request");
-  expect(rows[2]).toMatchObject({ event: { text: "Final" } });
+  expect(rows[2]).toMatchObject({ event: { type: "permission_request" } });
+  expect(rows[3]).toMatchObject({ event: { text: "Final" } });
 });
 
 test("pending question stays visible in an active turn and interrupted work folds", () => {

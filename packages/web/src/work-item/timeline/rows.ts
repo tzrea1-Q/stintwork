@@ -158,7 +158,7 @@ export function deriveTimelineRows(
   const requests = new Set(
     stint.events
       .filter((event) => event.type === "permission_request")
-      .map((event) => event.requestId),
+      .map((event) => JSON.stringify([event.requestId, event.attemptId])),
   );
   const pendingPermission = pendingStintPermissions(stint).length > 0;
   const pendingQuestions = new Set<string>();
@@ -198,10 +198,14 @@ export function deriveTimelineRows(
       for (const row of turn) {
         if (
           row.kind === "message" &&
-          (row.event.type === "message" || row.event.type === "developer_message")
+          (row.event.type === "message" ||
+            row.event.type === "developer_message" ||
+            row.event.type === "permission_request" ||
+            row.event.type === "permission" ||
+            row.event.type === "other")
         ) {
           rows.push(row);
-          if (row.event.type === "message") lastMessage = row;
+          if (row.event.type === "message" && !row.event.message) lastMessage = row;
           fold = undefined;
         } else {
           if (!fold) {
@@ -249,9 +253,40 @@ export function deriveTimelineRows(
       setup.push(event);
       continue;
     }
-    if (event.type === "other" || event.type === "reply_delivery") {
-      if (event.type === "other" && event.kind === "attempt_boundary") flushWork();
-      continue;
+    if (event.type === "reply_delivery") continue;
+    if (event.type === "other") {
+      if (event.kind === "attempt_boundary") {
+        flushWork();
+        continue;
+      }
+      // Protocol bookkeeping and telemetry are not conversation events.
+      if (
+        [
+          "settings_applied",
+          "settings_requested",
+          "settings_cancelled",
+          "config_option_update",
+          "model_options_probe",
+          "sequence_selection_started",
+          "sequence_selection_evaluated",
+          "sequence_unattended_finish",
+          "usage_update",
+          "available_commands_update",
+          "current_mode_update",
+          "session_info_update",
+          "user_message_chunk",
+          "agent_message_chunk",
+          "agent_thought_chunk",
+          "plan_update",
+          "plan_removed",
+          "compaction_update",
+          "compaction_summary_chunk",
+          "subagent_update",
+          "session_message",
+          "session_message_chunk",
+        ].includes(event.kind)
+      )
+        continue;
     }
     if (event.type === "permission_request" && !event.automatic)
       openPermissions.add(event.requestId);
@@ -278,7 +313,12 @@ export function deriveTimelineRows(
       if (event.state === "finishing" && !startedAt) startedAt = event.at;
       continue;
     }
-    if (event.type === "permission" && event.requestId && requests.has(event.requestId)) continue;
+    if (
+      event.type === "permission" &&
+      event.requestId &&
+      requests.has(JSON.stringify([event.requestId, event.attemptId]))
+    )
+      continue;
     if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
       if (event.type === "thought" && !event.text.trim()) continue;
       if (event.type === "tool_call" && event.status === "failed") {

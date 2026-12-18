@@ -107,7 +107,7 @@ for (const language of ["en", "zh-CN"] as const) {
           if (!stage) throw new Error("Missing fixture stage");
           await expect(segments.nth(index)).toContainText(stageName(workflow, stage, t));
           await expect(segments.nth(index)).toContainText("Codex");
-          await segments.nth(index).locator(":scope > details > summary").click();
+          await segments.nth(index).getByRole("button", { name: /Codex/ }).click();
           await expect(
             segments.nth(index).getByText(t.stints.statuses.finished, { exact: true }),
           ).toBeVisible();
@@ -122,7 +122,7 @@ for (const language of ["en", "zh-CN"] as const) {
               .getByRole("button", { name: t.stints.handoff, exact: true })
               .click();
           await expect(segments.nth(index)).toContainText(
-            index === 3 ? t.stints.noHandoff : `Closure ${index}`,
+            index === 3 ? t.conversation.event.handoffMissing : `Closure ${index}`,
           );
           await expect(segments.nth(index)).toContainText(
             index === 3 ? t.stints.noCheckpoint : "aaaaaaa",
@@ -456,9 +456,13 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
-      const replayed = main.getByRole("log").nth(1).getByText("echo hello", { exact: false });
+      const replayed = main
+        .getByRole("log")
+        .nth(1)
+        .getByRole("button")
+        .filter({ hasText: "echo hello" });
       await expect(replayed).toContainText(t.needsYou.allowOnce);
-      await expect(replayed).toHaveAccessibleDescription("Proceed");
+      await expect(replayed.getByRole("status")).toHaveAccessibleDescription("Proceed");
       await assertLayout(page);
     });
   }

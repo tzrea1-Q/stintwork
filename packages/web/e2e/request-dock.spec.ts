@@ -165,13 +165,13 @@ for (const language of ["en", "zh-CN"] as const) {
             });
             if (await worked.isVisible()) await worked.click();
             const decision = conversation
-              .getByRole("status")
-              .filter({ hasText: `${command} first · ${t.needsYou.allowOnce}` });
+              .getByRole("button")
+              .filter({ hasText: `${command} first` });
             await expect(decision).toHaveCount(1);
-            await expect(decision).toHaveText(
-              `${command} first · ${t.needsYou.allowOnce} · ${t.conversation.developer}`,
+            await expect(decision).toContainText(
+              `${t.stints.permission} · ${t.needsYou.allowOnce} · ${t.conversation.developer}`,
             );
-            await expect(decision).toHaveAccessibleDescription("Allow once");
+            await expect(decision.getByRole("status")).toHaveAccessibleDescription("Allow once");
             await expect(decision).toBeVisible();
             await expect(
               conversation.getByRole("button", {

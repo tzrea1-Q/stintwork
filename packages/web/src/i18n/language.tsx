@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { type CoreText, isCoreTextMessage, readCoreTextWire } from "@stintwork/core";
+import {
+  type CoreText,
+  coreTextEnglish,
+  isCoreTextMessage,
+  readCoreTextWire,
+} from "@stintwork/core";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { type Catalog, en } from "./en";
 import { zhCN } from "./zh-CN";
@@ -120,6 +125,13 @@ export function renderCoreText(message: unknown, english: string, t: Catalog): s
     : "params" in message
       ? Reflect.apply(entry, undefined, [message.params])
       : english;
+}
+
+// Only system diagnostics may use the exact English copy from older logs.
+export function eventError(message: unknown, original: string, t: Catalog): string {
+  if (isCoreTextMessage(message)) return renderCoreText(message, original, t);
+  const code = Object.entries(coreTextEnglish).find(([, text]) => text === original)?.[0];
+  return code ? renderCoreText({ code }, original, t) : original;
 }
 
 export class CoreTextError extends Error {
