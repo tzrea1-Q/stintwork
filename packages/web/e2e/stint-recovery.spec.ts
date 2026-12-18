@@ -113,9 +113,7 @@ for (const language of ["en", "zh-CN"] as const) {
           .locator(":scope > div > ol > li")
           .first();
         const heading = live.getByRole("heading", { level: 3 });
-        const requestArea = drawer
-          .getByRole("region", { name: t.conversation.title })
-          .locator("[data-permission-id]");
+        const requestArea = drawer.locator("[data-permission-panel]");
         const workflow = f.snapshot.workflows[f.snapshot.workItems[0].workflow];
         const stage = workflow.stages.find((entry) => entry.id === f.stint.stage);
         if (!stage) throw new Error("Missing fixture stage");

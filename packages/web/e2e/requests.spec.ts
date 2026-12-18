@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import type { Stint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
-import { finishRequestPanel, largeRequestFixture, requestPanelFixture } from "./requests.fixture";
 import { assertLayout } from "./layout-check";
+import { finishRequestPanel, largeRequestFixture, requestPanelFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 test.beforeEach(async ({ page }) => {
@@ -44,18 +44,13 @@ for (const language of ["en", "zh-CN"] as const) {
           return route.fulfill({ json: {} });
         });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
-        const permission = page.locator("[data-permission-id]");
+        const permission = page.locator("[data-permission-panel]");
         await expect(page.locator("[data-working-row]")).toBeVisible();
         await expect(
           permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).not.toBeFocused();
         await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
-        await permission.getByRole("button", { name: t.conversation.approvalMore }).focus();
-        await page.keyboard.press("Enter");
-        await expect(page.getByRole("menuitem", { name: "Allow always" })).toBeVisible();
-        await page.getByRole("menuitem", { name: t.stints.preparation.details }).click();
-        await expect(page.getByText(t.needsYou.fullPermissionJson)).toBeVisible();
-        await page.keyboard.press("Escape");
+        await expect(permission.getByRole("button", { name: "Allow always" })).toBeVisible();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("inline-permission.png") });
         await permission
@@ -127,21 +122,13 @@ for (const language of ["en", "zh-CN"] as const) {
           expect((bounds?.y ?? height) + (bounds?.height ?? height)).toBeLessThanOrEqual(height);
         }
       };
-      const permission = page
-        .getByRole("region", { name: t.conversation.title })
-        .locator("[data-permission-id]")
-        .first();
+      const permission = page.locator("[data-permission-panel]");
       await expect(
         permission.getByRole("button", { name: t.conversation.permissionApprove, exact: true }),
       ).toBeVisible();
-      await expect(permission.locator("[title]").first()).toHaveAttribute(
-        "title",
-        `echo ${"long-command ".repeat(100)}`,
+      await expect(permission.locator("pre")).toHaveText(
+        `echo ${"long-command ".repeat(100)}`.trim(),
       );
-      await permission.getByRole("button", { name: t.conversation.permissionMore }).click();
-      await page.getByRole("menuitem", { name: t.stints.preparation.details }).click();
-      await expect(page.getByRole("dialog").getByText(t.needsYou.fullPermissionJson)).toBeVisible();
-      await page.keyboard.press("Escape");
       await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
       await area
         .getByRole("button", {

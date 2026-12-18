@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+
 import {
   createMemoryRepoFiles,
   foldStintLog,
@@ -17,6 +18,7 @@ import { recoverySnapshot } from "./recovery-test-fixtures";
 import { StintStream } from "./StintStream";
 import { WorkItemCard } from "./WorkItemCard";
 import { WorkItemDrawer } from "./WorkItemDrawer";
+import { PermissionPanel } from "./work-item/requests/PermissionPanel";
 
 const request: Extract<StintLogEvent, { type: "permission_request" }> = {
   type: "permission_request",
@@ -773,7 +775,7 @@ test.each(["en", "zh-CN"] as const)(
       </LanguageProvider>,
     );
     expect(screen.getByText(t.conversation.waitingApproval)).toBeVisible();
-    expect(screen.getByRole("button", { name: t.conversation.approvalApprove })).toBeEnabled();
+    expect(screen.getByRole("button", { name: t.conversation.waitingApproval })).toBeVisible();
     const decision = {
       type: "permission" as const,
       requestId: request.requestId,
@@ -900,7 +902,7 @@ test("recovered permission receipts stay with their matching attempt", () => {
   const view = render(<StintStream stint={stint([old, failed, live])} conversation />);
   expect(screen.getByText(/git add · Could not answer/)).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Waiting for approval" })).toBeVisible();
   view.unmount();
 });
 
@@ -1198,7 +1200,7 @@ test("a permission is attached to its matching tool step", () => {
   if (!row) throw new Error("Missing permission row");
   expect(screen.queryByRole("button", { name: "Run git" })).toBeNull();
   expect(within(row).getByText("git add")).toBeVisible();
-  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Waiting for approval" })).toBeVisible();
 });
 
 test("matched command carries the approval line and focuses the localized primary option", async () => {
@@ -1218,12 +1220,7 @@ test("matched command carries the approval line and focuses the localized primar
   if (!row) throw new Error("Missing approval");
   expect(screen.queryByText("Write probe file")).toBeNull();
   expect(within(row).getByText("printf demo > file")).toBeVisible();
-  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
-  expect(within(row).getByRole("button", { name: "Approve" })).toHaveAccessibleDescription(
-    "Yes, proceed",
-  );
-  expect(within(row).getByRole("button", { name: "Decline" })).toBeVisible();
-  expect(within(row).getByRole("button", { name: "More" })).toBeVisible();
+  expect(within(row).getByRole("button", { name: "Waiting for approval" })).toBeVisible();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -1243,10 +1240,16 @@ test.each(["en", "zh-CN"] as const)(
         { optionId: "other", name: "Agent custom", kind: "future_kind" as "allow_once" },
       ],
     };
-    const user = userEvent.setup();
     const view = render(
       <LanguageProvider>
         <StintStream stint={stint([pending])} conversation />
+        <PermissionPanel
+          stintId="stint"
+          request={pending}
+          agent="Codex"
+          count={1}
+          events={[pending]}
+        />
       </LanguageProvider>,
     );
     const dock = within(view.container);
@@ -1256,10 +1259,9 @@ test.each(["en", "zh-CN"] as const)(
     expect(
       dock.getByRole("button", { name: t.conversation.approvalDecline }),
     ).toHaveAccessibleDescription("Agent reject");
-    await user.click(dock.getByRole("button", { name: t.conversation.approvalMore }));
-    expect(screen.getByRole("menuitem", { name: "Agent custom" })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: "Agent always allow" })).toBeVisible();
-    expect(screen.getByRole("menuitem", { name: "Agent always reject" })).toBeVisible();
+    expect(dock.getByRole("button", { name: "Agent custom" })).toBeVisible();
+    expect(dock.getByRole("button", { name: "Agent always allow" })).toBeVisible();
+    expect(dock.getByRole("button", { name: "Agent always reject" })).toBeVisible();
   },
 );
 

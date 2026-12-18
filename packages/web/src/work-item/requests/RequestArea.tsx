@@ -4,35 +4,37 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { Fragment, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
-  permissionPlanDetails,
-  stintSettings,
   isPermissionLevel,
-  stageAgent,
   type PermissionLevel,
+  pendingStintPermissions,
+  permissionPlanDetails,
+  stageAgent,
+  stintSettings,
 } from "@stintwork/core";
-import { ComposerBanner } from "../ComposerBanner";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
+import { stageName } from "../../i18n/workflow-names";
 import { MemoryProposal } from "../../MemoryProposal";
-import { Button } from "../../ui/Button";
+import { ShipActions } from "../../ShipActions";
 import { AgentIcon } from "../../ui/AgentIcon";
+import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { Composer } from "../Composer";
+import { ComposerBanner } from "../ComposerBanner";
 import { PermissionMenu } from "../ModelPickerFooter";
+import type { DrawerState } from "../useDrawerState";
 import { CloseStageCard } from "./CloseStageCard";
 import { NextStartBanner } from "./NextStartBanner";
-import { SequenceBanner } from "./SequenceBanner";
-import { ReviewRound } from "./ReviewRound";
-import type { DrawerState } from "../useDrawerState";
-import { developerRequests } from "./queue";
-import { QuestionPanel } from "./QuestionPanel";
-import { ReplyPanel } from "./ReplyPanel";
+import { PermissionPanel } from "./PermissionPanel";
 import { PlanCard } from "./PlanCard";
-import { stageName } from "../../i18n/workflow-names";
-import { ShipActions } from "../../ShipActions";
+import { QuestionPanel } from "./QuestionPanel";
+import { developerRequests } from "./queue";
+import { ReplyPanel } from "./ReplyPanel";
+import { ReviewRound } from "./ReviewRound";
+import { SequenceBanner } from "./SequenceBanner";
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -155,20 +157,21 @@ export function RequestArea({
     const select = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
       setSelected(id);
-      if (id.startsWith("permission:"))
-        requestAnimationFrame(() => {
-          const row = [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
-            (entry) => entry.dataset.permissionKey === id,
-          );
-          row?.scrollIntoView?.({ block: "nearest" });
-          row
-            ?.querySelector<HTMLButtonElement>("[data-permission-primary]")
-            ?.focus({ preventScroll: true });
-        });
     };
     window.addEventListener("stintwork:request", select);
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
+  useEffect(() => {
+    if (!selected?.startsWith("permission:")) return;
+    const frame = requestAnimationFrame(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        "[data-permission-panel] [data-permission-primary]",
+      );
+      button?.scrollIntoView?.({ block: "nearest" });
+      button?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
   useEffect(() => {
     if (selected === `reply:${item.activeStint?.id}` && !hasReplyPanel) {
       document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
@@ -205,6 +208,37 @@ export function RequestArea({
     }
   };
   const active = item.activeStint;
+  const permissions = active
+    ? pendingStintPermissions(active).filter(
+        (request) => permissionPlanDetails(request.details) === undefined,
+      )
+    : [];
+  const previousPermissions = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(permissions.map((request) => request.requestId));
+    const first = permissions[0];
+    const button = document.querySelector<HTMLButtonElement>(
+      "[data-permission-panel] [data-permission-primary]",
+    );
+    const composer = document.querySelector<HTMLTextAreaElement>("[data-composer-reply]");
+    if (
+      previousPermissions.current &&
+      first &&
+      !previousPermissions.current.has(first.requestId) &&
+      first.binding !== "reconnecting" &&
+      document.activeElement === document.body &&
+      composer &&
+      !composer.value &&
+      button &&
+      !Array.from(
+        document.querySelectorAll(
+          'dialog[open], [role="dialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"])',
+        ),
+      ).some((overlay) => !overlay.contains(button))
+    )
+      button.focus({ preventScroll: true });
+    previousPermissions.current = ids;
+  });
   const openIds = requests
     .filter((request) => request.kind === "permission" || request.kind === "question")
     .map((request) => request.id);
@@ -245,9 +279,9 @@ export function RequestArea({
             : undefined;
       if (!selector) return;
       const button = document.querySelector<HTMLButtonElement>(
-        `[data-permission-id] ${selector}:not(:disabled)`,
+        `[data-permission-panel] ${selector}:not(:disabled)`,
       );
-      if (button && !button.disabled) {
+      if (button && !button.disabled && button.getAttribute("aria-disabled") !== "true") {
         event.preventDefault();
         button.click();
       }
@@ -277,13 +311,12 @@ export function RequestArea({
     permissionPlanDetails(current.request.details) !== undefined;
   function jump(kind: "permission" | "question" | "reply" | "working") {
     const permission =
-      kind === "permission" && document.querySelector<HTMLElement>("[data-permission-id]");
+      kind === "permission" &&
+      document.querySelector<HTMLElement>("[data-permission-panel] [data-permission-primary]");
     const target = requests.find((request) => request.kind === kind);
     if (permission) {
       permission.scrollIntoView?.({ block: "nearest" });
-      permission
-        .querySelector<HTMLButtonElement>("[data-permission-primary]")
-        ?.focus({ preventScroll: true });
+      permission.focus({ preventScroll: true });
     } else if (target) setSelected(target.id);
     else if (kind === "reply" || kind === "working") {
       const rows = document.querySelectorAll<HTMLElement>(
@@ -351,7 +384,7 @@ export function RequestArea({
         ref={area}
         data-request-section
         aria-label={t.conversation.requests}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&:has(>div:first-child>*)]:min-h-16 [&:has(>[data-slot=composer-banner-attachment])]:min-h-16 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
           <SequenceBanner state={state} />
@@ -521,6 +554,19 @@ export function RequestArea({
             />
           </ComposerBanner.Root>
         </ComposerBanner.Attachment>
+      )}
+      {active && permissions[0] && (
+        <div className="mb-2 flex min-h-0 w-full shrink flex-col rounded-xl border border-border bg-card p-3">
+          <PermissionPanel
+            key={permissions[0].requestId}
+            stintId={active.id}
+            request={permissions[0]}
+            agent={agentName(active.agent, state.agents)}
+            count={permissions.length}
+            worktree={item.worktreePath ?? undefined}
+            events={active.events}
+          />
+        </div>
       )}
       {active ? (
         <div className="shrink-0">

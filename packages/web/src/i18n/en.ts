@@ -1081,6 +1081,12 @@ export const en = {
     approvalShowDetails: "Show details",
     waitingYourAnswer: "Waiting for your answer",
     waitingAnswer: "Waiting for an answer",
+    permissionPanelTitle: (agent: string) => `${agent} wants to run a command`,
+    permissionWaitingCount: (count: number) => `${count} permissions waiting`,
+    permissionAlwaysPrefix: "Always allow commands starting with this",
+    permissionNetwork: "Network access",
+    permissionEscalated: "Escalated sandbox access",
+    permissionOutside: (path: string) => `Writes outside the worktree: ${path}`,
     permissionApprove: "Approve",
     permissionMore: "More",
     permissionAnswering: "Answering…",
@@ -1156,7 +1162,8 @@ export const en = {
       permissionDescriptions: {
         ask: "Ask before changes and commands.",
         "edit-freely": "Edits and safe commands; ask otherwise.",
-        autonomous: "Routine actions without asking.",
+        autonomous:
+          "Works without asking. The agent can change files outside the worktree and use the network.",
       },
       favourites: "Favourites",
       favourite: "Add to favourites",

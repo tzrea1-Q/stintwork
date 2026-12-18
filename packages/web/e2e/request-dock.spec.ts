@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Page } from "@playwright/test";
-import { questionsFromSchema, summarizeStint, type StintEvent } from "@stintwork/core";
+import { expect, type Page, test } from "@playwright/test";
+import { questionsFromSchema, type StintEvent, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../src/recovery-test-fixtures";
@@ -19,7 +19,11 @@ const permission = (id: string) => ({
   options: [
     { optionId: "yes", name: "Allow once", kind: "allow_once" as const },
     { optionId: "no", name: "Reject once", kind: "reject_once" as const },
-    { optionId: "always", name: "Always allow", kind: "allow_always" as const },
+    {
+      optionId: "always",
+      name: "Always allow `printf request-dock-check`",
+      kind: "allow_always" as const,
+    },
   ],
 });
 const schema = {
@@ -204,7 +208,8 @@ for (const language of ["en", "zh-CN"] as const) {
             }
             if (state === "three-requests") {
               await expect(conversation.locator("[data-permission-id]")).toHaveCount(3);
-              await row
+              await page
+                .locator("[data-permission-panel]")
                 .getByRole("button", { name: t.conversation.permissionApprove, exact: true })
                 .click();
               await expect.poll(() => answers.length).toBe(1);
@@ -232,15 +237,18 @@ for (const language of ["en", "zh-CN"] as const) {
               expect(panel.y + panel.height).toBeLessThanOrEqual(reply.y + 1);
             }
             if (state === "more") {
-              await row
-                .getByRole("button", { name: t.conversation.permissionMore, exact: true })
-                .click();
+              const panel = page.locator("[data-permission-panel]");
               await expect(
-                page.getByRole("menuitem", {
-                  name: "Always allow",
-                  exact: true,
-                }),
+                panel.getByRole("button", { name: t.conversation.permissionAlwaysPrefix }),
               ).toBeVisible();
+              await expect(
+                panel.getByText("printf request-dock-check", { exact: true }),
+              ).toBeVisible();
+              await panel
+                .getByRole("button", { name: t.conversation.permissionAlwaysPrefix })
+                .click();
+              await expect.poll(() => answers.length).toBe(1);
+              expect(answers[0]).toEqual({ id: "first", optionId: "always" });
             }
           }
           await assertLayout(page);
@@ -266,6 +274,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => answers.length).toBe(1);
         expect(answers[0]).toEqual({ id: "first", optionId: "yes" });
         await expect(composer).toHaveValue("draft");
+        await expect(page.locator("[data-permission-panel] pre")).toHaveText(`${command} second`);
         await page.keyboard.press("Alt+d");
         await expect.poll(() => answers.length).toBe(2);
         expect(answers[1]).toEqual({ id: "second", optionId: "no" });

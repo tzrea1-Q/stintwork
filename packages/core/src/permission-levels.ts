@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parse, stringify } from "yaml";
 import type { AgentProfile } from "./agents.js";
+import { coreText } from "./core-text.js";
 import { readProjectConfig } from "./project-config.js";
 import { safeCommandPaths } from "./safe-commands.js";
-import { coreText } from "./core-text.js";
 
 export const permissionLevels = ["ask", "edit-freely", "autonomous"] as const;
 export type PermissionLevel = (typeof permissionLevels)[number];
@@ -18,17 +18,23 @@ export function permissionPolicy(profile: AgentProfile, level: PermissionLevel) 
     profile.id === "codex"
       ? level === "ask"
         ? "read-only"
-        : "workspace-write"
+        : level === "autonomous"
+          ? "agent-full-access"
+          : "workspace-write"
       : profile.id === "claude"
         ? // Claude's "default" mode asks before every change; "plan" would forbid changes outright.
           level === "ask"
           ? "default"
-          : "acceptEdits"
-        : profile.permissionModes
-          ? level === "ask"
-            ? profile.permissionModes.ask
-            : profile.permissionModes.other
-          : profile.capabilities.defaultMode;
+          : level === "autonomous"
+            ? "bypassPermissions"
+            : "acceptEdits"
+        : profile.id === "antigravity" && level === "autonomous"
+          ? "accept-edits"
+          : profile.permissionModes
+            ? level === "ask"
+              ? profile.permissionModes.ask
+              : profile.permissionModes.other
+            : profile.capabilities.defaultMode;
   const supported = mode === null || profile.capabilities.modes.includes(mode);
   const warnings = [...(profile.warnings ?? [])];
   if (!supported) {
