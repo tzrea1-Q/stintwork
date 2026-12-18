@@ -128,12 +128,15 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(conversation.locator("[data-working-row]")).toContainText(
           language === "en" ? "Working for" : "正在工作",
         );
-        await expect(conversation.getByRole("button", { name: "pnpm test" })).toContainText(
-          t.timeline.runningCommand("pnpm"),
-        );
+        await expect(
+          conversation.getByRole("button", { name: t.timeline.showRunSteps(3) }),
+        ).toContainText(t.timeline.runningCommand("pnpm"));
         await expect(
           conversation.getByRole("button", { name: `${t.timeline.tasks(0, 1)} · Inspect` }),
         ).toBeVisible();
+        await conversation
+          .getByRole("button", { name: t.timeline.showRunSteps(3), exact: true })
+          .click();
         const reads = conversation.getByRole("button", { name: t.timeline.read(2) });
         await reads.focus();
         await page.keyboard.press("Enter");

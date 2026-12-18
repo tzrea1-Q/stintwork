@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@playwright/test";
-import { summarizeStint, type Stint } from "@stintwork/core";
+import { type Stint, summarizeStint } from "@stintwork/core";
 import { codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -109,13 +109,6 @@ for (const language of ["en", "zh-CN"] as const) {
             await expect(
               main.getByText(t.conversation.repliesAfterStart, { exact: true }),
             ).toHaveCount(0);
-          if (state === "queued") {
-            const note = main.getByText(t.conversation.settingsAfterTurn, { exact: true });
-            const permissionBox = await permission.boundingBox();
-            const noteBox = await note.boundingBox();
-            if (!permissionBox || !noteBox) throw new Error("Missing pending settings geometry");
-            expect(noteBox.x - (permissionBox.x + permissionBox.width)).toBeGreaterThanOrEqual(8);
-          }
           await expect(permission).toContainText(
             t.stints.permissionLevels[state === "queued" ? "ask" : "edit-freely"],
           );
@@ -165,14 +158,6 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(permission).toBeFocused();
           await expect(permission).toContainText(t.stints.permissionLevels.autonomous);
           await expect(permission.locator(".lucide-shield-off")).toBeVisible();
-          if (state !== "no-stint") {
-            const noteBox = await main
-              .getByText(t.conversation.settingsAfterTurn, { exact: true })
-              .boundingBox();
-            const permissionBox = await permission.boundingBox();
-            if (!permissionBox || !noteBox) throw new Error("Missing pending settings geometry");
-            expect(noteBox.x - (permissionBox.x + permissionBox.width)).toBeGreaterThanOrEqual(8);
-          }
           await assertLayout(page);
           await page.screenshot({
             path: info.outputPath(`permission-selected-${state}.png`),

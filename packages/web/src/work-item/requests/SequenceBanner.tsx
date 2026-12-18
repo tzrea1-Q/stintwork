@@ -12,7 +12,6 @@ import type { Catalog } from "../../i18n/en";
 function sequenceMessage(
   sequence: Extract<SequenceStatus, { state: "waiting" | "paused" }>,
   labels: Catalog["conversation"]["sequence"],
-  t: Catalog,
 ) {
   const number = ticketNumber;
   const list = (values: string[]) =>
@@ -23,16 +22,7 @@ function sequenceMessage(
   if (sequence.reason === "tracker-unavailable") return labels.unavailable;
   if (sequence.reason === "stint-ended") return labels.ended(number(sequence.ticket));
   if (sequence.reason === "stint-failed") return labels.failed(number(sequence.ticket));
-  if (sequence.reason === "start-failed") {
-    const failures = {
-      uncertain: t.conversation.nextStart.uncertain,
-      "login-required": t.conversation.nextStart.login,
-      "agent-not-prepared": t.conversation.nextStart.notPrepared,
-      "agent-unavailable": t.conversation.nextStart.unavailable,
-      "approval-stale": t.conversation.nextStart.stale,
-    };
-    return `${labels.startFailed(number(sequence.ticket))} ${failures[sequence.failure as keyof typeof failures] ?? ""}`.trim();
-  }
+  if (sequence.reason === "start-failed") return labels.startFailed(number(sequence.ticket));
   if (sequence.selection === "cycle") return labels.cycle(list(sequence.tickets.map(number)));
   if (sequence.selection === "unknown-blocker" && sequence.ticket)
     return labels.unknown(number(sequence.ticket), list(sequence.tickets.map(String)));
@@ -49,11 +39,12 @@ export function SequenceBanner({ state }: { state: DrawerState }) {
   const [error, setError] = useState(false);
   const sequence = item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
+  if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
   const labels = t.conversation.sequence;
   const { order, round } = ticketOrder(item.tickets ?? []);
   const ticket = order[0]?.number;
   const numbers = round.map((entry) => ticketNumber(entry.number)).join(", ");
-  const message = sequenceMessage(sequence, labels, t);
+  const message = sequenceMessage(sequence, labels);
   async function resume() {
     setBusy(true);
     setError(false);

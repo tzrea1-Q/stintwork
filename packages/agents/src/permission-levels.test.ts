@@ -118,3 +118,54 @@ test("automatic answers also cover the handoff turn after a cancellation retry",
     decision: { outcome: "selected", optionId: "allow_once" },
   });
 });
+
+test.each(["later", "pending", "lower"] as const)(
+  "permission changes affect %s requests during a turn",
+  async (scenario) => {
+    const cwd = await mkdtemp(join(tmpdir(), "stintwork-permission-change-"));
+    fixtures.push(cwd);
+    const events: StintLogEvent[] = [];
+    let release: (() => void) | undefined;
+    const stint = createFakeAgentLauncher([
+      {
+        type: "permission",
+        toolCall: { toolCallId: "first", kind: "other" },
+        expectedOptionId: "allow_once",
+      },
+      {
+        type: "permission",
+        toolCall: { toolCallId: "edit", kind: "edit", rawInput: { path: "file" } },
+        expectedOptionId: "allow_once",
+      },
+    ])({
+      agent: "codex",
+      cwd,
+      prompt: "Work",
+      permissionLevel: scenario === "lower" ? "edit-freely" : "ask",
+      onEvent: (event) => events.push(event),
+      onPermission: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ outcome: { outcome: "selected", optionId: "allow_once" } });
+        }),
+    });
+    await expect.poll(() => release !== undefined).toBe(true);
+    if (scenario !== "pending")
+      stint.queueSetting?.("permissionLevel", scenario === "lower" ? "ask" : "edit-freely");
+    release?.();
+    release = undefined;
+    if (scenario === "pending") {
+      await expect
+        .poll(() => events.filter((event) => event.type === "permission_request").length)
+        .toBe(2);
+      stint.queueSetting?.("permissionLevel", "edit-freely");
+    }
+    if (scenario === "lower") {
+      await expect.poll(() => release !== undefined).toBe(true);
+      (release as (() => void) | undefined)?.();
+    }
+    await stint.done;
+    expect(
+      events.filter((event) => event.type === "permission").map((event) => event.automatic),
+    ).toEqual([false, scenario !== "lower"]);
+  },
+);

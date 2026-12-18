@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { questionsFromSchema } from "@stintwork/core";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { Board } from "../../Board";
-import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
-import { claudePlan } from "../../plan-test-fixtures";
 import { LanguageProvider } from "../../i18n/language";
-import { questionsFromSchema } from "@stintwork/core";
+import { claudePlan } from "../../plan-test-fixtures";
+import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 
 test.each(["question", "plan"] as const)(
   "%s dock is bounded from the drawer through the request scroller",
@@ -186,7 +187,7 @@ test.each([
   window.history.replaceState(null, "", "/");
 });
 
-test("permission controls wait for delivery before exposing the next request", async () => {
+test("keyboard shortcuts reach the next permission while the first answer is in flight", async () => {
   const first = recoveryPermission("live");
   const second = { ...first, requestId: "second", logicalRequestId: "second" };
   const active = { ...recoveryStint("resumed"), waiting: false, events: [first, second] };
@@ -207,25 +208,14 @@ test("permission controls wait for delivery before exposing the next request", a
   command.focus();
   fireEvent.keyDown(command, { altKey: true, code: "KeyA", key: "å" });
   expect(within(command).getByRole("button", { name: "Decline" })).toBeDisabled();
-  fireEvent.keyDown(command, { altKey: true, code: "KeyA" });
-  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/"))).toHaveLength(
-    1,
-  );
-  resolveFirst(new Response("{}"));
-  await waitFor(() =>
-    expect(document.querySelector('[data-permission-id="permission"]')).toBeNull(),
-  );
-  const nextRow = document.querySelector<HTMLElement>('[data-permission-id="second"]');
-  if (!nextRow) throw new Error("Missing second permission");
-  const nextDecline = within(nextRow).getByRole("button", { name: "Decline" });
-  nextDecline.focus();
-  fireEvent.keyDown(nextDecline, { altKey: true, code: "KeyD", key: "∂" });
+  fireEvent.keyDown(command, { altKey: true, code: "KeyD", key: "∂" });
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining("/permissions/second"),
       expect.objectContaining({ body: expect.stringContaining('"optionId":"no"') }),
     ),
   );
+  resolveFirst(new Response("{}"));
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
@@ -1173,6 +1163,37 @@ test("non-plan permissions stay out of the request dock", () => {
   expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
   expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
   expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("a start-failed sequence shows one recovery banner", () => {
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.column = "implement";
+  item.activeStint = null;
+  item.sequence = { state: "paused", reason: "start-failed", ticket: 3, failure: "login-required" };
+  item.nextStart = {
+    workItem: item.slug,
+    cause: { stage: "tickets", commit: "abc" },
+    targetStage: "implement",
+    ticket: 3,
+    agent: "codex",
+    settings: { permissionLevel: "ask" },
+    startId: "start",
+    state: "blocked",
+    attempts: [],
+    lastFailure: { code: "login-required" },
+  };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const area = screen.getByRole("region", { name: "Requests" });
+  expect(within(area).getAllByRole("status")).toHaveLength(1);
+  expect(within(area).getByText("Ticket 03 could not start.")).toBeVisible();
+  expect(within(area).getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(within(area).queryByText("Ticket sequence paused")).toBeNull();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });

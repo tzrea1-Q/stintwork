@@ -244,8 +244,9 @@ export function RequestArea({
             ? "[data-permission-decline]"
             : undefined;
       if (!selector) return;
-      const row = document.querySelector<HTMLElement>("[data-permission-id]");
-      const button = row?.querySelector<HTMLButtonElement>(selector);
+      const button = document.querySelector<HTMLButtonElement>(
+        `[data-permission-id] ${selector}:not(:disabled)`,
+      );
       if (button && !button.disabled) {
         event.preventDefault();
         button.click();
@@ -358,7 +359,7 @@ export function RequestArea({
             <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
           )}
           {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
-          {item.sequence?.state !== "paused" &&
+          {(item.sequence?.state !== "paused" || item.sequence.reason === "start-failed") &&
             item.reviewRound?.reason !== "checkpoint-moved" &&
             (!item.reviewRound || item.reviewRound.phase === "waiting") && (
               <NextStartBanner key={item.nextStart?.startId} state={state} />

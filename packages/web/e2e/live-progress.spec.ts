@@ -6,8 +6,8 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryStint } from "../src/recovery-test-fixtures";
 import { dialogSnapshot } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
-import { fixtureEvents } from "./timeline.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
+import { fixtureEvents } from "./timeline.fixture";
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
@@ -74,7 +74,7 @@ for (const language of ["en", "zh-CN"] as const) {
           ).toHaveCount(0);
         }
         const activity = main.getByRole("button", {
-          name: `pnpm test ${"long-content-".repeat(30)}`,
+          name: t.timeline.showRunSteps(1),
           exact: true,
         });
         await expect(activity).toContainText(t.timeline.runningCommand("pnpm"));
@@ -89,8 +89,8 @@ for (const language of ["en", "zh-CN"] as const) {
           await working.evaluate((element, runningLabel) => {
             const log = element.closest('[role="log"]');
             const setup = log?.querySelector("details");
-            const live = Array.from(log?.querySelectorAll("summary") ?? []).find((row) =>
-              row.textContent?.includes(runningLabel),
+            const live = Array.from(log?.querySelectorAll("[data-work-group] > button") ?? []).find(
+              (row) => row.textContent?.includes(runningLabel),
             );
             return (
               !!setup &&
@@ -149,7 +149,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await expect(
           main.getByRole("button", {
-            name: t.timeline.readFile("README"),
+            name: t.timeline.showRunSteps(1),
             exact: true,
           }),
         ).toBeVisible();
@@ -159,8 +159,8 @@ for (const language of ["en", "zh-CN"] as const) {
             const replyRow = Array.from(
               log?.querySelectorAll(".stint-event-developer_message") ?? [],
             ).find((row) => row.textContent?.includes("Continue fixture turn"));
-            const live = Array.from(log?.querySelectorAll("summary") ?? []).find((row) =>
-              row.textContent?.includes("README"),
+            const live = Array.from(log?.querySelectorAll("[data-work-group] > button") ?? []).find(
+              (row) => row.textContent?.includes("README"),
             );
             return (
               !!replyRow &&

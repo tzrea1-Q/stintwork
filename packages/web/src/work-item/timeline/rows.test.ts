@@ -146,7 +146,9 @@ test("summarizes mixed actions and thoughts, and safely unwraps shell commands",
   expect(summarizeToolGroup(events, en)).toBe(
     "Ran 1 command, read 1 file, performed 1 other action",
   );
-  expect(summarizeToolGroup(events, zhCN)).toBe("执行了 1 条命令、读取了 1 个文件，另有 1 项操作");
+  expect(summarizeToolGroup(events, zhCN)).toBe(
+    "执行了 1 条命令、读取了 1 个文件，另有 1 项其他操作",
+  );
   expect(summarizeToolGroup([events[3], events[3]], en)).toBe("Thought (×2)");
   expect(commandDisplayText('/bin/zsh -lc "printf \\"ready\\""')).toBe('printf "ready"');
   expect(commandDisplayText(`/bin/zsh -lc 'rg --glob '"'"'!*.test.*'"'"' src | head -20'`)).toBe(
@@ -160,7 +162,7 @@ test("summarizes mixed actions and thoughts, and safely unwraps shell commands",
   expect(commandDisplayText("bash -lc 'printf ready' extra")).toBe("bash -lc 'printf ready' extra");
 });
 
-test("errors and questions split consecutive work groups", () => {
+test("questions and attempt boundaries split consecutive work groups", () => {
   const events: StintEvent[] = [
     { type: "tool_call", toolCallId: "a", kind: "execute" },
     { type: "tool_call", toolCallId: "b", kind: "read" },
@@ -177,7 +179,6 @@ test("errors and questions split consecutive work groups", () => {
   if (fold.kind === "turn-fold")
     expect(fold.rows.map((row) => row.kind)).toEqual([
       "work-toggle",
-      "work-single",
       "message",
       "message",
       "work-single",
@@ -735,7 +736,7 @@ test("finished turns fold intermediate messages, plans, questions and permission
   expect(rows[3]).toMatchObject({ duration: 5000 });
   expect(JSON.stringify(rows[0])).toContain("Intermediate");
   expect(JSON.stringify(rows[0])).toContain("question_answer");
-  expect(JSON.stringify(rows[0])).toContain("permission_request");
+  expect(JSON.stringify(rows[0])).toContain("tool_call");
   expect(JSON.stringify(rows[0])).not.toContain("Final");
   expect(rows[1]).toMatchObject({ event: { text: "Final" } });
 });
@@ -817,4 +818,97 @@ test("permission stays active until the selected answer is delivered", () => {
       ],
     }).some((row) => row.kind === "working"),
   ).toBe(false);
+});
+
+test("work groups expose summary, failure, expansion, and the live entry", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute", status: "completed" },
+    { type: "tool_call", toolCallId: "b", kind: "read", status: "completed" },
+    { type: "tool_call", toolCallId: "c", kind: "other", status: "failed" },
+  ];
+  const settled = deriveTimelineRows({ ...base, events });
+  const fold = settled.find((row) => row.kind === "turn-fold");
+  if (fold?.kind !== "turn-fold") throw new Error("missing fold");
+  expect(fold.rows[0]).toMatchObject({
+    kind: "work-toggle",
+    groupId: "work-group:a",
+    expanded: false,
+    hasFailure: true,
+    summary: {
+      actions: [
+        { kind: "execute", count: 1 },
+        { kind: "read", count: 1 },
+      ],
+      remaining: 1,
+      iconKind: "mixed",
+    },
+  });
+  const expanded = deriveTimelineRows({ ...base, events }, new Set(["work-group:a"]));
+  expect(expanded[0]).toMatchObject({ rows: [{ expanded: true }] });
+  const liveEvents: StintEvent[] = [
+    ...events,
+    { type: "tool_call", toolCallId: "d", kind: "read", status: "in_progress" },
+  ];
+  const live = deriveTimelineRows({
+    status: "running",
+    waiting: false,
+    finishing: false,
+    events: liveEvents,
+  });
+  expect(live.find((row) => row.kind === "work-live")).toMatchObject({
+    events: liveEvents,
+    latestInProgress: liveEvents[3],
+  });
+  expect(deriveTimelineRows({ ...base, events: [events[0]] })[0]).toMatchObject({
+    rows: [{ kind: "work-single" }],
+  });
+});
+
+test("a pending permission follows the folded work group", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute" },
+    { type: "tool_call", toolCallId: "b", kind: "read" },
+    { type: "tool_call", toolCallId: "c", kind: "execute" },
+    {
+      type: "permission_request",
+      requestId: "p",
+      toolCallId: "c",
+      title: null,
+      kind: null,
+      automatic: false,
+      options: [],
+    },
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: true, finishing: false, events });
+  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "message"]);
+  expect(rows[1]).toMatchObject({ events: events.slice(0, 2) });
+});
+
+test("answered permissions remain in the work run without a duplicate command", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute", command: "echo a" },
+    {
+      type: "permission_request",
+      requestId: "p",
+      toolCallId: "a",
+      title: null,
+      kind: null,
+      automatic: false,
+      options: [],
+    },
+    {
+      type: "permission",
+      requestId: "p",
+      toolCallId: "a",
+      title: null,
+      kind: null,
+      automatic: false,
+      decision: { outcome: "selected", optionId: "yes", kind: "allow_once" },
+    },
+    { type: "tool_call", toolCallId: "b", kind: "execute", command: "echo b" },
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  const group = rows.find((row) => row.kind === "work-live");
+  expect(group).toMatchObject({ events: [events[0], events[3]] });
+  expect(JSON.stringify(rows).split("echo a")).toHaveLength(2);
 });

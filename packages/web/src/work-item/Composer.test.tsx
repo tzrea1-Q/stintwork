@@ -2,11 +2,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { recoveryPermission, recoveryStint } from "../recovery-test-fixtures";
 import { codexProfile } from "../../../agents/src/profiles";
+import { LanguageProvider } from "../i18n/language";
+import { recoveryPermission, recoveryStint } from "../recovery-test-fixtures";
 import { Composer } from "./Composer";
 import { PendingPermissionStep } from "./timeline/PendingPermissionStep";
-import { LanguageProvider } from "../i18n/language";
 
 test("blocked recovery hides finishing and stop controls", () => {
   const stint = { ...recoveryStint("resuming"), waiting: false, finishing: true };
@@ -326,9 +326,6 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(screen.getByRole("searchbox", { name: t.stints.modelPicker.search })).toBeVisible();
     expect(screen.getByRole("radio", { name: "Low" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    expect(screen.getByTitle(t.conversation.settingsNextTurn)).toHaveTextContent(
-      t.conversation.settingsNextTurn,
-    );
     await userEvent.click(screen.getByRole("button", { name: t.conversation.settingsPermission }));
     for (const level of ["ask", "edit-freely", "autonomous"] as const) {
       const option = screen.getByRole("menuitemradio", {
@@ -354,7 +351,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("permission levels have distinct icons and keep pending text accessible", async () => {
+test("permission levels have distinct icons", async () => {
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
   const view = render(<Composer stint={stint} agent="Codex" />);
   const permission = () => screen.getByRole("button", { name: "Permission level" });
@@ -379,9 +376,6 @@ test("permission levels have distinct icons and keep pending text accessible", a
     screen.getByRole("menuitemradio", { name: /^Autonomous / }).querySelector(".lucide-shield-off"),
   ).toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
-  expect(screen.getByTitle("Applies from the next turn.")).toHaveTextContent(
-    "Applies from the next turn.",
-  );
   view.rerender(<Composer stint={{ ...stint, events: [requested("autonomous")] }} agent="Codex" />);
   expect(permission().querySelector(".lucide-shield-off")).toBeInTheDocument();
   expect(permission().parentElement).toHaveClass("gap-2");
@@ -418,13 +412,11 @@ test("queued model remains selected in a refreshed stint snapshot", () => {
   };
   render(<Composer stint={stint} agent="Codex" />);
   expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Model B");
-  expect(screen.getByText("Applies after this turn.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveAccessibleDescription(
-    "Applies after this turn.",
-  );
+  expect(screen.queryByText("Applies after this turn.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model" })).not.toHaveAttribute("aria-describedby");
   expect(
     screen.getByRole("button", { name: "Model" }).querySelector("[data-pending-mark]"),
-  ).toBeInTheDocument();
+  ).toBeNull();
 });
 
 for (const language of ["en", "zh-CN"] as const) {

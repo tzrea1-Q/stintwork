@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { AnimatePresence, m, MotionGlobalConfig } from "motion/react";
 import { Check, ChevronDown } from "lucide-react";
+import { AnimatePresence, MotionGlobalConfig, m } from "motion/react";
 import { Select as Primitive } from "radix-ui";
 import {
   type ComponentPropsWithoutRef,
-  type ElementRef,
-  type ReactNode,
   createContext,
+  type ElementRef,
   forwardRef,
+  type ReactNode,
   useContext,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "./Button";
 import { cn } from "./cn";
+import { useEscapeLayer } from "./escape-layers";
 import { scale, spring, tween, useReducedMotionSafe } from "./motion";
 
-const OpenContext = createContext(true);
+const OpenContext = createContext({ open: true, close: () => {} });
 
 export function Select({
   open,
@@ -27,7 +28,15 @@ export function Select({
 }: ComponentPropsWithoutRef<typeof Primitive.Root>) {
   const [currentOpen, setOpen] = useState(defaultOpen);
   return (
-    <OpenContext.Provider value={open ?? currentOpen}>
+    <OpenContext.Provider
+      value={{
+        open: open ?? currentOpen,
+        close: () => {
+          setOpen(false);
+          onOpenChange?.(false);
+        },
+      }}
+    >
       <Primitive.Root
         {...props}
         open={open ?? currentOpen}
@@ -79,7 +88,8 @@ export const SelectContent = forwardRef<
   { className, children, sideOffset = 4, position = "popper", ...props },
   ref,
 ) {
-  const open = useContext(OpenContext);
+  const { open, close } = useContext(OpenContext);
+  const handleEscape = useEscapeLayer(open, close);
   const reduced = useReducedMotionSafe();
   const hidden = reduced ? { opacity: 0 } : { opacity: 0, scale: scale.menu };
   return (
@@ -94,6 +104,10 @@ export const SelectContent = forwardRef<
           <Primitive.Portal forceMount>
             <Primitive.Content
               {...props}
+              onEscapeKeyDown={(event) => {
+                props.onEscapeKeyDown?.(event);
+                handleEscape(event);
+              }}
               ref={ref}
               forceMount
               asChild

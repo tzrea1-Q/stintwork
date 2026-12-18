@@ -13,10 +13,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { attentionProfile } from "./attention-test-fixtures";
 import { Board } from "./Board";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
+import { recoverySnapshot } from "./recovery-test-fixtures";
 import { StintStream } from "./StintStream";
 import { WorkItemCard } from "./WorkItemCard";
 import { WorkItemDrawer } from "./WorkItemDrawer";
-import { recoverySnapshot } from "./recovery-test-fixtures";
 
 const request: Extract<StintLogEvent, { type: "permission_request" }> = {
   type: "permission_request",
@@ -516,17 +516,21 @@ test("conversation groups steps in order, retaining late tool updates in their o
     "message",
     "work-toggle",
     "message",
-    "work-single",
     "message",
   ]);
   expect(groups[2]).toMatchObject({
-    events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
+    events: [
+      { type: "thought" },
+      { type: "tool_call", status: "completed", output: "Done" },
+      { type: "file_edit", path: "file.ts" },
+    ],
   });
-  expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
-  render(<StintStream stint={current} conversation />);
+  const view = render(<StintStream stint={current} conversation />);
+  await userEvent
+    .setup()
+    .click(view.container.querySelector("[data-work-group] > button") as HTMLElement);
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
-  await userEvent.setup().click(screen.getByText("Run"));
   expect(screen.queryByText(/completed/)).toBeNull();
 });
 
@@ -570,6 +574,7 @@ test("folded walkthrough work shows one visible tool directly and keeps nonempty
   expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git diff --check" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Read 1 file" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Ran 1 command" }));
   expect(screen.getByRole("button", { name: "Planning document placement" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git status" })).toBeVisible();
 });
@@ -585,7 +590,7 @@ test("a live single read with multiple locations stays one tool row", () => {
     },
   ]);
   render(<StintStream stint={current} conversation />);
-  expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show this run’s 1 step" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Read 2 files" })).toBeNull();
 });
 
@@ -1330,6 +1335,7 @@ test("finished and live steps show commands, grouped read paths, edits and first
   const current = stint(events);
   current.worktree.path = "/worktree";
   const view = render(<StintStream stint={current} conversation />);
+  await user.click(view.container.querySelector("[data-work-group] > button") as HTMLElement);
   expect(screen.getByRole("button", { name: "First line of thought" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /1 thought/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Read 2 files" }));

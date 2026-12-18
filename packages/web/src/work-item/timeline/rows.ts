@@ -3,6 +3,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineRows.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkGroupRows.logic.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
+// Adapted from pingdotgg/t3code packages/client-runtime/src/work-log/presentation.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/useTimelineFollow.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
@@ -12,10 +13,21 @@ import {
   type StintEvent,
 } from "@stintwork/core";
 
+import { toolGroupSummaryParts } from "./summary";
+
 type WorkEvent = Extract<StintEvent, { type: "thought" | "tool_call" | "file_edit" }>;
 export type TimelineRow =
   | { kind: "message"; event: StintEvent }
-  | { kind: "work-toggle" | "work-live" | "work-single"; events: WorkEvent[] }
+  | { kind: "work-single"; events: WorkEvent[] }
+  | {
+      kind: "work-toggle" | "work-live";
+      events: WorkEvent[];
+      groupId: string;
+      expanded: boolean;
+      summary: ReturnType<typeof toolGroupSummaryParts>;
+      hasFailure: boolean;
+      latestInProgress?: WorkEvent;
+    }
   | { kind: "worktree-setup"; events: StintEvent[]; duration?: number }
   | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number; endedAt?: string }
   | { kind: "working"; startedAt?: string }
@@ -78,6 +90,7 @@ export function deriveTimelineRows(
         | "recovery"
       >
     >,
+  expandedWorkGroupIds: ReadonlySet<string> = new Set(),
 ): TimelineRow[] {
   if (stint.status === "preparation-failed") return [{ kind: "attempt-fold" }];
   const rows: TimelineRow[] = [];
@@ -161,25 +174,43 @@ export function deriveTimelineRows(
   }
   const working = stint.status === "running" && !stint.waiting && !stint.finishing;
 
+  const pendingRequests = pendingStintPermissions(stint);
+  const pendingTools = new Set(
+    pendingRequests.map((request) => request.toolCallId).filter(Boolean),
+  );
+  let pendingRows: TimelineRow[] = [];
   let turn: TimelineRow[] = [];
   let work: WorkEvent[] = [];
   const openPermissions = new Set<string>();
   const openQuestions = new Set<string>();
   let startedAt = stint.firstAgentTurnAt ?? stint.startedAt;
+  const workRow = (events: WorkEvent[], live: boolean): TimelineRow => {
+    if (!live && events.length === 1 && events[0].type !== "thought")
+      return { kind: "work-single", events };
+    const first = events[0];
+    const groupId = `work-group:${first.type === "thought" ? first.id : first.toolCallId}`;
+    const latestTool = [...events].reverse().find((event) => event.type === "tool_call");
+    const latestInProgress = [...events]
+      .reverse()
+      .find((event) => event.type === "tool_call" && event.status === "in_progress");
+    return {
+      kind: live ? "work-live" : "work-toggle",
+      events,
+      groupId,
+      expanded: expandedWorkGroupIds.has(groupId),
+      summary: toolGroupSummaryParts(events),
+      hasFailure: latestTool?.type === "tool_call" && latestTool.status === "failed",
+      ...(latestInProgress ? { latestInProgress } : {}),
+    };
+  };
   const flushWork = (live = false) => {
-    if (work.length)
-      turn.push({
-        kind: live
-          ? "work-live"
-          : work.length === 1 && work[0].type !== "thought"
-            ? "work-single"
-            : "work-toggle",
-        events: work,
-      });
+    if (work.length) turn.push(workRow(work, live));
     work = [];
   };
   const flushTurn = (finished: boolean, endedAt?: string | null) => {
     flushWork(!finished);
+    turn.push(...pendingRows);
+    pendingRows = [];
     if (finished) {
       const queued = turn.filter(
         (row) =>
@@ -267,29 +298,29 @@ export function deriveTimelineRows(
       continue;
     }
     if (event.type === "permission" && event.requestId && requests.has(event.requestId)) continue;
-    if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
-      if (event.type === "thought" && !event.text.trim()) continue;
-      if (event.type === "tool_call" && event.status === "failed") {
-        flushWork();
-        work.push(event);
-        flushWork();
+    if (event.type === "tool_call" && pendingTools.has(event.toolCallId)) continue;
+    if (event.type === "permission_request" && permissionPlanDetails(event.details) === undefined) {
+      if (
+        pendingRequests.some(
+          (request) =>
+            request.requestId === event.requestId && request.attemptId === event.attemptId,
+        )
+      ) {
+        pendingRows.push({ kind: "message", event });
         continue;
       }
+      if (
+        event.toolCallId &&
+        stint.events.some(
+          (entry) => entry.type === "tool_call" && entry.toolCallId === event.toolCallId,
+        )
+      )
+        continue;
+    }
+    if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
+      if (event.type === "thought" && !event.text.trim()) continue;
       work.push(event);
       continue;
-    }
-    // Keep the tool that raised a pending approval beside its approval row.
-    const lastWork = work.at(-1);
-    if (
-      event.type === "permission_request" &&
-      permissionPlanDetails(event.details) === undefined &&
-      work.length > 1 &&
-      lastWork?.type === "tool_call" &&
-      lastWork.toolCallId === event.toolCallId
-    ) {
-      work.pop();
-      flushWork();
-      work.push(lastWork);
     }
     flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
     if (event.type === "developer_message") {
@@ -330,13 +361,7 @@ export function deriveTimelineRows(
               (next.event.type !== "developer_message" || next.event.delivery !== "queued"),
           ))
     )
-      rows[index] = {
-        ...row,
-        kind:
-          row.events.length === 1 && row.events[0].type !== "thought"
-            ? "work-single"
-            : "work-toggle",
-      };
+      rows[index] = workRow(row.events, false);
   }
   const visibleLive =
     stint.status === "running" &&

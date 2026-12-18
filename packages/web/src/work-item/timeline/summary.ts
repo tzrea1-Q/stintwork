@@ -18,7 +18,7 @@ export function liveThoughtLine(markdown: string): string {
     .trim();
 }
 
-type ToolAction = "execute" | "edit" | "read" | "other";
+export type ToolAction = "execute" | "edit" | "read" | "other";
 
 export function resolveWorkEntryToolPresentation(
   event: Extract<StintEvent, { type: "tool_call" }>,
@@ -39,7 +39,7 @@ export function toolGroupAction(event: Extract<StintEvent, { type: "tool_call" }
   return resolveWorkEntryToolPresentation(event).action;
 }
 
-export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): string {
+export function toolGroupSummaryParts(events: readonly StintEvent[]) {
   const counts = { execute: 0, edit: 0, read: 0, other: 0, thought: 0 };
   const edits = new Set<string>();
   const order: ToolAction[] = [];
@@ -66,10 +66,28 @@ export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): s
     .sort((a, b) => priority[a] - priority[b])
     .slice(0, 2)
     .sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  const labels = selected.map((kind) => t.timeline[kind](counts[kind]));
+  const actions = selected.map((kind) => ({ kind, count: counts[kind] }));
   const remaining = order
     .filter((kind) => !selected.includes(kind))
     .reduce((sum, kind) => sum + counts[kind], 0);
+  return {
+    actions,
+    remaining,
+    thoughts: counts.thought,
+    iconKind:
+      order.length === 1 ? order[0] : order.length ? ("mixed" as const) : ("reasoning" as const),
+  };
+}
+
+export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): string {
+  return formatToolGroupSummary(toolGroupSummaryParts(events), t);
+}
+
+export function formatToolGroupSummary(
+  { actions, remaining, thoughts }: ReturnType<typeof toolGroupSummaryParts>,
+  t: Catalog,
+): string {
+  const labels = actions.map(({ kind, count }) => t.timeline[kind](count));
   if (labels.length) {
     const summary = labels
       .map((label, index) =>
@@ -82,7 +100,7 @@ export function summarizeToolGroup(events: readonly StintEvent[], t: Catalog): s
       ? `${summary}${t.timeline.groupOtherSeparator}${t.timeline.otherActions(remaining)}`
       : summary;
   }
-  return t.timeline.groupThoughts(counts.thought);
+  return t.timeline.groupThoughts(thoughts);
 }
 
 export function commandDisplayText(command: string): string {
