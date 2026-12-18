@@ -89,30 +89,6 @@ test.each([
   expect(screen.getByRole("button", { name: "继续" })).toBeVisible();
 });
 
-test("a failed start keeps the login explanation available", () => {
-  render(
-    <SequenceBanner
-      state={
-        {
-          t: en,
-          item: {
-            slug: "first",
-            sequence: {
-              state: "paused",
-              reason: "start-failed",
-              ticket: 1,
-              failure: "login-required",
-            },
-            activeStint: null,
-          },
-        } as unknown as DrawerState
-      }
-    />,
-  );
-  expect(screen.getByText(/agent needs you to log in/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Resume" })).toBeVisible();
-});
-
 test.each([
   ["All tickets (3)", "Continue 3 tickets in order", { kind: "all" }],
   ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round" }],
@@ -197,25 +173,5 @@ test("blocked tickets include instructions in English", () => {
     screen.getByText(
       "Ticket 03 is blocked by ticket 02. Fix the tickets' status or dependencies, then resume.",
     ),
-  ).toBeVisible();
-});
-
-test("an uncertain start explains that the prior attempt may still be running", () => {
-  render(
-    <SequenceBanner
-      state={
-        {
-          t: en,
-          item: {
-            slug: "first",
-            sequence: { state: "paused", reason: "start-failed", ticket: 1, failure: "uncertain" },
-            activeStint: null,
-          },
-        } as unknown as DrawerState
-      }
-    />,
-  );
-  expect(
-    screen.getByText(/cannot tell whether the previous attempt is still running/),
   ).toBeVisible();
 });

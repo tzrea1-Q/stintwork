@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { builtInWorkflows, type StartIntent } from "@stintwork/core";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { builtInWorkflows, type StartIntent } from "@stintwork/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { en } from "../../i18n/en";
 import { zhCN } from "../../i18n/zh-CN";
@@ -288,3 +289,27 @@ test("a new failure code replaces retry progress even if the intent stays failed
   );
   expect(screen.getByText(en.conversation.nextStart.notPrepared)).toBeVisible();
 });
+
+test.each(["agent-not-prepared", "login-required", "start-failed"] as const)(
+  "paused sequence identifies its ticket and exposes %s recovery",
+  (code) => {
+    const item = {
+      ...state.item,
+      sequence: {
+        state: "paused" as const,
+        reason: "start-failed" as const,
+        ticket: 3,
+        failure: code,
+      },
+      nextStart: { ...intent, state: "failed" as const, lastFailure: { code } },
+    };
+    render(<NextStartBanner state={{ ...state, item }} />);
+    expect(screen.getByText(en.conversation.sequence.startFailed("03"))).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: code === "agent-not-prepared" ? "Prepare and start" : "Retry",
+      }),
+    ).toBeVisible();
+    if (code === "login-required") expect(screen.getByText("codex login")).toBeVisible();
+  },
+);

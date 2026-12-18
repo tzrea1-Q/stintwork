@@ -358,7 +358,7 @@ export function RequestArea({
             <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
           )}
           {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
-          {item.sequence?.state !== "paused" &&
+          {(item.sequence?.state !== "paused" || item.sequence.reason === "start-failed") &&
             item.reviewRound?.reason !== "checkpoint-moved" &&
             (!item.reviewRound || item.reviewRound.phase === "waiting") && (
               <NextStartBanner key={item.nextStart?.startId} state={state} />
