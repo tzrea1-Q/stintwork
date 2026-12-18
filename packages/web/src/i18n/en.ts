@@ -840,8 +840,6 @@ export const en = {
     settingsPermission: "Permission level",
     settingsModel: "Model",
     settingsEffort: "Reasoning effort",
-    settingsNextTurn: "Applies from the next turn.",
-    settingsAfterTurn: "Applies after this turn.",
     repliesAfterStart: "Replies open once a stint starts.",
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",

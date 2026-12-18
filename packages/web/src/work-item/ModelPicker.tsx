@@ -4,29 +4,31 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ModelPickerContent.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ModelPickerSidebar.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ModelListRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
-import { ChevronDown, LoaderCircle, Zap } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+
 import {
-  settingOption,
   type AgentProfile,
   type PermissionLevel,
   type StintSetting,
+  settingOption,
   type stintConfigOptions,
 } from "@stintwork/core";
+import { ChevronDown, LoaderCircle, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "../i18n/language";
 import { AgentIcon } from "../ui/AgentIcon";
 import { Button } from "../ui/Button";
-import { TooltipProvider } from "../ui/Tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
-import { ModelPickerRail } from "./ModelPickerRail";
-import { ModelPickerEffort } from "./ModelPickerEffort";
+import { TooltipProvider } from "../ui/Tooltip";
 import { ModelListRow } from "./ModelListRow";
-import { ModelPickerList } from "./ModelPickerList";
-import { useModelCatalog } from "./useModelCatalog";
+import { ModelPickerEffort } from "./ModelPickerEffort";
 import { ModelPickerFooter } from "./ModelPickerFooter";
-import { recentModelChoice, useModelPreferences, type Choice } from "./useModelPreferences";
-export { recentModelChoice } from "./useModelPreferences";
+import { ModelPickerList } from "./ModelPickerList";
+import { ModelPickerRail } from "./ModelPickerRail";
+import { useModelCatalog } from "./useModelCatalog";
+import { type Choice, recentModelChoice, useModelPreferences } from "./useModelPreferences";
+
 export { PermissionMenu } from "./ModelPickerFooter";
+export { recentModelChoice } from "./useModelPreferences";
 
 type Options = ReturnType<typeof stintConfigOptions>;
 
@@ -39,7 +41,6 @@ export function ModelPicker({
   advertised = [],
   agentName,
   deferCatalog = false,
-  pendingDescription,
   onModelNameChange,
 }: {
   agents: readonly AgentProfile[];
@@ -50,7 +51,6 @@ export function ModelPicker({
   advertised?: Options;
   agentName?: string;
   deferCatalog?: boolean;
-  pendingDescription?: string;
   onModelNameChange?: (agent: string, model: string, name: string) => void;
 }) {
   const { t } = useLanguage();
@@ -173,7 +173,6 @@ export function ModelPicker({
           ref={trigger}
           disabled={disabled || (!selectedAgent && !agentName)}
           aria-label={labels.model}
-          aria-describedby={pendingDescription}
           className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border px-2 text-base hover:bg-foreground/[0.06] data-[state=open]:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none sm:max-w-70 ${fixedAgent ? "border-transparent" : "shrink-0 border-border"}`}
         >
           <span className="shrink-0">
@@ -196,15 +195,6 @@ export function ModelPicker({
           )}
           {(value.speed ?? speedOption?.currentValue) === "on" && (
             <Zap className="size-3.5" aria-label={labels.fast} />
-          )}
-          {pendingDescription && (
-            <span
-              data-pending-mark
-              title={t.conversation.settingsNextTurn}
-              className="size-1.5 shrink-0 rounded-full bg-attention"
-            >
-              <span className="sr-only">{t.conversation.settingsNextTurn}</span>
-            </span>
           )}
           {!fixedAgent && <ChevronDown className="size-3.5 shrink-0" />}
         </button>

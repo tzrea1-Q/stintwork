@@ -109,9 +109,6 @@ for (const language of ["en", "zh-CN"] as const) {
         const main = page.getByRole("main", { name: item.title });
         const picker = main.getByRole("button", { name: t.stints.modelPicker.model });
         await expect(picker).toContainText("Model B");
-        await expect(picker.locator("[data-pending-mark]")).toBeVisible();
-        await expect(picker).toHaveAccessibleDescription(t.conversation.settingsAfterTurn);
-        await expect(main.getByText(t.conversation.settingsAfterTurn)).toBeVisible();
         await expect(
           main.getByText(
             `${t.stints.modelPicker.speed}: ${t.stints.modelPicker.fast} · ${t.conversation.settingsApplied}`,
@@ -138,21 +135,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           main.getByText(t.conversation.settingsCarried, { exact: false }).first(),
         ).toBeVisible();
-        const pickerBox = await picker.boundingBox();
-        const noteBox = await main.getByText(t.conversation.settingsAfterTurn).boundingBox();
-        const footerBox = await main.locator("[data-composer-footer]").boundingBox();
-        expect(pickerBox && noteBox && footerBox).toBeTruthy();
-        expect(
-          Math.abs(
-            (pickerBox?.y ?? 0) +
-              (pickerBox?.height ?? 0) / 2 -
-              (noteBox?.y ?? 0) -
-              (noteBox?.height ?? 0) / 2,
-          ),
-        ).toBeLessThan(3);
-        expect((noteBox?.x ?? 0) + (noteBox?.width ?? 0)).toBeLessThanOrEqual(
-          (footerBox?.x ?? 0) + (footerBox?.width ?? 0),
-        );
         await picker.focus();
         await page.keyboard.press("Enter");
         await expect(

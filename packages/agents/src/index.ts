@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  CoreTextError,
-  coreText,
-  stageCloseInstruction,
-  permissionPaths,
-  permissionPlan,
-  permissionPolicy,
-  type PermissionLevel,
-  type AgentProfile,
-  type StintEvent,
-  type StintLogEvent,
-  type ReviewFinding,
-  type StintPhase,
-  type StintProcessAttempt,
-  type StintProgress,
-  type StintSetting,
-  settingOption,
-  type StintSettings,
-} from "@stintwork/core";
+
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, dirname, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -31,62 +13,79 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
-
-import { toAcpReadable } from "./stdio.js";
-import { normalizeStintUpdate } from "./stint-events.js";
-import { type AgentHandoff, handoffRequest } from "./handoff.js";
+import {
+  type AgentProfile,
+  CoreTextError,
+  coreText,
+  type PermissionLevel,
+  permissionPaths,
+  permissionPlan,
+  permissionPolicy,
+  type ReviewFinding,
+  type StintEvent,
+  type StintLogEvent,
+  type StintPhase,
+  type StintProcessAttempt,
+  type StintProgress,
+  type StintSetting,
+  type StintSettings,
+  settingOption,
+  stageCloseInstruction,
+} from "@stintwork/core";
+import { type PreparedAgent, preparedAgentEnvironment } from "./adapter-cache.js";
+import { adapterEntry } from "./adapter-entry.js";
 import {
   type AfterTurnRequest,
   collectAfterTurnRequests,
   joinAfterTurnMessages,
 } from "./after-turn.js";
-import { createPermissionForwarding } from "./permission-forwarding.js";
-import { codexProfile } from "./profiles.js";
 import { AgentAuthenticationError } from "./authentication.js";
-import { adapterEntry } from "./adapter-entry.js";
-import { preparedAgentEnvironment, type PreparedAgent } from "./adapter-cache.js";
-import { processIdentity, stopStintProcesses, ProcessOwnershipError } from "./process-ownership.js";
+import { type AgentHandoff, handoffRequest } from "./handoff.js";
+import { createPermissionForwarding } from "./permission-forwarding.js";
+import { ProcessOwnershipError, processIdentity, stopStintProcesses } from "./process-ownership.js";
+import { codexProfile } from "./profiles.js";
+import { toAcpReadable } from "./stdio.js";
+import { normalizeStintUpdate } from "./stint-events.js";
+
 export {
-  stopStintProcesses,
   ProcessOwnershipError,
   processIdentity,
+  stopStintProcesses,
   systemProcesses,
 } from "./process-ownership.js";
+
 import { findExecutable } from "./executable.js";
 
+export {
+  type AgentPreparationEvent,
+  type AgentPreparationOptions,
+  type AgentSourceReason,
+  agentCacheDirectory,
+  inspectInstalledAgent,
+  type PreparedAgent,
+  prepareAgent,
+  preparedAgentEnvironment,
+  verifyRecordedAgent,
+} from "./adapter-cache.js";
+export { adapterHost, adapterPins } from "./adapter-profiles.js";
+export type { AfterTurnRequest } from "./after-turn.js";
+export { createAntigravityAgent } from "./antigravity.js";
 export { AgentAuthenticationError } from "./authentication.js";
-export { createCodexAgent } from "./codex.js";
 export { createClaudeCodeAgent } from "./claude-code.js";
-export { claudeProfile } from "./profiles.js";
-
+export { createCodexAgent } from "./codex.js";
+export { selectAgentSource } from "./executable.js";
+export { findingsFormat, findingsRequest, parseFindings } from "./findings.js";
+export { createGrokAgent } from "./grok.js";
+export { handoffRequest } from "./handoff.js";
+export { prepareAgentForStint } from "./prepare-agent.js";
+export { antigravityProfile, claudeProfile, grokProfile } from "./profiles.js";
 export {
   type AgentRegistry,
-  type RegisteredAgent,
   createAgentRegistry,
   describeAgents,
+  type RegisteredAgent,
   refreshAgentAvailability,
 } from "./registry.js";
-export { createGrokAgent } from "./grok.js";
-export { createAntigravityAgent } from "./antigravity.js";
-export { antigravityProfile } from "./profiles.js";
-export { grokProfile } from "./profiles.js";
-export type { AfterTurnRequest } from "./after-turn.js";
-export { handoffRequest } from "./handoff.js";
-export { findingsFormat, findingsRequest, parseFindings } from "./findings.js";
-export {
-  prepareAgent,
-  inspectInstalledAgent,
-  agentCacheDirectory,
-  preparedAgentEnvironment,
-  type PreparedAgent,
-  type AgentPreparationOptions,
-  type AgentPreparationEvent,
-  type AgentSourceReason,
-} from "./adapter-cache.js";
-export { verifyRecordedAgent } from "./adapter-cache.js";
-export { prepareAgentForStint } from "./prepare-agent.js";
-export { selectAgentSource } from "./executable.js";
-export { adapterPins, adapterHost } from "./adapter-profiles.js";
 
 export type AgentStintOptions = {
   attemptId?: string;
@@ -302,7 +301,9 @@ export function createAgentLauncher(
     let stopWaiting: (() => void) | undefined;
     const writes = new Set<Promise<void>>();
 
+    let appliedPermissionLevel = permissionLevel;
     let policy = permissionPolicy(profile, permissionLevel);
+    const recheckPermissions = new Set<() => void>();
     const queuedSettings: StintSettings = { ...pendingSettings };
     let configOptions: NonNullable<
       import("@agentclientprotocol/sdk").NewSessionResponse["configOptions"]
@@ -516,47 +517,55 @@ export function createAgentLauncher(
                 receipt.respond(response);
                 return response;
               }
-              const temporaryRoot = tmpdir();
-              const resolvedTemporaryRoot = await realpath(temporaryRoot).catch(
-                () => temporaryRoot,
-              );
-              const temporaryDirectories =
-                policy.autoAnswer === "edit-freely"
-                  ? [...new Set([temporaryRoot, resolvedTemporaryRoot, "/tmp", "/private/tmp"])]
-                  : [];
-              const targets = permissionPaths(
-                policy.autoAnswer,
-                request.toolCall,
-                cwd,
-                temporaryDirectories,
-              );
-              const existingTemporaryDirectories = (
-                await Promise.all(
-                  temporaryDirectories.map(async (directory) =>
-                    (await realpath(directory).catch(() => null)) ? directory : null,
-                  ),
-                )
-              ).filter((directory): directory is string => directory !== null);
-              const inside =
-                targets &&
-                (await Promise.all(
-                  targets.map((path) => {
-                    const inside = relative(resolve(cwd), path);
-                    return safePath(
-                      path,
-                      inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside)
-                        ? [cwd]
-                        : existingTemporaryDirectories,
-                    );
-                  }),
-                ).then(
-                  () => true,
-                  () => false,
-                ));
-              const allowed =
-                !restoringManualPermission &&
-                inside &&
-                request.options.find((option) => option.kind === "allow_once");
+              const automaticOption = async (
+                rechecking = false,
+              ): Promise<(typeof request.options)[number] | null | false | undefined> => {
+                const currentPolicy = policy;
+                const temporaryRoot = tmpdir();
+                const resolvedTemporaryRoot = await realpath(temporaryRoot).catch(
+                  () => temporaryRoot,
+                );
+                const temporaryDirectories =
+                  currentPolicy.autoAnswer === "edit-freely"
+                    ? [...new Set([temporaryRoot, resolvedTemporaryRoot, "/tmp", "/private/tmp"])]
+                    : [];
+                const targets = permissionPaths(
+                  currentPolicy.autoAnswer,
+                  request.toolCall,
+                  cwd,
+                  temporaryDirectories,
+                );
+                const existingTemporaryDirectories = (
+                  await Promise.all(
+                    temporaryDirectories.map(async (directory) =>
+                      (await realpath(directory).catch(() => null)) ? directory : null,
+                    ),
+                  )
+                ).filter((directory): directory is string => directory !== null);
+                const inside =
+                  targets &&
+                  (await Promise.all(
+                    targets.map((path) => {
+                      const inside = relative(resolve(cwd), path);
+                      return safePath(
+                        path,
+                        inside !== ".." && !inside.startsWith("../") && !isAbsolute(inside)
+                          ? [cwd]
+                          : existingTemporaryDirectories,
+                      );
+                    }),
+                  ).then(
+                    () => true,
+                    () => false,
+                  ));
+                const allowed =
+                  (!restoringManualPermission || rechecking) &&
+                  inside &&
+                  request.options.find((option) => option.kind === "allow_once");
+                return policy === currentPolicy ? allowed : automaticOption(rechecking);
+              };
+              const allowed = await automaticOption();
+              const evaluatedPolicy = policy;
               event.automatic = !!allowed;
               if (previous && !allowed && onPermission) {
                 humanPermissions.add(forwarded);
@@ -595,7 +604,38 @@ export function createAgentLauncher(
               // A different live request proves the recovered turn has moved on. Preserve
               // manual consent for this request, but do not keep dead saved callbacks waiting.
               if (!previous) retirePermissions();
-              const selectedResponse = await Promise.race([answer, permissionCancelled, failure]);
+              let resolveAutomatic: (response: RequestPermissionResponse) => void = () => {};
+              const automaticAnswer = new Promise<RequestPermissionResponse>((resolve) => {
+                resolveAutomatic = resolve;
+              });
+              let active = true;
+              let automaticResponse: RequestPermissionResponse | undefined;
+              const recheck = () => {
+                void automaticOption(true)
+                  .then((option) => {
+                    if (active && option && !automaticResponse) {
+                      automaticResponse = {
+                        outcome: { outcome: "selected", optionId: option.optionId },
+                      };
+                      resolveAutomatic(automaticResponse);
+                    }
+                  })
+                  .catch(fail);
+              };
+              if (!allowed) {
+                recheckPermissions.add(recheck);
+                if (policy !== evaluatedPolicy) recheck();
+              }
+              const selectedResponse = await Promise.race([
+                answer,
+                automaticAnswer,
+                permissionCancelled,
+                failure,
+              ]).finally(() => {
+                active = false;
+                recheckPermissions.delete(recheck);
+              });
+              if (selectedResponse === automaticResponse) event.automatic = true;
               response = { outcome: { ...selectedResponse.outcome } };
               if (response.outcome.outcome === "selected") {
                 const optionId = response.outcome.optionId;
@@ -987,8 +1027,7 @@ export function createAgentLauncher(
                 await acp.setSessionMode({ sessionId: acpId as string, modeId: desired });
                 applied = true;
               }
-              if (setting === "permissionLevel")
-                policy = permissionPolicy(profile, value as PermissionLevel);
+              if (setting === "permissionLevel") appliedPermissionLevel = value as PermissionLevel;
               onEvent(
                 applied || setting === "permissionLevel"
                   ? { type: "other", kind: "settings_applied", update: { setting, value } }
@@ -1187,6 +1226,10 @@ export function createAgentLauncher(
       ready,
       done,
       queueSetting(setting, value) {
+        if (setting === "permissionLevel") {
+          policy = permissionPolicy(profile, (value ?? appliedPermissionLevel) as PermissionLevel);
+          for (const recheck of recheckPermissions) recheck();
+        }
         if (value === undefined) delete queuedSettings[setting];
         else queuedSettings[setting] = value;
       },

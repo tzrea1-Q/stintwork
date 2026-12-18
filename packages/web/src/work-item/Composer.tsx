@@ -8,18 +8,18 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/queuedMessageEdit.ts @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  type AgentProfile,
+  isPermissionLevel,
   pendingStintPermissions,
   pendingStintQuestions,
   permissionPlanDetails,
-  stintSettings,
-  stintConfigOptions,
-  isPermissionLevel,
-  type AgentProfile,
   type Stint,
   type StintSetting,
+  stintConfigOptions,
+  stintSettings,
 } from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CoreTextError, renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
@@ -80,7 +80,6 @@ export function Composer({
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [settingsPending, setSettingsPending] = useState(false);
-  const pendingDescription = useId();
   const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
   const configOptions = stintConfigOptions(stint.events);
   const selectedLevel = settings.pending.permissionLevel ?? settings.applied.permissionLevel;
@@ -571,9 +570,6 @@ export function Composer({
               agents={agents}
               agentName={agent}
               advertised={configOptions}
-              pendingDescription={
-                Object.keys(settings.pending).length ? pendingDescription : undefined
-              }
               fixedAgent
               disabled={settingsPending || !!closed}
               value={{
@@ -610,11 +606,6 @@ export function Composer({
               disabled={!!closed}
               onChange={(value) => void changeSetting("permissionLevel", value)}
             />
-            {Object.keys(settings.pending).length > 0 && (
-              <span id={pendingDescription} role="status" className="shrink-0 whitespace-nowrap">
-                {t.conversation.settingsAfterTurn}
-              </span>
-            )}
           </div>
           {mode !== "finish" &&
             (question ? (

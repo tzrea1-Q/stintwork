@@ -841,8 +841,6 @@ export const zhCN: Catalog = {
     settingsPermission: "权限级别",
     settingsModel: "模型",
     settingsEffort: "推理强度",
-    settingsNextTurn: "从下一轮开始生效。",
-    settingsAfterTurn: "本轮结束后生效。",
     repliesAfterStart: "Stint 开始后即可回复。",
     settingsCarried: "从下一个 Stint 开始生效",
     settingsApplied: "已生效",
