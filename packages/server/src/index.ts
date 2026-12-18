@@ -38,6 +38,7 @@ import { nextStageChoice } from "./next-stage-choice.js";
 import { itemSequence } from "./sequence-status.js";
 import { reviewRound } from "./review-round.js";
 import { addStintRoutes, type StintServerOptions } from "./stints.js";
+import { measureSnapshot } from "./snapshot-metrics.js";
 import { createProjectFiles } from "./work-item-files.js";
 import {
   addStintHistoryRoute,
@@ -386,6 +387,10 @@ export function createProjectServer(
   let hasCleanupBlock = (_slug: string) => false;
   let stintHistory = new Map<string, Map<string, Stint>>();
   function readSnapshot(changedPaths?: readonly string[], redactGithub = false) {
+    return measureSnapshot(() => buildSnapshot(changedPaths, redactGithub));
+  }
+
+  function buildSnapshot(changedPaths?: readonly string[], redactGithub = false) {
     let branch: string | undefined;
     let branchWarning: Warning | undefined;
     try {
@@ -426,6 +431,7 @@ export function createProjectServer(
         };
       }
     }
+    const indexedStints = indexStints(project.files);
     const snapshot = indexProject(
       safeGithub ? githubSnapshotFiles(project, safeGithub) : project.files,
       {
@@ -434,6 +440,7 @@ export function createProjectServer(
         ...(safeGithub ? { github: safeGithub } : {}),
         ...(branch ? { branch } : {}),
       },
+      indexedStints,
     );
     snapshot.setup.checks = planSetup(project.files, github).checks;
     try {
@@ -450,9 +457,9 @@ export function createProjectServer(
     }
     projectGithubGates(snapshot, root, project, handoffApprovals);
     projectLocalApprovals(snapshot, root, project);
-    readReviewEvidence(project, snapshot);
+    readReviewEvidence(project, snapshot, indexedStints.stints);
     snapshot.warnings.push(...project.warnings);
-    const sequenceStints = indexStints(project.files).stints;
+    const sequenceStints = indexedStints.stints;
     stintHistory = new Map();
     for (const stint of sequenceStints) {
       if (!stintHistory.has(stint.workItem)) stintHistory.set(stint.workItem, new Map());
@@ -1760,6 +1767,7 @@ export function createProjectServer(
   addRoadmapRoute(app, root, readProjectFiles, refresh, () => snapshot);
   addWorkflowCustomisationRoutes(app, root, refresh);
   addSetupRoutes(app, root, files, agentRegistry, refresh, undefined, () => github);
+  const approvalWatchPaths = new Map<string, readonly string[]>();
   const stopStints = addStintRoutes(
     app,
     root,
@@ -1794,6 +1802,10 @@ export function createProjectServer(
       return !!pending && pending.generation === trackerGeneration && (await pending.read) === 200;
     },
     checks,
+    (slug, paths) => {
+      if (paths) approvalWatchPaths.set(slug, paths);
+      else approvalWatchPaths.delete(slug);
+    },
   );
   addWorkItemCreationRoutes(
     app,
@@ -1820,7 +1832,7 @@ export function createProjectServer(
     () => github,
     () => snapshot,
     readProjectFiles,
-    refresh,
+    stopStints.refreshForApproval,
     (slug) => stopStints.isActive(slug) || checks.isActive(slug),
     stopStints.workflowWrites,
     async (expected) => {
@@ -1886,6 +1898,17 @@ export function createProjectServer(
         )
           return;
         if (![...watchedPaths].some((scope) => path === scope || path.startsWith(`${scope}${sep}`)))
+          return;
+        if (
+          [...approvalWatchPaths.values()].some((paths) =>
+            paths.some(
+              (scope) =>
+                path === scope ||
+                path.startsWith(`${scope}${sep}`) ||
+                (scope.endsWith(".json") && path.startsWith(`${scope}-`)),
+            ),
+          )
+        )
           return;
         changedPaths.add(path);
         if (debounce) return;

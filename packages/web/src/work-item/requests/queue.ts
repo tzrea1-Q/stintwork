@@ -4,6 +4,7 @@ import {
   gateReadiness,
   gateStints,
   pendingStintPermissions,
+  permissionPlanDetails,
   pendingStintQuestions,
   type AttentionItem,
   type ProjectSnapshot,
@@ -25,13 +26,24 @@ export type DeveloperRequest =
       proposal: NonNullable<BoardWorkItem["memoryProposals"]>[number];
     };
 
+export function unmetStageConditions(gate: Gate) {
+  return gate.conditions.filter(
+    (condition) =>
+      !condition.ready &&
+      !(condition.id === "review" && condition.label.code === "gate.reviewMissing"),
+  );
+}
+
 export function developerRequests(
   item: BoardWorkItem,
   workflows: WorkflowDefinitions,
   attentionItems: readonly AttentionItem[] = [],
 ): DeveloperRequest[] {
   const active = item.activeStint;
-  const permissions = active ? pendingStintPermissions(active) : [];
+  const pendingPermissions = active ? pendingStintPermissions(active) : [];
+  const permissions = pendingPermissions.filter(
+    (request) => permissionPlanDetails(request.details) !== undefined,
+  );
   const permissionRequest = (request: Permission): DeveloperRequest => ({
     kind: "permission",
     id: `permission:${JSON.stringify([active?.id, request.logicalRequestId ?? request.requestId])}`,
@@ -71,6 +83,17 @@ export function developerRequests(
     );
   const gate = gateReadiness(item, workflows);
   const stage = workflows[item.workflow].stages.find((entry) => entry.id === item.stage);
+  if (
+    active?.status === "running" &&
+    active.stage === item.stage &&
+    active.waiting &&
+    !active.finishing &&
+    requests.length === 0 &&
+    pendingPermissions.length === 0 &&
+    unmetStageConditions(gate).length > 0
+  ) {
+    requests.push({ kind: "reply", id: `reply:${active.id}`, excerpt: "", rowId: null });
+  }
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : gate.stageStint;
   const stageStints = gateStints(item, workflows);
@@ -92,6 +115,9 @@ export function developerRequests(
   const close =
     !!item.stage &&
     (item.hasCloseStageProgress ||
+      (requests.some((request) => request.kind === "reply") &&
+        stage?.gate !== "merge" &&
+        gate.nextStage) ||
       (!item.merged &&
         stage &&
         stage.gate !== "merge" &&
@@ -139,7 +165,9 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
         : [];
     return [
       ...reply,
-      ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems),
+      ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems).filter(
+        (request) => request.kind !== "reply",
+      ),
       ...start,
     ]
       .filter(

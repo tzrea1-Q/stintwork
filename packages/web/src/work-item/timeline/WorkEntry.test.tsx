@@ -52,8 +52,9 @@ test("shows command output and status in a keyboard disclosure", () => {
   summary?.focus();
   expect(summary).toHaveFocus();
   fireEvent.click(summary as HTMLElement);
-  expect(screen.getByText("failure output")).toBeVisible();
-  expect(screen.getByText(/failed/)).toBeVisible();
+  expect(screen.getByRole("region", { name: "Code block" })).toHaveTextContent("failure output");
+  expect(screen.getByRole("region", { name: "Code block" })).toHaveAttribute("tabindex", "0");
+  expect(summary?.querySelector("svg.text-destructive")).toBeInTheDocument();
 });
 
 test("shows file content and thought text on expansion", () => {
@@ -138,7 +139,7 @@ test.each(["read", "edit", "search", "delete", "move", "fetch", "other"])(
     expect(screen.getByText(/file.ts:7/)).toBeVisible();
     expect(screen.getByText("content")).toBeVisible();
     expect(screen.getByText("raw output")).toBeVisible();
-    expect(screen.getByText(/failed/)).toBeVisible();
+    expect(trigger.querySelector("svg.text-destructive")).toBeInTheDocument();
   },
 );
 
@@ -153,4 +154,143 @@ test("waiting question retains its text and exposes the complete truncated label
   const text = screen.getByTitle(`Waiting for your answer · ${message}`);
   expect(text).toHaveAttribute("data-truncate");
   expect(text).toHaveAttribute("title", `Waiting for your answer · ${message}`);
+});
+
+const codexRequest: Extract<import("@stintwork/core").StintEvent, { type: "question_request" }> = {
+  type: "question_request",
+  requestId: "layout",
+  message: "Codex needs your input to continue.",
+  schema: {},
+  questions: [
+    {
+      id: "layout",
+      title: "Which layout should the panel use?",
+      prompt: "Q1 Layout",
+      options: [
+        {
+          value: "Two columns (Recommended)",
+          label: "Two columns (Recommended)",
+          description: "A layout",
+        },
+      ],
+      multiSelect: false,
+      allowOther: true,
+      required: true,
+    },
+    {
+      id: "layout_note",
+      title: "Additional answer or note",
+      prompt: "",
+      options: [],
+      multiSelect: false,
+      allowOther: true,
+      required: false,
+    },
+  ],
+};
+
+test.each([
+  [{ layout: "Two columns (Recommended)" }, false],
+  [{ layout: "Two columns (Recommended)", layout_note: "Use a narrow panel" }, true],
+  [{ layout: "Two columns (Recommended)", layout_note: "" }, false],
+])("answered question shows its questions and filled answers", async (answers, hasNote) => {
+  const { default: userEvent } = await import("@testing-library/user-event");
+  render(
+    <QuestionEntry
+      request={codexRequest}
+      event={{ type: "question_answer", requestId: "layout", outcome: "accept", answers }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: /Which layout should the panel use/ });
+  expect(row).toHaveTextContent("Two columns");
+  expect(row).not.toHaveTextContent("Recommended");
+  expect(row).not.toHaveTextContent("Codex needs");
+  expect(row).not.toHaveTextContent("Additional answer or note");
+  if (hasNote) expect(row).toHaveTextContent("Two columns · Use a narrow panel");
+  await userEvent.click(row);
+  expect(screen.getAllByText("Which layout should the panel use?").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Use a narrow panel") !== null).toBe(hasNote);
+  expect(screen.queryByText("Additional answer or note")).not.toBeInTheDocument();
+  if (hasNote) {
+    const answer = screen.getByText("Two columns", { selector: "p" });
+    const note = screen.getByText("Use a narrow panel", { selector: "p" });
+    expect(answer.parentElement).toBe(note.parentElement);
+    expect(answer.nextElementSibling).toBe(note);
+  }
+});
+
+test.each([
+  ["decline", "Declined"],
+  ["cancel", "Cancelled"],
+  ["expired", "expired"],
+] as const)("%s retains the question heading", (outcome, result) => {
+  render(
+    <QuestionEntry
+      request={codexRequest}
+      event={{ type: "question_answer", requestId: "layout", outcome, answers: {} }}
+    />,
+  );
+  expect(screen.getByText("Which layout should the panel use?")).toBeVisible();
+  expect(screen.getByText(new RegExp(result, "i"))).toBeVisible();
+});
+
+test("an orphaned note has a localized fallback heading", async () => {
+  const { default: userEvent } = await import("@testing-library/user-event");
+  render(
+    <QuestionEntry
+      request={codexRequest}
+      event={{
+        type: "question_answer",
+        requestId: "layout",
+        outcome: "accept",
+        answers: { missing_note: "A note" },
+      }}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Which layout/ }));
+  expect(screen.getByText("Additional answer or note")).toBeVisible();
+  expect(screen.getByText("A note", { selector: "p" })).toBeVisible();
+});
+
+test("running commands show their program and retain full command only in details", () => {
+  render(
+    <WorkEntry
+      live
+      event={{
+        type: "tool_call",
+        toolCallId: "private-id",
+        kind: "execute",
+        command: "npm test --watch",
+        status: "in_progress",
+        output: "result",
+      }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: "npm test --watch" });
+  expect(row.querySelector("[data-truncate]")).toHaveAttribute("title", "Running npm");
+  expect(row.querySelector("svg:last-child")).toHaveClass("shrink-0");
+  expect(screen.queryByText("npm test --watch")).toBeNull();
+  fireEvent.click(row);
+  expect(screen.getByText("npm test --watch")).toBeVisible();
+  expect(screen.getByText("result")).toBeVisible();
+  expect(screen.queryByText(/private-id/)).toBeNull();
+});
+
+test("expanded work shows its timestamp before the chevron", () => {
+  render(
+    <WorkEntry
+      event={{
+        type: "tool_call",
+        toolCallId: "c",
+        command: "echo hi",
+        kind: "execute",
+        at: "2026-01-01T10:00:00Z",
+      }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: "echo hi" });
+  expect(row.querySelector("time")).toBeNull();
+  fireEvent.click(row);
+  expect(row.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T10:00:00Z");
+  expect(row.querySelector("time")?.nextElementSibling?.tagName.toLowerCase()).toBe("svg");
 });

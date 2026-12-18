@@ -630,7 +630,9 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
           ? { ...entry.event, raisedAt: entry.event.raisedAt ?? entry.at }
           : entry.event.type === "conversation_state" ||
               entry.event.type === "message" ||
-              entry.event.type === "message_delta"
+              entry.event.type === "message_delta" ||
+              entry.event.type === "tool_call" ||
+              entry.event.type === "tool_call_update"
             ? { ...entry.event, at: entry.event.at ?? entry.at }
             : entry.event,
       ),
@@ -1076,6 +1078,13 @@ export function indexStints(files: RepoFiles): { stints: Stint[]; warnings: Warn
   try {
     for (const path of files.list(prefix).filter((path) => path.endsWith(".jsonl"))) {
       try {
+        const cached = files.readStintLog?.(path);
+        if (cached) {
+          warnings.push(...cached.warnings);
+          if (cached.stint) stints.push(cached.stint);
+          else warnings.push({ path, message: "Stint log has no usable start; skipped" });
+          continue;
+        }
         const entries: StintLogEntry[] = [];
         for (const line of (files.read(path) ?? "").split("\n").filter(Boolean)) {
           try {

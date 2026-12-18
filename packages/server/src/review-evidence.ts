@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { deriveAttentionItems, type ProjectSnapshot } from "@stintwork/core";
+import { deriveAttentionItems, type ProjectSnapshot, type Stint } from "@stintwork/core";
 import { checkpointChangedPaths, branchRiskyPaths, branchRiskyPathsAsync } from "@stintwork/git";
 import type { createChecks } from "./checks.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
@@ -56,8 +56,12 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
     )
       riskyCache.set(slug, { key, paths });
   }
-  function read(project: ReturnType<ProjectFilesReader>, snapshot: ProjectSnapshot) {
-    readMemoryProposals(project.files, snapshot);
+  function read(
+    project: ReturnType<ProjectFilesReader>,
+    snapshot: ProjectSnapshot,
+    stints?: readonly Stint[],
+  ) {
+    readMemoryProposals(project.files, snapshot, stints);
     const refs = refIdentities(root, [
       "refs/heads/main",
       ...snapshot.workItems
@@ -126,4 +130,5 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
 export type ReviewEvidenceReader = ((
   project: ReturnType<ProjectFilesReader>,
   snapshot: ProjectSnapshot,
+  stints?: readonly Stint[],
 ) => void) & { seed?(slug: string): Promise<void> };

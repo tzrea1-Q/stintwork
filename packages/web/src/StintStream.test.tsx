@@ -58,19 +58,6 @@ function stint(events: StintLogEvent[] = []): Stint {
   ]) as Stint;
 }
 
-function renderDock(active: Stint) {
-  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
-  const view = render(
-    <LanguageProvider>
-      <Board snapshot={recoverySnapshot(active)} />
-    </LanguageProvider>,
-  );
-  return {
-    ...view,
-    dock: within(screen.getByRole("region", { name: /Your attention|待处理事项/ })),
-  };
-}
-
 test("conversation leaves status to the composer area", () => {
   const view = render(<StintStream stint={stint()} conversation />);
   expect(screen.queryByText("Streaming live · Agent is working")).toBeNull();
@@ -537,11 +524,10 @@ test("conversation groups steps in order, retaining late tool updates in their o
   });
   expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   render(<StintStream stint={current} conversation />);
-  await userEvent.setup().click(screen.getByRole("button", { name: "Performed 1 action" }));
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
   await userEvent.setup().click(screen.getByText("Run"));
-  expect(screen.getByText(/completed/)).toBeVisible();
+  expect(screen.queryByText(/completed/)).toBeNull();
 });
 
 test("folded walkthrough work shows one visible tool directly and keeps nonempty thoughts grouped", async () => {
@@ -584,8 +570,6 @@ test("folded walkthrough work shows one visible tool directly and keeps nonempty
   expect(screen.getByRole("button", { name: "Read a.md" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git diff --check" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Read 1 file" })).toBeNull();
-  const group = screen.getByRole("button", { name: "Ran 1 command" });
-  await user.click(group);
   expect(screen.getByRole("button", { name: "Planning document placement" })).toBeVisible();
   expect(screen.getByRole("button", { name: "git status" })).toBeVisible();
 });
@@ -767,7 +751,7 @@ test("an open group stays open as a tool update arrives after the next message",
     />,
   );
   expect(screen.getByText("Command").closest("details")).toHaveAttribute("open");
-  expect(screen.getByText(/completed/)).toBeVisible();
+  expect(screen.queryByText(/completed/)).toBeNull();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -784,12 +768,7 @@ test.each(["en", "zh-CN"] as const)(
       </LanguageProvider>,
     );
     expect(screen.getByText(t.conversation.waitingApproval)).toBeVisible();
-    expect(screen.queryByRole("button", { name: t.conversation.approvalApprove })).toBeNull();
-    const dockView = renderDock(current);
-    expect(
-      dockView.dock.getByRole("button", { name: t.conversation.approvalApprove }),
-    ).toBeEnabled();
-    dockView.unmount();
+    expect(screen.getByRole("button", { name: t.conversation.approvalApprove })).toBeEnabled();
     const decision = {
       type: "permission" as const,
       requestId: request.requestId,
@@ -916,9 +895,7 @@ test("recovered permission receipts stay with their matching attempt", () => {
   const view = render(<StintStream stint={stint([old, failed, live])} conversation />);
   expect(screen.getByText(/git add · Could not answer/)).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-  const dock = renderDock(stint([old, failed, live])).dock;
-  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   view.unmount();
 });
 
@@ -1156,10 +1133,7 @@ test("question history shows answers and expiry as read-only rows", () => {
     { type: "question_answer", requestId: "q", answers: {}, outcome: "expired" },
   ]);
   render(<StintStream stint={active} conversation />);
-  expect(screen.getByText(/Input requested/)).toHaveTextContent("Choose");
-  expect(
-    screen.getByText(/Input requested/).parentElement?.querySelector("svg"),
-  ).toBeInTheDocument();
+  expect(screen.getByText("Choose")).toBeVisible();
   expect(
     screen.getByText(/This question expired/).parentElement?.querySelector("svg"),
   ).toBeInTheDocument();
@@ -1215,13 +1189,11 @@ test("a permission is attached to its matching tool step", () => {
   const tool = { type: "tool_call" as const, toolCallId: "git", kind: "execute", title: "Run git" };
   const thought = { type: "thought" as const, id: "before-tool", text: "Inspect" };
   const view = render(<StintStream stint={stint([thought, tool, request])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(screen.queryByRole("button", { name: "Run git" })).toBeNull();
   expect(within(row).getByText("git add")).toBeVisible();
-  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
-  const { dock } = renderDock(stint([thought, tool, request]));
-  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
 test("matched command carries the approval line and focuses the localized primary option", async () => {
@@ -1237,18 +1209,16 @@ test("matched command carries the approval line and focuses the localized primar
     details: JSON.stringify({ rawInput: { command: "printf demo > file" } }),
   };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing approval");
   expect(screen.queryByText("Write probe file")).toBeNull();
   expect(within(row).getByText("printf demo > file")).toBeVisible();
-  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
-  const { dock } = renderDock(stint([tool, pending]));
-  const approve = dock.getByRole("button", { name: "Approve" });
-  expect(approve).toHaveAccessibleDescription("Yes, proceed");
-  expect(approve).not.toHaveFocus();
-  expect(dock.getByRole("button", { name: "Decline" })).toBeVisible();
-  expect(dock.queryByRole("button", { name: "More" })).toBeNull();
-  expect(dock.getByRole("button", { name: "Show details" })).toBeVisible();
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Approve" })).toHaveAccessibleDescription(
+    "Yes, proceed",
+  );
+  expect(within(row).getByRole("button", { name: "Decline" })).toBeVisible();
+  expect(within(row).getByRole("button", { name: "More" })).toBeVisible();
 });
 
 test.each(["en", "zh-CN"] as const)(
@@ -1269,7 +1239,12 @@ test.each(["en", "zh-CN"] as const)(
       ],
     };
     const user = userEvent.setup();
-    const { dock } = renderDock(stint([pending]));
+    const view = render(
+      <LanguageProvider>
+        <StintStream stint={stint([pending])} conversation />
+      </LanguageProvider>,
+    );
+    const dock = within(view.container);
     expect(
       dock.getByRole("button", { name: t.conversation.approvalApprove }),
     ).toHaveAccessibleDescription("Agent allow");
@@ -1278,12 +1253,8 @@ test.each(["en", "zh-CN"] as const)(
     ).toHaveAccessibleDescription("Agent reject");
     await user.click(dock.getByRole("button", { name: t.conversation.approvalMore }));
     expect(screen.getByRole("menuitem", { name: "Agent custom" })).toBeVisible();
-    expect(
-      screen.getByRole("menuitem", { name: t.conversation.approvalAlwaysApprove }),
-    ).toHaveAccessibleDescription("Agent always allow");
-    expect(
-      screen.getByRole("menuitem", { name: t.conversation.approvalAlwaysDecline }),
-    ).toHaveAccessibleDescription("Agent always reject");
+    expect(screen.getByRole("menuitem", { name: "Agent always allow" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Agent always reject" })).toBeVisible();
   },
 );
 
@@ -1359,12 +1330,9 @@ test("finished and live steps show commands, grouped read paths, edits and first
   const current = stint(events);
   current.worktree.path = "/worktree";
   const view = render(<StintStream stint={current} conversation />);
-  await user.click(
-    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
-  );
   expect(screen.getByRole("button", { name: "First line of thought" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /1 thought/ })).toBeNull();
-  expect(screen.getByText("Read 2 files")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Read 2 files" }));
   expect(screen.getByRole("button", { name: "Read a.ts" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Read b.ts" })).toBeVisible();
   expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
@@ -1378,9 +1346,6 @@ test("finished and live steps show commands, grouped read paths, edits and first
     <StintStream stint={{ ...current, status: "finished", waiting: false }} conversation replay />,
   );
   await user.click(screen.getByRole("button", { name: "Worked" }));
-  await user.click(
-    screen.getByRole("button", { name: "Ran 1 command, edited 1 file, performed 2 other actions" }),
-  );
   expect(screen.getByRole("button", { name: "printf hello" })).toBeVisible();
   expect(screen.getByText("Read 2 files")).toBeVisible();
 });
@@ -1493,8 +1458,7 @@ test("an arriving permission does not steal focus from a reply being typed", asy
   await user.click(reply);
   await user.type(reply, "draft reply");
   view.rerender(<Board snapshot={recoverySnapshot(stint([request]))} />);
-  const dock = within(screen.getByRole("region", { name: "Your attention" }));
-  expect(dock.getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   expect(reply).toHaveFocus();
   expect(reply).toHaveValue("draft reply");
 });
@@ -1508,7 +1472,7 @@ test("permission without a command or paths shows the request title", () => {
   };
   const pending = { ...request, title: "Run the agent-specific action", details: "{}" };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(within(row).getByText("Run the agent-specific action")).toBeVisible();
 });
@@ -1524,7 +1488,7 @@ test("full 40 kB command from request details wins over the attached tool's cut 
   };
   const pending = { ...request, details: JSON.stringify({ rawInput: { command } }) };
   const view = render(<StintStream stint={stint([tool, pending])} conversation />);
-  const row = view.container.querySelector<HTMLElement>("[data-timeline-permission-id]");
+  const row = view.container.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
-  expect(row.querySelector("[data-approval-detail=complete]")?.textContent).toBe(command);
+  expect(row.querySelector("[title]")?.getAttribute("title")).toBe(command);
 });

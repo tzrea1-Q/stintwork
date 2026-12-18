@@ -266,3 +266,25 @@ test.each([en, zhCN])("fix intent describes its findings while starting and afte
   );
   expect(screen.getByRole("button", { name: t.conversation.nextStart.retry })).toBeVisible();
 });
+
+test("a new failure code replaces retry progress even if the intent stays failed", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 202 }));
+  const failed = { ...intent, state: "failed" as const, lastFailure: { code: "start-failed" } };
+  const view = render(
+    <NextStartBanner state={{ ...state, item: { ...state.item, nextStart: failed } }} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.getByText(en.conversation.nextStart.starting("Spec", "Codex"))).toBeVisible();
+  view.rerender(
+    <NextStartBanner
+      state={{
+        ...state,
+        item: {
+          ...state.item,
+          nextStart: { ...failed, lastFailure: { code: "agent-not-prepared" } },
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText(en.conversation.nextStart.notPrepared)).toBeVisible();
+});

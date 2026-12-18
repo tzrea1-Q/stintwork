@@ -2,9 +2,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { recoveryStint } from "../recovery-test-fixtures";
+import { recoveryPermission, recoveryStint } from "../recovery-test-fixtures";
 import { codexProfile } from "../../../agents/src/profiles";
 import { Composer } from "./Composer";
+import { PendingPermissionStep } from "./timeline/PendingPermissionStep";
+import { LanguageProvider } from "../i18n/language";
 
 test("blocked recovery hides finishing and stop controls", () => {
   const stint = { ...recoveryStint("resuming"), waiting: false, finishing: true };
@@ -155,11 +157,7 @@ test("permission blocks finish and an uncertain reply retains its id across remo
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue(new Response("{}", { status: 202 }));
   const view = render(<Composer stint={{ ...stint, events: [request] }} agent="Codex" />);
-  expect(
-    screen.getByPlaceholderText(
-      "Answer the permission request above; replies are queued until then",
-    ),
-  ).toBeVisible();
+  expect(screen.getByPlaceholderText("Send a message to decline and redirect Codex")).toBeVisible();
   expect(screen.queryByText("Answer the permission request first")).toBeNull();
   expect(screen.queryByRole("button", { name: "Finish stint" })).toBeNull();
   view.rerender(<Composer stint={{ ...stint, events: [request] }} agent="Codex" mode="finish" />);
@@ -250,7 +248,7 @@ test("a pending permission keeps Stop and queues typed replies", async () => {
     title: null,
     kind: null,
     automatic: false,
-    options: [],
+    options: [{ optionId: "no", name: "No", kind: "reject_once" as const }],
   };
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [permission] };
   const fetcher = vi
@@ -260,9 +258,11 @@ test("a pending permission keeps Stop and queues typed replies", async () => {
   await user.type(screen.getByRole("textbox"), "Queued reply");
   expect(screen.getByRole("button", { name: "Stop current turn" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Send" }));
-  expect(fetcher).toHaveBeenCalledWith(
-    expect.stringContaining("/replies"),
-    expect.objectContaining({ method: "POST", body: expect.stringContaining("Queued reply") }),
+  await waitFor(() =>
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.stringContaining("/replies"),
+      expect.objectContaining({ method: "POST", body: expect.stringContaining("Queued reply") }),
+    ),
   );
   fetcher.mockRestore();
 });
@@ -503,3 +503,113 @@ for (const language of ["en", "zh-CN"] as const) {
     localStorage.removeItem("stintwork.language");
   });
 }
+
+test.each([
+  ["en", "Send a message to decline and redirect Codex"],
+  ["zh-CN", "发送消息以拒绝并让 Codex 改做别的"],
+])("redirect placeholder in %s", (language, placeholder) => {
+  localStorage.setItem("stintwork.language", language);
+  const stint = { ...recoveryStint("resumed"), events: [recoveryPermission("live")] };
+  const view = render(
+    <LanguageProvider>
+      <Composer stint={stint} agent="Codex" />
+    </LanguageProvider>,
+  );
+  expect(screen.getByPlaceholderText(placeholder)).toBeVisible();
+  view.unmount();
+  localStorage.removeItem("stintwork.language");
+});
+
+test("declines before sending and shares the pending state with the row", async () => {
+  sessionStorage.clear();
+  let resolve!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
+    String(url).includes("/permissions/")
+      ? new Promise((done) => {
+          resolve = done;
+        })
+      : Promise.resolve(new Response("{}")),
+  );
+  const request = recoveryPermission("live");
+  const stint = { ...recoveryStint("resumed"), events: [request], waiting: true };
+  const view = render(
+    <>
+      <PendingPermissionStep stintId={stint.id} request={request} agent="Codex" />
+      <Composer stint={stint} agent="Codex" />
+    </>,
+  );
+  await userEvent.type(screen.getByRole("textbox"), "redirect{Enter}");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Answering…")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).optionId).toBe("no");
+  await act(async () => resolve(new Response("{}")));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect(String(fetcher.mock.calls[1][0])).toMatch(/\/replies$/);
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).text).toBe("redirect");
+  view.unmount();
+  fetcher.mockRestore();
+});
+
+test("failed decline keeps the draft and does not send", async () => {
+  sessionStorage.clear();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ reason: "Decline failed" }), { status: 409 }));
+  const stint = {
+    ...recoveryStint("resumed"),
+    events: [recoveryPermission("live")],
+    waiting: true,
+  };
+  const view = render(<Composer stint={stint} agent="Codex" />);
+  await userEvent.type(screen.getByRole("textbox"), "redirect{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Decline failed");
+  expect(screen.getByRole("textbox")).toHaveValue("redirect");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  view.unmount();
+  fetcher.mockRestore();
+});
+
+test("reconnecting permission keeps normal reply behavior", async () => {
+  sessionStorage.clear();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  const stint = {
+    ...recoveryStint("resumed"),
+    events: [recoveryPermission("reconnecting")],
+    waiting: true,
+  };
+  const view = render(<Composer stint={stint} agent="Codex" />);
+  expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Reply to Codex…");
+  await userEvent.type(screen.getByRole("textbox"), "reply{Enter}");
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/replies$/);
+  view.unmount();
+  fetcher.mockRestore();
+});
+
+test("a failed reply can be retried without declining twice", async () => {
+  sessionStorage.clear();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response("{}"))
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ reason: "Reply failed" }), { status: 409 }),
+    )
+    .mockResolvedValueOnce(new Response("{}"));
+  const request = {
+    ...recoveryPermission("live"),
+    options: [{ optionId: "never", name: "Never", kind: "reject_always" as const }],
+  };
+  const stint = { ...recoveryStint("resumed"), events: [request], waiting: true };
+  const view = render(<Composer stint={stint} agent="Codex" />);
+  await userEvent.type(screen.getByRole("textbox"), "retry{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Reply failed");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).optionId).toBe("never");
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  expect(String(fetcher.mock.calls[2][0])).toMatch(/\/replies$/);
+  view.unmount();
+  fetcher.mockRestore();
+});

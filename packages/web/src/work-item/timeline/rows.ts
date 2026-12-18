@@ -17,7 +17,7 @@ export type TimelineRow =
   | { kind: "message"; event: StintEvent }
   | { kind: "work-toggle" | "work-live" | "work-single"; events: WorkEvent[] }
   | { kind: "worktree-setup"; events: StintEvent[]; duration?: number }
-  | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number }
+  | { kind: "turn-fold"; rows: TimelineRow[]; duration?: number; endedAt?: string }
   | { kind: "working"; startedAt?: string }
   | { kind: "attempt-fold" };
 
@@ -198,6 +198,7 @@ export function deriveTimelineRows(
         rows.push({
           kind: "turn-fold",
           rows: folded,
+          ...(endedAt ? { endedAt } : {}),
           ...(Number.isFinite(duration) && duration >= 0 ? { duration } : {}),
         });
         startedAt = undefined;

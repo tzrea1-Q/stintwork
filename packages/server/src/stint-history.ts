@@ -37,6 +37,8 @@ export const activeStintIds = new Set<string>();
 export function readStint(files: RepoFiles, id: string): Stint | undefined {
   if (!id || id.includes("/") || id.includes("\\") || id.includes("\0")) return undefined;
   const path = `.stintwork/local/stints/${id}.jsonl`;
+  const cached = files.readStintLog?.(path);
+  if (cached) return cached.stint?.id === id ? cached.stint : undefined;
   const text = files.read(path);
   if (text === undefined) return undefined;
   return indexStints({ list: () => [path], read: () => text }).stints.find(

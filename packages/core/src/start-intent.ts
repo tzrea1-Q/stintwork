@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PermissionLevel } from "./permission-levels.js";
 
+export type TicketScope =
+  | { kind: "all" }
+  | { kind: "round"; tickets: number[]; round: number }
+  | { kind: "ticket"; ticket: number };
+
 export type StartIntent = {
   workItem: string;
   cause: {
@@ -17,6 +22,7 @@ export type StartIntent = {
   kind?: "fix";
   findingIds?: string[];
   ticket?: number;
+  scope?: TicketScope;
   agent: string;
   settings: {
     permissionLevel: PermissionLevel;

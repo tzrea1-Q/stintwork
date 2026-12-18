@@ -163,6 +163,25 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !string(value.targetStage) ||
     (value.ticket !== undefined &&
       (!Number.isSafeInteger(value.ticket) || (value.ticket as number) < 1)) ||
+    (value.scope !== undefined &&
+      (!record(value.scope) ||
+        (value.scope.kind !== "all" &&
+          !(
+            value.scope.kind === "ticket" &&
+            Number.isSafeInteger(value.scope.ticket) &&
+            (value.scope.ticket as number) > 0
+          ) &&
+          !(
+            value.scope.kind === "round" &&
+            Number.isSafeInteger(value.scope.round) &&
+            (value.scope.round as number) > 0 &&
+            Array.isArray(value.scope.tickets) &&
+            value.scope.tickets.length > 0 &&
+            value.scope.tickets.every(
+              (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0,
+            ) &&
+            new Set(value.scope.tickets).size === value.scope.tickets.length
+          )))) ||
     !string(value.agent) ||
     !record(value.settings) ||
     !isPermissionLevel(value.settings.permissionLevel) ||

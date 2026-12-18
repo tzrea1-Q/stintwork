@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parse } from "yaml";
+import type { Stint } from "./stints.js";
 /**
  * A synchronous, read-only snapshot of repo files. Paths are repo-relative,
  * slash-separated file paths; list recursively returns files under the prefix.
@@ -8,6 +9,7 @@ import { parse } from "yaml";
 export interface RepoFiles {
   list(prefix: string): readonly string[];
   read(path: string): string | undefined;
+  readStintLog?(path: string): { stint: Stint | null; warnings: Warning[] } | undefined;
 }
 
 export type Spec = { path: string; text: string };

@@ -199,7 +199,7 @@ export function NeedsYouQueue({
             const permission =
               request?.startsWith("permission:") &&
               [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
-                (row) => row.dataset.permissionId === request,
+                (row) => row.dataset.permissionKey === request,
               );
             if (reply) reply.focus();
             else if (permission) {

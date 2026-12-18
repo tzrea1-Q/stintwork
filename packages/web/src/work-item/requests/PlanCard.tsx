@@ -3,7 +3,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ProposedPlanCard.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ListChecks } from "lucide-react";
+import { ChevronDown, ListChecks, Maximize2, Minimize2 } from "lucide-react";
 import { permissionPlanDetails, type PermissionLevel } from "@stintwork/core";
 import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
@@ -27,7 +27,8 @@ export function PlanCard({
   stage,
   pager,
   onAnswered,
-  stacked = false,
+  expanded = true,
+  onToggleSize,
   permissionLevel = "ask",
 }: {
   stintId: string;
@@ -35,7 +36,8 @@ export function PlanCard({
   stage?: { name: string; column: string };
   pager?: ReactNode;
   onAnswered?: () => void;
-  stacked?: boolean;
+  expanded?: boolean;
+  onToggleSize?: () => void;
   permissionLevel?: PermissionLevel;
 }) {
   const { t } = useLanguage();
@@ -130,6 +132,7 @@ export function PlanCard({
   return (
     <section
       data-plan-approval
+      data-plan-expanded={expanded}
       aria-label={t.conversation.plan}
       className="flex min-h-0 flex-1 flex-col"
     >
@@ -152,42 +155,61 @@ export function PlanCard({
             <span role="status">{t.needsYou.reconnectingPermission}</span>
           )}
         </ComposerBanner.Content>
-        <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>
+        <ComposerBanner.Actions>
+          {pager}
+          {onToggleSize && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="xs"
+                    className="w-6 px-0"
+                    variant="ghost"
+                    aria-label={expanded ? t.conversation.collapsePlan : t.conversation.expandPlan}
+                    aria-expanded={expanded}
+                    onClick={onToggleSize}
+                  >
+                    {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {expanded ? t.conversation.collapsePlan : t.conversation.expandPlan}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+        </ComposerBanner.Actions>
       </ComposerBanner.Row>
-      <ComposerBanner.Scroll
+      <section
         data-request-scroll
-        className={`mt-2 overflow-y-auto border-t border-border ps-9 pt-2 sm:ps-8 text-base text-foreground ${stacked ? "min-h-16 max-h-[max(30dvh,4rem)] flex-1" : "min-h-0 flex-1"}`}
+        aria-label={t.conversation.planContent}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the plan independently.
+        tabIndex={0}
+        data-plan-scroll
+        className="mt-2 min-h-0 max-h-full flex-1 overflow-y-auto overscroll-contain border-t border-border ps-9 pt-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:ps-8"
       >
-        <section
-          aria-label={t.conversation.planContent}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the plan independently.
-          tabIndex={0}
-          data-plan-scroll
-          className="max-h-[min(24rem,40dvh)] overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-ring"
+        <Button
+          size="xs"
+          variant="ghost"
+          className="-ms-2 shrink-0 self-start"
+          aria-expanded={wordingOpen}
+          onClick={() => setWordingOpen(!wordingOpen)}
         >
-          <Button
-            size="xs"
-            variant="ghost"
-            className="-ms-2 shrink-0 self-start"
-            aria-expanded={wordingOpen}
-            onClick={() => setWordingOpen(!wordingOpen)}
-          >
-            {t.conversation.agentWording}
-            <ChevronDown className={wordingOpen ? "rotate-180" : ""} />
-          </Button>
-          {
-            <div hidden={!wordingOpen} className="shrink-0 text-xs text-muted-foreground">
-              <p>{request.title}</p>
-              {request.options.map((option) => (
-                <p key={option.optionId}>{option.name}</p>
-              ))}
-            </div>
-          }
-          <Markdown className="[&_[data-markdown-heading]]:my-2 [&_[data-markdown-heading=h1]]:text-base [&_[data-markdown-heading=h2]]:text-base [&_[data-markdown-heading=h3]]:text-base [&_:is(p,ul,ol,pre,blockquote,table)]:my-2">
-            {plan}
-          </Markdown>
-        </section>
-      </ComposerBanner.Scroll>
+          {t.conversation.agentWording}
+          <ChevronDown className={wordingOpen ? "rotate-180" : ""} />
+        </Button>
+        {
+          <div hidden={!wordingOpen} className="shrink-0 text-xs text-muted-foreground">
+            <p>{request.title}</p>
+            {request.options.map((option) => (
+              <p key={option.optionId}>{option.name}</p>
+            ))}
+          </div>
+        }
+        <Markdown className="[&_[data-markdown-heading]]:my-2 [&_[data-markdown-heading=h1]]:text-base [&_[data-markdown-heading=h2]]:text-base [&_[data-markdown-heading=h3]]:text-base [&_:is(p,ul,ol,pre,blockquote,table)]:my-2">
+          {plan}
+        </Markdown>
+      </section>
       <div
         data-composer-banner-revise
         data-request-actions

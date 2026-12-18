@@ -810,6 +810,7 @@ export const en = {
     minute: "min",
     hour: "h",
     thinking: "Thinking…",
+    runningCommand: (program: string) => `Running ${program}`,
     workingFor: (duration: string) => `Working for ${duration}`,
     elapsedSeconds: (seconds: number) => `${seconds}s`,
     elapsedMinutes: (minutes: number, seconds: string) => `${minutes}m ${seconds}s`,
@@ -831,6 +832,7 @@ export const en = {
     latest: "Jump to latest",
   },
   conversation: {
+    next: "Next",
     merged: (pr: string | undefined, commit: string) =>
       pr === undefined ? `Merged locally at ${commit}` : `Merged pull request #${pr} at ${commit}`,
     settingsAgentHint: "The agent is chosen per stage.",
@@ -844,6 +846,11 @@ export const en = {
     settingsApplied: "Applied",
     sequence: {
       pausedTitle: "Ticket sequence paused",
+      continueAll: (count: number) => `Continue ${count} tickets in order`,
+      continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
+      continueTicket: (number: string) => `Continue ticket ${number}`,
+      roundDone: (round: number) => `Round ${round} done`,
+      ticketDone: (ticket: string) => `Ticket ${ticket} done`,
       waitingTitle: "Waiting for your reply",
       withFix: (reason: string) =>
         `${reason} Fix the tickets' status or dependencies, then resume.`,
@@ -879,6 +886,15 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
+      approveAll: (count: number, agent: string) =>
+        `Approve and implement ${count} tickets in order · ${agent}`,
+      approveRound: (numbers: string, agent: string) =>
+        `Approve round · tickets ${numbers} · ${agent}`,
+      scopeLabel: "Ticket scope",
+      scopeAll: (count: number) => `All tickets (${count})`,
+      scopeRound: (numbers: string) => `This round (${numbers})`,
+      scopeTicket: (number: string) => `One ticket (${number})`,
+      executionOrder: "Execution order",
       startingFix: (count: number, agent: string) =>
         `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
       failedFix: (count: number, agent: string) =>
@@ -997,6 +1013,11 @@ export const en = {
       approvalFailed: "Could not approve the stage.",
       approved: (stage: string, next: string) => `Approved ${stage} → ${next}`,
     },
+    codexInputMessage: "Codex needs your input to continue.",
+    codexNone: "None of the above",
+    codexNoneDescription: "Provide a different answer in the note field.",
+    codexNote: "Additional answer or note",
+    codexRecommended: "Recommended",
     inputRequested: "Input requested",
     inputAnswered: "Input answered",
     inputExpired:
@@ -1035,6 +1056,8 @@ export const en = {
     revise: "Revise",
     revisePlaceholder: "Describe what should change…",
     plan: "Proposed plan",
+    collapsePlan: "Collapse plan",
+    expandPlan: "Expand plan",
     planContent: "Plan content",
     acceptedMemory: "Accepted memory proposal",
     rejectedMemory: "Rejected memory proposal",
@@ -1059,6 +1082,9 @@ export const en = {
     approvalShowDetails: "Show details",
     waitingYourAnswer: "Waiting for your answer",
     waitingAnswer: "Waiting for an answer",
+    permissionApprove: "Approve",
+    permissionMore: "More",
+    permissionAnswering: "Answering…",
     waitingApproval: "Waiting for approval",
     approvalCut: (count: number) =>
       `… ${count.toLocaleString()} characters in the middle are not shown. The text ends with:`,
@@ -1089,6 +1115,11 @@ export const en = {
     finishing: "Finishing…",
     developer: "You",
     reply: "Reply to the agent",
+    replyWaiting: (agent: string) => `${agent} is waiting for your reply`,
+    noTicketsYet: "No tickets yet",
+    viewFullMessage: "View full message",
+    replyMore: "More",
+    declineAndRedirect: (agent: string) => `Send a message to decline and redirect ${agent}`,
     replyPlaceholder: (agent: string) => `Reply to ${agent}…`,
     permissionReplyPlaceholder:
       "Answer the permission request above; replies are queued until then",

@@ -7,8 +7,8 @@
 import type { AgentProfile, StintEvent } from "@stintwork/core";
 import { useState } from "react";
 import { Shield } from "lucide-react";
-import { toast } from "sonner";
-import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
+import { useLanguage } from "./i18n/language";
+import { usePermissionAnswer } from "./work-item/timeline/usePermissionAnswer";
 import { PermissionDetails } from "./PermissionDetails";
 import { Button, InlineButton } from "./ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
@@ -64,46 +64,15 @@ function PermissionAnswerBinding({
 }: PermissionAnswerProps) {
   const { t } = useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
-  const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
-  const [error, setError] = useErrorText();
-
+  const {
+    state,
+    error,
+    answer: sendAnswer,
+  } = usePermissionAnswer(stintId, request, { notify, onError, onSuccess });
+  const sending = state === "answering";
   async function answer(optionId: string) {
-    setSending(true);
-    setError("");
-    onError?.("");
-    try {
-      const response = await fetch(
-        `/api/stints/${encodeURIComponent(stintId)}/permissions/${encodeURIComponent(request.requestId)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            optionId,
-            ...(request.attemptId ? { attemptId: request.attemptId } : {}),
-          }),
-        },
-      );
-      if (!response.ok) {
-        const body = await readResponseJson(response);
-        throw new CoreTextError(body, t.needsYou.permissionFailed);
-      }
-      setSubmitted(optionId);
-      onSuccess?.();
-      if (notify) toast.success(t.actionToast.permissionAnswered);
-    } catch (cause) {
-      if (notify) toast.error(t.actionToast.failed);
-      const reason =
-        cause instanceof CoreTextError && cause.reasonMessage !== undefined
-          ? cause
-          : cause instanceof Error
-            ? cause.message
-            : t.needsYou.permissionFailed;
-      if (onError) onError(reason);
-      else setError(reason);
-    } finally {
-      setSending(false);
-    }
+    if (await sendAnswer(optionId)) setSubmitted(optionId);
   }
 
   if (timeline) {

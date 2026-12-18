@@ -27,6 +27,7 @@ const samples: Record<string, unknown[][]> = {
   "coreText.gate.memoryPending": [[{ count: "1" }], [{ count: "2" }]],
   "coreText.gate.riskyPathsPending": [[{ count: "1" }], [{ count: "2" }]],
   "conversation.nextStart.findingCount": [[1], [3]],
+  "conversation.replyWaiting": [["Codex"]],
   "conversation.reviewRound.reviewing": [["Codex"]],
   "conversation.reviewRound.fixingManual": [
     [1, "Codex"],
@@ -45,6 +46,7 @@ const samples: Record<string, unknown[][]> = {
   "timeline.elapsedSeconds": [[59]],
   "timeline.elapsedMinutes": [[1, "01"]],
   "timeline.elapsedHours": [[1, "00"]],
+  "timeline.runningCommand": [["npm"]],
   "timeline.workingFor": [["1 min 14 s"]],
   "stints.stageSummary": [
     ["Clarify", "grill with docs"],
@@ -72,6 +74,11 @@ const samples: Record<string, unknown[][]> = {
   ],
   "conversation.memoryPending": [[1], [2]],
   "conversation.sequence.waiting": [["01"]],
+  "conversation.sequence.continueAll": [[3]],
+  "conversation.sequence.continueRound": [["01, 03"]],
+  "conversation.sequence.continueTicket": [["01"]],
+  "conversation.sequence.roundDone": [[1]],
+  "conversation.sequence.ticketDone": [["01"]],
   "conversation.sequence.ended": [["01"]],
   "conversation.sequence.failed": [["01"]],
   "conversation.sequence.startFailed": [["01"]],
@@ -84,6 +91,11 @@ const samples: Record<string, unknown[][]> = {
   "conversation.sequence.withFix": [["Ticket 03 is blocked by ticket 02."]],
   "conversation.nextStart.approve": [["Spec", "Codex"]],
   "conversation.nextStart.approveTicket": [[1, "Codex"]],
+  "conversation.nextStart.approveAll": [[3, "Codex"]],
+  "conversation.nextStart.approveRound": [["01, 03", "Codex"]],
+  "conversation.nextStart.scopeAll": [[3]],
+  "conversation.nextStart.scopeRound": [["01, 03"]],
+  "conversation.nextStart.scopeTicket": [["01"]],
   "conversation.nextStart.starting": [["Spec", "Codex"]],
   "conversation.nextStart.failed": [["Spec", "Codex"]],
   "conversation.nextStart.cause": [["Clarify"]],
@@ -106,6 +118,7 @@ const samples: Record<string, unknown[][]> = {
   "conversation.queued": [[1], [2]],
   "conversation.approvalCut": [[1]],
   "conversation.queuedCount": [[0], [1], [2]],
+  "conversation.declineAndRedirect": [["Codex"], ["Agent 原文"]],
   "conversation.replyPlaceholder": [["Codex"], ["Agent 原文"]],
   "conversation.startHint": [
     ["Clarify", "Codex"],
@@ -439,4 +452,21 @@ test("Antigravity readiness and login guidance is localized", () => {
   expect(zhCN.coreText["agent.antigravityVersion"]({ reason: "below-tested-range" })).toContain(
     "低于测试版本",
   );
+});
+
+test("pending permission labels are localized", () => {
+  expect([
+    en.conversation.waitingApproval,
+    en.conversation.decline,
+    en.conversation.permissionApprove,
+    en.conversation.permissionMore,
+    en.conversation.permissionAnswering,
+  ]).toEqual(["Waiting for approval", "Decline", "Approve", "More", "Answering…"]);
+  expect([
+    zhCN.conversation.waitingApproval,
+    zhCN.conversation.decline,
+    zhCN.conversation.permissionApprove,
+    zhCN.conversation.permissionMore,
+    zhCN.conversation.permissionAnswering,
+  ]).toEqual(["等待批准", "拒绝", "批准", "更多", "正在回答…"]);
 });

@@ -296,13 +296,18 @@ for (const language of ["en", "zh-CN"] as const)
           const dock = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
           const primary =
             state === "permission" || state === "long"
-              ? dock.getByRole("button", { name: t.conversation.approvalApprove, exact: true })
+              ? page
+                  .getByRole("region", { name: t.conversation.title })
+                  .locator("[data-permission-id]")
+                  .first()
+                  .getByRole("button", { name: t.conversation.permissionApprove, exact: true })
               : state === "plan"
                 ? dock.getByRole("button", { name: t.conversation.writeDocuments, exact: true })
                 : state === "question"
                   ? dock.getByRole("button", { name: t.conversation.submit, exact: true })
                   : stage.locator("[data-request-actions] button").last();
-          if (state === "plan") await primary.scrollIntoViewIfNeeded();
+          if (state === "plan" || state === "permission" || state === "long")
+            await primary.scrollIntoViewIfNeeded();
           await expect(primary).toBeVisible();
           const bounds = await primary.boundingBox();
           expect(
