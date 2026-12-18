@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Locator } from "@playwright/test";
-import { questionsFromSchema, summarizeStint, type Stint, type StintEvent } from "@stintwork/core";
-import { largeRequestFixture } from "./requests.fixture";
+import { expect, type Locator, test } from "@playwright/test";
+import { questionsFromSchema, type Stint, type StintEvent, summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
+import { largeRequestFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
+
 async function expectHittableInsideSection(control: Locator) {
   await expect(control).toBeEnabled();
   await expect
@@ -297,9 +298,7 @@ for (const language of ["en", "zh-CN"] as const)
           const primary =
             state === "permission" || state === "long"
               ? page
-                  .getByRole("region", { name: t.conversation.title })
-                  .locator("[data-permission-id]")
-                  .first()
+                  .locator("[data-permission-panel]")
                   .getByRole("button", { name: t.conversation.permissionApprove, exact: true })
               : state === "plan"
                 ? dock.getByRole("button", { name: t.conversation.writeDocuments, exact: true })

@@ -6,7 +6,7 @@ import { codexProfile } from "../../../agents/src/profiles";
 import { LanguageProvider } from "../i18n/language";
 import { recoveryPermission, recoveryStint } from "../recovery-test-fixtures";
 import { Composer } from "./Composer";
-import { PendingPermissionStep } from "./timeline/PendingPermissionStep";
+import { PermissionPanel } from "./requests/PermissionPanel";
 
 test("blocked recovery hides finishing and stop controls", () => {
   const stint = { ...recoveryStint("resuming"), waiting: false, finishing: true };
@@ -526,13 +526,18 @@ test("declines before sending and shares the pending state with the row", async 
   const stint = { ...recoveryStint("resumed"), events: [request], waiting: true };
   const view = render(
     <>
-      <PendingPermissionStep stintId={stint.id} request={request} agent="Codex" />
+      <PermissionPanel
+        stintId={stint.id}
+        request={request}
+        agent="Codex"
+        count={1}
+        events={stint.events}
+      />
       <Composer stint={stint} agent="Codex" />
     </>,
   );
   await userEvent.type(screen.getByRole("textbox"), "redirect{Enter}");
   expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(screen.getByText("Answering…")).toBeVisible();
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(fetcher).toHaveBeenCalledTimes(1);

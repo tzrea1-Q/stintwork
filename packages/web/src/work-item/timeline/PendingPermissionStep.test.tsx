@@ -3,6 +3,7 @@ import { foldStintLog, type Stint, type StintEvent } from "@stintwork/core";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { PermissionPanel } from "../requests/PermissionPanel";
 import { PendingPermissionStep } from "./PendingPermissionStep";
 import { Timeline } from "./Timeline";
 
@@ -29,14 +30,22 @@ afterEach(() => vi.unstubAllGlobals());
 test("approves the command with its allow-once option", async () => {
   const fetcher = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal("fetch", fetcher);
-  render(<PendingPermissionStep stintId="s" request={request} tool={tool} agent="Codex" />);
+  render(
+    <PermissionPanel
+      stintId="s"
+      request={request}
+      agent="Codex"
+      count={1}
+      events={[tool, request]}
+    />,
+  );
   expect(screen.getByText("npm test")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(fetcher).toHaveBeenCalledWith(
     "/api/stints/s/permissions/request",
     expect.objectContaining({ method: "POST", body: JSON.stringify({ optionId: "yes" }) }),
   );
-  expect(await screen.findByRole("status")).toHaveTextContent("Answered");
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 test("shows an answer failure and permits retry", async () => {
@@ -47,7 +56,15 @@ test("shows an answer failure and permits retry", async () => {
       text: async () => JSON.stringify({ reason: "Denied by server" }),
     }),
   );
-  render(<PendingPermissionStep stintId="s" request={request} tool={tool} agent="Codex" />);
+  render(
+    <PermissionPanel
+      stintId="s"
+      request={request}
+      agent="Codex"
+      count={1}
+      events={[tool, request]}
+    />,
+  );
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Denied by server");
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
@@ -98,62 +115,51 @@ test("answered permissions settle inside the tool entry", async () => {
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
-test.each(["empty", "focused", "draft"] as const)(
-  "scrolls on arrival and respects a %s composer",
-  (mode) => {
-    const composer = document.createElement("textarea");
-    composer.dataset.composerReply = "";
-    composer.value = mode === "draft" ? "draft" : "";
-    document.body.appendChild(composer);
-    if (mode === "focused") composer.focus();
-    const scroll = vi.fn();
-    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
-    Object.defineProperty(Element.prototype, "scrollIntoView", {
-      value: scroll,
-      configurable: true,
-    });
-    const view = render(
-      <PendingPermissionStep stintId="s" request={request} tool={tool} agent="Codex" arrived />,
-    );
-    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
-    if (mode === "empty") expect(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
-    else expect(screen.getByRole("button", { name: "Approve" })).not.toHaveFocus();
-    view.unmount();
-    composer.remove();
-    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
-  },
-);
+test("the timeline link focuses the docked approval", async () => {
+  render(
+    <>
+      <PendingPermissionStep stintId="s" request={request} tool={tool} agent="Codex" />
+      <PermissionPanel
+        stintId="s"
+        request={request}
+        agent="Codex"
+        count={1}
+        events={[tool, request]}
+      />
+    </>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Waiting for approval" }));
+  expect(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
+});
 
-test.each(["initial", "reconnecting", "focused", "dialog"] as const)(
-  "does not steal focus on %s",
+test.each(["focused", "dialog", "reconnecting"] as const)(
+  "panel does not steal focus when %s",
   (condition) => {
-    const composer = document.createElement("textarea");
-    composer.dataset.composerReply = "";
-    document.body.appendChild(composer);
     const control = document.createElement("button");
     document.body.appendChild(control);
-    if (condition === "focused") control.focus();
+    control.focus();
     const dialog = document.createElement("div");
     if (condition === "dialog") {
       dialog.setAttribute("role", "dialog");
-      dialog.dataset.state = "open";
       document.body.appendChild(dialog);
     }
     const view = render(
-      <PendingPermissionStep
+      <PermissionPanel
         stintId="s"
         request={{ ...request, binding: condition === "reconnecting" ? "reconnecting" : "live" }}
-        tool={tool}
         agent="Codex"
-        arrived={condition !== "initial"}
+        count={1}
+        events={[]}
       />,
     );
-    expect(screen.getByRole("button", { name: "Approve" })).not.toHaveFocus();
+    expect(control).toHaveFocus();
     if (condition === "reconnecting")
-      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
     view.unmount();
     control.remove();
-    composer.remove();
     dialog.remove();
   },
 );

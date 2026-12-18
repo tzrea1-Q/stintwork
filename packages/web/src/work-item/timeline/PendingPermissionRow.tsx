@@ -4,8 +4,8 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingApprovalActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ApprovalText.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import type { Ref } from "react";
 import { Clock, File, SquareTerminal, Wrench } from "lucide-react";
+import type { Ref } from "react";
 import { useLanguage } from "../../i18n/language";
 import {
   DropdownMenu,
@@ -68,13 +68,27 @@ export function PendingPermissionRow({
         </span>
       </div>
       <div className="ml-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-(length:--conversation-row-font-size)">
-        <span className="inline-flex items-center gap-1 text-attention-foreground">
+        <button
+          type="button"
+          disabled={unavailable}
+          aria-busy={busy}
+          className="inline-flex items-center gap-1 text-attention-foreground hover:underline"
+          onClick={() => {
+            const target = document.querySelector<HTMLButtonElement>(
+              "[data-permission-panel] [data-permission-primary]",
+            );
+            target?.scrollIntoView?.({ block: "nearest" });
+            target?.focus({ preventScroll: true });
+          }}
+        >
           <Clock aria-hidden="true" className="size-3" />
           {busy ? t.conversation.permissionAnswering : t.conversation.waitingApproval}
-        </span>
-        <span aria-hidden="true" className="text-muted-foreground">
-          ·
-        </span>
+        </button>
+        {options.length > 0 && (
+          <span aria-hidden="true" className="text-muted-foreground">
+            ·
+          </span>
+        )}
         {decline && (
           <button
             type="button"

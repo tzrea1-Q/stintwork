@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, type Page } from "@playwright/test";
-import { questionsFromSchema, summarizeStint, type StintEvent } from "@stintwork/core";
+import { questionsFromSchema, type StintEvent, summarizeStint } from "@stintwork/core";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../src/recovery-test-fixtures";
 import { stubLanguagePreference } from "./support/language-preference";
 
-type State = "permission" | "question" | "plan" | "three-requests" | "more" | "answered";
+type State =
+  | "permission"
+  | "question"
+  | "plan"
+  | "three-requests"
+  | "more"
+  | "answered"
+  | "walkthrough";
 const command = "printf request-dock-check";
 const permission = (id: string) => ({
   ...recoveryPermission("live"),
@@ -50,6 +57,27 @@ export async function setup(page: Page, state: State, language: "en" | "zh-CN") 
         : state === "three-requests"
           ? [first, permission("second"), permission("third")]
           : [first];
+  if (state === "walkthrough") {
+    first.details = JSON.stringify({
+      rawInput: {
+        cwd: "/repo/worktree",
+        command:
+          "cd packages/web && PLAYWRIGHT_PORT=49174 node_modules/.bin/playwright test --workers=2 --reporter=list --output=coverage/e2e/ct04-first review-gate-blockers.spec.ts dialogs.spec.ts -g 'Review blockers failed-checks|review: loading' > /private/tmp/ct04-e2e.log 2>&1; tail -15 /private/tmp/ct04-e2e.log",
+      },
+    });
+    first.options = [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+      {
+        optionId: "accept_execpolicy_amendment",
+        name: "Always allow `cd packages/web`",
+        kind: "allow_always",
+      },
+      { optionId: "cancel", name: "Cancel", kind: "reject_once" },
+    ];
+    events.push(permission("second"));
+    for (let i = 0; i < 30; i++)
+      events.unshift({ type: "message", id: `history-${i}`, text: `History ${i}` });
+  }
   if (state === "answered")
     events.push(
       {

@@ -102,7 +102,9 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(messageBox.y - (groupBox.y + groupBox.height)).toBeGreaterThanOrEqual(7);
         expect(chevronBox.x - (labelBox.x + labelBox.width)).toBeLessThanOrEqual(5);
         await expect(
-          permission.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+          page
+            .locator("[data-permission-panel]")
+            .getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeVisible();
         await expect(group).toHaveCSS("border-bottom-width", "1px");
         await expect(permission).toHaveCSS("border-bottom-width", "0px");
