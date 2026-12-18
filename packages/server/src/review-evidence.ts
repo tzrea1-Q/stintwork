@@ -69,6 +69,7 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
         .map((item) => `refs/heads/stintwork/${item.slug}`),
     ]);
     const main = refs.get("refs/heads/main");
+    let checkHistory: ReturnType<typeof checks.history> | undefined;
     for (const item of snapshot.workItems) {
       if (
         snapshot.setup.tracker === "github-issues" &&
@@ -78,7 +79,8 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
       const path = project.worktreePaths.get(item.slug);
       if (path) item.worktreePath = path;
       try {
-        Object.assign(item, checks.evidence(item.slug));
+        checkHistory ??= checks.history();
+        Object.assign(item, checks.evidence(item.slug, checkHistory));
         item.checkCommands = checks.commands();
         if (item.pullRequest)
           item.pullRequestChecks = readPullRequestChecks(root, item.pullRequest);
@@ -91,7 +93,7 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
               ? []
               : key && cached?.key === key
                 ? cached.paths
-                : branchRiskyPaths(root, item.slug);
+                : branchRiskyPaths(root, item.slug, main && branch ? { main, branch } : undefined);
           if (!item.merged && key) riskyCache.set(item.slug, { key, paths: item.riskyPaths });
           item.headCommit =
             item.merged?.commit ??

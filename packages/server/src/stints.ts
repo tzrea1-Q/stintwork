@@ -2046,6 +2046,7 @@ export function addStintRoutes(
       intent = transitionStartIntent(intent, { type: "reserve", attemptId: intent.startId });
       writeStartIntent(root, intent);
       refresh();
+      await yieldImmediate();
       dispatchStart(intent);
       return context.json({
         steps: progress.steps,
@@ -3930,6 +3931,7 @@ export function addStintRoutes(
       );
       await yieldImmediate();
       refresh();
+      await yieldImmediate();
       if ("reason" in result)
         return context.json(
           coreTextWire({ reason: result.reason }),
