@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  type AgentLauncher,
   antigravityProfile,
   createAgentLauncher,
   createAntigravityAgent,
   refreshAgentAvailability,
-  type AgentLauncher,
 } from "./index.js";
 import { createFakeAgentLauncher, sourceNodeArgs } from "./testing.js";
 
@@ -161,7 +161,7 @@ test("authentication failure directs the developer to agy", async () => {
 test.each([
   ["ask", "default"],
   ["edit-freely", "default"],
-  ["autonomous", "default"],
+  ["autonomous", "accept-edits"],
 ] as const)("%s selects %s", async (permissionLevel, mode) => {
   const { cwd } = await fixture();
   const stint = createFakeAgentLauncher([{ type: "expect-mode", mode }], [], {

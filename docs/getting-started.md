@@ -83,7 +83,7 @@ In the Clarify section, choose **Start stint** to preview the brief. It includes
 
 - **Ask:** Stintwork asks you to decide permission requests it receives.
 - **Edit freely:** the default. Eligible worktree edits and safe commands are answered automatically; other requests need your answer.
-- **Autonomous:** eligible worktree edits and commands are answered automatically.
+- **Autonomous:** the agent can change files outside the worktree and use the network without asking. Stintwork automatically answers permission requests with allow once when available. Each work item still has its own worktree and checkpoint commits.
 
 These levels depend on the agent's capabilities. They are not an independent security boundary. In particular, Codex can execute commands without sending a permission request. Stintwork can only decide requests the agent sends.
 

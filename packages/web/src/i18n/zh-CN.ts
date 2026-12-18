@@ -1136,7 +1136,7 @@ export const zhCN: Catalog = {
       permissionDescriptions: {
         ask: "更改和命令前先询问。",
         "edit-freely": "自由编辑和安全命令，其他操作先询问。",
-        autonomous: "常规操作无需询问。",
+        autonomous: "无需询问。Agent 可以修改工作区外的文件并联网。",
       },
       favourites: "收藏",
       favourite: "添加收藏",

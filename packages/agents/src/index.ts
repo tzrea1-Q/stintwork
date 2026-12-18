@@ -502,6 +502,7 @@ export function createAgentLauncher(
             let response: RequestPermissionResponse;
             try {
               if (
+                policy.autoAnswer !== "autonomous" &&
                 profile.id === "antigravity" &&
                 request.options.some(
                   (option) =>
@@ -521,6 +522,8 @@ export function createAgentLauncher(
                 rechecking = false,
               ): Promise<(typeof request.options)[number] | null | false | undefined> => {
                 const currentPolicy = policy;
+                if (currentPolicy.autoAnswer === "autonomous")
+                  return request.options.find((option) => option.kind === "allow_once");
                 const temporaryRoot = tmpdir();
                 const resolvedTemporaryRoot = await realpath(temporaryRoot).catch(
                   () => temporaryRoot,
@@ -772,7 +775,6 @@ export function createAgentLauncher(
           // Synchronous persistence is part of opening the session, before even mode setup.
           onSession?.(acpId);
           if (policy.mode !== null) {
-            // permissionPolicy keeps Codex autonomous in workspace-write; Stintwork approves requests.
             const mode = policy.mode;
             const option =
               configOptions.find((entry) => entry.category === "mode" && entry.type === "select") ??

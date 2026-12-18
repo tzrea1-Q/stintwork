@@ -1156,7 +1156,8 @@ export const en = {
       permissionDescriptions: {
         ask: "Ask before changes and commands.",
         "edit-freely": "Edits and safe commands; ask otherwise.",
-        autonomous: "Routine actions without asking.",
+        autonomous:
+          "Works without asking. The agent can change files outside the worktree and use the network.",
       },
       favourites: "Favourites",
       favourite: "Add to favourites",

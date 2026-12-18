@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
-import { stintSettings, type Stint } from "@stintwork/core";
+import { type Stint, stintSettings } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -50,7 +50,7 @@ test("conversation replies, finish, stop and failure through project actions", a
       [
         { type: "expect-prompt", includes: "Early" },
         { type: "expect-prompt", includes: "Simplified Chinese" },
-        { type: "expect-mode", mode: "workspace-write" },
+        { type: "expect-mode", mode: "agent-full-access" },
         {
           type: "permission",
           toolCall: {
@@ -103,12 +103,13 @@ test("conversation replies, finish, stop and failure through project actions", a
     });
   const read = async (id: string): Promise<Stint> =>
     (await (await project.app.request(`/api/stints/${id}`)).json()).stint;
-  const start = async () => {
+  const start = async (permissionLevel?: "ask") => {
     const response = await post("/api/stints", {
       workItem: "first",
       ticket: 1,
       agent: "codex",
       conversational: true,
+      ...(permissionLevel ? { permissionLevel } : {}),
     });
     expect(response.status).toBe(201);
     return (await response.json()).stint as Stint;
@@ -270,7 +271,7 @@ test("conversation replies, finish, stop and failure through project actions", a
       .poll(async () => (await read(clean.id)).status, { timeout: 10000 })
       .toBe("finished");
     expect((await read(clean.id)).checkpointCommit).toBe(head);
-    const permission = await start();
+    const permission = await start("ask");
     await expect
       .poll(
         async () =>

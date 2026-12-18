@@ -360,7 +360,7 @@ Accepted by the maintainer on 2026-12-08. The evidence is in [conversation-surfa
 
 1. **Stage without `workflow.yaml`:** infer it from the files, show it as inferred, and write `workflow.yaml` the first time the developer acts on the work item.
 2. **`.scratch/` is committed.** It is the project record (ADR 0001).
-3. **Permission levels:** *Ask* (every edit and command), *Edit freely* (edits in the worktree without asking, ask before commands outside a safe list), and *Autonomous* (anything inside the worktree). **Edit freely is the default.** Each agent gets a mapping table in M3.
+3. **Permission levels:** *Ask* (every edit and command), *Edit freely* (edits in the worktree without asking, ask before commands outside a safe list), and *Autonomous* (full access, including files outside the worktree and network access without asking; see [ADR 0037](adr/0037-autonomous-means-full-access.md)). **Edit freely is the default.** Each agent gets a mapping table in M3.
 4. **Gate approvals are recorded in `workflow.yaml`** (who, when, at which commit), so specs and tickets stay in mattpocock's format.
 5. **Node 22+ and pnpm**, matching PagePilot and the prototype.
 
