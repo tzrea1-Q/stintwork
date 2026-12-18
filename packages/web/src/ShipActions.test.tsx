@@ -258,6 +258,7 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
   const finding = screen.getByRole("article", { name: "Kept finding" });
   expect(finding).toHaveTextContent("Finding explanation");
   expect(finding).toHaveTextContent("History verified");
+  await user.click(screen.getByRole("button", { name: "Command and output: Test" }));
   expect(screen.getByRole("list", { name: "Latest checks" })).toHaveTextContent("passed output");
   expect(screen.queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Run checks" })).not.toBeInTheDocument();

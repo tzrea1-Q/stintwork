@@ -354,6 +354,9 @@ test("Chinese checks translate stale evidence and keep command names, commands a
       <ChecksPanel item={workItem} />
     </LanguageProvider>,
   );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "命令及输出：Test name 原文" }));
   const output = await screen.findByRole("log", { name: "输出：Test name 原文" });
   expect(output).toHaveTextContent(result.outputExcerpt);
   expect(screen.getByText(command.command)).toBeInTheDocument();

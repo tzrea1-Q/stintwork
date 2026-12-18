@@ -99,7 +99,11 @@ export function createChecks(
         const entry: unknown = JSON.parse(line);
         if (isCheckExecution(entry)) latest = entry;
       }
-      if (latest) executions.push(latest);
+      if (latest) {
+        // Older logs carry the execution identity only on the enclosing record.
+        for (const result of latest.results) result.executionId = latest.id;
+        executions.push(latest);
+      }
     }
     return executions.sort((first, second) => first.startedAt.localeCompare(second.startedAt));
   }
@@ -113,35 +117,41 @@ export function createChecks(
     }
     return { checks: latestCheckResults(executions), checkExecution: current ?? null };
   }
-  function output(slug: string, name: string, commit: string) {
-    const execution = history()
-      .reverse()
-      .find(
-        (entry) =>
-          entry.workItem === slug &&
-          entry.commit === commit &&
-          entry.results.some((result) => result.name === name),
-      );
-    if (!execution) return undefined;
+  function output(slug: string, name: string, commit: string, id?: string) {
+    const matches = history().filter(
+      (entry) =>
+        (id === undefined || entry.id === id) &&
+        entry.workItem === slug &&
+        entry.commit === commit &&
+        entry.results.some((result) => result.name === name),
+    );
+    // A legacy request without an execution ID is safe only for a unique match.
+    if (matches.length !== 1) return undefined;
+    const execution = matches[0];
     const log = readRegular(root, `.stintwork/local/checks/${execution.id}.jsonl`);
     if (log === undefined) return undefined;
-    return log
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        const entry: unknown = JSON.parse(line);
-        return entry &&
-          typeof entry === "object" &&
-          "type" in entry &&
-          entry.type === "output" &&
-          "name" in entry &&
-          entry.name === name &&
-          "text" in entry &&
-          typeof entry.text === "string"
-          ? [entry.text]
-          : [];
-      })
-      .join("");
+    const chunks: string[] = [];
+    for (const line of log.split("\n").filter(Boolean)) {
+      const entry: unknown = JSON.parse(line);
+      if (isCheckExecution(entry)) {
+        if (entry.id !== execution.id || entry.workItem !== slug || entry.commit !== commit)
+          return undefined;
+        // Resuming a cancelled check reuses its execution file.
+        if (entry.results.some((result) => result.name === name && result.status === "pending"))
+          chunks.length = 0;
+      } else if (
+        entry &&
+        typeof entry === "object" &&
+        "type" in entry &&
+        entry.type === "output" &&
+        "name" in entry &&
+        entry.name === name &&
+        "text" in entry &&
+        typeof entry.text === "string"
+      )
+        chunks.push(entry.text);
+    }
+    return chunks.join("");
   }
   function recover() {
     for (const execution of history()) {
@@ -182,14 +192,17 @@ export function createChecks(
       previous.results.every((result) => result.status === "passed" || result.status === "failed")
     )
       return previous;
+    const id = resume?.id ?? randomUUID();
     const execution: CheckExecution = previous ?? {
-      id: resume?.id ?? randomUUID(),
+      id,
       workItem: slug,
       commit,
       startedAt: new Date().toISOString(),
       endedAt: null,
       results: configured.map((command) => ({
         ...command,
+        executionId: id,
+        outputLength: 0,
         commit,
         status: "pending",
         durationMs: 0,
@@ -200,7 +213,12 @@ export function createChecks(
     if (previous) {
       execution.endedAt = null;
       for (const result of execution.results)
-        if (result.status === "cancelled" || result.status === "running") result.status = "pending";
+        if (result.status === "cancelled" || result.status === "running") {
+          result.status = "pending";
+          result.durationMs = 0;
+          result.outputExcerpt = "";
+          result.outputLength = 0;
+        }
       appendFileSync(path, `${JSON.stringify(execution)}\n`);
     } else writeFileSync(path, `${JSON.stringify(execution)}\n`, { flag: "wx", mode: 0o600 });
     let cancelled = false;
@@ -256,6 +274,7 @@ export function createChecks(
           });
           let outputError: unknown;
           const output = (text: string) => {
+            result.outputLength = (result.outputLength ?? 0) + text.length;
             result.outputExcerpt = (result.outputExcerpt + text).slice(-excerptLimit);
             try {
               appendFileSync(
@@ -413,7 +432,7 @@ export function addCheckRoutes(
     if (!name || !commit || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(commit))
       return context.text("Invalid check", 400);
     try {
-      const text = checks.output(slug, name, commit);
+      const text = checks.output(slug, name, commit, context.req.query("execution"));
       if (text === undefined) return context.text("Check output not found", 404);
       context.header("X-Content-Type-Options", "nosniff");
       return context.text(text);

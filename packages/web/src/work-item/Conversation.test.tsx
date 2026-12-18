@@ -951,12 +951,15 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
   expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
-  expect(within(conversation).getByText(/Tests · failed · Stale/)).toBeVisible();
-  expect(within(conversation).getByText("10 ms")).toBeVisible();
-  expect(within(conversation).getByText("failed")).toBeVisible();
-  expect(within(conversation).getByRole("link", { name: "Full output: Tests" })).toHaveAttribute(
-    "href",
-    expect.stringContaining("/checks/output?"),
+  const checks = within(conversation).getByRole("list", { name: "Latest checks" });
+  expect(checks).toHaveTextContent("Tests");
+  expect(checks).toHaveTextContent("Stale");
+  expect(checks).toHaveTextContent("abc");
+  expect(checks).toHaveTextContent("10 ms");
+  expect(checks).toHaveTextContent("Output excerpt");
+  expect(within(checks).getByRole("button", { name: "Command and output: Tests" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
   const user = (await import("@testing-library/user-event")).default.setup();
   expect(within(conversation).queryByText("Fix handoff text")).toBeNull();

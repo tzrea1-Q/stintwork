@@ -21,6 +21,7 @@ const samples: Record<string, unknown[][]> = {
   ],
   "conversation.visit.stints": [[1], [2]],
   "review.findings.sendBack": [["Finding"]],
+  "review.checks.exited": [["7"]],
   "review.checks.fullOutput": [["Test"]],
   "conversation.closeStage.approvalBlocked": [["Finding"]],
   "conversation.closeStage.metConditions": [[1], [2]],

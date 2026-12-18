@@ -180,6 +180,40 @@ test("configured shell commands replace defaults; failures and bounded excerpts 
   ).toBe(404);
 });
 
+test("same-commit reruns keep the latest result and its own output across refresh", async () => {
+  const { tracked, create } = await fixture(
+    `checks:
+  - name: Test
+    command: node -e "const fs=require('node:fs'); if(fs.existsSync('order.txt')) console.log('second 原文'); else { fs.writeFileSync('order.txt',''); console.log('first'); process.exitCode=1 }"
+`,
+  );
+  const first = await start(tracked.project);
+  expect((await finished(tracked.project)).checks[0]).toMatchObject({
+    status: "failed",
+    executionId: first.id,
+  });
+  const second = await start(tracked.project);
+  expect(second.commit).toBe(first.commit);
+  const latest = await finished(tracked.project);
+  expect(latest.checks).toEqual([
+    expect.objectContaining({
+      status: "passed",
+      executionId: second.id,
+      outputLength: "second 原文\n".length,
+      outputExcerpt: "second 原文\n",
+    }),
+  ]);
+  await tracked.project.stop();
+  tracked.project = create();
+  expect((await state(tracked.project)).checks).toEqual(latest.checks);
+  const url = `${endpoint}/output?name=Test&commit=${second.commit}`;
+  const output = (id: string) => tracked.project.app.request(`${url}&execution=${id}`);
+  expect(await (await output(second.id)).text()).toBe("second 原文\n");
+  expect(await (await output(first.id)).text()).toBe("first\n");
+  expect((await output("missing")).status).toBe(404);
+  expect((await tracked.project.app.request(url)).status).toBe(404);
+});
+
 test("default discovery honours the root package manager and only the root's present scripts", async () => {
   const { root, tracked } = await fixture();
   for (const manager of ["pnpm", "yarn", "npm"]) {

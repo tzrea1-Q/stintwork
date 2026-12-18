@@ -8,7 +8,6 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
-  evidenceStale,
   pendingStintPermissions,
   pendingStintQuestions,
   type MergeRecord,
@@ -19,6 +18,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
+import { LatestChecks } from "../LatestChecks";
 import { HandoffCard } from "../HandoffCard";
 import { FindingCard, FindingsRail, reviewFindings } from "../ReviewFindings";
 import {
@@ -823,32 +823,8 @@ export function Conversation({
                 current={index === visits.length - 1 && visit.stage === item.stage}
               />
             ))}
-            {!!item.checks?.length && (
-              <ol>
-                {item.checks.map((check) => (
-                  <li key={check.name} className="py-2 text-sm text-muted-foreground">
-                    {check.name} · {t.review.checks.statuses[check.status]}
-                    {evidenceStale(item, check.commit) ? t.review.checks.stale : ""}
-                    {" · "}
-                    <span>{t.review.checks.duration(check.durationMs)}</span>
-                    {check.status === "failed" && (
-                      <>
-                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
-                          {check.outputExcerpt.split("\n").slice(-10).join("\n")}
-                        </pre>
-                        <a
-                          className="underline"
-                          href={`/api/work-items/${encodeURIComponent(item.slug)}/checks/output?name=${encodeURIComponent(check.name)}&commit=${encodeURIComponent(check.commit)}`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {t.review.checks.fullOutput(check.name)}
-                        </a>
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ol>
+            {(!!item.checks?.length || state.stage?.gate === "evidence") && (
+              <LatestChecks item={item} />
             )}
             {!segments.length && !item.merged && (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
