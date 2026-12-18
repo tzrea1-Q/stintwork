@@ -428,6 +428,7 @@ for (const language of ["en", "zh-CN"] as const) {
       running.events = events;
       await expect(live.getByText("Opening message")).toBeVisible();
       await expect(live.getByText("Closing message")).toBeVisible();
+      await live.locator("[data-work-group] > button").first().click();
       const summary = live.getByRole("button", { name: "Thinking here", exact: true });
       await summary.focus();
       await page.keyboard.press("Enter");

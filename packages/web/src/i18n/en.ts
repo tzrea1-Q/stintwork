@@ -816,6 +816,7 @@ export const en = {
     elapsedMinutes: (minutes: number, seconds: string) => `${minutes}m ${seconds}s`,
     elapsedHours: (hours: number, minutes: string) => `${hours}h ${minutes}m`,
     liveAction: "Working…",
+    showRunSteps: (count: number) => `Show this run’s ${count} ${count === 1 ? "step" : "steps"}`,
     readingFile: (path: string) => `Reading ${path}`,
     readFile: (path: string) => `Read ${path}`,
     ready: (agent: string) => `${agent} ready`,

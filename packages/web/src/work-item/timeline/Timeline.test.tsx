@@ -124,7 +124,11 @@ test("finished work has one collapsed header with its time and accessible summar
       <Timeline stint={current} renderEvent={() => null} />
     </LanguageProvider>,
   );
-  expect(screen.getByRole("button", { name: "echo one" })).toBeVisible();
+  const liveToggle = screen.getByRole("button", { name: "Show this run’s 2 steps" });
+  fireEvent.click(liveToggle);
+  expect(liveToggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "echo two" })).toBeVisible();
+  fireEvent.click(liveToggle);
   view.rerender(
     <LanguageProvider>
       <Timeline
@@ -139,7 +143,7 @@ test("finished work has one collapsed header with its time and accessible summar
   expect(header.querySelector("time")).toHaveClass("ml-auto", "text-muted-foreground");
   expect(header.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T10:00:05Z");
   fireEvent.click(header);
+  fireEvent.click(screen.getByRole("button", { name: "Ran 2 commands" }));
   expect(screen.getByRole("button", { name: "echo one" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Ran 2 commands" })).toBeNull();
   localStorage.removeItem("stintwork.language");
 });

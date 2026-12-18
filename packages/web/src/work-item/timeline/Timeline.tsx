@@ -6,27 +6,32 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/TimelineWorkEntryRow.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  type AgentProfile,
+  isPermissionLevel,
   pendingStintPermissions,
   pendingStintQuestions,
-  isPermissionLevel,
   permissionPlanDetails,
-  settingOption,
-  stintConfigOptions,
-  type AgentProfile,
   type Stint,
   type StintEvent,
+  settingOption,
+  stintConfigOptions,
 } from "@stintwork/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { Eye } from "lucide-react";
+import { Brain, ChevronRight, Eye, FilePenLine, Terminal, Wrench, X } from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
-import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
-import { QuestionEntry, WorkEntry } from "./WorkEntry";
 import { PendingPermissionStep } from "./PendingPermissionStep";
-import { summarizeToolGroup } from "./summary";
+import { deriveTimelineRows, type TimelineRow } from "./rows";
+import {
+  formatToolGroupSummary,
+  liveThoughtLine,
+  liveWorkEntryLabel,
+  summarizeToolGroup,
+} from "./summary";
+import { QuestionEntry, WorkEntry } from "./WorkEntry";
 
 export function Timeline({
   stint,
@@ -46,6 +51,17 @@ export function Timeline({
   ) => ReactNode;
 }) {
   const { t } = useLanguage();
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restore the anchor after a group toggle.
+  useLayoutEffect(() => {
+    if (!anchor.current) return;
+    const { element, top } = anchor.current;
+    let parent = element.parentElement;
+    while (parent && parent.scrollHeight <= parent.clientHeight) parent = parent.parentElement;
+    if (parent) parent.scrollTop += element.getBoundingClientRect().top - top;
+    anchor.current = null;
+  }, [expandedGroups]);
   const [catalogOptions, setCatalogOptions] = useState<ReturnType<typeof stintConfigOptions>>([]);
   const hasSettings = stint.events.some(
     (event) =>
@@ -88,6 +104,7 @@ export function Timeline({
   });
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
+    expandedGroups,
   );
   const renderRow = (
     row: TimelineRow,
@@ -321,13 +338,17 @@ export function Timeline({
       (event) =>
         !(event.type === "tool_call" && event.kind === "edit" && editedTools.has(event.toolCallId)),
     );
-    if (visibleEntries.length === 1 && visibleEntries[0].type !== "thought")
+    if (
+      row.kind === "work-single" &&
+      visibleEntries.length === 1 &&
+      visibleEntries[0].type !== "thought"
+    )
       return (
         <WorkEntry
           key={`work:${key}`}
           event={visibleEntries[0]}
           finished={finished}
-          live={row.kind === "work-live"}
+          live={false}
           worktreePath={stint.worktree.path}
         />
       );
@@ -412,16 +433,82 @@ export function Timeline({
         i++;
       }
     }
+    if (row.kind === "work-single") return <Fragment key={`work:${key}`}>{rendered}</Fragment>;
+    const latest = row.latestInProgress ?? row.events[row.events.length - 1];
+    const summary = formatToolGroupSummary(row.summary, t);
+    const label =
+      row.kind === "work-live"
+        ? latest.type === "thought"
+          ? liveThoughtLine(latest.text)
+          : liveWorkEntryLabel(latest, stint.worktree.path, t)
+        : summary;
+    const displayLabel =
+      row.kind === "work-live" &&
+      latest.type === "tool_call" &&
+      latest.kind === "execute" &&
+      latest.command &&
+      latest.status === "in_progress"
+        ? t.timeline.runningCommand(latest.command.trim().split(/\s+/)[0])
+        : label;
+    const Icon =
+      row.summary.iconKind === "execute"
+        ? Terminal
+        : row.summary.iconKind === "read"
+          ? Eye
+          : row.summary.iconKind === "edit"
+            ? FilePenLine
+            : row.summary.iconKind === "reasoning"
+              ? Brain
+              : Wrench;
     return (
-      <Fragment key={`work:${key}`}>
-        {entries.length > 1 ? (
-          <div className="flex max-h-[min(18rem,50dvh)] flex-col gap-(--conversation-row-gap) overflow-y-auto">
-            {rendered}
-          </div>
-        ) : (
-          rendered
+      <div key={row.groupId} className="min-w-0" data-work-group>
+        <button
+          type="button"
+          aria-expanded={row.expanded}
+          aria-label={
+            row.kind === "work-live"
+              ? t.timeline.showRunSteps(row.events.length)
+              : row.hasFailure
+                ? `${label}, ${t.stints.statuses.failed}`
+                : label
+          }
+          onClick={(event) => {
+            anchor.current = {
+              element: event.currentTarget,
+              top: event.currentTarget.getBoundingClientRect().top,
+            };
+            setExpandedGroups((previous) => {
+              const next = new Set(previous);
+              if (next.has(row.groupId)) next.delete(row.groupId);
+              else next.add(row.groupId);
+              return next;
+            });
+          }}
+          className="flex min-h-(--conversation-row-height) w-full min-w-0 items-center gap-2 rounded-sm text-left text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Icon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate" data-truncate title={displayLabel}>
+            {displayLabel}
+          </span>
+          {row.kind === "work-live" && row.latestInProgress && (
+            <span className="shrink-0 animate-pulse" aria-hidden="true">
+              ●
+            </span>
+          )}
+          {row.hasFailure && (
+            <span role="img" aria-label={t.stints.statuses.failed}>
+              <X className="size-4 shrink-0 text-destructive" />
+            </span>
+          )}
+          <ChevronRight
+            aria-hidden="true"
+            className={`size-3 shrink-0 ${row.expanded ? "rotate-90" : ""}`}
+          />
+        </button>
+        {row.expanded && (
+          <div className="flex flex-col gap-(--conversation-row-gap)">{rendered}</div>
         )}
-      </Fragment>
+      </div>
     );
   };
   return (
