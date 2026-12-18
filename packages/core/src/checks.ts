@@ -13,6 +13,7 @@ export type CheckResult = CheckCommand & {
 export type CheckExecution = {
   id: string;
   workItem: string;
+  fixStintId?: string;
   commit: string;
   startedAt: string;
   endedAt: string | null;
@@ -33,6 +34,8 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
   return (
     typeof execution.id === "string" &&
     /^[a-f\d-]{36}$/i.test(execution.id) &&
+    (execution.fixStintId === undefined ||
+      (typeof execution.fixStintId === "string" && !!execution.fixStintId.trim())) &&
     typeof execution.workItem === "string" &&
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(execution.workItem) &&
     typeof execution.commit === "string" &&

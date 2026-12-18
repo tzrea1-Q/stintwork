@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type CheckResult, evidenceStale, type ProjectSnapshot } from "@stintwork/core";
+import {
+  type CheckCommand,
+  type CheckResult,
+  evidenceStale,
+  type ProjectSnapshot,
+} from "@stintwork/core";
 import { useEffect, useState } from "react";
 import { en, type Catalog } from "./i18n/en";
 import { useLanguage } from "./i18n/language";
@@ -116,74 +121,90 @@ export function LatestChecks({ item }: { item: Item }) {
       )}
       {checkCommands?.length === 0 && <p>{copy.notConfigured}</p>}
       {total > 0 && !checks.length && <p>{copy.noEvidence}</p>}
-      <ul aria-label={copy.latest} className="divide-y divide-border">
-        {rows.map(({ command, result, configured }) => {
-          const status = result?.status ?? "notRun";
-          const stale = result && evidenceStale(item, result.commit);
-          const failed = status === "failed";
-          const passing = status === "passed" && configured && !stale;
-          const excerpt =
-            failed &&
-            result &&
-            Array.from(excerptText(result, t).trimEnd().split("\n").slice(-4).join("\n"))
-              .slice(-320)
-              .join("");
-          return (
-            <li
-              key={JSON.stringify([item.slug, command.name, command.command, result?.executionId])}
-              className="space-y-1 py-2"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="whitespace-pre-wrap">{command.name}</strong>
-                <Badge
-                  variant={
-                    failed
-                      ? "danger"
-                      : passing
-                        ? "success"
-                        : status === "running"
-                          ? "accent"
-                          : "secondary"
-                  }
-                >
-                  {copy.statuses[status]}
-                </Badge>
-                {result && (
-                  <>
+      <CheckRows item={item} rows={rows} />
+    </div>
+  );
+}
+
+export function CheckRows({
+  item,
+  rows,
+  history,
+}: {
+  item: Item;
+  rows: { command: CheckCommand; result?: CheckResult; configured?: boolean }[];
+  history?: string;
+}) {
+  const { t } = useLanguage();
+  const copy = t.review.checks;
+  return (
+    <ul aria-label={history ?? copy.latest} className="divide-y divide-border">
+      {rows.map(({ command, result, configured }) => {
+        const status = result?.status ?? "notRun";
+        const stale = !history && result && evidenceStale(item, result.commit);
+        const failed = status === "failed";
+        const passing = status === "passed" && (history || configured) && !stale;
+        const excerpt =
+          failed &&
+          result &&
+          Array.from(excerptText(result, t).trimEnd().split("\n").slice(-4).join("\n"))
+            .slice(-320)
+            .join("");
+        return (
+          <li
+            key={JSON.stringify([item.slug, command.name, command.command, result?.executionId])}
+            className="space-y-1 py-2"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="whitespace-pre-wrap">{command.name}</strong>
+              <Badge
+                variant={
+                  failed
+                    ? "danger"
+                    : passing
+                      ? "success"
+                      : status === "running"
+                        ? "accent"
+                        : "secondary"
+                }
+              >
+                {copy.statuses[status]}
+              </Badge>
+              {result && (
+                <>
+                  {!history && (
                     <span className={stale ? "text-attention-foreground" : "text-muted-foreground"}>
                       {stale ? copy.stale : copy.current}
                     </span>
-                    {!configured && (
-                      <span className="text-attention-foreground">
-                        {checkCommands ? copy.excluded : copy.configurationUnknown}
-                      </span>
-                    )}
-                    <code className="text-xs text-muted-foreground">{result.commit}</code>
-                    {(result.durationMs > 0 || failed || status === "passed") && (
-                      <span className="text-xs tabular-nums">
-                        {copy.duration(result.durationMs)}
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-              {failed &&
-                (excerpt ? (
-                  <div className="rounded-md bg-blocked-soft p-2 text-xs">
-                    <p className="text-blocked-foreground">{copy.excerpt}</p>
-                    <pre className="whitespace-pre-wrap wrap-anywhere">{excerpt}</pre>
-                  </div>
-                ) : (
-                  <p>{copy.noExcerpt}</p>
-                ))}
-              <AnimatedDisclosure label={copy.commandOutput(command.name)} className="text-xs">
-                <code className="block whitespace-pre-wrap py-1">{command.command}</code>
-                {result && <CheckOutput key={status} slug={item.slug} result={result} />}
-              </AnimatedDisclosure>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+                  )}
+                  {!history && !configured && (
+                    <span className="text-attention-foreground">
+                      {item.checkCommands ? copy.excluded : copy.configurationUnknown}
+                    </span>
+                  )}
+                  <code className="text-xs text-muted-foreground">{result.commit}</code>
+                  {(result.durationMs > 0 || failed || status === "passed") && (
+                    <span className="text-xs tabular-nums">{copy.duration(result.durationMs)}</span>
+                  )}
+                </>
+              )}
+            </div>
+            {failed &&
+              (excerpt ? (
+                <div className="rounded-md bg-blocked-soft p-2 text-xs">
+                  <p className="text-blocked-foreground">{copy.excerpt}</p>
+                  <pre className="whitespace-pre-wrap wrap-anywhere">{excerpt}</pre>
+                </div>
+              ) : (
+                <p>{copy.noExcerpt}</p>
+              ))}
+            <AnimatedDisclosure label={copy.commandOutput(command.name)} className="text-xs">
+              <code className="block whitespace-pre-wrap py-1">{command.command}</code>
+              {result && <CheckOutput key={status} slug={item.slug} result={result} />}
+            </AnimatedDisclosure>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

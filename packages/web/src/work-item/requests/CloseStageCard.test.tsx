@@ -120,7 +120,8 @@ test("failed-check approval requires a reason and sends it with close-stage", as
             ...state.item,
             stage: "review",
             activeStint: null,
-            checks: [{ name: "Test", status: "failed" }],
+            checkCommands: [{ name: "Test", command: "test" }],
+            checks: [{ name: "Test", command: "test", commit: "abc1234", status: "failed" }],
             checkExecution: null,
           },
         } as unknown as DrawerState
@@ -143,7 +144,13 @@ test("failed-check approval requires a reason and sends it with close-stage", as
   const reopened = screen.getByRole("dialog");
   const confirm = within(reopened).getByRole("button", { name: "Approve with failed checks" });
   expect(confirm).toBeDisabled();
-  await user.type(within(reopened).getByRole("textbox", { name: "Reason" }), "Known failure");
+  expect(within(reopened).getByRole("list", { name: "Checks failed" })).toHaveTextContent(
+    "Test · abc1234",
+  );
+  const reason = within(reopened).getByRole("textbox", { name: "Reason" });
+  await user.type(reason, "  ");
+  expect(confirm).toBeDisabled();
+  await user.type(reason, "Known failure");
   await user.click(confirm);
   await waitFor(() =>
     expect(
@@ -151,13 +158,13 @@ test("failed-check approval requires a reason and sends it with close-stage", as
         ([url, options]) =>
           String(url).endsWith("/close-stage") &&
           options?.method === "POST" &&
-          JSON.parse(String(options.body)).failedChecksReason === "Known failure",
+          JSON.parse(String(options.body)).failedChecksReason === "  Known failure",
       ),
     ).toBe(true),
   );
 });
 
-test.each(["findings", "freshness"])(
+test.each(["findings", "freshness", "memory", "risky-paths"])(
   "failed-check approval is unavailable with unmet %s",
   async (condition) => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -190,7 +197,8 @@ test.each(["findings", "freshness"])(
               ...state.item,
               stage: "review",
               activeStint: null,
-              checks: [{ name: "Test", status: "failed" }],
+              checkCommands: [{ name: "Test", command: "test" }],
+              checks: [{ name: "Test", command: "test", commit: "abc1234", status: "failed" }],
               checkExecution: null,
             },
             setReviewOpen: vi.fn(),

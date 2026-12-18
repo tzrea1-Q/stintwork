@@ -536,7 +536,13 @@ function StageVisit({
           {approval.unresolvedConfirmed === true && <> · {t.stints.unresolvedConfirmed}</>}
         </p>
         {exception && (
-          <div>
+          <section
+            aria-label={t.conversation.closeStage.failedChecksApproved}
+            className="space-y-1"
+          >
+            <h4 className="font-medium text-attention-foreground">
+              {t.conversation.event.failedChecks}
+            </h4>
             {exception.checks.map((check: unknown) =>
               check &&
               typeof check === "object" &&
@@ -549,8 +555,9 @@ function StageVisit({
                 </p>
               ) : null,
             )}
-            <p className="whitespace-pre-wrap">{exception.reason}</p>
-          </div>
+            <p>{t.conversation.closeStage.failedReason}</p>
+            <p className="whitespace-pre-wrap text-foreground">{exception.reason}</p>
+          </section>
         )}
       </div>
     </SystemEvent>

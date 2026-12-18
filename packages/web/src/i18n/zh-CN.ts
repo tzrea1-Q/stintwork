@@ -904,6 +904,7 @@ export const zhCN: Catalog = {
       requested: "开发者要求的修复",
       unknown: "审查发现数量未知",
       missing: "未记录审查报告。",
+      checks: "重新审查前的检查",
       checksUnknown: "重新审查前的检查 · 结果不可用",
       checked: "检查已结束",
       unlinked: "无法找到关联的 Stint",

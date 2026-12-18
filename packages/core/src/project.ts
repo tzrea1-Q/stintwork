@@ -124,6 +124,7 @@ export type ProjectSnapshot = {
     outputWarnings?: Warning[];
     headCommit?: string;
     checks?: CheckResult[];
+    reviewChecks?: CheckExecution[];
     pullRequestChecks?: PullRequestChecks;
     checkExecution?: CheckExecution | null;
     checkCommands?: CheckCommand[];

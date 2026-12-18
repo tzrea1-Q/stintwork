@@ -74,7 +74,7 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
       const path = project.worktreePaths.get(item.slug);
       if (path) item.worktreePath = path;
       try {
-        Object.assign(item, checks.evidence(item.slug));
+        Object.assign(item, checks.evidence(item.slug, item));
         item.checkCommands = checks.commands();
         if (item.pullRequest)
           item.pullRequestChecks = readPullRequestChecks(root, item.pullRequest);

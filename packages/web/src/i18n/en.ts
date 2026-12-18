@@ -906,6 +906,7 @@ export const en = {
       requested: "Developer-requested fix",
       unknown: "Findings unknown",
       missing: "No Review report was recorded.",
+      checks: "Checks before re-review",
       checksUnknown: "Checks before re-review · Results unavailable",
       checked: "Checks finished",
       unlinked: "Earlier stint unavailable",

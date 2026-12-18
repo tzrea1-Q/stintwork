@@ -6,6 +6,7 @@ import {
   type StintSummary,
 } from "@stintwork/core";
 import type { ReactNode } from "react";
+import { CheckRows } from "../../LatestChecks";
 import { eventError } from "../../i18n/language";
 import { findingDecision, ReportDetails } from "../../ReviewFindings";
 import { shortHash } from "../../short-id";
@@ -233,16 +234,30 @@ export function FixProgress({
         {copy.unresolved} {unresolved}
       </p>
     );
-  if (intent?.cause.reReview?.fixStintId === stint.id) {
-    if (intent.lastFailure?.code === "checkpoint-moved")
-      return (
-        <p className="text-attention-foreground">{t.conversation.nextStart.checkpointMoved}</p>
-      );
-    if (execution?.id === intent.startId) {
-      if (execution.endedAt) return <p>{copy.checked}</p>;
-      if (item.reviewRound?.phase !== "checking") return <p role="status">{copy.checking}</p>;
-      return null;
-    }
-  }
+  const startId = intent?.cause.reReview?.fixStintId === stint.id ? intent.startId : undefined;
+  if (startId && execution?.id === startId && !execution.endedAt)
+    return item.reviewRound?.phase === "checking" ? null : <p role="status">{copy.checking}</p>;
+
+  const results = item.reviewChecks?.find((entry) => entry.fixStintId === stint.id)?.results;
+  const moved = startId && intent?.lastFailure?.code === "checkpoint-moved";
+  if (results?.length || moved)
+    return (
+      <div className="mt-2">
+        {moved && (
+          <p className="text-attention-foreground">{t.conversation.nextStart.checkpointMoved}</p>
+        )}
+        {!!results?.length && (
+          <>
+            <h5 className="font-medium">{copy.checks}</h5>
+            <CheckRows
+              item={item}
+              history={copy.checks}
+              rows={results.map((result) => ({ command: result, result }))}
+            />
+          </>
+        )}
+      </div>
+    );
+  if (startId && execution?.id === startId && execution.endedAt) return <p>{copy.checked}</p>;
   return linked ? <p className="text-muted-foreground">{copy.checksUnknown}</p> : null;
 }

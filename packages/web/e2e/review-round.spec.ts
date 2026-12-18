@@ -22,7 +22,8 @@ for (const language of ["en", "zh-CN"] as const)
         item.workflow = "feature";
         item.stage = "review";
         item.column = "review";
-        item.headCommit = "fix-commit";
+        const commit = "1234abcd".repeat(5);
+        item.headCommit = commit;
         item.stages = {};
         snapshot.attentionItems = [];
         const review = {
@@ -57,7 +58,7 @@ for (const language of ["en", "zh-CN"] as const)
           findingIds: ["r:1"],
           findings: undefined,
           startedAt: "2026-10-26T12:00:00Z",
-          checkpointCommit: "fix-commit",
+          checkpointCommit: commit,
           cause: {
             stage: "review",
             commit: "review-commit",
@@ -79,12 +80,12 @@ for (const language of ["en", "zh-CN"] as const)
           ...review,
           id: "re-review",
           startedAt: "2026-10-26T13:00:00Z",
-          checkpointCommit: "fix-commit",
+          checkpointCommit: commit,
           findings: {
             findings: [{ ...review.findings.findings[0], id: "r2:1" }],
-            commit: "fix-commit",
+            commit,
           },
-          cause: { stage: "review", commit: "fix-commit", reReview: { fixStintId: "fix" } },
+          cause: { stage: "review", commit, reReview: { fixStintId: "fix" } },
         };
         item.stints = [fix, review].map(summarizeStint);
         item.activeStint = { ...fix, status: "running", endedAt: null };
@@ -181,7 +182,7 @@ for (const language of ["en", "zh-CN"] as const)
             name: "Tests",
             command: "test",
             status: "failed",
-            commit: "fix-commit",
+            commit,
             durationMs: 10,
             outputExcerpt: "Failed",
           },
@@ -230,7 +231,7 @@ for (const language of ["en", "zh-CN"] as const)
         const failed: Stint = {
           ...reReview,
           findings: {
-            commit: "fix-commit",
+            commit,
             findings: null,
             error: "stint.findingsRepairFailed",
             rawReply,
@@ -241,8 +242,8 @@ for (const language of ["en", "zh-CN"] as const)
           ...review,
           id: "independent",
           startedAt: "2026-10-26T14:00:00Z",
-          checkpointCommit: "fix-commit",
-          findings: { commit: "fix-commit", findings: [] },
+          checkpointCommit: commit,
+          findings: { commit, findings: [] },
           events: [{ type: "message", id: "answer", text: "Independent answer 原文" }],
         };
         history[failed.id] = failed;
@@ -307,4 +308,111 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(third.getByText(copy.missing)).toBeVisible();
         await expect(second).toContainText(t.review.findings.history.trim());
         await expect(third.getByText(t.conversation.nextStart.findingCount(0))).toHaveCount(0);
+
+        // Replay a successful independent review after an override and a same-commit rerun.
+        item.stints = [independent, failed, fix, review].map(summarizeStint);
+        item.reviewRound = { phase: "waiting", automatic: false, findings: 0 };
+        const command = { name: "Tests", command: "test 原文" };
+        const output = "original output 原文\nfirst failure";
+        const executionId = "a".repeat(36);
+        const failure = {
+          ...command,
+          commit,
+          executionId,
+          durationMs: 42,
+          status: "failed" as const,
+          outputExcerpt: "first failure",
+          outputLength: output.length,
+        };
+        item.checkCommands = [command];
+        item.checks = [failure];
+        item.reviewChecks = [
+          {
+            workItem: item.slug,
+            id: executionId,
+            commit,
+            fixStintId: fix.id,
+            startedAt: "2026-10-26T12:10:00Z",
+            endedAt: "2026-10-26T12:11:00Z",
+            results: [failure],
+          },
+        ];
+        const checks = t.review.checks;
+        const original = first.getByRole("list", { name: copy.checks });
+        const latest = conversation.getByRole("list", { name: checks.latest });
+        await page.route("**/checks/output?*", (route) =>
+          route.fulfill({
+            body:
+              new URL(route.request().url()).searchParams.get("execution") === executionId
+                ? output
+                : "rerun passed",
+          }),
+        );
+        socket?.send(JSON.stringify(snapshot));
+        await expect(original).toContainText("first failure");
+        await expect(latest).toContainText("first failure");
+        const reason = "  Known failure 原文\nFollow up tomorrow.  ";
+        item.reviewRound = undefined;
+        item.stage = "ship";
+        item.column = "ship";
+        item.stages.review = {
+          approved: {
+            by: "Developer",
+            at: "2026-10-26T16:00:00Z",
+            commit,
+            failedChecks: {
+              reason,
+              checks: [
+                { name: command.name, commit },
+                { name: "Lint", commit },
+              ],
+            },
+          },
+        };
+        socket?.send(JSON.stringify(snapshot));
+        const warning = t.conversation.closeStage.failedChecksApproved;
+        const row = conversation.getByRole("button", { name: new RegExp(warning) });
+        await expect(row).toHaveAttribute("aria-expanded", "false");
+        item.checks = [
+          {
+            ...failure,
+            status: "passed",
+            executionId: "b".repeat(36),
+            outputExcerpt: "rerun passed",
+            outputLength: "rerun passed".length,
+          },
+        ];
+        socket?.send(JSON.stringify(snapshot));
+        for (const replay of [false, true]) {
+          if (replay) await page.reload();
+          await expect(latest.getByText(checks.statuses.passed)).toBeVisible();
+          await expect(row.getByRole("img", { name: t.conversation.event.warning })).toBeVisible();
+          await expect(row).toHaveAttribute("aria-expanded", "false");
+          await row.scrollIntoViewIfNeeded();
+          await assertLayout(page);
+          if (replay) await page.screenshot({ path: info.outputPath("override.png") });
+          await row.focus();
+          await page.keyboard.press("Enter");
+          const record = conversation.getByRole("region", { name: warning, exact: true });
+          for (const name of ["Tests", "Lint"])
+            await expect(record.getByText(`${name} · ${commit}`)).toBeVisible();
+          expect(await record.getByText("Known failure", { exact: false }).textContent()).toBe(
+            reason,
+          );
+          await record.scrollIntoViewIfNeeded();
+          if (replay) await page.screenshot({ path: info.outputPath("override-expanded.png") });
+          await expect(original.getByText(checks.statuses.failed)).toBeVisible();
+          await expect(original).toContainText("first failure");
+          await expect(second.getByRole("list", { name: copy.checks })).toHaveCount(0);
+          await original.getByRole("button", { name: checks.commandOutput(command.name) }).focus();
+          await page.keyboard.press("Enter");
+          const log = original.getByRole("log", { name: checks.output(command.name) });
+          await expect(log).toContainText(checks.fullOutput(command.name));
+          expect(await log.getByRole("region").textContent()).toBe(output);
+          await expect(original).not.toContainText("rerun passed");
+          await expect(original.getByText(checks.statuses.passed)).toHaveCount(0);
+          await original.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          await assertLayout(page);
+          if (replay) await page.screenshot({ path: info.outputPath("historical-check.png") });
+        }
       });

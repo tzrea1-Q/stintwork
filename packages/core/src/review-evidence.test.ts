@@ -242,6 +242,10 @@ test("failed check approval requires a reason and no other unmet conditions", ()
     checks: [{ name: "Test", commit }],
     reason: "Known failure",
   });
+  const blocked = { ...workItem, riskyPaths: undefined };
+  expect(failedChecksApproval(blocked, gateReadiness(blocked), "Known failure")).toEqual({
+    code: "failed-checks-not-eligible",
+  });
   const running = {
     ...workItem,
     checkExecution: {

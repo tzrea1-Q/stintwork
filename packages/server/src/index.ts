@@ -450,8 +450,6 @@ export function createProjectServer(
     }
     projectGithubGates(snapshot, root, project, handoffApprovals);
     projectLocalApprovals(snapshot, root, project);
-    readReviewEvidence(project, snapshot);
-    snapshot.warnings.push(...project.warnings);
     const sequenceStints = indexStints(project.files).stints;
     stintHistory = new Map();
     for (const stint of sequenceStints) {
@@ -473,6 +471,10 @@ export function createProjectServer(
       } catch {
         /* Keep the snapshot available if the intent is damaged. */
       }
+    }
+    readReviewEvidence(project, snapshot);
+    snapshot.warnings.push(...project.warnings);
+    for (const item of snapshot.workItems) {
       item.nextStageStart = nextStageChoice(
         item,
         snapshot.workflows,

@@ -1027,6 +1027,7 @@ export function addStintRoutes(
         checks.start(intent.workItem, worktree, {
           id: intent.startId,
           commit: intent.cause.commit,
+          fixStintId: intent.cause.reReview?.fixStintId,
         });
         refresh();
         await checks.wait(intent.workItem);

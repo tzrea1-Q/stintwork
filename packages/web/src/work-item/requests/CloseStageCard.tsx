@@ -25,7 +25,12 @@ import {
 } from "../../ui/Dialog";
 import { Badge } from "../../ui/Badge";
 import { Markdown } from "../../ui/Markdown";
-import { unifiedLineDiff, type CoreText, type ReviewDecision } from "@stintwork/core";
+import {
+  failedChecksForApproval,
+  unifiedLineDiff,
+  type CoreText,
+  type ReviewDecision,
+} from "@stintwork/core";
 import { readResponseJson, renderCoreText } from "../../i18n/language";
 import { reviewFindings } from "../../ReviewFindings";
 import { ReviewDiff } from "../../ReviewOverlay";
@@ -325,6 +330,7 @@ export function CloseStageCard({
       proposal.checkpointCommit,
     ]),
     checks: item.checks,
+    checkCommands: item.checkCommands,
     checkExecution: item.checkExecution,
     reviewDecisions: item.reviewDecisions,
     evidenceChangedPaths: item.evidenceChangedPaths,
@@ -662,12 +668,13 @@ export function CloseStageCard({
           (finding) => !finding.historical && finding.status === "open",
         )
       : [];
+  const failedChecks = failedChecksForApproval(item);
   const canApproveFailed =
     unmetConditions.length === 1 &&
     unmetConditions[0].id === "checks" &&
-    !!item.checks?.some((check) => check.status === "failed") &&
-    item.checks.every((check) => check.status === "failed" || check.status === "passed") &&
-    item.checkExecution?.endedAt !== null &&
+    failedChecks.length > 0 &&
+    preview?.canClose !== false &&
+    (confirmed || (!preview?.unresolved && !preview?.unresolvedItems?.length)) &&
     !active &&
     !state.githubReadOnly &&
     !preview?.blockers.length &&
@@ -999,13 +1006,23 @@ export function CloseStageCard({
           <DialogDescription id={`${id}-failed-description`}>
             {labels.approveFailedDescription}
           </DialogDescription>
+          <ul
+            aria-label={t.conversation.event.failedChecks}
+            className="max-h-40 overflow-y-auto text-sm wrap-anywhere"
+          >
+            {failedChecks.map(({ name, commit }) => (
+              <li key={name}>
+                {name} · <code>{commit}</code>
+              </li>
+            ))}
+          </ul>
           <form
             className="mt-4 grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
               if (!canApproveFailed || !exceptionReason.trim()) return;
               setExceptionOpen(false);
-              void close(preview, confirmed, exceptionReason.trim());
+              void close(preview, confirmed, exceptionReason);
             }}
           >
             <label className="grid gap-2">

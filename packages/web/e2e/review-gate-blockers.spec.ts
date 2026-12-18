@@ -266,6 +266,10 @@ for (const language of ["en", "zh-CN"] as const)
             await dialog
               .getByRole("textbox", { name: t.conversation.closeStage.failedReason })
               .fill("Known failure");
+            await expect(
+              dialog.getByRole("list", { name: t.conversation.event.failedChecks }),
+            ).toHaveText(`Test · ${commit}`);
+            await expect(dialog).toHaveCSS("opacity", "1");
             await assertLayout(page);
             await page.screenshot({ path: info.outputPath("failed-check-reason.png") });
             await dialog

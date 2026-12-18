@@ -107,7 +107,7 @@ export function createChecks(
     }
     return executions.sort((first, second) => first.startedAt.localeCompare(second.startedAt));
   }
-  function evidence(slug: string) {
+  function evidence(slug: string, item?: ProjectSnapshot["workItems"][number]) {
     const executions = history().filter((execution) => execution.workItem === slug);
     const current = active.get(slug)?.execution;
     if (current) {
@@ -115,7 +115,26 @@ export function createChecks(
       if (index >= 0) executions[index] = current;
       else executions.push(current);
     }
-    return { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    const latest = { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    if (!item) return latest;
+    const fixes = new Map(
+      item.stints
+        .filter((stint) => stint.kind === "fix")
+        .map((stint) => [stint.id, stint.checkpointCommit]),
+    );
+    const intent = item.nextStart;
+    const reviewChecks = executions.flatMap((entry) => {
+      // Before checks recorded the fix, only the matching re-review intent can identify it.
+      const fixStintId =
+        entry.fixStintId ??
+        (entry.id === intent?.startId && entry.commit === intent.cause.commit
+          ? intent.cause.reReview?.fixStintId
+          : undefined);
+      return entry.endedAt && fixStintId && fixes.get(fixStintId) === entry.commit
+        ? [{ ...entry, fixStintId }]
+        : [];
+    });
+    return { ...latest, reviewChecks };
   }
   function output(slug: string, name: string, commit: string, id?: string) {
     const matches = history().filter(
@@ -171,7 +190,7 @@ export function createChecks(
   function start(
     slug: string,
     worktree: string,
-    resume?: { id: string; commit: string },
+    resume?: { id: string; commit: string; fixStintId?: string },
   ): CheckExecution {
     if (closing) throw new CoreTextError({ code: "server.stopping" });
     if (active.has(slug)) throw new CoreTextError({ code: "checks.alreadyActive" });
@@ -185,7 +204,12 @@ export function createChecks(
     if (resume && resume.commit !== commit)
       throw new CoreTextError({ code: "checks.worktreeChanged" });
     const previous = resume && history().find((entry) => entry.id === resume.id);
-    if (previous && (previous.workItem !== slug || previous.commit !== commit))
+    if (
+      previous &&
+      (previous.workItem !== slug ||
+        previous.commit !== commit ||
+        (previous.fixStintId && previous.fixStintId !== resume?.fixStintId))
+    )
       throw new Error("Recorded checks no longer match this intent.");
     if (
       previous?.endedAt &&
@@ -196,6 +220,7 @@ export function createChecks(
     const execution: CheckExecution = previous ?? {
       id,
       workItem: slug,
+      ...(resume?.fixStintId ? { fixStintId: resume.fixStintId } : {}),
       commit,
       startedAt: new Date().toISOString(),
       endedAt: null,
