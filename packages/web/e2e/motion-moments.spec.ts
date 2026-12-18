@@ -52,7 +52,8 @@ for (const width of [1440, 390]) {
     await card.click();
     await expect(message).toBeVisible();
     await waitForRest(page, ".work-item-drawer");
-    const history = await sampleFrames(page, ".stint-event:last-child", 100);
+    // The pending permission is the turn's last row, so select the message by its id.
+    const history = await sampleFrames(page, `[id$="-motion-live"]`, 100);
     expect(Number(history[0].opacity)).toBeCloseTo(1, 1);
     const title = '[data-work-item="rich-spec"]';
     const neighbour = sampleFrames(page, title, 500);
