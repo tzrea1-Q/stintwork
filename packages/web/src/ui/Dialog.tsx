@@ -14,9 +14,10 @@ import {
   useState,
 } from "react";
 import { cn } from "./cn";
+import { useEscapeLayer } from "./escape-layers";
 import { blur, scale, spring, tween, useReducedMotionSafe } from "./motion";
 
-const OpenContext = createContext(false);
+const OpenContext = createContext({ open: false, close: () => {} });
 export function Dialog({
   open,
   defaultOpen = false,
@@ -26,7 +27,15 @@ export function Dialog({
   const [internalOpen, setOpen] = useState(defaultOpen);
   const currentOpen = open ?? internalOpen;
   return (
-    <OpenContext.Provider value={currentOpen}>
+    <OpenContext.Provider
+      value={{
+        open: currentOpen,
+        close: () => {
+          setOpen(false);
+          onOpenChange?.(false);
+        },
+      }}
+    >
       <Primitive.Root
         {...props}
         open={currentOpen}
@@ -81,7 +90,8 @@ export const DialogContent = forwardRef<
   ref,
 ) {
   const previousFocus = useRef<HTMLElement | null>(null);
-  const open = useContext(OpenContext);
+  const { open, close } = useContext(OpenContext);
+  const handleEscape = useEscapeLayer(open, close);
   const reduced = useReducedMotionSafe();
   const side = placement === "left" || placement === "right";
   // Sheets enter with CSS starting styles so a delayed Motion renderer cannot leave them hidden.
@@ -126,6 +136,7 @@ export const DialogContent = forwardRef<
               ref={ref}
               onEscapeKeyDown={(event) => {
                 onEscapeKeyDown?.(event);
+                handleEscape(event);
                 event.stopPropagation();
               }}
               onOpenAutoFocus={(event) => {

@@ -113,6 +113,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(plan).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(conversation.getByRole("region", { name: t.stints.stintPlan })).toBeVisible();
+        await conversation.locator("[data-work-group] > button").last().click();
         await expect(conversation.getByText(t.timeline.read(2))).toBeVisible();
         await conversation.getByRole("button", { name: t.timeline.read(2) }).click();
         await expect(

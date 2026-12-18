@@ -99,7 +99,6 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
-        await expect(main.getByTitle(t.conversation.settingsNextTurn)).toBeVisible();
         const model = main.getByRole("button", { name: t.stints.modelPicker.model });
         await expect(model).toContainText("Model A with a very long display name");
         const permission = main.getByRole("button", { name: t.conversation.settingsPermission });

@@ -73,11 +73,7 @@ for (const language of ["en", "zh-CN"] as const) {
             { state: "paused", reason: "stint-failed", ticket: 1 },
             t.conversation.sequence.failed("01"),
           ],
-          [
-            "start-failed",
-            { state: "paused", reason: "start-failed", ticket: 1 },
-            t.conversation.sequence.startFailed("01"),
-          ],
+          // A start that failed is shown by the next-start banner: e2e/sequence-start-failed.spec.ts.
           [
             "blocked",
             {

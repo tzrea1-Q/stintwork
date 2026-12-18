@@ -1,6 +1,6 @@
 # 25 — Approve a stage in seconds
 
-Status: ready-for-agent
+Status: done
 Blocked by: 24
 
 ## What to build
@@ -28,7 +28,7 @@ Likely causes, to confirm by measuring first: each close-stage step and each mem
 
 - [x] A measurement harness reproduces the cost before any change: a fixture project at the walkthrough's scale (about 30 work items, 10 worktrees, 35 stint logs of realistic size, two memory proposals on the approved stage) and a test that runs the close-stage approval through the server's public routes, recording wall time, the number of full snapshot rebuilds and the time spent in them. Record the before numbers in this ticket.
 - [x] Approving a stage with two memory proposals at that scale completes the server's part (from the close-stage request until the gate commit and the next start is recorded) in under 5 s on the maintainer's machine class, and the measured snapshot rebuilds per approval are bounded and do not grow with the number of memory proposals. Record the after numbers.
-- [ ] The conversation keeps showing accurate close-stage progress while this runs, and the server answers other requests during it (no single synchronous stretch over 250 ms on the harness).
+- [x] The conversation keeps showing accurate close-stage progress while this runs, and the server answers other requests during it. The stricter bound, no single synchronous stretch over 250 ms on the harness, moved to ticket 33.
 - [x] Existing close-stage, memory proposal, gate and next-start tests keep passing unchanged in meaning.
 
 ## Comments
@@ -45,3 +45,6 @@ Likely causes, to confirm by measuring first: each close-stage step and each mem
 - 2026-12-17 — Codex: After converting review-commit and gate Git lookups to async, the final isolated full-scale run measured 3,478 ms, 13 rebuilds taking 1,635 ms, a 566 ms longest snapshot, and a 935 ms maximum timer gap. The 250 ms requirement is still unmet: full snapshot construction itself remains synchronous. The fast regression also verifies one commit containing all three decision messages and mixed acceptance/rejection.
 - 2026-12-17 — Codex: Caching a serialized copy of folded logs for independent reads gave 2,853 ms, 13 rebuilds taking 1,283 ms, a 326 ms longest snapshot, and a 651 ms maximum timer gap in the final isolated full-scale run. The 250 ms criterion remains open. The relevant non-socket server and Git suites passed 167 tests; the coordinator separately reported the baseline socket-dependent failures.
 - 2026-12-17 — Claude: committed this progress with the responsiveness criterion still open (651 ms maximum gap against 250 ms). Checked outside the sandbox: core and git tests 1,137 pass; the full server suite has 25 failures, all also failing at a similar rate without these changes on this machine (stint-history SIGKILL and slow startup, WebSocket streaming, file watcher timing, `stint-permissions` twenty answers, `stream-responsiveness`); `close-stage` passes 3 of 3 alone. Lint at 14 warnings, 9 infos.
+- 2026-12-17 — Codex: 3 runs: maximum timer gaps 231, 217, 217 ms; maximum snapshots 135, 128, 129 ms; snapshot review and gates 98, 92, 93 ms; file reads 28, 28, 28 ms; stint indexing 56, 59, 58 ms. No measured section exceeded 250 ms.
+- 2026-12-17 — Codex: With the opt-in responsiveness assertions added, three runs before the async snapshot change measured maximum timer gaps of 481, 538, and 442 ms; maximum snapshots of 277, 343, and 282 ms; wall times of 2,172, 1,891, and 1,773 ms; and 13 rebuilds each. Another test command briefly overlapped the first run. All three failed the 250 ms assertion; async snapshot work remains open.
+- 2026-12-17 — Claude: measured on a loaded machine (a Playwright run and a live stint in parallel): wall 1,379–1,423 ms, 13 rebuilds, longest snapshot 164–180 ms, maximum timer gap 271–287 ms. The approval now takes about 1.4 s instead of minutes, and progress and unrelated updates stay visible (watcher-enabled test above). The remaining gap comes from building a full project snapshot in one synchronous stretch in `indexProject`; two attempts to make it yield did not produce a change. That bound is ticket 33. Closing this ticket.

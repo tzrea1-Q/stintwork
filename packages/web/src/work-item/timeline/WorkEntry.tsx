@@ -241,6 +241,7 @@ export function WorkEntry({
             <CodeBlock className="max-h-80">{`${t.stints.previousContent}\n${event.oldText ?? ""}\n${t.stints.newContent}\n${event.newText ?? ""}`}</CodeBlock>
           )}
           {event.type === "tool_call" && event.command && <ShellCommand command={event.command} />}
+          {approval && <div className="text-xs text-muted-foreground">{approval}</div>}
           {event.type === "tool_call" &&
             event.locations?.map((location) => (
               <p key={`${location.path}:${location.line}`}>
@@ -267,7 +268,6 @@ export function WorkEntry({
           )}
         </div>
       </AnimatedDisclosure>
-      {approval}
     </div>
   );
 }

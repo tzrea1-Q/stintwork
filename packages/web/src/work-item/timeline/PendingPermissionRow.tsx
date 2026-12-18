@@ -62,12 +62,12 @@ export function PendingPermissionRow({
         <span
           data-truncate
           title={subject}
-          className="min-w-0 truncate font-mono text-xs text-foreground"
+          className="min-w-0 truncate font-mono text-(length:--conversation-row-font-size) text-foreground"
         >
           {subject}
         </span>
       </div>
-      <div className="ml-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <div className="ml-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-(length:--conversation-row-font-size)">
         <span className="inline-flex items-center gap-1 text-attention-foreground">
           <Clock aria-hidden="true" className="size-3" />
           {busy ? t.conversation.permissionAnswering : t.conversation.waitingApproval}

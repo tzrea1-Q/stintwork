@@ -47,6 +47,7 @@ const samples: Record<string, unknown[][]> = {
   "timeline.elapsedMinutes": [[1, "01"]],
   "timeline.elapsedHours": [[1, "00"]],
   "timeline.runningCommand": [["npm"]],
+  "timeline.showRunSteps": [[1], [20]],
   "timeline.workingFor": [["1 min 14 s"]],
   "stints.stageSummary": [
     ["Clarify", "grill with docs"],

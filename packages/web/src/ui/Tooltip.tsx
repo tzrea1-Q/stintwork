@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { AnimatePresence, m, MotionGlobalConfig } from "motion/react";
+import { AnimatePresence, MotionGlobalConfig, m } from "motion/react";
 import { Tooltip as Primitive } from "radix-ui";
 import {
   type ComponentPropsWithoutRef,
-  type ElementRef,
   createContext,
+  type ElementRef,
   forwardRef,
   useContext,
   useRef,
@@ -12,10 +12,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "./cn";
+import { useEscapeLayer } from "./escape-layers";
 import { scale, spring, useReducedMotionSafe } from "./motion";
 
 let lastClose = -Infinity;
-const TooltipContext = createContext({ open: true, instant: false });
+const TooltipContext = createContext({ open: true, instant: false, close: () => {} });
 
 export const TooltipProvider = Primitive.Provider;
 export function Tooltip({
@@ -34,7 +35,16 @@ export function Tooltip({
     wasOpen.current = actualOpen;
   }
   return (
-    <TooltipContext.Provider value={{ open: actualOpen, instant: instant.current }}>
+    <TooltipContext.Provider
+      value={{
+        open: actualOpen,
+        instant: instant.current,
+        close: () => {
+          setOpen(false);
+          onOpenChange?.(false);
+        },
+      }}
+    >
       <Primitive.Root
         {...props}
         open={actualOpen}
@@ -59,7 +69,8 @@ export const TooltipContent = forwardRef<
   ElementRef<typeof Primitive.Content>,
   ComponentPropsWithoutRef<typeof Primitive.Content>
 >(function TooltipContent({ className, children, sideOffset = 4, ...props }, ref) {
-  const { open, instant } = useContext(TooltipContext);
+  const { open, instant, close } = useContext(TooltipContext);
+  const handleEscape = useEscapeLayer(open, close);
   const reduced = useReducedMotionSafe();
   const hidden = reduced ? { opacity: 0 } : { opacity: 0, scale: scale.tooltip };
   return open ? (
@@ -67,6 +78,10 @@ export const TooltipContent = forwardRef<
       <Primitive.Portal forceMount>
         <Primitive.Content
           {...props}
+          onEscapeKeyDown={(event) => {
+            props.onEscapeKeyDown?.(event);
+            handleEscape(event);
+          }}
           ref={ref}
           forceMount
           asChild

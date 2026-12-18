@@ -104,6 +104,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await group.focus();
       await expect(group).toBeFocused();
       await page.keyboard.press("Enter");
+      await group.locator("..").locator("[data-work-group] > button").nth(1).click();
       await conversation.getByRole("button", { name: "Command 1", exact: true }).click();
       await expect(conversation.getByText("Output 1", { exact: true })).toBeVisible();
       await group.click();

@@ -8,6 +8,7 @@ import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
+import { ticketNumber } from "./TicketScopeChoice";
 
 export function NextStartBanner({ state }: { state: DrawerState }) {
   const { item, workflow, t } = state;
@@ -132,13 +133,17 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-1">
           <span className="text-base font-medium text-foreground">
-            {intent.kind === "fix"
-              ? working
-                ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
-                : labels.failedFix(intent.findingIds?.length ?? 0, agent)
-              : working
-                ? labels.starting(name, agent)
-                : labels.failed(name, agent)}
+            {item.sequence?.state === "paused" &&
+            item.sequence.reason === "start-failed" &&
+            !working
+              ? t.conversation.sequence.startFailed(ticketNumber(item.sequence.ticket))
+              : intent.kind === "fix"
+                ? working
+                  ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
+                  : labels.failedFix(intent.findingIds?.length ?? 0, agent)
+                : working
+                  ? labels.starting(name, agent)
+                  : labels.failed(name, agent)}
           </span>
           {!working && <span className="whitespace-pre-wrap break-words">{reason}</span>}
           {!working && command && (
