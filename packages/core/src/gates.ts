@@ -54,7 +54,13 @@ export function gateUnresolvedItems(
   stints = gateStints(item, workflows),
 ) {
   return stints.flatMap((stint) =>
-    stint.handoff?.unresolved && hasUnresolvedHandoff(stint.handoff.unresolved)
+    stint.handoff?.unresolved &&
+    !stint.handoffAnswer &&
+    !item.reviewDecisions?.some(
+      (entry) =>
+        entry.kind === "handoff-unresolved" && entry.id === stint.id && entry.status === "resolved",
+    ) &&
+    hasUnresolvedHandoff(stint.handoff.unresolved)
       ? [{ stintId: stint.id, unresolved: stint.handoff.unresolved }]
       : [],
   );

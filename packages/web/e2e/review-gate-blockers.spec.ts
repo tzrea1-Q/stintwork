@@ -4,6 +4,7 @@ import { summarizeStint } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
+import { dialogDiff } from "./dialogs.fixture";
 import { largeRequestFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
@@ -41,7 +42,8 @@ for (const language of ["en", "zh-CN"] as const)
           item.column = "review";
           item.stages = {};
           item.activeStint = null;
-          item.headCommit = commit;
+          item.headCommit = scenario === "stale" ? "b".repeat(40) : commit;
+          if (scenario === "stale") item.evidenceChangedPaths = { [commit]: ["src/example.ts"] };
           item.reviewDecisions = [];
           item.checkExecution = null;
           const output =
@@ -122,12 +124,35 @@ for (const language of ["en", "zh-CN"] as const)
                   {
                     id: "freshness",
                     ready: false,
-                    label: { text: "Evidence is stale" },
-                    action: { text: "Refresh evidence" },
+                    label: { text: en.coreText["gate.evidenceStale"], code: "gate.evidenceStale" },
+                    action: {
+                      text: en.coreText["gate.refreshEvidence"],
+                      code: "gate.refreshEvidence",
+                    },
                   },
                 ]
               : []),
           ];
+          await page.route("**/api/work-items/*/diff", (route) =>
+            route.fulfill({ json: { ...dialogDiff, files: [] } }),
+          );
+          await page.route("**/api/stints/review-stint", (route) =>
+            route.fulfill({
+              json: {
+                stint: {
+                  ...active,
+                  ...item.stints[0],
+                  events: [
+                    {
+                      type: "message",
+                      id: "history",
+                      text: "Earlier exchange 原文\n\n".repeat(100),
+                    },
+                  ],
+                },
+              },
+            }),
+          );
           const calls: { path: string; body: Record<string, unknown> }[] = [];
           await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
           await page.routeWebSocket("**/api/live", (socket) =>
@@ -154,6 +179,23 @@ for (const language of ["en", "zh-CN"] as const)
             const body = route.request().postDataJSON();
             const sendBack = route.request().url().endsWith("send-back");
             calls.push({ path: sendBack ? "send-back" : "decision", body });
+            if (!sendBack) {
+              item.reviewDecisions = [
+                {
+                  kind: "finding",
+                  id: body.id,
+                  status: "accepted",
+                  reason: body.reason,
+                  by: "Developer",
+                  at: "2026-10-26T12:00:00Z",
+                },
+              ];
+              const condition = conditions.find((entry) => entry.id === "findings");
+              if (condition) {
+                condition.label.text = en.coreText["gate.findingsUndecided"]({ count: "1" });
+                Object.assign(condition.label, { params: { count: "1" } });
+              }
+            }
             return route.fulfill({
               json: sendBack
                 ? { decisions: [{ kind: "finding", id: body.ids[0], status: "sent-back" }] }
@@ -192,8 +234,19 @@ for (const language of ["en", "zh-CN"] as const)
             const code = log.getByRole("region");
             expect(await code.textContent()).toBe(output);
             await code.focus();
+            // Let Chrome finish horizontal keyboard scrolling before switching axes.
+            await code.evaluate((el) => {
+              el.addEventListener(
+                "scrollend",
+                () => {
+                  el.dataset.scrolled = "true";
+                },
+                { once: true },
+              );
+            });
             await page.keyboard.press("ArrowRight");
-            await expect.poll(() => code.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+            await expect(code).toHaveAttribute("data-scrolled", "true");
+            expect(await code.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
             await page.keyboard.press("PageDown");
             await expect.poll(() => code.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
             await code.evaluate((el) => el.scrollTo(0, 0));
@@ -207,6 +260,24 @@ for (const language of ["en", "zh-CN"] as const)
             await expect(log).toBeHidden();
           }
           const requests = page.getByRole("region", { name: t.conversation.requests });
+          if (scenario === "findings") {
+            const needsYou = page.locator("#needs-you-trigger");
+            await expect(needsYou).toHaveAccessibleName(`${t.topBar.needsYou} 1`);
+            await needsYou.click();
+            await expect(
+              page.getByRole("dialog").getByText(t.conversation.waitingApproval),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(needsYou).toBeFocused();
+            await expect.poll(() => conversation.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+            await conversation.hover();
+            await page.mouse.wheel(0, -10000);
+            await expect.poll(() => conversation.evaluate((el) => el.scrollTop)).toBe(0);
+            await expect(
+              requests.getByRole("status", { name: t.conversation.requestCount(1, 1) }),
+            ).toBeInViewport();
+            await expect(page.locator("[data-composer-footer]")).toBeInViewport();
+          }
           const approve = requests.getByRole("button", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
@@ -218,7 +289,7 @@ for (const language of ["en", "zh-CN"] as const)
                   ? t.coreText["gate.checksFailedNames"]({ names: "Test" })
                   : scenario === "findings"
                     ? `${t.coreText["gate.findingsUndecided"]({ count: "2" })}, ${t.coreText["gate.checksFailedNames"]({ names: "Test" })}`
-                    : `${t.coreText["gate.checksFailedNames"]({ names: "Test" })}, Evidence is stale`,
+                    : `${t.coreText["gate.checksFailedNames"]({ names: "Test" })}, ${t.coreText["gate.evidenceStale"]}`,
               ),
             ),
           ).toBeVisible();
@@ -236,7 +307,9 @@ for (const language of ["en", "zh-CN"] as const)
             expect(box).not.toBeNull();
             expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(900);
             await expect(
-              card.getByRole("article", { name: "First finding" }).getByText("Needs a decision."),
+              card
+                .getByRole("article", { name: t.conversation.reviewRound.reference(1, 1) })
+                .getByText("Needs a decision."),
             ).toHaveCount(0);
           }
           await expect(card.getByRole("button", { name: t.review.checks.run })).toHaveClass(
@@ -244,6 +317,7 @@ for (const language of ["en", "zh-CN"] as const)
           );
           await page.screenshot({ path: info.outputPath(`review-${scenario}.png`) });
           if (scenario === "failed-checks") {
+            await expect(card.getByText(t.conversation.closeStage.failedWarning)).toBeVisible();
             const trigger = card.getByRole("button", {
               name: t.conversation.closeStage.approveFailed,
             });
@@ -281,9 +355,22 @@ for (const language of ["en", "zh-CN"] as const)
               .toBe("Known failure");
           } else if (scenario === "findings") {
             await expect(
+              card.getByText(t.conversation.closeStage.checksFailed, { exact: true }),
+            ).toHaveCount(0);
+            await expect(
               card.getByRole("button", { name: t.conversation.closeStage.approveFailed }),
             ).toHaveCount(0);
-            const first = card.getByRole("article", { name: "First finding" });
+            await expect(card).not.toContainText("First finding");
+            await expect(conversation.getByText("First finding", { exact: true })).toHaveCount(1);
+            const open = card.getByRole("button", { name: t.stints.openReview });
+            await open.focus();
+            await page.keyboard.press("Enter");
+            await expect(page.getByRole("button", { name: t.review.diff.close })).toBeFocused();
+            await page.keyboard.press("Escape");
+            await expect(open).toBeFocused();
+            const first = card.getByRole("article", {
+              name: t.conversation.reviewRound.reference(1, 1),
+            });
             await first.getByRole("button", { name: t.review.findings.accept }).click();
             const acceptance = page.getByRole("dialog");
             await assertLayout(page);
@@ -296,8 +383,25 @@ for (const language of ["en", "zh-CN"] as const)
               .poll(() => calls.find((entry) => entry.path === "decision")?.body.id)
               .toBe("review:1");
             await expect(acceptance).toBeHidden();
+            await expect(first).toHaveCount(0);
+            const remaining = t.coreText["gate.findingsUndecided"]({ count: "1" });
+            await expect(card.getByText(remaining, { exact: true })).toBeVisible();
+            await page.reload();
+            await expect(card).toContainText(remaining);
+            await expect(
+              card.getByRole("button", { name: t.conversation.closeStage.approveFailed }),
+            ).toHaveCount(0);
+            await card
+              .getByRole("button", {
+                name: t.conversation.closeStage.ready(t.workflows.feature.stages.review),
+              })
+              .click();
+            await expect(first).toHaveCount(0);
+            await expect(
+              conversation.getByRole("article", { name: "First finding" }),
+            ).toContainText(`${t.review.findings.reasonPrefix}Accepted`);
             const send = card.getByRole("button", {
-              name: t.review.findings.sendBack("Second finding"),
+              name: t.review.findings.sendBack(t.conversation.reviewRound.reference(1, 2)),
             });
             await send.focus();
             await page.keyboard.press("Enter");

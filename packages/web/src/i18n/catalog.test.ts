@@ -23,6 +23,10 @@ const samples: Record<string, unknown[][]> = {
   "review.findings.sendBack": [["Finding"]],
   "review.checks.exited": [["7"]],
   "review.checks.fullOutput": [["Test"]],
+  "conversation.closeStage.decisions": [
+    [1, 1],
+    [2, 0],
+  ],
   "conversation.closeStage.approvalBlocked": [["Finding"]],
   "conversation.closeStage.metConditions": [[1], [2]],
   "coreText.gate.findingsUndecided": [[{ count: "1" }], [{ count: "2" }]],

@@ -59,7 +59,7 @@ export type ReviewGateCondition = {
   action: CoreText;
 };
 
-function configuredChecks(item: ProjectSnapshot["workItems"][number]) {
+export function configuredChecks(item: ProjectSnapshot["workItems"][number]) {
   return (item.checkCommands ?? []).map((command) =>
     item.checks?.find((check) => check.name === command.name && check.command === command.command),
   );

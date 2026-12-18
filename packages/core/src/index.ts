@@ -117,6 +117,7 @@ export {
 } from "./gates.js";
 export { githubTicketsDependencyReady, type GateCondition } from "./gate-output.js";
 export {
+  configuredChecks,
   evidenceStale,
   failedChecksApproval,
   failedChecksForApproval,

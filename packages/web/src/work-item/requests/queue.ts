@@ -71,9 +71,9 @@ export function developerRequests(
     );
   const gate = gateReadiness(item, workflows);
   const stage = workflows[item.workflow].stages.find((entry) => entry.id === item.stage);
-  const stageStint =
-    active && active.stage === item.stage && active.ticket === null ? active : gate.stageStint;
   const stageStints = gateStints(item, workflows);
+  const stageStint =
+    active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
   const finishedTickets =
     stage?.column === "implement" &&
     !active &&
@@ -88,7 +88,8 @@ export function developerRequests(
     stageStint.ticket === null &&
     ((stageStint.status === "running" && !!active && (active.waiting || active.finishing)) ||
       stageStint.status === "finished" ||
-      stageStint.status === "stopped");
+      stageStint.status === "stopped" ||
+      (stage?.gate === "evidence" && stageStint.status === "failed"));
   const close =
     (!item.reviewRound || item.reviewRound.phase === "waiting") &&
     !!item.stage &&
@@ -116,14 +117,15 @@ export function developerRequests(
     )
   )
     requests.push({ kind: "reply", id: `reply:${active.id}` });
-  if (!close)
-    requests.push(
-      ...proposals.map((proposal) => ({
+  requests.push(
+    ...proposals
+      .filter((proposal) => !close || !stageStints.some(({ id }) => id === proposal.stintId))
+      .map((proposal) => ({
         kind: "memory-proposal" as const,
         id: proposal.id,
         proposal,
       })),
-    );
+  );
 
   return requests;
 }
@@ -177,9 +179,9 @@ export function conversationAttentionItems(snapshot: ProjectSnapshot) {
       !(
         item.workItem &&
         closeItems.has(item.workItem) &&
-        (item.ticket === null ||
-          (!!item.stintId && closeItems.get(item.workItem)?.has(item.stintId))) &&
-        ["memory-proposal", "gate-ready", "handoff-unresolved"].includes(item.kind)
+        (item.kind === "gate-ready" ||
+          ((item.kind === "memory-proposal" || item.kind === "handoff-unresolved") &&
+            closeItems.get(item.workItem)?.has(item.stintId)))
       ),
   );
 }

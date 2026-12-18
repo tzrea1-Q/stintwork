@@ -244,6 +244,10 @@ test("keeps memory ahead of a pending gate and updates after a decision", () => 
   ];
   const requests = () => developerRequests(item, builtInWorkflows);
   expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
+  item.memoryProposals.push({ ...item.memoryProposals[0], id: "prior", stintId: "previous-stage" });
+  snapshot.attentionItems = item.memoryProposals;
+  expect(requests().map((request) => request.kind)).toEqual(["close-stage", "memory-proposal"]);
+  expect(conversationAttentionItems(snapshot).map((entry) => entry.id)).toEqual(["prior"]);
   item.memoryProposals = [];
   expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
 });

@@ -301,6 +301,7 @@ export function RequestArea({
           >
             <CloseStageCard
               key={closeRequest.id}
+              visible={current === closeRequest}
               state={state}
               onJump={jump}
               onSelect={() => setSelected(closeRequest.id)}
@@ -467,6 +468,7 @@ export function RequestArea({
                       key={current.proposal.id}
                       item={current.proposal}
                       onError={setError}
+                      onSuccess={advance}
                       variant="inline"
                       showDetails={false}
                       collapsibleDiff

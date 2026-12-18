@@ -118,7 +118,7 @@ test("opening the stage card replaces the permission actions and allows returnin
     ?.parentElement?.parentElement;
   expect(header).toContainElement(within(dock).getByText(/Codex · Stint/));
   expect(dock.closest("[data-composer-banner-surface]")).toHaveClass("min-h-36");
-  expect(within(area).queryByRole("button", { name: /is ready for your approval/ })).toBeNull();
+  expect(within(area).queryByRole("button", { name: /Do gate/ })).toBeNull();
   await userEvent.click(within(area).getByRole("button", { name: "Next request" }));
   expect(area.querySelectorAll("[data-request-actions]")).toHaveLength(1);
   expect(within(area).queryByRole("button", { name: /^Approve$/ })).toBeNull();
@@ -1039,7 +1039,7 @@ test("question Other uses the composer without overwriting a queued reply draft"
   window.history.replaceState(null, "", "/");
 });
 
-test("only the expanded close card requests a preview", async () => {
+test("only the visible gate loads its preview before approval", async () => {
   const snapshot = recoverySnapshot({ ...recoveryStint("resumed"), waiting: true });
   const item = snapshot.workItems[0];
   snapshot.workItems = [
@@ -1059,9 +1059,9 @@ test("only the expanded close card requests a preview", async () => {
     );
   window.history.replaceState(null, "", `/?view=pipeline&item=${item.slug}`);
   const view = render(<Board snapshot={snapshot} />);
-  const bar = await screen.findByRole("button", { name: /is ready for your approval/ });
+  const bar = await screen.findByRole("button", { name: /Do gate/ });
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
-    0,
+    1,
   );
   await userEvent.setup().click(bar);
   await waitFor(() =>

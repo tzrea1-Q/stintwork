@@ -113,7 +113,7 @@ for (const language of ["en", "zh-CN"] as const)
                 {
                   id: "checks",
                   ready: false,
-                  label: { text: "Every configured check passing", code: "gate.checksPassing" },
+                  label: { text: "Checks have not passed", code: "gate.checksMissing" },
                   action: { text: "Run checks", code: "gate.runChecks" },
                 },
               ],
@@ -306,6 +306,16 @@ for (const language of ["en", "zh-CN"] as const)
         const third = conversation.getByRole("region", { name: copy.title(3) });
         await expect(third.getByText(copy.unknown)).toBeVisible();
         await expect(third.getByText(copy.missing)).toBeVisible();
+        await expect(area.getByText(copy.invalid)).toBeVisible();
+        await expect(startReview).toHaveCount(1);
+        await expect(
+          area.getByRole("button", {
+            name: t.conversation.startStage(t.workflows.feature.stages.review),
+            exact: true,
+          }),
+        ).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("missing-review.png") });
         await expect(second).toContainText(t.review.findings.history.trim());
         await expect(third.getByText(t.conversation.nextStart.findingCount(0))).toHaveCount(0);
 

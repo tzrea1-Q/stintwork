@@ -2,7 +2,13 @@
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { deriveAttentionItems } from "./attention.js";
-import { gateReadiness, gateStints, workflowGate, type GateRecord } from "./gates.js";
+import {
+  gateReadiness,
+  gateStints,
+  gateUnresolvedItems,
+  workflowGate,
+  type GateRecord,
+} from "./gates.js";
 import { indexProject } from "./project.js";
 import type { StintSummary } from "./stints.js";
 import { createMemoryRepoFiles } from "./work-items.js";
@@ -489,4 +495,34 @@ test("implement gate tracks ticket resolution as a condition", () => {
   expect(gate.conditions.find((condition) => condition.id === "ticket-resolution")?.ready).toBe(
     true,
   );
+});
+
+test("the gate only asks for handoffs that still need a decision", () => {
+  const workItem = item("review");
+  workItem.stints = ["answered", "resolved", "pending"].map((id) =>
+    stint("review", {
+      id,
+      handoff: {
+        stint: id,
+        agent: "codex",
+        stoppedAt: "Done",
+        unresolved: "Same question",
+        nextStep: "Review",
+      },
+      ...(id === "answered" ? { handoffAnswer: { at: "2026-10-09T10:06:00Z", note: "Yes" } } : {}),
+    }),
+  );
+  workItem.reviewDecisions = [
+    {
+      kind: "handoff-unresolved",
+      id: "resolved",
+      status: "resolved",
+      at: "2026-10-09T10:06:00Z",
+      by: "Developer",
+      reason: "Handled",
+    },
+  ];
+  expect(gateUnresolvedItems(workItem)).toEqual([
+    { stintId: "pending", unresolved: "Same question" },
+  ]);
 });
