@@ -174,6 +174,11 @@ export function deriveTimelineRows(
   }
   const working = stint.status === "running" && !stint.waiting && !stint.finishing;
 
+  const pendingRequests = pendingStintPermissions(stint);
+  const pendingTools = new Set(
+    pendingRequests.map((request) => request.toolCallId).filter(Boolean),
+  );
+  let pendingRows: TimelineRow[] = [];
   let turn: TimelineRow[] = [];
   let work: WorkEvent[] = [];
   const openPermissions = new Set<string>();
@@ -185,9 +190,9 @@ export function deriveTimelineRows(
     const first = events[0];
     const groupId = `work-group:${first.type === "thought" ? first.id : first.toolCallId}`;
     const latestTool = [...events].reverse().find((event) => event.type === "tool_call");
-    const latestInProgress = [...events].reverse().find(
-      (event) => event.type === "tool_call" && event.status === "in_progress",
-    );
+    const latestInProgress = [...events]
+      .reverse()
+      .find((event) => event.type === "tool_call" && event.status === "in_progress");
     return {
       kind: live ? "work-live" : "work-toggle",
       events,
@@ -204,6 +209,8 @@ export function deriveTimelineRows(
   };
   const flushTurn = (finished: boolean, endedAt?: string | null) => {
     flushWork(!finished);
+    turn.push(...pendingRows);
+    pendingRows = [];
     if (finished) {
       const queued = turn.filter(
         (row) =>
@@ -291,23 +298,29 @@ export function deriveTimelineRows(
       continue;
     }
     if (event.type === "permission" && event.requestId && requests.has(event.requestId)) continue;
+    if (event.type === "tool_call" && pendingTools.has(event.toolCallId)) continue;
+    if (event.type === "permission_request" && permissionPlanDetails(event.details) === undefined) {
+      if (
+        pendingRequests.some(
+          (request) =>
+            request.requestId === event.requestId && request.attemptId === event.attemptId,
+        )
+      ) {
+        pendingRows.push({ kind: "message", event });
+        continue;
+      }
+      if (
+        event.toolCallId &&
+        stint.events.some(
+          (entry) => entry.type === "tool_call" && entry.toolCallId === event.toolCallId,
+        )
+      )
+        continue;
+    }
     if (event.type === "thought" || event.type === "tool_call" || event.type === "file_edit") {
       if (event.type === "thought" && !event.text.trim()) continue;
       work.push(event);
       continue;
-    }
-    // Keep the tool that raised a pending approval beside its approval row.
-    const lastWork = work.at(-1);
-    if (
-      event.type === "permission_request" &&
-      permissionPlanDetails(event.details) === undefined &&
-      work.length > 1 &&
-      lastWork?.type === "tool_call" &&
-      lastWork.toolCallId === event.toolCallId
-    ) {
-      work.pop();
-      flushWork();
-      work.push(lastWork);
     }
     flushWork(event.type === "developer_message" && event.delivery === "queued" && working);
     if (event.type === "developer_message") {

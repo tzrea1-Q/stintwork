@@ -187,7 +187,7 @@ test.each([
   window.history.replaceState(null, "", "/");
 });
 
-test("permission controls wait for delivery before exposing the next request", async () => {
+test("keyboard shortcuts reach the next permission while the first answer is in flight", async () => {
   const first = recoveryPermission("live");
   const second = { ...first, requestId: "second", logicalRequestId: "second" };
   const active = { ...recoveryStint("resumed"), waiting: false, events: [first, second] };
@@ -208,25 +208,14 @@ test("permission controls wait for delivery before exposing the next request", a
   command.focus();
   fireEvent.keyDown(command, { altKey: true, code: "KeyA", key: "å" });
   expect(within(command).getByRole("button", { name: "Decline" })).toBeDisabled();
-  fireEvent.keyDown(command, { altKey: true, code: "KeyA" });
-  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/"))).toHaveLength(
-    1,
-  );
-  resolveFirst(new Response("{}"));
-  await waitFor(() =>
-    expect(document.querySelector('[data-permission-id="permission"]')).toBeNull(),
-  );
-  const nextRow = document.querySelector<HTMLElement>('[data-permission-id="second"]');
-  if (!nextRow) throw new Error("Missing second permission");
-  const nextDecline = within(nextRow).getByRole("button", { name: "Decline" });
-  nextDecline.focus();
-  fireEvent.keyDown(nextDecline, { altKey: true, code: "KeyD", key: "∂" });
+  fireEvent.keyDown(command, { altKey: true, code: "KeyD", key: "∂" });
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining("/permissions/second"),
       expect.objectContaining({ body: expect.stringContaining('"optionId":"no"') }),
     ),
   );
+  resolveFirst(new Response("{}"));
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

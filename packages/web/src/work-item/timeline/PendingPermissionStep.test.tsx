@@ -53,7 +53,7 @@ test("shows an answer failure and permits retry", async () => {
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
 });
 
-test("answered permissions retain the existing render path", () => {
+test("answered permissions settle inside the tool entry", async () => {
   const stint = foldStintLog([
     {
       type: "started",
@@ -91,7 +91,10 @@ test("answered permissions retain the existing render path", () => {
       }
     />,
   );
-  expect(screen.getByText("Existing answered permission")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show this run’s 1 step" }));
+  await userEvent.click(screen.getByRole("button", { name: "npm test" }));
+  expect(screen.getByText("Allow once · You")).toBeInTheDocument();
+  expect(screen.queryByText("Existing answered permission")).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 

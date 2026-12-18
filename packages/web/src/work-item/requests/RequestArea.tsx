@@ -244,8 +244,9 @@ export function RequestArea({
             ? "[data-permission-decline]"
             : undefined;
       if (!selector) return;
-      const row = document.querySelector<HTMLElement>("[data-permission-id]");
-      const button = row?.querySelector<HTMLButtonElement>(selector);
+      const button = document.querySelector<HTMLButtonElement>(
+        `[data-permission-id] ${selector}:not(:disabled)`,
+      );
       if (button && !button.disabled) {
         event.preventDefault();
         button.click();

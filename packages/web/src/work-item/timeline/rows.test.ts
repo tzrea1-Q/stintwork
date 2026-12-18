@@ -736,7 +736,7 @@ test("finished turns fold intermediate messages, plans, questions and permission
   expect(rows[3]).toMatchObject({ duration: 5000 });
   expect(JSON.stringify(rows[0])).toContain("Intermediate");
   expect(JSON.stringify(rows[0])).toContain("question_answer");
-  expect(JSON.stringify(rows[0])).toContain("permission_request");
+  expect(JSON.stringify(rows[0])).toContain("tool_call");
   expect(JSON.stringify(rows[0])).not.toContain("Final");
   expect(rows[1]).toMatchObject({ event: { text: "Final" } });
 });
@@ -864,7 +864,7 @@ test("work groups expose summary, failure, expansion, and the live entry", () =>
   });
 });
 
-test("a pending permission separates its tool from the preceding group", () => {
+test("a pending permission follows the folded work group", () => {
   const events: StintEvent[] = [
     { type: "tool_call", toolCallId: "a", kind: "execute" },
     { type: "tool_call", toolCallId: "b", kind: "read" },
@@ -880,6 +880,35 @@ test("a pending permission separates its tool from the preceding group", () => {
     },
   ];
   const rows = deriveTimelineRows({ status: "running", waiting: true, finishing: false, events });
-  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "work-single", "message"]);
+  expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "message"]);
   expect(rows[1]).toMatchObject({ events: events.slice(0, 2) });
+});
+
+test("answered permissions remain in the work run without a duplicate command", () => {
+  const events: StintEvent[] = [
+    { type: "tool_call", toolCallId: "a", kind: "execute", command: "echo a" },
+    {
+      type: "permission_request",
+      requestId: "p",
+      toolCallId: "a",
+      title: null,
+      kind: null,
+      automatic: false,
+      options: [],
+    },
+    {
+      type: "permission",
+      requestId: "p",
+      toolCallId: "a",
+      title: null,
+      kind: null,
+      automatic: false,
+      decision: { outcome: "selected", optionId: "yes", kind: "allow_once" },
+    },
+    { type: "tool_call", toolCallId: "b", kind: "execute", command: "echo b" },
+  ];
+  const rows = deriveTimelineRows({ status: "running", waiting: false, finishing: false, events });
+  const group = rows.find((row) => row.kind === "work-live");
+  expect(group).toMatchObject({ events: [events[0], events[3]] });
+  expect(JSON.stringify(rows).split("echo a")).toHaveLength(2);
 });

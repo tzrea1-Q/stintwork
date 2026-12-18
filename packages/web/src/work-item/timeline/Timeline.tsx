@@ -106,22 +106,49 @@ export function Timeline({
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
     expandedGroups,
   );
+  const answerFor = (event: StintEvent): ReactNode => {
+    if (event.type !== "tool_call") return null;
+    const request = stint.events.find(
+      (entry) => entry.type === "permission_request" && entry.toolCallId === event.toolCallId,
+    );
+    if (request?.type !== "permission_request") return null;
+    const decision = stint.events.find(
+      (entry) =>
+        entry.type === "permission" &&
+        entry.requestId === request.requestId &&
+        entry.attemptId === request.attemptId,
+    );
+    if (decision?.type !== "permission") return null;
+    const labels: Record<string, string> = {
+      allow_once: t.needsYou.allowOnce,
+      allow_always: t.needsYou.allowAlways,
+      reject_once: t.needsYou.deny,
+      reject_always: t.conversation.approvalAlwaysDecline,
+    };
+    const selected = decision.decision;
+    const label =
+      selected.outcome === "selected"
+        ? (labels[selected.kind] ??
+          request.options.find((option) => option.optionId === selected.optionId)?.name ??
+          selected.optionId)
+        : selected.outcome === "failed"
+          ? selected.reason
+          : t.stints.permissionCancelledShort;
+    return (
+      <div data-permission-answer className="text-muted-foreground">
+        {label}
+        {decision.automatic || selected.outcome !== "selected"
+          ? ""
+          : ` · ${t.conversation.developer}`}
+      </div>
+    );
+  };
   const renderRow = (
     row: TimelineRow,
     index: number,
     siblings: TimelineRow[],
     finished = false,
   ): ReactNode => {
-    const next = siblings[index + 1];
-    if (
-      row.kind === "work-single" &&
-      row.events[0].type === "tool_call" &&
-      next?.kind === "message" &&
-      next.event.type === "permission_request" &&
-      permissionPlanDetails(next.event.details) === undefined &&
-      next.event.toolCallId === row.events[0].toolCallId
-    )
-      return null;
     if (row.kind === "message") {
       if (
         row.event.type === "other" &&
@@ -184,42 +211,6 @@ export function Timeline({
       const previous = siblings[index - 1];
       if (
         row.event.type === "permission_request" &&
-        permissionPlanDetails(row.event.details) === undefined &&
-        previous?.kind === "work-single" &&
-        previous.events[0].type === "tool_call" &&
-        previous.events[0].toolCallId === row.event.toolCallId
-      ) {
-        const permission = row.event;
-        const waiting =
-          !replay &&
-          pendingStintPermissions(stint).find(
-            (request) =>
-              request.requestId === permission.requestId &&
-              request.attemptId === permission.attemptId,
-          );
-        if (waiting)
-          return (
-            <PendingPermissionStep
-              key={`${permission.requestId}:${permission.attemptId}`}
-              stintId={stint.id}
-              arrived={!previousPending.current.has(waiting.logicalRequestId ?? waiting.requestId)}
-              request={waiting}
-              tool={previous.events[0]}
-              agent={agentName(stint.agent, profile ? [profile] : [])}
-            />
-          );
-        return (
-          <WorkEntry
-            key={`permission-step:${index}`}
-            event={previous.events[0]}
-            finished={finished}
-            worktreePath={stint.worktree.path}
-            approval={renderEvent(row.event, index, false, previous.events[0])}
-          />
-        );
-      }
-      if (
-        row.event.type === "permission_request" &&
         !replay &&
         permissionPlanDetails(row.event.details) === undefined
       ) {
@@ -235,6 +226,10 @@ export function Timeline({
               stintId={stint.id}
               arrived={!previousPending.current.has(request.logicalRequestId ?? request.requestId)}
               request={request}
+              tool={stint.events.find(
+                (event): event is Extract<StintEvent, { type: "tool_call" }> =>
+                  event.type === "tool_call" && event.toolCallId === request.toolCallId,
+              )}
               agent={agentName(stint.agent, profile ? [profile] : [])}
             />
           );
@@ -347,6 +342,7 @@ export function Timeline({
         <WorkEntry
           key={`work:${key}`}
           event={visibleEntries[0]}
+          approval={answerFor(visibleEntries[0])}
           finished={finished}
           live={false}
           worktreePath={stint.worktree.path}
@@ -396,6 +392,7 @@ export function Timeline({
                         : `${event.toolCallId}:${event.path}`
                   }
                   event={event}
+                  approval={answerFor(event)}
                   finished={finished}
                   live={row.kind === "work-live" && i + offset === entries.length - 1}
                   worktreePath={stint.worktree.path}
@@ -408,6 +405,7 @@ export function Timeline({
             <WorkEntry
               key={`read:${i}`}
               event={entry}
+              approval={answerFor(entry)}
               finished={finished}
               live={row.kind === "work-live" && i === entries.length - 1}
               worktreePath={stint.worktree.path}
@@ -425,6 +423,7 @@ export function Timeline({
                   : `tool:${entry.toolCallId}`
             }
             event={entry}
+            approval={answerFor(entry)}
             finished={finished}
             live={row.kind === "work-live" && i === entries.length - 1}
             worktreePath={stint.worktree.path}

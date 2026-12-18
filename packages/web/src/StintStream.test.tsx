@@ -516,20 +516,21 @@ test("conversation groups steps in order, retaining late tool updates in their o
     "message",
     "work-toggle",
     "message",
-    "work-single",
     "message",
   ]);
   expect(groups[2]).toMatchObject({
-    events: [{ type: "thought" }, { type: "tool_call", status: "completed", output: "Done" }],
+    events: [
+      { type: "thought" },
+      { type: "tool_call", status: "completed", output: "Done" },
+      { type: "file_edit", path: "file.ts" },
+    ],
   });
-  expect(groups[4]).toMatchObject({ events: [{ type: "file_edit", path: "file.ts" }] });
   const view = render(<StintStream stint={current} conversation />);
   await userEvent
     .setup()
     .click(view.container.querySelector("[data-work-group] > button") as HTMLElement);
   expect(screen.getByText("Thinking")).toBeVisible();
   expect(screen.getByText("Waiting for approval")).toBeVisible();
-  await userEvent.setup().click(screen.getByText("Run"));
   expect(screen.queryByText(/completed/)).toBeNull();
 });
 

@@ -454,9 +454,12 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toHaveCount(0);
       await page.reload();
       await expect(main.getByRole("log", { name: t.stints.messages })).toHaveCount(2);
-      const replayed = main.getByRole("log").nth(1).getByText("echo hello", { exact: false });
-      await expect(replayed).toContainText(t.needsYou.allowOnce);
-      await expect(replayed).toHaveAccessibleDescription("Proceed");
+      const replayed = main.getByRole("log").nth(1);
+      await replayed.locator("[data-work-group] > button").first().click();
+      await replayed.getByRole("button", { name: "Command", exact: true }).click();
+      await expect(replayed.locator("[data-permission-answer]")).toContainText(
+        t.needsYou.allowOnce,
+      );
       await assertLayout(page);
     });
   }
