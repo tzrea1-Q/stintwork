@@ -263,6 +263,7 @@ export type StintSummary = Pick<
   | "stage"
   | "kind"
   | "findingIds"
+  | "cause"
   | "ticket"
   | "agent"
   | "status"
@@ -697,6 +698,7 @@ export function summarizeStint(stint: Stint): StintSummary {
     workItem,
     stage,
     ...(stint.kind ? { kind: stint.kind } : {}),
+    ...(stint.cause ? { cause: stint.cause } : {}),
     ...(stint.findingIds ? { findingIds: stint.findingIds } : {}),
     ticket,
     agent,

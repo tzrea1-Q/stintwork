@@ -480,7 +480,7 @@ export function createProjectServer(
         sequenceStints.filter((stint) => stint.workItem === item.slug),
       );
       item.sequence = itemSequence(item, snapshot, sequenceStints);
-      item.reviewRound = reviewRound(item, snapshot.workflows, sequenceStints);
+      item.reviewRound = reviewRound(item, snapshot.workflows);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
@@ -941,8 +941,7 @@ export function createProjectServer(
       );
       item.sequence = itemSequence(item, snapshot, ordered);
     }
-    if (reviewChanged)
-      item.reviewRound = reviewRound(item, snapshot.workflows, [...history.values()]);
+    if (reviewChanged) item.reviewRound = reviewRound(item, snapshot.workflows);
     if (
       !before ||
       !entry ||

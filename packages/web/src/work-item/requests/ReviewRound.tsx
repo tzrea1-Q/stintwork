@@ -4,6 +4,23 @@ import { agentName } from "../../agent-name";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 
+export function reviewProgress(state: DrawerState) {
+  const { item, t } = state;
+  const round = item.reviewRound;
+  if (!round || round.phase === "waiting") return null;
+  const agent = agentName(item.activeStint?.agent ?? item.nextStart?.agent ?? "", state.agents);
+  const labels = t.conversation.reviewRound;
+  return round.phase === "checking"
+    ? labels.checking
+    : round.phase === "fixing"
+      ? round.automatic
+        ? labels.fixing(round.findings ?? 0, agent)
+        : labels.fixingManual(round.findings ?? 0, agent)
+      : round.phase === "re-reviewing"
+        ? labels.reReviewing(agent)
+        : labels.reviewing(agent);
+}
+
 export function ReviewRound({ state }: { state: DrawerState }) {
   const { item, t } = state;
   const round = item.reviewRound;
@@ -28,18 +45,7 @@ export function ReviewRound({ state }: { state: DrawerState }) {
       </div>
     ) : null;
   }
-  const agent = agentName(item.activeStint?.agent ?? item.nextStart?.agent ?? "", state.agents);
-  const labels = t.conversation.reviewRound;
-  const message =
-    round.phase === "checking"
-      ? labels.checking
-      : round.phase === "fixing"
-        ? round.automatic
-          ? labels.fixing(round.findings ?? 0, agent)
-          : labels.fixingManual(round.findings ?? 0, agent)
-        : round.phase === "re-reviewing"
-          ? labels.reReviewing(agent)
-          : labels.reviewing(agent);
+  const message = reviewProgress(state);
   const banner = (
     <ComposerBanner.Root detached={!item.activeStint} role="status">
       <ComposerBanner.Row>

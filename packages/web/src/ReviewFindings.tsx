@@ -29,6 +29,10 @@ export type DisplayFinding = ReviewFinding & {
   historical: boolean;
 };
 
+export function findingDecision(decisions: readonly ReviewDecision[] = [], id: string) {
+  return decisions.find((entry) => entry.kind === "finding" && entry.id === id);
+}
+
 export function reviewFindings(
   stints: readonly StintSummary[] = [],
   decisions: readonly ReviewDecision[] = [],
@@ -37,7 +41,7 @@ export function reviewFindings(
 ) {
   const latest = latestReviewStint(stints, stageId);
   const reports = stints.flatMap((stint) =>
-    stint.findings
+    stint.kind !== "fix" && stint.findings
       ? [
           {
             ...stint.findings,
@@ -50,9 +54,7 @@ export function reviewFindings(
   );
   const findings: DisplayFinding[] = reports.flatMap((report) =>
     (report.findings ?? []).map((finding) => {
-      const decision = decisions.find(
-        (entry) => entry.kind === "finding" && entry.id === finding.id,
-      );
+      const decision = findingDecision(decisions, finding.id);
       return {
         ...finding,
         commit: report.commit,
@@ -224,6 +226,57 @@ export function FindingCard({
   );
 }
 
+export function ReportDetails({
+  report,
+  timeline = false,
+}: {
+  report: ReviewFindings;
+  timeline?: boolean;
+}) {
+  const { t } = useLanguage();
+  return (
+    <>
+      {report.error ? (
+        <p role="alert">
+          {t.review.findings.unavailable}
+          {report.error === "stint.findingsRepairFailed"
+            ? t.coreText["stint.findingsRepairFailed"]
+            : report.error === "stint.findingsInvalidFormat" ||
+                report.error ===
+                  "Findings did not match the required Markdown format or explicit No findings."
+              ? t.coreText["stint.findingsInvalidFormat"]
+              : report.error === "stint.reviewEndedEarly" ||
+                  report.error === "The Review stint ended before findings were collected."
+                ? t.coreText["stint.reviewEndedEarly"]
+                : report.error === "stint.findingsIncomplete" ||
+                    report.error === "The findings request did not complete."
+                  ? t.coreText["stint.findingsIncomplete"]
+                  : t === en
+                    ? report.error
+                    : t.coreText["stint.findingsIncomplete"]}
+        </p>
+      ) : !timeline && report.findings?.length === 0 ? (
+        <p role="status">{t.review.findings.none}</p>
+      ) : null}
+      {(report.rawReply !== undefined ||
+        report.firstRawReply !== undefined ||
+        report.errorDetail !== undefined) && (
+        <AnimatedDisclosure label={t.review.findings.rawReply}>
+          {report.errorDetail !== undefined && <CodeBlock>{report.errorDetail}</CodeBlock>}
+          {report.firstRawReply !== undefined && (
+            <>
+              <p>{t.review.findings.firstReply}</p>
+              <CodeBlock>{report.firstRawReply}</CodeBlock>
+              <p>{t.review.findings.correctedReply}</p>
+            </>
+          )}
+          {report.rawReply !== undefined && <CodeBlock>{report.rawReply}</CodeBlock>}
+        </AnimatedDisclosure>
+      )}
+    </>
+  );
+}
+
 export function FindingsRail({
   findings,
   reports,
@@ -314,43 +367,7 @@ export function FindingsRail({
               {report.stale && t.review.findings.stale}
               {report.historical && t.review.findings.history}
             </p>
-            {report.error ? (
-              <p role="alert">
-                {t.review.findings.unavailable}
-                {report.error === "stint.findingsRepairFailed"
-                  ? t.coreText["stint.findingsRepairFailed"]
-                  : report.error === "stint.findingsInvalidFormat" ||
-                      report.error ===
-                        "Findings did not match the required Markdown format or explicit No findings."
-                    ? t.coreText["stint.findingsInvalidFormat"]
-                    : report.error === "stint.reviewEndedEarly" ||
-                        report.error === "The Review stint ended before findings were collected."
-                      ? t.coreText["stint.reviewEndedEarly"]
-                      : report.error === "stint.findingsIncomplete" ||
-                          report.error === "The findings request did not complete."
-                        ? t.coreText["stint.findingsIncomplete"]
-                        : t === en
-                          ? report.error
-                          : t.coreText["stint.findingsIncomplete"]}
-              </p>
-            ) : report.findings?.length === 0 ? (
-              <p role="status">{t.review.findings.none}</p>
-            ) : null}
-            {(report.rawReply !== undefined ||
-              report.firstRawReply !== undefined ||
-              report.errorDetail !== undefined) && (
-              <AnimatedDisclosure label={t.review.findings.rawReply}>
-                {report.errorDetail !== undefined && <CodeBlock>{report.errorDetail}</CodeBlock>}
-                {report.firstRawReply !== undefined && (
-                  <>
-                    <p>{t.review.findings.firstReply}</p>
-                    <CodeBlock>{report.firstRawReply}</CodeBlock>
-                    <p>{t.review.findings.correctedReply}</p>
-                  </>
-                )}
-                {report.rawReply !== undefined && <CodeBlock>{report.rawReply}</CodeBlock>}
-              </AnimatedDisclosure>
-            )}
+            <ReportDetails report={report} />
           </div>
         ) : null,
       )}

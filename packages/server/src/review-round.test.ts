@@ -21,7 +21,7 @@ const base = {
 } as unknown as ProjectSnapshot["workItems"][number];
 
 test("Review round derives waiting, errors, fixes and running reviews from the current visit", () => {
-  expect(reviewRound(base, builtInWorkflows, [review])).toEqual({
+  expect(reviewRound(base, builtInWorkflows)).toEqual({
     phase: "waiting",
     automatic: false,
     findings: 0,
@@ -31,7 +31,7 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
     error: "automatic-fix-unrecorded: disk full",
     findings: { commit: "head", findings: [{ id: "r:1" }] },
   } as Stint;
-  expect(reviewRound({ ...base, stints: [failed] }, builtInWorkflows, [failed])).toMatchObject({
+  expect(reviewRound({ ...base, stints: [failed] }, builtInWorkflows)).toMatchObject({
     phase: "waiting",
     reason: "automatic-fix-unrecorded",
     findings: 1,
@@ -48,35 +48,30 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
       automaticFix: { reviewStintId: "r", reportCommit: "head", reportDigest: "a".repeat(64) },
     },
   } as Stint;
+  expect(reviewRound({ ...base, stints: [fix, review] }, builtInWorkflows)).toMatchObject({
+    phase: "fixing",
+    automatic: true,
+  });
   expect(
-    reviewRound({ ...base, stints: [fix, review] }, builtInWorkflows, [fix, review]),
-  ).toMatchObject({ phase: "fixing", automatic: true });
-  expect(
-    reviewRound({ ...base, stints: [{ ...review, status: "running" }] }, builtInWorkflows, [
-      review,
-    ]),
+    reviewRound({ ...base, stints: [{ ...review, status: "running" }] }, builtInWorkflows),
   ).toMatchObject({ phase: "reviewing" });
   const finishedFix = {
     ...fix,
     status: "finished",
     handoff: { unresolved: "Need input" },
   } as Stint;
-  expect(
-    reviewRound({ ...base, stints: [finishedFix, review] }, builtInWorkflows, [
-      finishedFix,
-      review,
-    ]),
-  ).toMatchObject({ phase: "waiting", reason: "fix-unresolved", unresolved: "Need input" });
+  expect(reviewRound({ ...base, stints: [finishedFix, review] }, builtInWorkflows)).toMatchObject({
+    phase: "waiting",
+    reason: "fix-unresolved",
+    unresolved: "Need input",
+  });
   const settledFix = { ...finishedFix, handoff: { unresolved: "None" } } as Stint;
   const nextStart = {
     state: "close-pending",
     cause: { stage: "review", commit: "head", reReview: { fixStintId: "fix" } },
   } as NonNullable<ProjectSnapshot["workItems"][number]["nextStart"]>;
   expect(
-    reviewRound({ ...base, nextStart, stints: [settledFix, review] }, builtInWorkflows, [
-      settledFix,
-      review,
-    ]),
+    reviewRound({ ...base, nextStart, stints: [settledFix, review] }, builtInWorkflows),
   ).toMatchObject({ phase: "checking" });
   expect(
     reviewRound(
@@ -86,31 +81,30 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
         stints: [settledFix, review],
       },
       builtInWorkflows,
-      [settledFix, review],
     ),
   ).toMatchObject({ phase: "waiting", reason: "checkpoint-moved" });
   expect(
     reviewRound(
       { ...base, nextStart: { ...nextStart, state: "starting" }, stints: [settledFix, review] },
       builtInWorkflows,
-      [settledFix, review],
     ),
   ).toMatchObject({ phase: "re-reviewing" });
   const rereview = {
     ...review,
     id: "r2",
+    cause: { stage: "review", commit: "head", reReview: { fixStintId: "fix" } },
     status: "running",
     startedAt: "2026-01-01T00:00:02Z",
   } as Stint;
   expect(
-    reviewRound({ ...base, stints: [rereview, settledFix, review] }, builtInWorkflows, [
-      rereview,
-      settledFix,
-      review,
-    ]),
+    reviewRound({ ...base, stints: [rereview, settledFix, review] }, builtInWorkflows),
   ).toMatchObject({ phase: "re-reviewing" });
+  const independent = { ...rereview, cause: undefined, findings: undefined };
+  expect(
+    reviewRound({ ...base, stints: [independent, settledFix, review] }, builtInWorkflows),
+  ).toEqual({ phase: "reviewing", automatic: false });
   const invalid = { ...review, findings: { commit: "head", findings: null } } as Stint;
-  expect(reviewRound({ ...base, stints: [invalid] }, builtInWorkflows, [invalid])).toMatchObject({
+  expect(reviewRound({ ...base, stints: [invalid] }, builtInWorkflows)).toMatchObject({
     phase: "waiting",
     reason: "report-invalid",
   });
@@ -119,8 +113,7 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
     reviewRound(
       { ...base, sendBackReason: "no-implementation-stage", stints: [findings] },
       builtInWorkflows,
-      [findings],
     ),
   ).toMatchObject({ reason: "no-implementation-stage" });
-  expect(reviewRound({ ...base, stage: "implement" }, builtInWorkflows, [review])).toBeUndefined();
+  expect(reviewRound({ ...base, stage: "implement" }, builtInWorkflows)).toBeUndefined();
 });

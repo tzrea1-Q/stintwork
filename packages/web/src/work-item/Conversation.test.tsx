@@ -5,6 +5,7 @@ import { missingEvidence } from "../HandoffCard";
 import { en } from "../i18n/en";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { conversationSegments, segmentLabel } from "./Conversation";
+import { FixProgress, reviewRounds } from "./timeline/ReviewRounds";
 import type { DrawerState } from "./useDrawerState";
 
 test("segments sort oldest first and merge the live stint by id", () => {
@@ -880,6 +881,67 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
     window.history.replaceState(null, "", "/");
   },
 );
+
+test("only recorded links group Review stints within a visit, even across unrelated stints", () => {
+  const base = { ...summarizeStint(recoveryStint()), stage: "review", status: "finished" as const };
+  const cause = { stage: "review", commit: "same" };
+  const clean = { ...base, id: "first", findings: { commit: "same", findings: [] } };
+  const legacy = { ...clean, kind: "fix" as const, id: "legacy" };
+  const fix = {
+    ...legacy,
+    id: "auto",
+    cause: {
+      ...cause,
+      automaticFix: {
+        reviewStintId: clean.id,
+        reportCommit: "same",
+        reportDigest: "a".repeat(64),
+      },
+    },
+  };
+  const requested = { ...legacy, id: "requested", cause: { ...cause, reviewNote: "note" } };
+  const follow = (id: string, fixStintId: string) => ({
+    ...base,
+    id,
+    cause: { ...cause, reReview: { fixStintId } },
+  });
+  const missing = follow("missing", fix.id);
+  const retry = follow("retry", requested.id);
+  const visit = reviewRounds([clean, legacy, fix, missing, requested, retry], true);
+  expect(visit.rounds.map((round) => round.stints.map(({ id }) => id))).toEqual([
+    ["first", "auto", "missing"],
+    ["legacy"],
+    ["requested", "retry"],
+  ]);
+  expect(reviewRounds([clean, fix, missing, requested], true).latest).toBe(missing.id);
+  expect(reviewRounds([clean, fix], false).latest).toBeFalsy();
+  expect(reviewRounds([missing], true).rounds[0].stints).toEqual([missing]);
+});
+
+test("check progress stays with the requested fix identified by the re-review intent", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const fix = {
+    ...summarizeStint(recoveryStint()),
+    kind: "fix" as const,
+    id: "requested",
+    cause: { stage: "review", commit: "same", reviewNote: "note" },
+  };
+  const checkExecution = { id: "execution", endedAt: null as string | null };
+  const state = {
+    t: en,
+    item: {
+      nextStart: { startId: "execution", cause: { reReview: { fixStintId: fix.id } } },
+      checkExecution,
+    },
+  } as unknown as DrawerState;
+  const view = render(<FixProgress stint={fix} state={state} linked />);
+  expect(screen.getByRole("status")).toHaveTextContent(en.conversation.reviewRound.checking);
+  checkExecution.endedAt = "2026-10-26T12:00:00Z";
+  view.rerender(<FixProgress stint={fix} state={state} linked />);
+  expect(screen.getByText(en.conversation.reviewRound.checked)).toBeVisible();
+  view.rerender(<FixProgress stint={{ ...fix, id: "other" }} state={state} linked />);
+  expect(screen.getByText(en.conversation.reviewRound.checksUnknown)).toBeVisible();
+});
 
 test("a fix divider preserves the preceding Review report and shows the fix brief and handoff", async () => {
   const { render, screen, within } = await import("@testing-library/react");

@@ -20,7 +20,7 @@ import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { LatestChecks } from "../LatestChecks";
 import { HandoffCard } from "../HandoffCard";
-import { FindingCard, FindingsRail, reviewFindings } from "../ReviewFindings";
+import { FixProgress, ReviewCard, ReviewReport, reviewRounds } from "./timeline/ReviewRounds";
 import {
   CoreTextError,
   eventError,
@@ -56,7 +56,7 @@ export function conversationSegments(stints: StintSummary[], active: Stint | nul
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-export function segmentLabel(stint: StintSummary & { cause?: Stint["cause"] }, state: DrawerState) {
+export function segmentLabel(stint: StintSummary, state: DrawerState) {
   const stage = state.workflow.stages.find((entry) => entry.id === stint.stage);
   return [
     stint.cause?.automaticFix
@@ -77,7 +77,15 @@ export function segmentLabel(stint: StintSummary & { cause?: Stint["cause"] }, s
     .join(" · ");
 }
 
-function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) {
+function Segment({
+  stint,
+  state,
+  review,
+}: {
+  stint: StintSummary;
+  state: DrawerState;
+  review?: ReturnType<typeof reviewRounds>;
+}) {
   const { language } = useLanguage();
   const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
   const [replay, setReplay] = useState<Stint | null>(null);
@@ -111,10 +119,6 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
     return () => controller.abort();
   }, [active, stint.id, stint.status, setError]);
   const recorded = active ?? replay;
-  const report =
-    stint.kind !== "fix" && stint.findings
-      ? reviewFindings([stint], state.item.reviewDecisions, state.item, state.reviewStageId)
-      : null;
   let handoff = "";
   let findings = "";
   for (const event of recorded?.events ?? []) {
@@ -122,9 +126,7 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
     if (event.collection === "handoff") handoff += event.text;
     if (event.collection === "findings") findings += event.text;
   }
-  // An interrupted request can leave only a partial reply and an error.
-  if (findings && report?.reports[0]) report.reports[0].rawReply ??= findings;
-  const cause = recorded?.cause;
+  const cause = stint.cause ?? recorded?.cause;
   const label = segmentLabel({ ...stint, cause }, state);
   const causeStage = cause && state.workflow.stages.find((entry) => entry.id === cause.stage);
   const preparation =
@@ -267,27 +269,24 @@ function Segment({ stint, state }: { stint: StintSummary; state: DrawerState }) 
       {!failed && (!active || handoff || stint.handoff || stint.error) && (
         <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
       )}
-      {findings && !report && (
+      {findings && (!review || !stint.findings || stint.kind === "fix") && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
           <CodeBlock>{findings}</CodeBlock>
         </AnimatedDisclosure>
       )}
-      {report && (
-        <section aria-label={state.t.stints.reviewFindings}>
-          <h4>{state.t.stints.reviewFindings}</h4>
-          <FindingsRail
-            {...report}
-            anchor={(finding) => `conversation-${stint.id}-${finding.id}`}
+      {review &&
+        (stint.kind === "fix" ? (
+          <FixProgress stint={stint} state={state} linked={review.reReviewed.has(stint.id)} />
+        ) : (
+          <ReviewReport
+            stint={stint}
+            state={state}
+            current={review.latest === stint.id}
+            references={review.references}
+            raw={findings}
+            baseCommit={recorded?.baseCommit}
           />
-          {report.findings.map((finding) => (
-            <FindingCard
-              key={finding.id}
-              finding={finding}
-              anchor={`conversation-${stint.id}-${finding.id}`}
-            />
-          ))}
-        </section>
-      )}
+        ))}
       {state.item.reviewDecisions
         ?.filter(
           (decision) =>
@@ -394,6 +393,7 @@ function StageVisit({
   const next = workflow.stages[position + 1];
   const name = stage ? stageName(workflow, stage, t) : visit.stage;
   const merged = current && state.item.merged;
+  const review = stage?.gate === "evidence" ? reviewRounds(stints, current) : null;
   const history = (
     <>
       {reopened && (
@@ -403,7 +403,21 @@ function StageVisit({
           {typeof reopened.commit === "string" && reopened.commit}
         </SystemEvent>
       )}
-      {stints.length ? (
+      {review && stints.length ? (
+        review.rounds.map((round) => (
+          <ReviewCard
+            key={round.stints[0].id}
+            round={round}
+            references={review.references}
+            state={state}
+            current={current && round.stints.at(-1) === stints.at(-1)}
+          >
+            {round.stints.map((stint) => (
+              <Segment key={stint.id} stint={stint} state={state} review={review} />
+            ))}
+          </ReviewCard>
+        ))
+      ) : stints.length ? (
         <ol>
           {stints.map((stint) => (
             <Segment key={stint.id} stint={stint} state={state} />

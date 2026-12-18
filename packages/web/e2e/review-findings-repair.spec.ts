@@ -66,14 +66,22 @@ for (const language of ["en", "zh-CN"] as const)
         );
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         await expect(page.getByText(t.conversation.reviewRound.invalid)).toBeVisible();
+        const round = page.getByRole("region", { name: t.conversation.reviewRound.title(1) });
+        const original = round.getByRole("button", { name: t.review.findings.rawReply });
+        await original.focus();
+        await page.keyboard.press("Space");
+        await expect(round.getByText("First malformed reply")).toBeVisible();
+        await expect(round.getByText("Second malformed reply")).toBeVisible();
+        await page.keyboard.press("Space");
         await page.getByRole("button", { name: t.stints.openReview, exact: true }).click();
         const dialog = page.getByRole("dialog");
         if (width < 768) await dialog.getByRole("button", { name: t.review.diff.findings }).click();
         await expect(dialog.getByRole("alert")).toContainText(
           t.coreText["stint.findingsRepairFailed"],
         );
-        const disclosure = dialog.getByText(t.review.findings.rawReply);
+        const disclosure = dialog.getByRole("button", { name: t.review.findings.rawReply });
         await disclosure.focus();
+        await expect(disclosure).toBeFocused();
         await page.keyboard.press("Enter");
         await expect(dialog.getByText("First malformed reply")).toBeVisible();
         await expect(dialog.getByText("Second malformed reply")).toBeVisible();

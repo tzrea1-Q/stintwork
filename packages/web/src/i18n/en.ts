@@ -900,6 +900,15 @@ export const en = {
       resumeFailed: "Could not resume the sequence. Check the tracker and try again.",
     },
     reviewRound: {
+      failed: "Re-review failed",
+      title: (round: number) => `Review round ${round}`,
+      reference: (round: number, number: number) => `Round ${round} · Finding ${number}`,
+      requested: "Developer-requested fix",
+      unknown: "Findings unknown",
+      missing: "No Review report was recorded.",
+      checksUnknown: "Checks before re-review · Results unavailable",
+      checked: "Checks finished",
+      unlinked: "Earlier stint unavailable",
       reviewing: (agent: string) => `Reviewing · ${agent}`,
       fixing: (count: number, agent: string) =>
         `Fixing ${count} ${count === 1 ? "finding" : "findings"} automatically · ${agent}`,
