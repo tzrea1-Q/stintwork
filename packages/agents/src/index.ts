@@ -1314,3 +1314,10 @@ export const startAgentStint: AgentLauncher = createAgentLauncher(
 );
 
 export { installedAgentIdentity, readExecutableIdentity } from "./availability.js";
+
+export {
+  type SourceConfirmation,
+  readSourceConfirmations,
+  recordSourceConfirmation,
+  isSourceConfirmed,
+} from "./source-confirmations.js";

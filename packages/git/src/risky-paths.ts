@@ -129,11 +129,15 @@ export function committedRiskyPaths(root: string, base: string, head = "HEAD") {
   return [...warnings.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
-export function branchRiskyPaths(root: string, slug: string) {
+export function branchRiskyPaths(
+  root: string,
+  slug: string,
+  identities?: { main: string; branch: string },
+) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug))
     throw new CoreTextError({ code: "git.invalidSlug" });
-  let main = "HEAD";
-  for (const candidate of ["main", "master"]) {
+  let main = identities ? commitRef(identities.main.toLowerCase()) : "HEAD";
+  for (const candidate of identities ? [] : ["main", "master"]) {
     try {
       git(root, ["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`]);
       main = `refs/heads/${candidate}`;
@@ -142,7 +146,9 @@ export function branchRiskyPaths(root: string, slug: string) {
       if ((error as { status?: number }).status !== 1) throw error;
     }
   }
-  const head = git(root, ["rev-parse", "--verify", `refs/heads/stintwork/${slug}^{commit}`]).trim();
+  const head = identities
+    ? commitRef(identities.branch.toLowerCase())
+    : git(root, ["rev-parse", "--verify", `refs/heads/stintwork/${slug}^{commit}`]).trim();
   const base = git(root, ["merge-base", main, head]).trim();
   return scanRiskyPaths(root, base, head);
 }

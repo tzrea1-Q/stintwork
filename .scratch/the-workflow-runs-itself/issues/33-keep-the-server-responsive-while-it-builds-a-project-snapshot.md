@@ -1,6 +1,6 @@
 # 33 — Keep the server responsive while it builds a project snapshot
 
-Status: ready-for-agent
+Status: done
 Blocked by: 25
 
 ## What to build
@@ -13,8 +13,65 @@ Measure first: profile the walkthrough-scale case (`node --cpu-prof` or timestam
 
 ## Acceptance criteria
 
-- [ ] The profile's findings are recorded here before any change.
-- [ ] On the walkthrough-scale harness, three consecutive runs keep the maximum timer gap under 250 ms, and the case asserts it.
-- [ ] Snapshot results are unchanged: existing snapshot, close-stage, memory proposal, gate and next-start tests pass unchanged in meaning.
+- [x] The profile's findings are recorded here before any change.
+- [x] On the walkthrough-scale harness, three consecutive runs keep the maximum timer gap under 250 ms, and the case asserts it.
+- [x] Snapshot results are unchanged: existing snapshot, close-stage, memory proposal, gate and next-start tests pass unchanged in meaning.
 
 ## Comments
+
+### Codex: 2026-12-17
+
+Measurement only, at commit `4c1cc18`: the walkthrough case creates 30 work items (one ticket each), 10 worktrees, and 35 historical stint logs of 1,000 events each. A 10 ms interval records the largest elapsed time between callbacks during close-stage, including the normal interval and any other synchronous work; it is not a direct snapshot duration. The case passed. An uninstrumented run recorded 1,618 ms wall, 13 measured rebuilds, 733 ms summed build time, 221 ms largest build and 278 ms maximum timer gap. Temporary `performance.now()` instrumentation produced 1,082 ms wall, 13 rebuilds, 526 ms summed build time, 129 ms largest build and 224 ms maximum gap. Timings vary with load and instrumentation; these are individual runs, not a three-run acceptance result. The suggested old Vitest `--poolOptions` flags were rejected by installed Vitest 4; its `--execArgv` equivalent ran, but produced no CPU profile file, so the breakdown uses temporary timestamps, now removed.
+
+One measured `readSnapshot`/`buildSnapshot` build took 128.65 ms wall time (rounded shares; timestamp/logging overhead included):
+
+| Step | ms | Share |
+| --- | ---: | ---: |
+| Branch identity and project files preparation | 20.13 | 15.6% |
+| Index stint logs | 7.33 | 5.7% |
+| `indexProject` | 6.44 | 5.0% |
+| Setup, HEAD, gates and review evidence | 93.07 | 72.3% |
+| Per-item next-start/sequence/review state and finish | 1.66 | 1.3% |
+
+Within that `indexProject`: workflow/setup plus work-item and stage indexing 5.56 ms (4.3% of build); roadmap and stint preparation 0.03 ms; item assembly/setup 0.65 ms (0.5%); attention 0.16 ms (0.1%). In a separate instrumented run, review evidence alone ranged from about 14 to 77 ms for most builds, with one 50 ms reading accompanied by 44 ms in gates; it includes memory proposals, checks, worktree refs, risky paths and HEAD evidence. These are grouped wall timings, not attribution of that particular 93 ms to individual operations. `resolveProjectSnapshot` on the local tracker delegates to `indexProject`; measured calls were roughly 6–16 ms depending on whether stint indexing was supplied. It does not include the full server evidence step.
+
+Scaling and reuse: work-item discovery, YAML workflow parsing, Markdown specs and ticket parsing grow with item/file/ticket counts, and ticket dependency ordering and global path sorting add sorting/graph work. Stint indexing visits each log and, on a cache miss, parses/folds JSON lines proportional to events and sorts summaries; existing log caching makes warm and cold costs different. File discovery, reads and metadata checks grow with paths and worktrees; scoped Git-index verification hashes index bytes. Evidence visits items/worktrees and can invoke synchronous Git for missing identities, risky paths or changed commits; existing ref/commit caches can avoid some calls. This measurement does not isolate parsing, reads, hashing, sorting or Git into separate millisecond totals. An edit to one item ordinarily leaves other items' parsed files and unrelated stint logs reusable, as well as Git evidence whose relevant refs, HEAD, checks and inputs did not change. Global workflows, configuration, roadmap, cross-ticket dependencies, attention, warnings, worktree mappings and shared refs can affect multiple items and must be re-derived or invalidate their dependents; a log or external Git change is not necessarily captured by the edited item's path.
+
+Recommendation: combine incremental reuse with cooperative yielding between bounded units, including evidence and other expensive shared work, not just the item loop. Incremental work can remove repeated parsing and evidence work for untouched inputs; yields let requests run even when a full rebuild is necessary. Yielding alone does not reduce total work and cannot bound a single synchronous Git call or another long operation; caching alone cannot bound cold builds or missed invalidation. This is the stronger route to a gap under 250 ms with margin, but these measurements do not prove that either change will meet it: measure three consecutive runs and address any remaining blocking operation. Cheap mtime/size keys alone can miss replacements or same-size edits with preserved timestamps; track directory additions/deletions, identity and relevant global/Git/log changes, and use stronger validation or conservative invalidation where needed. A yielding build must publish one coherent snapshot and handle changes arriving mid-build (retry or validate the generation), otherwise it can expose mixed or stale state.
+
+### Codex: 2026-12-17
+
+Finer temporary instrumentation, before the change, measured a 138.13 ms `buildSnapshot`: `readProjectFiles` 23.57 ms; `indexStints` 7.27 ms; `planSetup` 0.08 ms; `projectGithubGates` 0.01 ms; `projectLocalApprovals` 44.96 ms; `readMemoryProposals` 0.10 ms; 30 `checks.evidence` calls 17.01 ms; 30 `checks.commands` calls 0.35 ms; `branchRiskyPaths` one cache miss 35.74 ms; worktree `headIdentity` 0.11 ms; `readEvidenceChangedPaths` 0.005 ms with zero `checkpointChangedPaths` misses; final evidence `deriveAttentionItems` 0.10 ms. No pull-request-check call occurred. These timings overlap where a named operation calls another; the worktree HEAD timing does not include all other identity lookups in the build. Remaining time includes `indexProject` and other snapshot work. The 44.96 ms local approvals and 35.74 ms risky-path miss fluctuate with Git work; they are not safely reusable without tracking their full inputs. The steady repeated cost was check history: `checks.evidence` scans the same history for every work item.
+
+A separate temporary child-process wrapper and timer trace after the change observed 14 synchronous `execFileSync` calls totaling 94.41 ms inside a 113.79 ms build, and no directly invoked `spawnSync` calls. This is a separate build from the breakdown above. Its 191.46 ms timer gap contained that 113.79 ms build, a subsequent 20.08 ms server build and a 13.39 ms project snapshot, plus intervening close-stage/refresh work and timer scheduling. Another 172.43 ms gap contained a 94 ms build and two subsequent 18–20 ms builds. Thus both multiple builds and work between them contribute; the trace does not assign every intervening millisecond to a handler function.
+
+Changed check evidence to read history lazily once per review-evidence pass and reuse it for each item. Each new pass reads history again, preserving external changes and active execution handling; a failed read is retried for each item as before. No cross-build cache or asynchronous snapshot was introduced. The walkthrough case now asserts the gap is below 250 ms. Three consecutive uninstrumented runs after the change: gap / largest build / rebuilds: 202.81 / 126.42 ms / 13; 196.47 / 117.46 ms / 13; 187.25 / 115.47 ms / 13. All passed, on this machine without a competing performance run. Synchronous Git calls remain a substantial load-sensitive cost, so these runs do not guarantee the threshold under CPU contention.
+
+Verification: typecheck passed. Lint passed with the existing 14 warnings and 9 infos, and format:check passed, using an existing matching Biome binary because this checkout's platform binary was absent. A focused five-file server run passed 67 tests and failed one WebSocket streaming test because sandbox loopback bind returned `EPERM`; this is an environment limitation. The wider 62-file `rg -l` selection was interrupted after a prolonged run with multiple failures and exhausted watcher resources; it did not finish, and the causes of its other failures were not established. It did pass the close-stage, review-gate and GitHub-gates files before interruption.
+
+The two focused tests comparing cached and fresh project/review evidence passed. In the separate two-file review-evidence run, 35 passed and 8 failed: five watcher cases reported `EMFILE`, and three listener cases reported `EPERM` on loopback binding. The largest intermittent Git-related costs remain; the history change removes the repeated scan but does not eliminate those spikes.
+
+### Codex: 2026-12-18
+
+A temporary `execFileSync` wrapper traced the walkthrough builds. In the build following the approval commit, it recorded 14 Git calls:
+
+- `rev-parse --git-common-dir` and `worktree list --porcelain -z`, from `listWorkItemWorktrees` in `packages/git/src/worktrees.ts`, via `read` in `packages/server/src/work-item-files.ts`: worktree metadata triggered discovery again; the trace does not establish that the registry contents changed. Registry changes are not identified by HEAD alone.
+- `config --null --list --show-origin`, from `readConfig` in `packages/server/src/work-item-files.ts`: config discovery was invalidated; the trace does not establish that effective config changed. Includes, environment and files are inputs, so ref identities alone are insufficient.
+- `log --format=%H -- <workflow>`, `ls-tree --name-only <commit> -- <workflow>`, `show <commit>:<workflow>`, `show -s --format=%P <commit>`, and a second `ls-tree` and `show` for the parent, from `checkHistory`/`readVersion` in `packages/server/src/approval-head.ts`: the approval and worktree HEAD had changed since the prior build; the parent is an existing commit. The overall approval cache already uses both relevant heads and checkout content. Immutable workflow versions can be reused when those heads change.
+- `show-ref --verify --quiet refs/heads/main`, `rev-parse --verify refs/heads/stintwork/first^{commit}`, `merge-base <main> <branch>`, `diff --raw --no-abbrev --no-renames --no-ext-diff --no-textconv --diff-filter=AMT -z <base> <branch> --`, and `cat-file --batch-check=%(objectsize)`, from `branchRiskyPaths`/`scanRiskyPaths` in `packages/git/src/risky-paths.ts`, called by `read` in `packages/server/src/review-evidence.ts`: the branch commit changed since the previous build. The existing cache is keyed by main and branch identities and must miss when either changes; the two ref-discovery calls can be avoided when those identities are already known.
+
+An earlier build also ran `diff --name-only --no-renames -z <base> <checkpoint> --` and two `diff --no-ext-diff --no-textconv --no-color --no-renames <base> <checkpoint> -- <path>` calls via `checkpointChangedPaths`/`checkpointFileDiff` in `packages/git/src/review.ts` from `createMemoryProposalReader` in `packages/server/src/memory-proposals.ts`. This was the first observed checkpoint for the stint; its base/checkpoint inputs were new. Existing caching is keyed by stint and both commits. Tracing did not prove unchanged inputs for every discovery/config call; no assumption is made for those. Conditional fallback Git calls for unavailable identities were not seen in this fixture.
+
+Added bounded caches for approval workflow text keyed by repository directory, commit and path, and commit parents keyed by repository directory and commit, only when the normal conservative history identity is available. Unidentifiable histories still read Git. It can save two subprocesses per previously read present file version (one for an absent version), plus one parent lookup per previously seen introducing commit, but a first encounter with a new commit still pays the cost. Risky-path misses now use the already-read, validated main and branch identities, avoiding `show-ref` and `rev-parse` (two subprocesses per identified miss); the fallback still resolves refs through Git when identities are unavailable. Existing risky-path and memory-diff caches remain in use; caching a changed ref under the old key would give stale evidence. Added event-loop yields after the close-stage refresh before dispatch, after the start-preparation refresh before the next snapshot work, and between recovery refresh and its following snapshot. Each published snapshot remains a complete synchronous build; these yields reduce consecutive blocking stretches rather than a build's own duration. The actual gap reduction and the remaining cold Git cost need measurement outside the sandbox. No temporary tracing remains.
+
+The developer's outside-sandbox runs of the preceding check-history change measured gaps of 382, 412 and 369 ms (largest builds 241, 263 and 228 ms), so the earlier sandbox gaps do not establish acceptance. Outside-sandbox runs without that change measured gaps of 567, 425 and 275 ms. The new changes have not yet been measured outside the sandbox.
+
+Verification: the 13 requested server files reported 254 passed, one skipped and eight failed; all eight failures were in `work-item-files.test.ts` (five `EMFILE` watcher errors and three loopback `EPERM` errors). Against the final change, close-stage and next-start-flow passed all 47 tests; the focused cached-versus-fresh review-evidence tests passed, as did all eight approval-head tests and all 13 Git work-item-diff tests. Typecheck and format:check passed; lint passed with 14 warnings and 9 infos. Biome used an existing matching binary because this checkout lacks its platform package. No outside-sandbox performance acceptance is claimed.
+
+### Claude: 2026-12-18
+
+Verified outside the sandbox, on this machine at a load average of about 4. After the second round of changes, the walkthrough case passed seven consecutive warm runs with maximum timer gaps of 166–189 ms and largest builds of 104–118 ms; the case now asserts under 250 ms. The first run after a code change measured 444 ms, because it includes compiling the changed code.
+
+I removed the yield between the recovery refresh and the snapshot that follows it. With it, `stint-history.test.ts` read a recovered stint as `running` before recovery had marked it `interrupted`. Recovery runs at startup and is not part of the close-stage stretch, so the gap is unchanged without it (165–168 ms in four runs).
+
+Full test suite outside the sandbox: 4644 passed; the 2 failures were that recovery case, which passes now (159/159 in the file). Typecheck passes. Lint is at the baseline of 14 warnings and 9 infos, and the format check is clean.

@@ -103,8 +103,8 @@ export function createChecks(
     }
     return executions.sort((first, second) => first.startedAt.localeCompare(second.startedAt));
   }
-  function evidence(slug: string) {
-    const executions = history().filter((execution) => execution.workItem === slug);
+  function evidence(slug: string, all = history()) {
+    const executions = all.filter((execution) => execution.workItem === slug);
     const current = active.get(slug)?.execution;
     if (current) {
       const index = executions.findIndex(({ id }) => id === current.id);
@@ -323,6 +323,7 @@ export function createChecks(
   }
   return {
     evidence,
+    history,
     recover,
     start,
     commands: () => commands(root),

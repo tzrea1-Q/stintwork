@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { defaultMainBranch, ensureWorktree, workItemDiff } from "./index.js";
+import { branchRiskyPaths } from "./risky-paths.js";
 
 const fixtures: string[] = [];
 function git(root: string, ...args: string[]) {
@@ -307,4 +308,13 @@ test("a repository with neither main nor master refuses the diff with a reason",
   const { root } = await fixture("trunk");
   expect(await defaultMainBranch(root)).toBeNull();
   await expect(workItemDiff(root, "first")).rejects.toThrow("neither main nor master");
+});
+
+test("known ref identities produce the same risky paths as Git ref discovery", async () => {
+  const { root, worktree, base } = await fixture();
+  await write(worktree, ".env", "secret=example\n");
+  const branch = commit(worktree);
+  expect(branchRiskyPaths(root, "first", { main: base, branch })).toEqual(
+    branchRiskyPaths(root, "first"),
+  );
 });
