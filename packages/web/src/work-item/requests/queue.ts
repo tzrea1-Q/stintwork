@@ -16,7 +16,7 @@ type Gate = ReturnType<typeof gateReadiness>;
 export type DeveloperRequest =
   | { kind: "permission"; id: string; request: Permission }
   | { kind: "question"; id: string; request: ReturnType<typeof pendingStintQuestions>[number] }
-  | { kind: "reply"; id: string; excerpt: string; rowId: string | null }
+  | { kind: "reply"; id: string }
   | { kind: "start-stage"; id: string; stage: string }
   | { kind: "close-stage"; id: string; gate: Gate }
   | {
@@ -90,6 +90,7 @@ export function developerRequests(
       stageStint.status === "finished" ||
       stageStint.status === "stopped");
   const close =
+    (!item.reviewRound || item.reviewRound.phase === "waiting") &&
     !!item.stage &&
     (item.hasCloseStageProgress ||
       (!item.merged &&
@@ -103,7 +104,19 @@ export function developerRequests(
       id: `gate-ready:${JSON.stringify([item.slug, item.stage])}`,
       gate,
     });
-  else
+  if (
+    active?.status === "running" &&
+    active.waiting &&
+    !active.finishing &&
+    (!active.recovery?.state || active.recovery.state === "resumed") &&
+    !item.hasCloseStageProgress &&
+    !item.recoveryCleanupBlocked &&
+    !active.events.some(
+      (event) => event.type === "developer_message" && event.delivery === "queued",
+    )
+  )
+    requests.push({ kind: "reply", id: `reply:${active.id}` });
+  if (!close)
     requests.push(
       ...proposals.map((proposal) => ({
         kind: "memory-proposal" as const,
@@ -118,10 +131,6 @@ export function developerRequests(
 export function additionalRequests(snapshot: ProjectSnapshot) {
   return snapshot.workItems.flatMap((workItem) => {
     const active = workItem.activeStint;
-    const reply: DeveloperRequest[] =
-      active?.status === "running" && active.waiting && !active.finishing
-        ? [{ kind: "reply", id: `reply:${active.id}`, excerpt: "", rowId: null }]
-        : [];
     const workflow = snapshot.workflows[workItem.workflow];
     const position = workflow?.stages.findIndex((stage) => stage.id === workItem.stage) ?? -1;
     const stage = workflow?.stages[position];
@@ -137,11 +146,7 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
       )
         ? [{ kind: "start-stage", id: `start-stage:${workItem.slug}`, stage: stage.id }]
         : [];
-    return [
-      ...reply,
-      ...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems),
-      ...start,
-    ]
+    return [...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems), ...start]
       .filter(
         (
           request,

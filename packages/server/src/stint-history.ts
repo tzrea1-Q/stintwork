@@ -139,7 +139,7 @@ export function projectStintPermissions(
         events: stint.events.map((event) =>
           event.type === "permission_request" &&
           !event.automatic &&
-          event.binding === "live" &&
+          event.binding !== "reconnecting" &&
           !hasPermissionBinding(stint.id, event.requestId, event.attemptId)
             ? { ...event, binding: "reconnecting" as const }
             : event,

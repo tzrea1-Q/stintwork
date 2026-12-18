@@ -422,7 +422,7 @@ for (const [width, height] of [
   [390, 844],
   [1440, 600],
 ] as const) {
-  test(`stacked plan and stage controls remain reachable at ${width}x${height}`, async ({
+  test(`separate plan and stage controls remain reachable at ${width}x${height}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height });
@@ -504,7 +504,7 @@ for (const [width, height] of [
         return requests && reply ? Math.abs(requests.y + requests.height - reply.y) : Infinity;
       })
       .toBeLessThanOrEqual(1);
-    await expect(stage.getByRole("checkbox", { name: "GLOSSARY.md" })).toBeAttached();
+    await expect(stage).toBeHidden();
     await expect(plan.getByText("A detailed plan.").first()).toBeAttached();
     const planBody = plan.getByRole("region", { name: en.conversation.planContent });
     const planScroll = plan.locator("[data-request-scroll]");
@@ -575,6 +575,8 @@ for (const [width, height] of [
     const next = area.getByRole("button", { name: en.conversation.nextRequest });
     await verifyVisible(next);
     await next.click();
+    await next.click();
+    await expect(plan).toBeHidden();
     const details = stage.getByRole("button", { name: /^Details/ });
     await verifyVisible(details);
     await details.click();
@@ -587,6 +589,7 @@ for (const [width, height] of [
     await verifyVisible(approve);
     await approve.click();
     await expect.poll(() => approvals).toBe(1);
+    await previous.click();
     const planText = plan.getByText("A detailed plan.").first();
     await verifyVisible(planText);
     const wording = plan.getByRole("button", { name: en.conversation.agentWording });

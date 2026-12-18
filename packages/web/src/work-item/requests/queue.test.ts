@@ -248,15 +248,15 @@ test("keeps memory ahead of a pending gate and updates after a decision", () => 
   expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
 });
 
-test("Needs you counts one waiting stint while composer retains reply and finish", () => {
+test("Needs you and the dock share one request each for a reply and a gate", () => {
   const stint = { ...recoveryStint("resumed"), waiting: true, events: [] };
   const snapshot = recoverySnapshot(stint);
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map((request) => request.kind),
-  ).toEqual(["close-stage"]);
+  ).toEqual(["close-stage", "reply"]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
-    "reply",
     "close-stage",
+    "reply",
   ]);
   snapshot.workItems[0].activeStint = { ...stint, finishing: true };
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual(["close-stage"]);
@@ -291,11 +291,12 @@ test("orders permission then questions before replies and removes expired questi
     "permission",
     "permission",
     "close-stage",
+    "reply",
   ]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
-    "reply",
     "question",
     "close-stage",
+    "reply",
   ]);
   item.activeStint = {
     ...stint,
@@ -308,6 +309,7 @@ test("orders permission then questions before replies and removes expired questi
     "permission",
     "permission",
     "close-stage",
+    "reply",
   ]);
 });
 

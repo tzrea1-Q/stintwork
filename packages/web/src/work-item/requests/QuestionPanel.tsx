@@ -126,6 +126,7 @@ export function QuestionPanel({
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (
         !question ||
+        (onInput && !target?.closest("[data-request-body]")) ||
         pending ||
         event.altKey ||
         event.ctrlKey ||

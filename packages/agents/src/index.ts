@@ -23,7 +23,6 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, dirname, relative, resolve } from "node:path";
-import { Writable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
 import type {
   CreateElicitationRequest,
@@ -353,8 +352,18 @@ export function createAgentLauncher(
             env: preparedAgentEnvironment(preparedAgent, env),
           })
         : launchAdapter(cwd, env, nativeExecutable);
+      // Writable.toWeb can resolve before the pipe reports a failed write. Only
+      // acknowledge permission and question delivery after the write callback.
+      const { stdin } = child;
+      const output = new WritableStream<Uint8Array>({
+        write(bytes) {
+          return new Promise<void>((resolve, reject) => {
+            stdin.write(bytes, (error) => (error ? reject(error) : resolve()));
+          });
+        },
+      });
       const forwarding = createPermissionForwarding(
-        ndJsonStream(Writable.toWeb(child.stdin), toAcpReadable(child.stdout)),
+        ndJsonStream(output, toAcpReadable(child.stdout)),
       );
       const fail = (error: Error) => {
         if (!settled) {

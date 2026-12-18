@@ -4,7 +4,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   permissionPlanDetails,
@@ -28,7 +28,7 @@ import { NextStartBanner } from "./NextStartBanner";
 import { SequenceBanner } from "./SequenceBanner";
 import { ReviewRound } from "./ReviewRound";
 import type { DrawerState } from "../useDrawerState";
-import { developerRequests } from "./queue";
+import { developerRequests, type DeveloperRequest } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
@@ -109,6 +109,12 @@ function IdleComposer({ state }: { state: DrawerState }) {
   );
 }
 
+function responseKey(request: DeveloperRequest) {
+  return request.kind === "permission"
+    ? JSON.stringify([request.id, request.request.requestId, request.request.attemptId])
+    : request.id;
+}
+
 export function RequestArea({
   state,
   onOptimisticReply,
@@ -122,11 +128,11 @@ export function RequestArea({
   const { item, workflows, t } = state;
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
   const allRequests = developerRequests(item, workflows);
-  const requests = allRequests.filter((request) => !answered.has(request.id));
+  const requests = allRequests.filter((request) => !answered.has(responseKey(request)));
   useEffect(() => {
     setAnswered((previous) => {
       const remaining = new Set(
-        [...previous].filter((id) => allRequests.some((request) => request.id === id)),
+        [...previous].filter((id) => allRequests.some((request) => responseKey(request) === id)),
       );
       return remaining.size === previous.size ? previous : remaining;
     });
@@ -150,29 +156,30 @@ export function RequestArea({
     window.addEventListener("stintwork:request", select);
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
-  useEffect(() => {
-    if (selected === `reply:${item.activeStint?.id}`) {
-      document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
-    }
-  }, [selected, item.activeStint?.id]);
   const index = Math.max(
     0,
     requests.findIndex((request) => request.id === selected),
   );
   const current = requests[index];
   const advance = () => {
-    if (
-      current &&
-      requests.some(
-        (request) =>
-          request.id !== current.id &&
-          (request.kind === "permission" || request.kind === "question"),
-      )
-    ) {
-      setAnswered((previous) => new Set([...previous, current.id]));
-      setSelected(null);
-    }
+    setAnswered((previous) => new Set([...previous, responseKey(current)]));
+    setSelected((id) => (id === current.id ? null : id));
   };
+  const currentId = current?.id;
+  const switched = useRef(false);
+  function select(id: string) {
+    switched.current = true;
+    setSelected(id);
+  }
+  useLayoutEffect(() => {
+    if (area.current) area.current.scrollTop = 0;
+    if (currentId === `reply:${item.activeStint?.id}` && selected === currentId) {
+      document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
+    } else if (switched.current) {
+      (panel.current ?? area.current)?.focus({ preventScroll: true });
+    }
+    switched.current = false;
+  }, [currentId, selected, item.activeStint?.id]);
   const active = item.activeStint;
   const openIds = requests
     .filter((request) => request.kind === "permission" || request.kind === "question")
@@ -198,31 +205,9 @@ export function RequestArea({
   });
   const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
-  const stacked =
-    !!closeRequest &&
-    (!item.reviewRound || item.reviewRound.phase === "waiting") &&
-    !!current &&
-    current.kind !== "close-stage";
-  // When the close-stage card and a request share the area, keep the request's actions
-  // in view next to the composer; the stage card scrolls away above it.
-  const currentId = current?.id;
-  useEffect(() => {
-    if (stacked && currentId && area.current) area.current.scrollTop = area.current.scrollHeight;
-  }, [stacked, currentId]);
-  const stackedPlan =
-    stacked &&
-    current?.kind === "permission" &&
-    permissionPlanDetails(current.request.details) !== undefined;
   function jump(kind: "permission" | "question" | "reply" | "working") {
-    const permission =
-      kind === "permission" && document.querySelector<HTMLElement>("[data-permission-id]");
     const target = requests.find((request) => request.kind === kind);
-    if (permission) {
-      permission.scrollIntoView?.({ block: "nearest" });
-      permission
-        .querySelector<HTMLButtonElement>("[data-permission-primary]")
-        ?.focus({ preventScroll: true });
-    } else if (target) setSelected(target.id);
+    if (target) select(target.id);
     else if (kind === "reply" || kind === "working") {
       const rows = document.querySelectorAll<HTMLElement>(
         kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",
@@ -235,10 +220,15 @@ export function RequestArea({
       }
     }
   }
-  const pager =
-    requests.length > 1 ? (
-      <span className="flex shrink-0 items-center justify-end">
-        <span className="flex items-center gap-1">
+  const sequenceReply = current?.kind === "reply" && item.sequence?.state === "waiting";
+  const count = t.conversation.requestCount(index + 1, requests.length);
+  const context = active
+    ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
+    : undefined;
+  const pager = requests.length ? (
+    <span className="flex shrink-0 items-center justify-end">
+      <span className="flex items-center gap-1">
+        {requests.length > 1 && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -248,7 +238,7 @@ export function RequestArea({
                   variant="ghost"
                   aria-label={t.conversation.previousRequest}
                   disabled={index === 0}
-                  onClick={() => setSelected(requests[index - 1].id)}
+                  onClick={() => select(requests[index - 1].id)}
                 >
                   <ChevronLeft aria-hidden="true" />
                 </Button>
@@ -256,13 +246,11 @@ export function RequestArea({
               <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-          <span
-            role="status"
-            aria-live="polite"
-            aria-label={t.conversation.requestCount(index + 1, requests.length)}
-          >
-            {t.conversation.requestCount(index + 1, requests.length)}
-          </span>
+        )}
+        <span role="status" aria-live="polite" aria-label={count} aria-atomic="true">
+          {count}
+        </span>
+        {requests.length > 1 && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -272,7 +260,7 @@ export function RequestArea({
                   variant="ghost"
                   aria-label={t.conversation.nextRequest}
                   disabled={index === requests.length - 1}
-                  onClick={() => setSelected(requests[index + 1].id)}
+                  onClick={() => select(requests[index + 1].id)}
                 >
                   <ChevronRight aria-hidden="true" />
                 </Button>
@@ -280,19 +268,21 @@ export function RequestArea({
               <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-        </span>
+        )}
       </span>
-    ) : null;
+    </span>
+  ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <section
         ref={area}
+        tabIndex={-1}
         data-request-section
         aria-label={t.conversation.requests}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
-          <SequenceBanner state={state} />
+          {item.sequence?.state === "paused" && <SequenceBanner state={state} />}
           {state.stage?.gate === "merge" && !item.merged && (
             <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
           )}
@@ -302,7 +292,13 @@ export function RequestArea({
             (!item.reviewRound || item.reviewRound.phase === "waiting") && (
               <NextStartBanner key={item.nextStart?.startId} state={state} />
             )}
-          {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+        </div>
+        {/* Keep in-progress gate choices when switching to a blocker. */}
+        {closeRequest && (
+          <div
+            hidden={current !== closeRequest}
+            className="shrink-0 [&>[data-slot=composer-banner-attachment]]:mb-0"
+          >
             <CloseStageCard
               key={closeRequest.id}
               state={state}
@@ -311,9 +307,10 @@ export function RequestArea({
               openRequest={selected === closeRequest.id}
               pager={current?.kind === "close-stage" ? pager : undefined}
             />
-          )}
-        </div>
-        {current && current.kind !== "close-stage" && (
+          </div>
+        )}
+        {sequenceReply && <SequenceBanner state={state} pager={pager} />}
+        {current && current.kind !== "close-stage" && !sequenceReply && (
           <RequestAttachment
             {...(active
               ? {
@@ -327,12 +324,10 @@ export function RequestArea({
             <ComposerBanner.Root
               detached
               className={
-                stackedPlan
-                  ? "min-h-0 max-h-[max(38dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
-                  : current.kind === "permission" &&
-                      permissionPlanDetails(current.request.details) === undefined
-                    ? "min-h-36 max-h-[min(40dvh,14rem)]"
-                    : "min-h-0 max-h-[max(40dvh,9rem)]"
+                current.kind === "permission" &&
+                permissionPlanDetails(current.request.details) === undefined
+                  ? "min-h-36 max-h-[min(40dvh,14rem)]"
+                  : "min-h-0 max-h-[max(40dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
               }
               density="spacious"
               variant={
@@ -350,6 +345,8 @@ export function RequestArea({
                 className="flex min-h-0 flex-1 flex-col"
                 onKeyDown={(event) => {
                   if (
+                    event.repeat ||
+                    !event.currentTarget.contains(event.target as Node) ||
                     !event.altKey ||
                     event.ctrlKey ||
                     event.metaKey ||
@@ -375,11 +372,18 @@ export function RequestArea({
                   }
                 }}
               >
+                {current.kind === "reply" && active && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">
+                      {t.conversation.agentWaiting(agentName(active.agent, state.agents))}
+                    </span>
+                    {pager}
+                  </div>
+                )}
                 {(current.kind === "permission" || current.kind === "question") && active && (
                   <div className="flex shrink-0 items-center justify-between gap-2 text-muted-foreground">
-                    <p>
-                      {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
-                      {active.id}
+                    <p className="min-w-0 truncate" data-truncate title={context}>
+                      {context}
                     </p>
                     {(current.kind === "question" ||
                       permissionPlanDetails(current.request.details) === undefined) &&
@@ -435,10 +439,9 @@ export function RequestArea({
                   active &&
                   permissionPlanDetails(current.request.details) !== undefined && (
                     <PlanCard
-                      key={current.id}
+                      key={responseKey(current)}
                       stintId={active.id}
                       request={current.request}
-                      stacked={stackedPlan}
                       onAnswered={advance}
                       permissionLevel={(() => {
                         const level = stintSettings(

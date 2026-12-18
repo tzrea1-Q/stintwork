@@ -506,7 +506,7 @@ export function createProjectServer(
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
-        item.binding === "live" &&
+        item.binding !== "reconnecting" &&
         !hasPermissionBinding(item.stintId, item.requestId, item.attemptId)
       )
         item.binding = "reconnecting";

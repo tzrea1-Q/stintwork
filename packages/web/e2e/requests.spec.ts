@@ -57,6 +57,7 @@ for (const language of ["en", "zh-CN"] as const) {
         ).toBeVisible();
         await page.getByRole("menuitem", { name: t.conversation.approvalShowDetails }).click();
         await expect(page.getByText(t.needsYou.fullPermissionJson)).toBeVisible();
+        await expect(page.locator('[role="menu"]')).toHaveCount(0);
         await page.keyboard.press("Escape");
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("inline-permission.png") });
@@ -64,7 +65,7 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
           .click();
         expect(answered).toBe(1);
-        await expect(permission.getByRole("status")).toContainText("Proceed");
+        await expect(permission).toHaveCount(0);
         await assertLayout(page);
       });
     }
@@ -154,16 +155,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await permission.getByRole("button", { name: t.conversation.approvalShowDetails }).click();
       await expect(page.getByRole("dialog").getByText(t.needsYou.fullPermissionJson)).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
-      await area
-        .getByRole("button", {
-          name: new RegExp(
-            t.conversation.closeStage
-              .ready(language === "en" ? "Clarify" : "澄清")
-              .replace(/[?？]/g, "."),
-          ),
-        })
-        .click();
+      await expect(
+        permission.getByRole("button", { name: t.conversation.approvalShowDetails }),
+      ).toBeFocused();
+      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
       await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
       await expect(
         area.getByRole("region", {

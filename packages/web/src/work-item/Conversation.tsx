@@ -754,7 +754,9 @@ export function Conversation({
               element.scrollTop < element.scrollHeight - element.clientHeight
                 ? element.scrollTop
                 : null;
-            if (direction === "up" && element.scrollTop > 0) releaseFollowing();
+            // A passive wheel event can arrive after the browser has reached the top.
+            if (direction === "up" && element.scrollHeight > element.clientHeight)
+              releaseFollowing();
           }}
           onPointerDown={(event) => {
             const element = event.currentTarget;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 
-export function SequenceBanner({ state }: { state: DrawerState }) {
+export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: ReactNode }) {
   const { item, t } = state;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -74,6 +74,7 @@ export function SequenceBanner({ state }: { state: DrawerState }) {
           </span>
           {error && <span role="alert">{labels.resumeFailed}</span>}
         </ComposerBanner.Content>
+        {pager && <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>}
         {sequence.state === "paused" && (
           <ComposerBanner.Actions>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void resume()}>

@@ -27,7 +27,6 @@ export function PlanCard({
   stage,
   pager,
   onAnswered,
-  stacked = false,
   permissionLevel = "ask",
 }: {
   stintId: string;
@@ -35,15 +34,13 @@ export function PlanCard({
   stage?: { name: string; column: string };
   pager?: ReactNode;
   onAnswered?: () => void;
-  stacked?: boolean;
   permissionLevel?: PermissionLevel;
 }) {
   const { t } = useLanguage();
-  const storageKey = `stintwork.reply.${stintId}`;
+  const storageKey = `stintwork.plan.${JSON.stringify([stintId, request.requestId, request.attemptId])}`;
   const [text, setText] = useState(() => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
-      return typeof saved?.text === "string" ? saved.text : "";
+      return sessionStorage.getItem(storageKey) ?? "";
     } catch {
       return "";
     }
@@ -114,12 +111,10 @@ export function PlanCard({
       );
       if (!response.ok) throw new Error();
       onAnswered?.();
-      if (action === "revise") {
-        try {
-          sessionStorage.removeItem(storageKey);
-        } catch {
-          /* Optional draft storage. */
-        }
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {
+        /* Optional draft storage. */
       }
     } catch {
       sending.current = false;
@@ -156,7 +151,7 @@ export function PlanCard({
       </ComposerBanner.Row>
       <ComposerBanner.Scroll
         data-request-scroll
-        className={`mt-2 overflow-y-auto border-t border-border ps-9 pt-2 sm:ps-8 text-base text-foreground ${stacked ? "min-h-16 max-h-[max(30dvh,4rem)] flex-1" : "min-h-0 flex-1"}`}
+        className="mt-2 overflow-y-auto border-t border-border ps-9 pt-2 sm:ps-8 text-base text-foreground min-h-16 flex-1"
       >
         <section
           aria-label={t.conversation.planContent}
@@ -227,10 +222,7 @@ export function PlanCard({
               const next = event.target.value;
               setText(next);
               try {
-                sessionStorage.setItem(
-                  storageKey,
-                  JSON.stringify({ text: next, id: crypto.randomUUID() }),
-                );
+                sessionStorage.setItem(storageKey, next);
               } catch {
                 /* Optional draft storage. */
               }

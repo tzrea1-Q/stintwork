@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Page } from "@playwright/test";
-import { questionsFromSchema, summarizeStint, type StintEvent } from "@stintwork/core";
+import {
+  deriveAttentionItems,
+  questionsFromSchema,
+  summarizeStint,
+  type StintEvent,
+} from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../src/recovery-test-fixtures";
 import { assertLayout } from "./layout-check";
 import { stubLanguagePreference } from "./support/language-preference";
 
-type State = "permission" | "question" | "plan" | "three-requests" | "more" | "answered";
+type State = "mixed" | "permission" | "question" | "plan" | "three-requests" | "more" | "answered";
 const command = "printf request-dock-check";
 const permission = (id: string) => ({
   ...recoveryPermission("live"),
@@ -72,9 +77,34 @@ async function setup(page: Page, state: State, language: "en" | "zh-CN") {
         outcome: "written",
       },
     );
+  if (state === "mixed") {
+    events.unshift({
+      type: "message",
+      id: "history",
+      text: "Earlier exchange\n\n".repeat(80),
+    });
+    events.push(question, plan);
+  }
   const stint = { ...recoveryStint("resumed"), waiting: false, events };
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
+  if (state === "mixed") {
+    const other = {
+      ...stint,
+      id: "second-stint",
+      workItem: "other",
+      events: [permission("other")],
+    };
+    snapshot.workItems.push({
+      ...item,
+      slug: other.workItem,
+      title: "Another item",
+      activeStint: other,
+      stints: [summarizeStint(other)],
+    });
+    snapshot.warnings.push({ path: "AGENTS.md", message: "Project warning" });
+    snapshot.attentionItems = deriveAttentionItems(snapshot);
+  }
   const answers: { id: string; optionId: string }[] = [];
   let connected = false;
   let publish = () => {};
@@ -115,6 +145,7 @@ async function setup(page: Page, state: State, language: "en" | "zh-CN") {
         );
       item.activeStint = { ...stint };
       item.stints = [summarizeStint(stint)];
+      snapshot.attentionItems = deriveAttentionItems(snapshot);
     }
     await route.fulfill({ status: 202, json: {} });
     publish();
@@ -268,6 +299,88 @@ for (const language of ["en", "zh-CN"] as const) {
           });
         });
       }
+      test(`mixed requests stay with their work item ${width} ${language} ${scheme}`, async ({
+        page,
+      }, info) => {
+        const t = language === "en" ? en : zhCN;
+        await page.setViewportSize({ width, height: 844 });
+        await page.emulateMedia({ colorScheme: scheme });
+        const { answers } = await setup(page, "mixed", language);
+        const dock = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
+        const history = page.getByRole("region", { name: t.conversation.title, exact: true });
+        const composer = page.getByRole("textbox", { name: t.conversation.reply, exact: true });
+        const count = (index: number, total: number) =>
+          dock.getByRole("status", {
+            name: t.conversation.requestCount(index, total),
+            exact: true,
+          });
+        const needsYou = page.locator("#needs-you-trigger");
+        await expect(needsYou).toHaveAccessibleName(
+          `${t.topBar.needsYou} 4 · ${t.warningCallout.title(1)}`,
+        );
+        await expect(count(1, 3)).toHaveAttribute("aria-live", "polite");
+        await composer.fill("Draft for recovery");
+        await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+        await history.hover();
+        await page.mouse.wheel(0, -5000);
+        await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(0);
+        await expect(page.getByRole("button", { name: t.timeline.latest })).toBeVisible();
+        const next = dock.getByRole("button", { name: t.conversation.nextRequest });
+        const previous = dock.getByRole("button", { name: t.conversation.previousRequest });
+        await next.focus();
+        await expect(page.getByRole("tooltip")).toHaveText(t.conversation.nextRequest);
+        await next.press("Enter");
+        await expect(count(2, 3)).toBeVisible();
+        await expect(dock.getByRole("radio", { name: "Markdown" })).toBeVisible();
+        await previous.press("Space");
+        const more = dock.getByRole("button", { name: t.conversation.approvalMore });
+        await more.press("Enter");
+        await page
+          .getByRole("menuitem", { name: t.conversation.approvalShowDetails })
+          .press("Enter");
+        await expect(
+          page.getByRole("dialog").getByText(t.needsYou.fullPermissionJson),
+        ).toBeVisible();
+        await expect(page.locator('[role="menu"]')).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(more).toBeFocused();
+        await expect(composer).toHaveValue("Draft for recovery");
+        expect(answers).toHaveLength(0);
+        await dock
+          .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
+          .press("Enter");
+        await expect(count(1, 2)).toBeVisible();
+        await expect(needsYou).toHaveAccessibleName(
+          `${t.topBar.needsYou} 3 · ${t.warningCallout.title(1)}`,
+        );
+        expect(answers).toEqual([{ id: "first", optionId: "yes" }]);
+        expect(await history.evaluate((node) => node.scrollTop)).toBe(0);
+        await expect(composer).toBeInViewport();
+        await expect(dock.getByRole("radio", { name: "JSON" })).toBeInViewport({ ratio: 1 });
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("history-and-question.png") });
+        await page.reload();
+        await expect(count(1, 2)).toBeVisible();
+        await expect(history.getByText(new RegExp(t.needsYou.allowOnce))).toHaveCount(1);
+        await expect(
+          history.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
+        ).toHaveCount(0);
+        await next.press("Enter");
+        await expect(count(2, 2)).toBeVisible();
+        await expect(dock.getByRole("button", { name: t.conversation.implement })).toBeEnabled();
+        await expect(composer).toHaveValue("Draft for recovery");
+        await needsYou.click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: /Another item/ })
+          .click();
+        await expect(count(1, 1)).toBeVisible();
+        await expect(dock.getByText(`${command} other`, { exact: true })).toBeVisible();
+        await expect(composer).toHaveValue("");
+        await expect(dock.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
+        expect(answers).toHaveLength(1);
+        await assertLayout(page);
+      });
       test(`keyboard ${width} ${language} ${scheme}`, async ({ page }) => {
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({
