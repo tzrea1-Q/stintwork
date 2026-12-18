@@ -12,6 +12,7 @@ export function composeWorkItemFiles(
   }
   return {
     read: (path) => (source(path) ?? main).read(path),
+    ...(main.readStintLog ? { readStintLog: (path: string) => main.readStintLog?.(path) } : {}),
     list(prefix) {
       const paths = main.list(prefix).filter((path) => !source(path));
       for (const [slug, files] of overlays) {

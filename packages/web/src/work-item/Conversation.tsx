@@ -395,6 +395,18 @@ export function Conversation({
   const disclosureAnchor = useRef<{ summary: HTMLElement; offset: number } | null>(null);
   const touchY = useRef<number | null>(null);
   const [atEnd, setAtEnd] = useState(true);
+  const [timelineHidden, setTimelineHidden] = useState(false);
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const hidden = element.clientHeight < 1;
+      element.inert = hidden;
+      setTimelineHidden(hidden);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const previousActive = useRef<string | undefined>();
   useLayoutEffect(() => {
     const intent = item.nextStart;
@@ -635,7 +647,8 @@ export function Conversation({
             }
           }}
           aria-label={t.conversation.title}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7"
+          aria-hidden={timelineHidden || undefined}
+          className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7 ${timelineHidden ? "invisible" : ""}`}
         >
           <div
             ref={content}
@@ -710,7 +723,7 @@ export function Conversation({
             )}
           </div>
         </section>
-        {!atEnd && (
+        {!atEnd && !timelineHidden && (
           <Button
             className="absolute bottom-4 left-1/2 -translate-x-1/2"
             onClick={() => {

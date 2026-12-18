@@ -129,6 +129,29 @@ test("failed commits restore both scoped files and index, preserving unrelated c
   expect(git(root, "diff", "--cached", "--name-only")).toBe("unrelated.txt");
 });
 
+test("multiple rejections commit together and a failed commit restores every path", async () => {
+  const { root, base } = fixture();
+  writeFileSync(join(root, "GLOSSARY.md"), "Proposed glossary\n");
+  writeFileSync(join(root, "AGENTS.md"), "Proposed agents\n");
+  const checkpoint = commit(root);
+  const rejections = [
+    { path: "GLOSSARY.md", baseCommit: base },
+    { path: "AGENTS.md", baseCommit: base },
+  ];
+  writeFileSync(join(root, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await expect(
+    commitWorkItemReview(root, "first", "decisions: []\n", "Reject both", rejections),
+  ).rejects.toThrow();
+  expect(git(root, "rev-parse", "HEAD")).toBe(checkpoint);
+  expect(readFileSync(join(root, "GLOSSARY.md"), "utf8")).toBe("Proposed glossary\n");
+  expect(readFileSync(join(root, "AGENTS.md"), "utf8")).toBe("Proposed agents\n");
+  rmSync(join(root, ".git/hooks/pre-commit"));
+  await commitWorkItemReview(root, "first", "decisions: []\n", "Reject both", rejections);
+  expect(git(root, "status", "--porcelain")).toBe("");
+  expect(git(root, "show", "HEAD:GLOSSARY.md")).toBe(git(root, "show", `${base}:GLOSSARY.md`));
+  expect(existsSync(join(root, "AGENTS.md"))).toBe(false);
+});
+
 test("an ignored review file is refused rather than overwritten or deleted after a failed add", async () => {
   const { root } = fixture();
   writeFileSync(join(root, ".gitignore"), `${review}\n`);

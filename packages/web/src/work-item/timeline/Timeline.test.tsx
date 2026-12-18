@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { LanguageProvider } from "../../i18n/language";
 import { recoveryStint } from "../../recovery-test-fixtures";
@@ -94,4 +94,52 @@ test("setting notices use the saved catalog when the stint did not advertise a m
   } finally {
     fetcher.mockRestore();
   }
+});
+
+test("finished work has one collapsed header with its time and accessible summary", () => {
+  localStorage.setItem("stintwork.language", "en");
+  const events = [
+    { type: "conversation_state" as const, state: "working" as const, at: "2026-01-01T10:00:00Z" },
+    {
+      type: "tool_call" as const,
+      toolCallId: "one",
+      kind: "execute" as const,
+      command: "echo one",
+    },
+    {
+      type: "tool_call" as const,
+      toolCallId: "two",
+      kind: "execute" as const,
+      command: "echo two",
+    },
+  ];
+  const current = {
+    ...recoveryStint("resumed"),
+    events,
+    status: "running" as const,
+    waiting: false,
+  };
+  const view = render(
+    <LanguageProvider>
+      <Timeline stint={current} renderEvent={() => null} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("button", { name: "echo one" })).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <Timeline
+        stint={{ ...current, status: "finished", endedAt: "2026-01-01T10:00:05Z" }}
+        renderEvent={() => null}
+      />
+    </LanguageProvider>,
+  );
+  const header = screen.getByRole("button", { name: /Worked for 5 s/ });
+  expect(header).toHaveAttribute("aria-expanded", "false");
+  expect(header).toHaveAccessibleDescription("Ran 2 commands");
+  expect(header.querySelector("time")).toHaveClass("ml-auto", "text-muted-foreground");
+  expect(header.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T10:00:05Z");
+  fireEvent.click(header);
+  expect(screen.getByRole("button", { name: "echo one" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Ran 2 commands" })).toBeNull();
+  localStorage.removeItem("stintwork.language");
 });

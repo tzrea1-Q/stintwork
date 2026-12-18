@@ -9,7 +9,8 @@ import {
   type GateRecord,
 } from "@stintwork/core";
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 
 import type { Hono } from "hono";
 import type { ProjectFilesReader } from "./work-item-files.js";
@@ -19,6 +20,8 @@ import { saveWorkItemWorkflow } from "./workflow-writes.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import { gateClosingSet } from "./close-stage-proposals.js";
+
+const execute = promisify(execFile);
 
 export function addGateRoutes(
   app: Hono,
@@ -152,20 +155,24 @@ export function addGateRoutes(
       try {
         const worktree = project.worktreePaths.get(slug);
         const directory = worktree ?? root;
-        const commit = execFileSync("git", ["rev-parse", "HEAD"], {
-          cwd: directory,
-          encoding: "utf8",
-        }).trim();
+        const commit = (
+          await execute("git", ["rev-parse", "HEAD"], {
+            cwd: directory,
+            encoding: "utf8",
+          })
+        ).stdout.trim();
         if (exception && item.headCommit !== commit)
           return context.json({ code: "evidence-stale", conditions: gate.conditions }, 409);
         let by = "Developer";
         try {
-          by = execFileSync("git", ["config", "--get", "user.name"], {
-            cwd: directory,
-            encoding: "utf8",
-          }).trim();
+          by = (
+            await execute("git", ["config", "--get", "user.name"], {
+              cwd: directory,
+              encoding: "utf8",
+            })
+          ).stdout.trim();
         } catch (error) {
-          if ((error as { status?: number }).status !== 1) throw error;
+          if ((error as { code?: number }).code !== 1) throw error;
         }
         const record: GateRecord = {
           by: by || "Developer",
@@ -197,10 +204,12 @@ export function addGateRoutes(
         const headChanged =
           action === "approve" &&
           workflowCommit !== null &&
-          execFileSync("git", ["rev-parse", `${workflowCommit}^`], {
-            cwd: directory,
-            encoding: "utf8",
-          }).trim() !== record.commit;
+          (
+            await execute("git", ["rev-parse", `${workflowCommit}^`], {
+              cwd: directory,
+              encoding: "utf8",
+            })
+          ).stdout.trim() !== record.commit;
         refresh();
         return context.json(
           coreTextWire({

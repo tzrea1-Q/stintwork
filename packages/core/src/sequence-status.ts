@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
 import type { Ticket } from "./work-items.js";
+import type { TicketScope } from "./start-intent.js";
 
 export type SequenceStatus =
   | { state: "running"; ticket: number }
@@ -11,6 +12,8 @@ export type SequenceStatus =
   | { state: "paused"; reason: "stint-failed"; ticket: number }
   | { state: "paused"; reason: "start-failed"; ticket: number; failure?: string }
   | { state: "paused"; reason: "tracker-unavailable" }
+  | { state: "paused"; reason: "round-done"; round: number }
+  | { state: "paused"; reason: "ticket-done"; ticket: number }
   | {
       state: "paused";
       reason: "no-eligible";
@@ -29,7 +32,7 @@ type SequenceStint = {
 export function sequenceStatus(
   tickets: readonly Ticket[] | null,
   stints: readonly SequenceStint[],
-  intent?: { state: string; ticket?: number; lastFailure?: { code: string } },
+  intent?: { state: string; ticket?: number; scope?: TicketScope; lastFailure?: { code: string } },
 ): SequenceStatus {
   const active = stints.find((stint) => stint.status === "running" && stint.ticket !== null);
   if (active?.ticket != null) {
@@ -56,7 +59,11 @@ export function sequenceStatus(
     return { state: "paused", reason: "stint-failed", ticket: last.ticket };
   if (last?.ticket != null && ["stopped", "finished"].includes(last.status) && !last.unattended)
     return { state: "paused", reason: "stint-ended", ticket: last.ticket };
-  const selection = selectNextTicket(tickets);
+  const selection = selectNextTicket(tickets, intent?.scope);
+  if (selection.kind === "round-done")
+    return { state: "paused", reason: "round-done", round: selection.round };
+  if (selection.kind === "ticket-done")
+    return { state: "paused", reason: "ticket-done", ticket: selection.ticket };
   if (selection.kind === "tracker-unavailable")
     return { state: "paused", reason: "tracker-unavailable" };
   if (selection.kind === "all-resolved") return { state: "done" };

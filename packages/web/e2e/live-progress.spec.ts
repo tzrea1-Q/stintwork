@@ -77,20 +77,20 @@ for (const language of ["en", "zh-CN"] as const) {
           name: `pnpm test ${"long-content-".repeat(30)}`,
           exact: true,
         });
-        await expect(activity).toContainText("pnpm test");
+        await expect(activity).toContainText(t.timeline.runningCommand("pnpm"));
         await expect(activity.locator("[title]")).toHaveAttribute(
           "title",
-          `pnpm test ${"long-content-".repeat(30)}`,
+          t.timeline.runningCommand("pnpm"),
         );
         await assertLayout(page);
         const working = main.locator("[data-working-row]");
         await expect(working).toBeVisible();
         expect(
-          await working.evaluate((element) => {
+          await working.evaluate((element, runningLabel) => {
             const log = element.closest('[role="log"]');
             const setup = log?.querySelector("details");
             const live = Array.from(log?.querySelectorAll("summary") ?? []).find((row) =>
-              row.textContent?.includes("pnpm test"),
+              row.textContent?.includes(runningLabel),
             );
             return (
               !!setup &&
@@ -98,7 +98,7 @@ for (const language of ["en", "zh-CN"] as const) {
               !!(setup.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) &&
               !!(element.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING)
             );
-          }),
+          }, t.timeline.runningCommand("pnpm")),
         ).toBe(true);
         await expect(main.locator("[data-conversation-status]")).toHaveCount(0);
         const toggle = activity;

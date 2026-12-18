@@ -76,13 +76,23 @@ export async function commitWorkItemReview(
   slug: string,
   text: string,
   message: string,
-  rejection?: { path: string; baseCommit: string },
+  rejection?:
+    | { path: string; baseCommit: string }
+    | readonly { path: string; baseCommit: string }[],
   workflow?: string,
   workflowPath = `.scratch/${slug}/workflow.yaml`,
 ): Promise<string> {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug))
     throw new CoreTextError({ code: "git.invalidSlug" });
-  if (gitText(worktree, ["symbolic-ref", "--short", "HEAD"]).trim() !== `stintwork/${slug}`)
+  const gitOutput = async (args: string[]) =>
+    (
+      await execute("git", ["--literal-pathspecs", ...args], {
+        cwd: worktree,
+        maxBuffer: 16 * 1024 * 1024,
+      })
+    ).stdout;
+  const git = async (args: string[]) => (await gitOutput(args)).trim();
+  if ((await git(["symbolic-ref", "--short", "HEAD"])) !== `stintwork/${slug}`)
     throw new CoreTextError({ code: "git.worktreeBranch" });
   const review = `.scratch/${slug}/review.yaml`;
   const paths = [review];
@@ -95,7 +105,12 @@ export async function commitWorkItemReview(
       throw new CoreTextError({ code: "git.reviewFiles" });
     paths.push(workflowPath);
   }
-  if (rejection) {
+  const rejections: readonly { path: string; baseCommit: string }[] = rejection
+    ? "path" in rejection
+      ? [rejection]
+      : rejection
+    : [];
+  for (const rejection of rejections) {
     if (
       !/^(?:GLOSSARY\.md|AGENTS\.md|CLAUDE\.md|docs\/(?:adr|agents)\/.+)$/.test(rejection.path) ||
       rejection.path.includes("\\") ||
@@ -108,7 +123,7 @@ export async function commitWorkItemReview(
   }
   for (const path of paths) regularPath(worktree, path);
   if (
-    gitText(worktree, [
+    await gitOutput([
       "status",
       "--porcelain=v1",
       "--untracked-files=all",
@@ -118,15 +133,13 @@ export async function commitWorkItemReview(
     ])
   )
     throw new CoreTextError({ code: "git.decideChanges" });
-  const head = gitText(worktree, ["rev-parse", "HEAD"]).trim();
+  const head = await git(["rev-parse", "HEAD"]);
   const existing = lstatSync(join(worktree, review), { throwIfNoEntry: false })
     ? readFileSync(join(worktree, review), "utf8")
     : undefined;
-  const git = async (args: string[]) =>
-    (await execute("git", ["--literal-pathspecs", ...args], { cwd: worktree })).stdout.trim();
   try {
-    if (rejection) {
-      const present = gitText(worktree, [
+    for (const rejection of rejections) {
+      const present = await gitOutput([
         "ls-tree",
         "-z",
         rejection.baseCommit,
@@ -156,9 +169,9 @@ export async function commitWorkItemReview(
     await commitWithIdentity(git, ["--only", "-m", message, "--", ...paths]);
     return await git(["rev-parse", "HEAD"]);
   } catch (error) {
-    if (gitText(worktree, ["rev-parse", "HEAD"]).trim() === head) {
+    if ((await git(["rev-parse", "HEAD"])) === head) {
       for (const path of paths) {
-        if (gitText(worktree, ["ls-tree", "-z", head, "--", path]))
+        if (await gitOutput(["ls-tree", "-z", head, "--", path]))
           await git(["restore", "--source", head, "--staged", "--worktree", "--", path]);
         else {
           await git(["update-index", "--force-remove", "--", path]);

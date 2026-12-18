@@ -154,6 +154,7 @@ export type ProjectSnapshot = {
 export function indexProject(
   files: RepoFiles,
   meta: { name: string; branch?: string; agents?: AgentProfile[]; github?: GithubDiscovery },
+  indexedStints?: ReturnType<typeof indexStints>,
 ): ProjectSnapshot {
   const loaded = loadWorkflows(files);
   const setup = detectSetup(files);
@@ -254,7 +255,7 @@ export function indexProject(
   }
   const roadmap = parseRoadmap(roadmapText);
   const assigned = assignMilestones(staged.workItems, roadmap.milestones);
-  const stintIndex = indexStints(files);
+  const stintIndex = indexedStints ?? indexStints(files);
   const snapshot: ProjectSnapshot = {
     ...meta,
     permissionLevel,

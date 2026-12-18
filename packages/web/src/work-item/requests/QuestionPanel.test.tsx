@@ -309,7 +309,7 @@ test("selects by number, navigates multi-select questions and submits once", asy
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   render(<QuestionPanel stintId="s" request={request} />);
   expect(screen.getByText("Question 1 of 2")).toBeVisible();
-  expect(screen.getByText("Brief (Recommended)", { exact: true })).toBeVisible();
+  expect(screen.getByText("Brief", { exact: true })).toBeVisible();
   expect(screen.getByRole("radio", { name: "Brief (Recommended)" })).toHaveAccessibleDescription(
     "A short response",
   );

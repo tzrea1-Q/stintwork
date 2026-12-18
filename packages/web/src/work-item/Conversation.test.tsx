@@ -1023,3 +1023,47 @@ test.each([
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
+
+test("a zero-height timeline remains mounted and inert until space returns", async () => {
+  const { act, fireEvent, render, screen } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const callbacks = new Map<Element, (() => void)[]>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        const entries = callbacks.get(element) ?? [];
+        entries.push(() => this.callback([], this as unknown as ResizeObserver));
+        callbacks.set(element, entries);
+      }
+      disconnect() {}
+    },
+  );
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={recoverySnapshot()} />);
+  const timeline = screen.getByRole("region", { name: "Conversation" });
+  let height = 0;
+  Object.defineProperty(timeline, "clientHeight", { configurable: true, get: () => height });
+  timeline.scrollTop = 42;
+  fireEvent.wheel(timeline, { deltaY: -1 });
+  const notify = callbacks.get(timeline)?.[0];
+  if (!notify) throw new Error("Missing timeline observer");
+  act(notify);
+  expect(timeline).toHaveAttribute("aria-hidden", "true");
+  expect(timeline.inert).toBe(true);
+  expect(timeline).toHaveClass("invisible");
+  expect(timeline.scrollTop).toBe(42);
+  height = 200;
+  act(notify);
+  expect(timeline).not.toHaveAttribute("aria-hidden");
+  expect(timeline.inert).toBe(false);
+  expect(timeline.scrollTop).toBe(42);
+  view.unmount();
+  fetcher.mockRestore();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});

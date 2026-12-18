@@ -3,15 +3,21 @@ import { render, screen } from "@testing-library/react";
 import { builtInWorkflows, type StartIntent } from "@stintwork/core";
 import { expect, test, vi } from "vitest";
 import { en } from "../i18n/en";
-import { Footer } from "./Footer";
+import { Footer, showStartCard } from "./Footer";
 import type { DrawerState } from "./useDrawerState";
 
+vi.mock("@stintwork/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@stintwork/core")>()),
+  briefAvailability: () => null,
+  stageAgent: () => "codex",
+}));
 vi.mock("../BriefPreview", () => ({
   StageBriefPreview: () => <button type="button">Manual stage start</button>,
   TicketBriefPreview: () => null,
   useBriefPreviewStarting: () => false,
 }));
-vi.mock("./requests/queue", () => ({ developerRequests: () => [] }));
+const requests = vi.hoisted(() => ({ pending: false }));
+vi.mock("./requests/queue", () => ({ developerRequests: () => (requests.pending ? [{}] : []) }));
 vi.mock("./requests/RequestArea", () => ({ RequestArea: () => <div>Request area</div> }));
 
 const intent: StartIntent = {
@@ -26,7 +32,9 @@ const intent: StartIntent = {
 };
 const state = {
   item: { stints: [{}], activeStint: null, nextStart: intent },
-  workflows: {},
+  agents: [],
+  ticketNumber: (number: number) => String(number),
+  workflows: builtInWorkflows,
   workflow: builtInWorkflows.feature,
   stage: builtInWorkflows.feature.stages[1],
   t: en,
@@ -69,4 +77,70 @@ test.each([
     />,
   );
   expect(!!screen.queryByRole("button", { name: "Manual stage start" })).toBe(visible);
+});
+
+test.each([
+  ["stage or ticket start", {}, true],
+  ["not conversation", { conversation: false }, false],
+  ["running stint", { active: true }, false],
+  ["no start", { start: false }, false],
+  [
+    "pending requests, ship, paused or waiting sequence, automatic next start",
+    { requests: true },
+    false,
+  ],
+  ["start in progress", { starting: true }, false],
+  ["gate message or error", { message: true }, false],
+  ["start unavailable", { available: false }, false],
+] as const)("start card: %s", (_label, override, expected) => {
+  expect(
+    showStartCard({
+      conversation: true,
+      active: false,
+      start: true,
+      requests: false,
+      starting: false,
+      message: false,
+      available: true,
+      ...override,
+    }),
+  ).toBe(expected);
+});
+
+test.each([
+  "stage",
+  "ticket",
+  "running",
+  "request",
+  "paused",
+  "waiting",
+  "automatic",
+  "gate",
+] as const)("footer preserves the correct surface for %s", (scenario) => {
+  requests.pending = scenario === "request";
+  const item = {
+    ...state.item,
+    nextStart: scenario === "automatic" ? intent : undefined,
+    activeStint: scenario === "running" ? {} : null,
+    sequence: scenario === "paused" || scenario === "waiting" ? { state: scenario } : undefined,
+  };
+  const nextTicket = scenario === "ticket" ? { number: 1, title: "Ready" } : undefined;
+  const view = render(
+    <Footer
+      conversation
+      state={{
+        ...state,
+        item: item as DrawerState["item"],
+        showStageAction: !nextTicket,
+        nextTicket: nextTicket as DrawerState["nextTicket"],
+        gateAction:
+          scenario === "gate" ? { ...state.gateAction, message: "Gate message" } : state.gateAction,
+      }}
+    />,
+  );
+  expect(!!view.container.querySelector("[data-start-card]")).toBe(
+    scenario === "stage" || scenario === "ticket",
+  );
+  expect(!!screen.queryByText("Request area")).toBe(scenario !== "stage" && scenario !== "ticket");
+  requests.pending = false;
 });

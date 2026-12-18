@@ -75,6 +75,8 @@ function isSequenceStatus(value: unknown) {
     );
   if (value.reason === "stint-ended" || value.reason === "stint-failed")
     return positive(value.ticket);
+  if (value.reason === "round-done") return positive(value.round);
+  if (value.reason === "ticket-done") return positive(value.ticket);
   return (
     value.reason === "no-eligible" &&
     ["ready", "blocked", "cycle", "unknown-blocker"].includes(String(value.selection)) &&

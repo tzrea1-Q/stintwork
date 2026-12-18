@@ -25,7 +25,6 @@ import {
   FileCode2,
   ListChecks,
   LoaderCircle,
-  MessageCircle,
   Wrench,
 } from "lucide-react";
 import { m } from "motion/react";
@@ -39,6 +38,7 @@ import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
 import { Timeline } from "./work-item/timeline/Timeline";
+import { QuestionEntry } from "./work-item/timeline/WorkEntry";
 import { localizeHandoffHeadings } from "./work-item/timeline/rows";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
 import { permissionSubject } from "./work-item/permission-subject";
@@ -421,6 +421,7 @@ export function StintStream({
       return conversation ? (
         <AnimatedDisclosure
           key={event.id}
+          workRow
           label={
             <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
               <ListChecks className="size-4 shrink-0" aria-hidden="true" />
@@ -726,30 +727,25 @@ export function StintStream({
             attachedTool={attachedTool}
           />
         )}
-        {event.type === "question_request" && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <MessageCircle className="size-icon-sm shrink-0" aria-hidden="true" />
-            {t.conversation.inputRequested} · {event.message}
-          </p>
-        )}
-        {event.type === "question_answer" && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <MessageCircle className="size-icon-sm shrink-0" aria-hidden="true" />
-            {event.outcome === "expired"
-              ? t.conversation.inputExpired
-              : `${t.conversation.inputAnswered} · ${
-                  event.outcome === "accept"
-                    ? Object.values(event.answers)
-                        .map((answer) =>
-                          Array.isArray(answer) ? answer.join(", ") : String(answer),
-                        )
-                        .join(", ")
-                    : event.outcome === "decline"
-                      ? t.conversation.declined
-                      : t.stints.cancelled
-                }`}
-          </p>
-        )}
+        {(event.type === "question_request" || event.type === "question_answer") &&
+          !(
+            event.type === "question_request" &&
+            stint.events.some(
+              (item) => item.type === "question_answer" && item.requestId === event.requestId,
+            )
+          ) && (
+            <QuestionEntry
+              event={event}
+              request={
+                event.type === "question_answer"
+                  ? stint.events.find(
+                      (item): item is Extract<StintEvent, { type: "question_request" }> =>
+                        item.type === "question_request" && item.requestId === event.requestId,
+                    )
+                  : undefined
+              }
+            />
+          )}
         {event.type === "permission" && (
           <p
             className={

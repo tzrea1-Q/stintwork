@@ -12,10 +12,20 @@ export function AnimatedDisclosure({
   label,
   children,
   className,
+  description,
+  trailing,
+  workRow = false,
+  timestamp,
+  accessibleLabel,
 }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
+  description?: string;
+  trailing?: ReactNode;
+  workRow?: boolean;
+  timestamp?: string;
+  accessibleLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [present, setPresent] = useState(false);
@@ -30,6 +40,8 @@ export function AnimatedDisclosure({
       <summary
         role="button"
         aria-expanded={open}
+        aria-label={accessibleLabel}
+        aria-description={description}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
@@ -42,11 +54,22 @@ export function AnimatedDisclosure({
         }}
         className="flex min-h-(--conversation-row-height) cursor-pointer list-none items-center gap-1 rounded-sm text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
       >
-        <span className="min-w-0">{label}</span>
+        <span className={cn("min-w-0", workRow && "flex-1")}>{label}</span>
+        {workRow && open && timestamp && !Number.isNaN(Date.parse(timestamp)) && (
+          <time dateTime={timestamp} className="shrink-0 text-xs text-muted-foreground">
+            {new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+          </time>
+        )}
         <ChevronRight
-          className={cn("size-icon-sm shrink-0", open && "rotate-90")}
+          className={cn(
+            workRow
+              ? "size-3 shrink-0 text-muted-foreground opacity-70 group-hover/disclosure:opacity-100"
+              : "size-icon-sm shrink-0",
+            open && "rotate-90",
+          )}
           aria-hidden="true"
         />
+        {trailing}
       </summary>
       <AnimatePresence initial={false} onExitComplete={() => setPresent(false)}>
         {open && (

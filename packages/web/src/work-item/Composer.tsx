@@ -20,11 +20,13 @@ import {
 } from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { renderCoreText, useLanguage } from "../i18n/language";
+import { CoreTextError, renderCoreText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
 import { ModelPicker, PermissionMenu } from "./ModelPicker";
+import { postReply } from "./reply";
+import { usePermissionAnswer } from "./timeline/usePermissionAnswer";
 
 export function Composer({
   stint,
@@ -33,6 +35,7 @@ export function Composer({
   mode = "plain",
   question,
   requestKind,
+  attention = false,
   recoveryBlocked = false,
   onOptimisticReply,
 }: {
@@ -52,6 +55,7 @@ export function Composer({
     };
   };
   requestKind?: "plan" | "permission" | "question";
+  attention?: boolean;
   onOptimisticReply?: (
     reply: { stintId: string; id: string; text: string },
     rejected?: boolean,
@@ -152,9 +156,31 @@ export function Composer({
     }
   }
   const sending = useRef(false);
+  const declined = useRef<string>();
   const key = useRef(saved.current);
   const permissions = pendingStintPermissions(stint);
   const permission = permissions.length > 0;
+  const oldest = permissions[0];
+  const oldestNonPlan = permissions.find(
+    (request) => permissionPlanDetails(request.details) === undefined,
+  );
+  const redirect = oldestNonPlan?.binding !== "reconnecting" ? oldestNonPlan : undefined;
+  const reject =
+    redirect?.options.find((option) => option.kind === "reject_once") ??
+    redirect?.options.find((option) => option.kind === "reject_always");
+  const decline = usePermissionAnswer(stint.id, redirect ?? { requestId: "" }, {
+    notify: false,
+    onError: (reason) => {
+      if (!reason) return;
+      setError(
+        reason instanceof CoreTextError
+          ? renderCoreText(reason.reasonMessage, reason.message, t)
+          : reason instanceof Error
+            ? reason.message
+            : reason,
+      );
+    },
+  });
   const canInterrupt = !stint.waiting && !recoveryBlocked;
   const working = canInterrupt && !permission && pendingStintQuestions(stint).length === 0;
   const queued = stint.events.some(
@@ -252,6 +278,22 @@ export function Composer({
     setPending(true);
     setError("");
     if (action === "finish") setFinishing(true);
+    const redirectKey = redirect && JSON.stringify([redirect.requestId, redirect.attemptId]);
+    if (action === "replies" && redirect && declined.current !== redirectKey) {
+      if (!reject) {
+        setError(t.needsYou.permissionFailed);
+        sending.current = false;
+        setPending(false);
+        return;
+      }
+      const delivered = await decline.answer(reject.optionId);
+      if (!delivered) {
+        sending.current = false;
+        setPending(false);
+        return;
+      }
+      declined.current = redirectKey;
+    }
     if (action === "replies" && key.current?.text !== text)
       key.current = { text, id: crypto.randomUUID() };
     if (action === "replies") {
@@ -268,12 +310,12 @@ export function Composer({
       onOptimisticReply?.(reply);
     }
     try {
-      const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
-        method: "POST",
-        ...(action === "replies"
-          ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(key.current) }
-          : {}),
-      });
+      const response =
+        action === "replies" && key.current
+          ? await postReply(stint.id, key.current)
+          : await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
+              method: "POST",
+            });
       if (!response.ok) {
         const body: unknown = await response.json().catch(() => null);
         const code = body && typeof body === "object" && "code" in body ? body.code : undefined;
@@ -455,7 +497,7 @@ export function Composer({
             void interrupt();
           }
         }}
-        className="relative z-10 min-w-0 w-full shrink-0 space-y-2 rounded-xl border border-input bg-card p-2 focus-within:border-ring"
+        className={`relative z-10 min-w-0 w-full shrink-0 space-y-2 rounded-xl border bg-card p-2 focus-within:border-ring ${attention ? "border-attention" : "border-input"}`}
       >
         {mode !== "finish" && (
           <Textarea
@@ -465,12 +507,14 @@ export function Composer({
             placeholder={
               question
                 ? t.conversation.requestReplyPlaceholder
-                : permission
-                  ? requestKind === "plan" ||
-                    (!requestKind && permissionPlanDetails(permissions[0]?.details) !== undefined)
-                    ? t.conversation.requestReplyPlaceholder
-                    : t.conversation.permissionReplyPlaceholder
-                  : t.conversation.replyPlaceholder(agent)
+                : redirect
+                  ? t.conversation.declineAndRedirect(agent)
+                  : permission && oldest?.binding !== "reconnecting"
+                    ? requestKind === "plan" ||
+                      (!requestKind && permissionPlanDetails(permissions[0]?.details) !== undefined)
+                      ? t.conversation.requestReplyPlaceholder
+                      : t.conversation.permissionReplyPlaceholder
+                    : t.conversation.replyPlaceholder(agent)
             }
             rows={1}
             className="field-sizing-content max-h-44 min-h-10 resize-none border-0 text-base leading-5 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"

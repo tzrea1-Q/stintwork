@@ -342,6 +342,7 @@ test("plans, partial tool updates and file edits fold to latest state without lo
     {
       type: "tool_call",
       toolCallId: "read",
+      at: "2026-10-09T10:00:00Z",
       title: "Read ticket",
       kind: "read",
       status: "in_progress",
@@ -381,6 +382,7 @@ test("plans, partial tool updates and file edits fold to latest state without lo
     {
       type: "tool_call",
       toolCallId: "read",
+      at: "2026-10-09T10:00:00Z",
       title: "Read ticket",
       kind: "read",
       status: "completed",
@@ -392,6 +394,7 @@ test("plans, partial tool updates and file edits fold to latest state without lo
     {
       type: "tool_call",
       toolCallId: "early",
+      at: "2026-10-09T10:00:00Z",
       status: "in_progress",
       title: "Started after update",
       kind: "search",
@@ -1094,4 +1097,22 @@ test("a creation cause survives replay and rejects invalid values", () => {
       stint: { ...entry.stint, cause: { ...entry.stint.cause, create: false } },
     }),
   ).toBe(false);
+});
+
+test("tool timestamps survive replay and live projection", () => {
+  const entries: StintLogEntry[] = [
+    {
+      type: "event",
+      at: "2026-10-09T10:00:01Z",
+      event: { type: "tool_call", toolCallId: "cmd", kind: "execute" },
+    },
+    {
+      type: "event",
+      at: "2026-10-09T10:00:02Z",
+      event: { type: "tool_call_update", toolCallId: "cmd", status: "completed" },
+    },
+  ];
+  const live = entries.reduce(applyStintLogEntry, applyStintLogEntry(null, started));
+  expect(live?.events).toMatchObject([{ type: "tool_call", at: entries[1].at }]);
+  expect(foldStintLog([started, ...entries])?.events).toEqual(live?.events);
 });

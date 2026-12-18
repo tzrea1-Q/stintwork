@@ -32,6 +32,8 @@ import { ReviewDiff } from "../../ReviewOverlay";
 import { StageBriefPreview } from "../../BriefPreview";
 import type { WorkItemDiff } from "@stintwork/git";
 import type { DrawerState } from "../useDrawerState";
+import { ticketOrder } from "./ticket-order";
+import { TicketScopeChoice } from "./TicketScopeChoice";
 
 type Proposal = {
   path: string;
@@ -264,14 +266,23 @@ export function CloseStageCard({
   const [preview, setPreview] = useState<Preview | null>(null);
   const nextName = next ? stageName(workflow, next, t) : "";
   const nextChoice = preview?.next ?? item.nextStageStart;
+  const [scope, setScope] = useState<"all" | "round" | "ticket">("all");
+  const tickets = item.tickets ?? [];
+  const { order, round } = ticketOrder(tickets);
+  const number = (n: number) => String(n).padStart(2, "0");
+  const numbers = round.map((ticket) => number(ticket.number)).join(", ");
   const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
   const title = nextAgent
     ? nextChoice?.ticket === undefined
       ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
-      : t.conversation.nextStart.approveTicket(
-          nextChoice.ticket,
-          agentName(nextAgent, state.agents),
-        )
+      : scope === "all"
+        ? t.conversation.nextStart.approveAll(order.length, agentName(nextAgent, state.agents))
+        : scope === "round"
+          ? t.conversation.nextStart.approveRound(numbers, agentName(nextAgent, state.agents))
+          : t.conversation.nextStart.approveTicket(
+              nextChoice.ticket,
+              agentName(nextAgent, state.agents),
+            )
     : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
@@ -512,6 +523,12 @@ export function CloseStageCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decisions,
+          ...(nextChoice?.ticket === undefined
+            ? {}
+            : {
+                scope:
+                  scope === "ticket" ? { kind: scope, ticket: nextChoice.ticket } : { kind: scope },
+              }),
           previewHashes: Object.fromEntries(
             (current.groups ?? current.proposals).map(({ path, hash }) => [path, hash]),
           ),
@@ -788,6 +805,16 @@ export function CloseStageCard({
               readyTitle
             )}
           </span>
+          {nextChoice?.ticket !== undefined && (
+            <TicketScopeChoice
+              order={order}
+              round={round}
+              ticket={nextChoice.ticket}
+              scope={scope}
+              setScope={setScope}
+              t={t}
+            />
+          )}
           {(!blockers.length || recovery || failed || error || state.githubReadOnly) && (
             <span
               role={failed || recovery || error ? "alert" : undefined}

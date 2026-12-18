@@ -180,13 +180,15 @@ for (const language of ["en", "zh-CN"] as const) {
               }),
             ).toHaveCount(0);
           } else {
-            await expect(dock).toBeVisible();
+            const row = conversation.locator("[data-permission-id]").first();
+            if (state === "question" || state === "plan") await expect(dock).toBeVisible();
+            else await expect(row).toBeVisible();
             if (state === "question")
               await expect(
                 dock.getByRole("radio", { name: "Markdown", exact: true }),
               ).toBeVisible();
             if (state === "permission" || state === "more")
-              await expect(dock.getByText(`${command} first`, { exact: true })).toBeVisible();
+              await expect(row.getByText(`${command} first`, { exact: true })).toBeVisible();
             if (state === "plan") {
               await expect(
                 dock.getByRole("heading", { name: "Long plan", exact: true }),
@@ -201,34 +203,15 @@ for (const language of ["en", "zh-CN"] as const) {
               await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
             }
             if (state === "three-requests") {
-              await expect(
-                dock.getByRole("status", { name: t.conversation.requestCount(1, 3), exact: true }),
-              ).toBeVisible();
-              const previous = dock.getByRole("button", {
-                name: t.conversation.previousRequest,
-                exact: true,
-              });
-              const next = dock.getByRole("button", {
-                name: t.conversation.nextRequest,
-                exact: true,
-              });
-              await expect(previous).toBeDisabled();
-              await expect(next).toBeEnabled();
-              await page.screenshot({ path: info.outputPath("three-requests.png") });
-              await next.click();
-              await expect(dock.getByText(`${command} second`, { exact: true })).toBeVisible();
-              await previous.click();
-              await dock
-                .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
+              await expect(conversation.locator("[data-permission-id]")).toHaveCount(3);
+              await row
+                .getByRole("button", { name: t.conversation.permissionApprove, exact: true })
                 .click();
               await expect.poll(() => answers.length).toBe(1);
               expect(answers[0]).toEqual({ id: "first", optionId: "yes" });
-              await expect(dock.getByText(`${command} second`, { exact: true })).toBeVisible();
-              await expect(
-                dock.getByRole("status", { name: t.conversation.requestCount(1, 2), exact: true }),
-              ).toBeVisible();
+              await expect(conversation.locator('[data-permission-id="second"]')).toBeVisible();
             }
-            if (width === 390 || width === 1024) {
+            if ((width === 390 || width === 1024) && (state === "question" || state === "plan")) {
               const action = dock.locator("[data-request-actions]");
               const composer = page.getByRole("group", { name: t.conversation.reply, exact: true });
               const surface = dock.locator("xpath=ancestor::*[@data-composer-banner-surface][1]");
@@ -249,12 +232,12 @@ for (const language of ["en", "zh-CN"] as const) {
               expect(panel.y + panel.height).toBeLessThanOrEqual(reply.y + 1);
             }
             if (state === "more") {
-              await dock
-                .getByRole("button", { name: t.conversation.approvalMore, exact: true })
+              await row
+                .getByRole("button", { name: t.conversation.permissionMore, exact: true })
                 .click();
               await expect(
                 page.getByRole("menuitem", {
-                  name: t.conversation.approvalAlwaysApprove,
+                  name: "Always allow",
                   exact: true,
                 }),
               ).toBeVisible();
@@ -276,30 +259,13 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.emulateMedia({ colorScheme: scheme });
         const { answers } = await setup(page, "three-requests", language);
-        const dock = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
         const composer = page.getByRole("textbox", { name: t.conversation.reply, exact: true });
         await composer.focus();
         await composer.fill("draft");
         await page.keyboard.press("Alt+a");
-        expect(answers).toHaveLength(0);
-        await expect(composer).toHaveValue(/^draft/);
-        await composer.fill("");
-        for (let index = 0; index < 80; index++) {
-          await page.keyboard.press("Tab");
-          if (await dock.evaluate((node) => node.contains(document.activeElement))) break;
-        }
-        await expect
-          .poll(() => dock.evaluate((node) => node.contains(document.activeElement)))
-          .toBe(true);
-        expect(answers).toHaveLength(0);
-        await page.keyboard.press("Alt+a");
         await expect.poll(() => answers.length).toBe(1);
         expect(answers[0]).toEqual({ id: "first", optionId: "yes" });
-        const decline = dock.getByRole("button", {
-          name: t.conversation.approvalDecline,
-          exact: true,
-        });
-        await decline.focus();
+        await expect(composer).toHaveValue("draft");
         await page.keyboard.press("Alt+d");
         await expect.poll(() => answers.length).toBe(2);
         expect(answers[1]).toEqual({ id: "second", optionId: "no" });

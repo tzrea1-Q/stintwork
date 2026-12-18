@@ -104,15 +104,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const conversation = page.getByRole("region", { name: t.conversation.title });
       const turn = conversation.getByRole("button", {
-        name: t.timeline.workedFor(language === "en" ? "5 min" : "5 分"),
+        name: t.timeline.workedFor(language === "en" ? "5 min 0 s" : "5 分 0 秒"),
       });
       await turn.click();
-      const group = conversation.getByRole("button", {
-        name: `${t.timeline.execute(20)}${t.timeline.groupSeparator}${language === "en" ? t.timeline.read(1).toLowerCase() : t.timeline.read(1)}`,
-      });
-      await expect(group).toBeVisible();
-      await group.click();
-      const list = group.locator("..").locator("div.overflow-y-auto");
+      const list = turn.locator("..").locator("div.overflow-y-auto").first();
       const rhythm = await list.evaluate((element) => {
         const rows = Array.from(element.querySelectorAll(":scope > div > details > summary"));
         const first = rows[0] as HTMLElement;

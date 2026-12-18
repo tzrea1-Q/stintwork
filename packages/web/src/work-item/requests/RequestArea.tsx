@@ -13,7 +13,6 @@ import {
   stageAgent,
   type PermissionLevel,
 } from "@stintwork/core";
-import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
 import { agentName } from "../../agent-name";
 import { useErrorText } from "../../i18n/language";
@@ -30,11 +29,10 @@ import { ReviewRound } from "./ReviewRound";
 import type { DrawerState } from "../useDrawerState";
 import { developerRequests } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
+import { ReplyPanel } from "./ReplyPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
 import { ShipActions } from "../../ShipActions";
-import { PermissionAnswer } from "../../PermissionAnswer";
-import { ApprovalText } from "../ApprovalText";
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -120,10 +118,18 @@ export function RequestArea({
   ) => void;
 }) {
   const { item, workflows, t } = state;
+  const [compactPlans, setCompactPlans] = useState<Set<string>>(() => new Set());
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
   const allRequests = developerRequests(item, workflows);
+  const hasReplyPanel = allRequests.some((request) => request.kind === "reply");
   const requests = allRequests.filter((request) => !answered.has(request.id));
   useEffect(() => {
+    setCompactPlans((previous) => {
+      const remaining = new Set(
+        [...previous].filter((id) => allRequests.some((request) => request.id === id)),
+      );
+      return remaining.size === previous.size ? previous : remaining;
+    });
     setAnswered((previous) => {
       const remaining = new Set(
         [...previous].filter((id) => allRequests.some((request) => request.id === id)),
@@ -146,20 +152,45 @@ export function RequestArea({
     change: (value: string) => void;
   }>();
   useEffect(() => {
-    const select = (event: Event) => setSelected((event as CustomEvent<string>).detail);
+    const select = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setSelected(id);
+      if (id.startsWith("permission:"))
+        requestAnimationFrame(() => {
+          const row = [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
+            (entry) => entry.dataset.permissionKey === id,
+          );
+          row?.scrollIntoView?.({ block: "nearest" });
+          row
+            ?.querySelector<HTMLButtonElement>("[data-permission-primary]")
+            ?.focus({ preventScroll: true });
+        });
+    };
     window.addEventListener("stintwork:request", select);
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
   useEffect(() => {
-    if (selected === `reply:${item.activeStint?.id}`) {
+    if (selected === `reply:${item.activeStint?.id}` && !hasReplyPanel) {
       document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
     }
-  }, [selected, item.activeStint?.id]);
+  }, [selected, item.activeStint?.id, hasReplyPanel]);
   const index = Math.max(
     0,
     requests.findIndex((request) => request.id === selected),
   );
   const current = requests[index];
+  const replyVisible = current?.kind === "reply";
+  useEffect(() => {
+    if (!replyVisible) return;
+    const focused = document.activeElement;
+    if (
+      !(focused instanceof HTMLElement) ||
+      !focused.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")
+    )
+      document
+        .querySelector<HTMLTextAreaElement>("[data-composer-reply]")
+        ?.focus({ preventScroll: true });
+  }, [replyVisible]);
   const advance = () => {
     if (
       current &&
@@ -196,6 +227,33 @@ export function RequestArea({
       )?.focus({ preventScroll: true });
     }
   });
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const selector =
+        event.code === "KeyA"
+          ? "[data-permission-primary]"
+          : event.code === "KeyD"
+            ? "[data-permission-decline]"
+            : undefined;
+      if (!selector) return;
+      const row = document.querySelector<HTMLElement>("[data-permission-id]");
+      const button = row?.querySelector<HTMLButtonElement>(selector);
+      if (button && !button.disabled) {
+        event.preventDefault();
+        button.click();
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
   const stacked =
@@ -209,6 +267,9 @@ export function RequestArea({
   useEffect(() => {
     if (stacked && currentId && area.current) area.current.scrollTop = area.current.scrollHeight;
   }, [stacked, currentId]);
+  const isPlan =
+    current?.kind === "permission" && permissionPlanDetails(current.request.details) !== undefined;
+  const expandedPlan = !!isPlan && !compactPlans.has(current.id);
   const stackedPlan =
     stacked &&
     current?.kind === "permission" &&
@@ -302,23 +363,25 @@ export function RequestArea({
             (!item.reviewRound || item.reviewRound.phase === "waiting") && (
               <NextStartBanner key={item.nextStart?.startId} state={state} />
             )}
-          {closeRequest && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-            <CloseStageCard
-              key={closeRequest.id}
-              state={state}
-              onJump={jump}
-              onSelect={() => setSelected(closeRequest.id)}
-              openRequest={selected === closeRequest.id}
-              pager={current?.kind === "close-stage" ? pager : undefined}
-            />
-          )}
+          {closeRequest &&
+            current?.kind !== "reply" &&
+            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+              <CloseStageCard
+                key={closeRequest.id}
+                state={state}
+                onJump={jump}
+                onSelect={() => setSelected(closeRequest.id)}
+                openRequest={selected === closeRequest.id}
+                pager={current?.kind === "close-stage" ? pager : undefined}
+              />
+            )}
         </div>
-        {current && current.kind !== "close-stage" && (
+        {current && current.kind !== "close-stage" && current.kind !== "reply" && (
           <RequestAttachment
             {...(active
               ? {
                   className:
-                    current.kind === "question"
+                    current.kind === "question" || isPlan
                       ? "min-h-0 max-h-full shrink-0 mb-0"
                       : "min-h-min shrink-0 mb-0",
                 }
@@ -327,11 +390,10 @@ export function RequestArea({
             <ComposerBanner.Root
               detached
               className={
-                stackedPlan
-                  ? "min-h-0 max-h-[max(38dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
-                  : current.kind === "permission" &&
-                      permissionPlanDetails(current.request.details) === undefined
-                    ? "min-h-36 max-h-[min(40dvh,14rem)]"
+                expandedPlan
+                  ? "min-h-0 max-h-full flex-1"
+                  : stackedPlan
+                    ? "min-h-0 max-h-[max(38dvh,9rem)]"
                     : "min-h-0 max-h-[max(40dvh,9rem)]"
               }
               density="spacious"
@@ -346,7 +408,6 @@ export function RequestArea({
                 ref={panel}
                 tabIndex={-1}
                 data-request-body
-                data-permission-id={current.kind === "permission" ? current.id : undefined}
                 className="flex min-h-0 flex-1 flex-col"
                 onKeyDown={(event) => {
                   if (
@@ -381,46 +442,9 @@ export function RequestArea({
                       {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
                       {active.id}
                     </p>
-                    {(current.kind === "question" ||
-                      permissionPlanDetails(current.request.details) === undefined) &&
-                      pager}
+                    {current.kind === "question" && pager}
                   </div>
                 )}
-                {current.kind === "permission" &&
-                  active &&
-                  permissionPlanDetails(current.request.details) === undefined && (
-                    <>
-                      <div
-                        data-request-scroll
-                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                      >
-                        <div className="min-w-0">
-                          <span
-                            className="block truncate"
-                            data-truncate
-                            title={`${t.conversation.waitingApproval} · ${permissionSubject(current.request, undefined, active.events).split("\n")[0]}`}
-                          >
-                            {t.conversation.waitingApproval} ·{" "}
-                            {
-                              permissionSubject(current.request, undefined, active.events).split(
-                                "\n",
-                              )[0]
-                            }
-                          </span>
-                          <ApprovalText
-                            text={permissionSubject(current.request, undefined, active.events)}
-                          />
-                        </div>
-                      </div>
-                      <PermissionAnswer
-                        composer
-                        onSuccess={advance}
-                        stintId={active.id}
-                        request={current.request}
-                        profile={state.agents.find((agent) => agent.id === active.agent)}
-                      />
-                    </>
-                  )}
                 {current.kind === "question" && active && (
                   <QuestionPanel
                     key={current.id}
@@ -438,7 +462,15 @@ export function RequestArea({
                       key={current.id}
                       stintId={active.id}
                       request={current.request}
-                      stacked={stackedPlan}
+                      expanded={expandedPlan}
+                      onToggleSize={() =>
+                        setCompactPlans((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(current.id)) next.delete(current.id);
+                          else next.add(current.id);
+                          return next;
+                        })
+                      }
                       onAnswered={advance}
                       permissionLevel={(() => {
                         const level = stintSettings(
@@ -478,6 +510,17 @@ export function RequestArea({
           </RequestAttachment>
         )}
       </section>
+      {current?.kind === "reply" && active && (
+        <ComposerBanner.Attachment>
+          <ComposerBanner.Root density="spacious" variant="warning">
+            <ReplyPanel
+              state={state}
+              stint={active}
+              onApprove={() => closeRequest && setSelected(closeRequest.id)}
+            />
+          </ComposerBanner.Root>
+        </ComposerBanner.Attachment>
+      )}
       {active ? (
         <div className="shrink-0">
           <Composer
@@ -486,7 +529,25 @@ export function RequestArea({
             recoveryBlocked={item.recoveryCleanupBlocked}
             agent={agentName(active.agent, state.agents)}
             agents={state.agents}
-            onOptimisticReply={onOptimisticReply}
+            attention={replyVisible}
+            onOptimisticReply={(reply, rejected) => {
+              if (current?.kind === "reply") {
+                const id = current.id;
+                setAnswered((previous) => {
+                  const next = new Set(previous);
+                  if (rejected) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+              } else if (rejected) {
+                setAnswered((previous) => {
+                  const next = new Set(previous);
+                  next.delete(`reply:${reply.stintId}`);
+                  return next;
+                });
+              }
+              onOptimisticReply?.(reply, rejected);
+            }}
             requestKind={
               current?.kind === "question"
                 ? "question"

@@ -8,7 +8,7 @@ import { claudePlan } from "../../plan-test-fixtures";
 import { LanguageProvider } from "../../i18n/language";
 import { questionsFromSchema } from "@stintwork/core";
 
-test.each(["permission", "question", "plan"] as const)(
+test.each(["question", "plan"] as const)(
   "%s dock is bounded from the drawer through the request scroller",
   (kind) => {
     const schema = {
@@ -26,13 +26,7 @@ test.each(["permission", "question", "plan"] as const)(
     const active = {
       ...recoveryStint("resumed"),
       waiting: true,
-      events: [
-        kind === "permission"
-          ? recoveryPermission("live")
-          : kind === "question"
-            ? question
-            : claudePlan,
-      ],
+      events: [kind === "question" ? question : claudePlan],
     };
     const snapshot = recoverySnapshot(active);
     snapshot.workItems[0].hasCloseStageProgress = true;
@@ -70,65 +64,35 @@ test.each(["permission", "question", "plan"] as const)(
   },
 );
 
-test("stacked stage and plan cards share the request scroller while the plan keeps room for content", () => {
-  const active = { ...recoveryStint("resumed"), waiting: true, events: [claudePlan] };
+test("plan size is retained per request and new plans start expanded", async () => {
+  const second = { ...claudePlan, requestId: "second-plan", toolCallId: "second-tool" };
+  const active = { ...recoveryStint("resumed"), waiting: true, events: [claudePlan, second] };
   const snapshot = recoverySnapshot(active);
   snapshot.workItems[0].hasCloseStageProgress = true;
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
-  const stage = within(area).getByRole("region", { name: "Approve and move to Review" });
-  const dock = within(area).getByRole("region", { name: "Your attention" });
-  const surface = dock.closest<HTMLElement>("[data-composer-banner-surface]");
-  const body = dock.querySelector<HTMLElement>("[data-request-scroll]");
+  const first = within(area).getByRole("button", { name: "Collapse plan" });
+  expect(first).toHaveAttribute("aria-expanded", "true");
   expect(area).toHaveClass("overflow-y-auto");
-  expect(area.firstElementChild).toHaveClass("shrink-0");
-  expect(area.firstElementChild).toContainElement(stage);
-  expect(surface).toHaveClass(
-    "min-h-0",
-    "max-h-[max(38dvh,9rem)]",
-    "[&:has([data-plan-revising])]:max-h-none",
+  await userEvent.click(first);
+  expect(within(area).getByRole("button", { name: "Expand plan" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
-  expect(dock).toHaveClass("min-h-0");
-  expect(dock.querySelector("[data-plan-approval]")).toHaveClass("min-h-0");
-  expect(body).toHaveClass("border-t", "pt-2");
-  expect(body).toHaveClass("min-h-16", "flex-1", "max-h-[max(30dvh,4rem)]");
-  expect(body).not.toContainElement(within(dock).getByRole("button", { name: "Revise" }));
+  expect(area).toHaveClass("overflow-y-auto");
+  expect(area.querySelector("[data-composer-banner-surface]")).toBeTruthy();
+  await userEvent.click(within(area).getByRole("button", { name: "Next request" }));
+  expect(within(area).getByRole("button", { name: "Collapse plan" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await userEvent.click(within(area).getByRole("button", { name: "Previous request" }));
+  expect(within(area).getByRole("button", { name: "Expand plan" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   view.unmount();
-  window.history.replaceState(null, "", "/");
-});
-
-test("opening the stage card replaces the permission actions and allows returning to them", async () => {
-  const active = {
-    ...recoveryStint("resumed"),
-    waiting: true,
-    events: [recoveryPermission("live")],
-  };
-  const snapshot = recoverySnapshot(active);
-  const fetcher = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValue(
-      new Response(
-        JSON.stringify({ proposals: [], blockers: ["permission-pending"], unresolved: null }),
-      ),
-    );
-  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
-  const view = render(<Board snapshot={snapshot} />);
-  const area = screen.getByRole("region", { name: "Requests" });
-  const dock = within(area).getByRole("region", { name: "Your attention" });
-  const header = within(dock).getByRole("button", { name: "Next request" }).parentElement
-    ?.parentElement?.parentElement;
-  expect(header).toContainElement(within(dock).getByText(/Codex · Stint/));
-  expect(dock.closest("[data-composer-banner-surface]")).toHaveClass("min-h-36");
-  await userEvent
-    .setup()
-    .click(within(area).getByRole("button", { name: /is ready for your approval/ }));
-  expect(area.querySelectorAll("[data-request-actions]")).toHaveLength(1);
-  expect(within(area).queryByRole("button", { name: /^Approve$/ })).toBeNull();
-  await userEvent.setup().click(within(area).getByRole("button", { name: "Previous request" }));
-  expect(within(area).getByRole("button", { name: /^Approve$/ })).toBeVisible();
-  view.unmount();
-  fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
@@ -160,8 +124,8 @@ test.each(["en", "zh-CN"] as const)(
     expect(reply).toHaveAttribute(
       "placeholder",
       language === "en"
-        ? "Answer the permission request above; replies are queued until then"
-        : "请先处理上方的权限请求；回复将在处理后发送",
+        ? "Send a message to decline and redirect Codex"
+        : "发送消息以拒绝并让 Codex 改做别的",
     );
     const schema = {
       type: "object",
@@ -198,70 +162,19 @@ test.each(["en", "zh-CN"] as const)(
   },
 );
 
-test("permission actions stay outside the bounded scrolling body and More is absent for two options", async () => {
-  const request = recoveryPermission("live");
-  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
-  const view = render(
-    <Board snapshot={recoverySnapshot({ ...recoveryStint("resumed"), events: [request] })} />,
-  );
-  const dock = screen.getByRole("region", { name: "Your attention" });
-  expect(dock.closest('[data-slot="composer-banner-attachment"]')).toHaveClass(
-    "min-h-min",
-    "shrink-0",
-  );
-  expect(dock.closest("[data-composer-banner-surface]")).toHaveClass(
-    "min-h-36",
-    "max-h-[min(40dvh,14rem)]",
-  );
-  const body = dock.querySelector("[data-request-scroll]");
-  const actions = dock.querySelector<HTMLElement>("[data-request-actions]");
-  expect(body).toHaveClass("overflow-y-auto");
-  expect(actions).toContainElement(within(dock).getByRole("button", { name: "Approve" }));
-  expect(body).not.toContainElement(actions);
-  expect(within(dock).queryByRole("button", { name: "More" })).toBeNull();
-  await userEvent.hover(within(dock).getByRole("button", { name: "Approve" }));
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("Alt+A");
-  await userEvent.unhover(within(dock).getByRole("button", { name: "Approve" }));
-  await userEvent.hover(within(dock).getByRole("button", { name: "Decline" }));
-  await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Alt+D"));
-  view.unmount();
-  window.history.replaceState(null, "", "/");
-});
-
 test.each([
-  ["KeyA", "å", "yes"],
-  ["KeyD", "∂", "no"],
-])("Option shortcut %s handles macOS key %s and ignores editing", async (code, key, optionId) => {
+  ["KeyA", "yes"],
+  ["KeyD", "no"],
+])("%s answers a timeline permission from the composer", async (code, optionId) => {
   const request = recoveryPermission("live");
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(
     <Board snapshot={recoverySnapshot({ ...recoveryStint("resumed"), events: [request] })} />,
   );
-  const dock = screen.getByRole("region", { name: "Your attention" });
-  for (const tag of ["input", "textarea", "div"]) {
-    const edit = document.createElement(tag);
-    if (tag === "div") edit.setAttribute("contenteditable", "");
-    dock.appendChild(edit);
-    fireEvent.keyDown(edit, { altKey: true, code, key });
-    expect(
-      fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/")),
-    ).toHaveLength(0);
-    edit.remove();
-  }
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "Reply to the agent" }), {
-    altKey: true,
-    code,
-    key,
-  });
-  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/"))).toHaveLength(
-    0,
-  );
-  fireEvent.keyDown(within(dock).getByRole("button", { name: "Approve" }), {
-    altKey: true,
-    code,
-    key,
-  });
+  const composer = screen.getByRole("textbox", { name: "Reply to the agent" });
+  composer.focus();
+  fireEvent.keyDown(composer, { altKey: true, code });
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining("/permissions/"),
@@ -289,14 +202,22 @@ test("permission controls wait for delivery before exposing the next request", a
   );
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={recoverySnapshot(active)} />);
-  const dock = screen.getByRole("region", { name: "Your attention" });
-  const command = dock.querySelector<HTMLElement>("[data-approval-detail]");
+  const command = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!command) throw new Error("Missing command");
   command.focus();
   fireEvent.keyDown(command, { altKey: true, code: "KeyA", key: "å" });
-  expect(within(dock).queryByRole("button", { name: "Decline" })).toBeNull();
+  expect(within(command).getByRole("button", { name: "Decline" })).toBeDisabled();
+  fireEvent.keyDown(command, { altKey: true, code: "KeyA" });
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/permissions/"))).toHaveLength(
+    1,
+  );
   resolveFirst(new Response("{}"));
-  const nextDecline = await within(dock).findByRole("button", { name: "Decline" });
+  await waitFor(() =>
+    expect(document.querySelector('[data-permission-id="permission"]')).toBeNull(),
+  );
+  const nextRow = document.querySelector<HTMLElement>('[data-permission-id="second"]');
+  if (!nextRow) throw new Error("Missing second permission");
+  const nextDecline = within(nextRow).getByRole("button", { name: "Decline" });
   nextDecline.focus();
   fireEvent.keyDown(nextDecline, { altKey: true, code: "KeyD", key: "∂" });
   await waitFor(() =>
@@ -310,69 +231,18 @@ test("permission controls wait for delivery before exposing the next request", a
   window.history.replaceState(null, "", "/");
 });
 
-test.each([
-  ["en", "Request 1 of 3"],
-  ["zh-CN", "第 1 个请求，共 3 个"],
-])("the %s dock counts waiting requests and advances after an answer", async (language, count) => {
-  localStorage.setItem("stintwork.language", language);
-  const first = recoveryPermission("live");
-  const second = {
-    ...first,
-    requestId: "second",
-    logicalRequestId: "second",
-    title: "Second",
-    details: "{}",
-  };
-  const third = {
-    ...first,
-    requestId: "third",
-    logicalRequestId: "third",
-    title: "Third",
-    details: "{}",
-  };
-  const active = { ...recoveryStint("resumed"), waiting: false, events: [first, second, third] };
-  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
-  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
-  const view = render(
-    <LanguageProvider>
-      <Board snapshot={recoverySnapshot(active)} />
-    </LanguageProvider>,
-  );
-  const dock = screen.getByRole("region", {
-    name: language === "en" ? "Your attention" : "待处理事项",
-  });
-  expect(within(dock).getByText(count)).toBeVisible();
-  await userEvent.click(
-    within(dock).getByRole("button", { name: language === "en" ? "Approve" : "批准" }),
-  );
-  expect(await within(dock).findByText("Second")).toBeVisible();
-  view.rerender(
-    <LanguageProvider>
-      <Board snapshot={recoverySnapshot({ ...active, events: [second, third] })} />
-    </LanguageProvider>,
-  );
-  expect(within(dock).getByText("Second")).toBeVisible();
-  expect(
-    within(dock).getByText(language === "en" ? "Request 1 of 2" : "第 1 个请求，共 2 个"),
-  ).toBeVisible();
-  view.unmount();
-  fetcher.mockRestore();
-  localStorage.removeItem("stintwork.language");
-  window.history.replaceState(null, "", "/");
-});
-
-test("a permission is answered only in the dock and leaves one decision in the conversation", () => {
+test("a permission is answered in the timeline and leaves one decision in the conversation", () => {
   const request = recoveryPermission("live");
   const active = { ...recoveryStint("resumed"), waiting: false, events: [request] };
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={recoverySnapshot(active)} />);
   const conversation = screen.getByRole("region", { name: "Conversation" });
   const area = screen.getByRole("region", { name: "Requests" });
-  const timelineRequest = conversation.querySelector("[data-timeline-permission-id]");
-  expect(timelineRequest).toHaveTextContent("Codex");
+  const timelineRequest = conversation.querySelector("[data-permission-id]");
+  expect(timelineRequest).toHaveAttribute("aria-label", "Codex");
   expect(timelineRequest).toHaveTextContent("Waiting for approval");
-  expect(within(conversation).queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(within(area).getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(within(conversation).getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
   const answered = {
     ...active,
     events: [
@@ -405,19 +275,19 @@ test("a permission is answered only in the dock and leaves one decision in the c
   window.history.replaceState(null, "", "/");
 });
 
-test("a new permission docks beside the composer and focuses only an empty unfocused reply", async () => {
+test("a new permission focuses the timeline action only with an empty unfocused reply", async () => {
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [] };
   const snapshot = recoverySnapshot(stint);
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  (document.activeElement as HTMLElement).blur();
   const updated = structuredClone(snapshot);
   updated.workItems[0].activeStint?.events.push(recoveryPermission("live"));
   view.rerender(<Board snapshot={updated} />);
-  const area = screen.getByRole("region", { name: "Requests" });
-  const approve = within(area).getByRole("button", { name: "Approve" });
+  const approve = screen.getByRole("button", { name: "Approve" });
   await waitFor(() => expect(approve).toHaveFocus());
   expect(approve).toHaveAttribute("aria-keyshortcuts", "Alt+A");
-  expect(within(area).getByRole("button", { name: "Decline" })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: "Decline" })).toHaveAttribute(
     "aria-keyshortcuts",
     "Alt+D",
   );
@@ -451,6 +321,7 @@ test.each(["focused empty", "unfocused draft"])(
 test("a conversation without a stint changes the work item permission with the keyboard", async () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   snapshot.workItems[0].permissionLevel = "ask";
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
@@ -496,6 +367,7 @@ test("idle model control shows the stage agent without loading the model catalog
 test("a failed idle permission change keeps the previous choice visible", async () => {
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   snapshot.workItems[0].permissionLevel = "ask";
   const fetcher = vi
     .spyOn(globalThis, "fetch")
@@ -519,6 +391,7 @@ test("the idle composer explains replies in Chinese", async () => {
   localStorage.setItem("stintwork.language", "zh-CN");
   const snapshot = recoverySnapshot(recoveryStint("resumed"));
   snapshot.workItems[0].activeStint = null;
+  snapshot.workItems[0].stints = [];
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(
@@ -557,7 +430,6 @@ test("plan approval uses the applied stint permission level rather than a pendin
   const requests = await screen.findByRole("region", { name: "Requests" });
   const composer = screen.getByRole("group", { name: "Reply to the agent" });
   expect(requests).toHaveClass("min-h-0");
-  // The Requests region is the only scroller, so sticky card headers stick to it.
   expect(requests).toHaveClass("overflow-y-auto");
   expect(requests.firstElementChild).not.toHaveClass("overflow-y-auto");
   const plan = requests.querySelector("[data-plan-approval]");
@@ -627,17 +499,10 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   const area = screen.getByRole("region", { name: "Requests" });
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
-  expect(within(area).getByRole("button", { name: "Next request" })).toBeEnabled();
-  expect(within(area).getByRole("status", { name: /1.*2/ })).toBeVisible();
-  expect(within(area).getByRole("button", { name: "Previous request" })).toBeDisabled();
-  await user.click(within(area).getByRole("button", { name: "Next request" }));
-  expect(within(area).getByRole("status", { name: /2.*2/ })).toBeVisible();
-  expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
-  await user.click(within(area).getByRole("button", { name: "Previous request" }));
-  const dock = within(screen.getByRole("region", { name: "Your attention" }));
-  await user.click(dock.getByRole("button", { name: "Approve" }));
-  expect(await dock.findByRole("alert")).toHaveTextContent("Try again");
-  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
+  await user.click(within(row).getByRole("button", { name: "Approve" }));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Try again");
+  expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
@@ -665,8 +530,8 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   if (!waitingItem) throw new Error("Missing waiting item");
   await user.click(within(waitingItem).getByRole("button", { name: /Recovery/ }));
   const area = await screen.findByRole("region", { name: "Requests" });
-  expect(within(area).getByRole("button", { name: "Next request" })).toBeEnabled();
-  expect(within(area).getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
@@ -683,11 +548,11 @@ test("recovered permission stays visible and disabled until its live binding ret
   const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
   const dock = screen.getByRole("region", { name: "Requests" });
-  expect(within(dock).getByText("Reconnecting permission request…")).toBeVisible();
+  expect(within(dock).queryByRole("button", { name: "Approve" })).toBeNull();
   const approve = screen.getByRole("button", { name: "Approve" });
   const decline = screen.getByRole("button", { name: "Decline" });
-  expect(approve).toHaveAttribute("aria-disabled", "true");
-  expect(decline).toHaveAttribute("aria-disabled", "true");
+  expect(approve).toBeDisabled();
+  expect(decline).toBeDisabled();
   await user.click(decline);
   approve.focus();
   await user.keyboard("{Enter}");
@@ -697,10 +562,7 @@ test("recovered permission stays visible and disabled until its live binding ret
   snapshot.workItems[0].activeStint = { ...active, events: [old, recoveryPermission("live")] };
   view.rerender(<Board snapshot={{ ...snapshot }} />);
   expect(within(dock).queryByText("Reconnecting permission request…")).toBeNull();
-  expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Approve" }));
   await waitFor(() =>
     expect(
@@ -1194,14 +1056,13 @@ test("handoff permission is inline with secondary options and a durable answer",
   const view = render(<Board snapshot={snapshot} />);
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing handoff permission");
-  expect(within(row).getByRole("button", { name: "Approve" })).not.toHaveFocus();
   expect(within(row).getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(within(row).getByRole("button", { name: "Decline" })).toBeEnabled();
   expect(within(row).queryByRole("button", { name: "Always approve" })).toBeNull();
   expect(within(row).queryByText("Full permission JSON")).toBeNull();
   await user.click(within(row).getByRole("button", { name: "More" }));
-  expect(screen.getByRole("menuitem", { name: "Always approve" })).toBeVisible();
-  await user.click(screen.getByRole("menuitem", { name: "Show details" }));
+  expect(screen.getByRole("menuitem", { name: "Always allow" })).toBeVisible();
+  await user.click(screen.getByRole("menuitem", { name: "Details" }));
   expect(screen.getByText("Full permission JSON")).toBeVisible();
   await user.keyboard("{Escape}");
   await user.click(within(row).getByRole("button", { name: "Approve" }));
@@ -1212,14 +1073,17 @@ test("handoff permission is inline with secondary options and a durable answer",
       body: JSON.stringify({ optionId: "yes", attemptId: "current" }),
     }),
   );
-  expect(await within(row).findByText(/Answered.*Allow once/)).toBeVisible();
-  expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(await screen.findByText(/Answered.*Allow once/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
 test("Needs you opens and focuses the selected permission in the timeline", async () => {
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { value: scroll, configurable: true });
   const request = recoveryPermission("live");
   const stint = { ...recoveryStint("resumed"), events: [request] };
   window.history.replaceState(null, "", "/?view=overview");
@@ -1230,9 +1094,14 @@ test("Needs you opens and focuses the selected permission in the timeline", asyn
   await user.click(within(queue).getByRole("button", { name: /Recovery 原文/ }));
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
+  expect(row.dataset.permissionKey).toBe(
+    `permission:${JSON.stringify([stint.id, request.logicalRequestId])}`,
+  );
+  await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
   await waitFor(() => expect(within(row).getByRole("button", { name: "Approve" })).toHaveFocus());
   expect(within(row).getByRole("button", { name: "Approve" })).toBeVisible();
   view.unmount();
+  if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
   window.history.replaceState(null, "", "/");
 });
 
@@ -1267,7 +1136,7 @@ test("board shows recovery and pending approval together", () => {
   window.history.replaceState(null, "", "/");
 });
 
-test("off-screen permission banner shows the first command line with the full visible title", async () => {
+test("timeline permission exposes the full command and tool fallback", async () => {
   const permission = {
     ...recoveryPermission("live"),
     title: "Short title",
@@ -1281,17 +1150,29 @@ test("off-screen permission banner shows the first command line with the full vi
   const stint = { ...recoveryStint("resumed"), waiting: false, events: [tool, permission] };
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={recoverySnapshot(stint)} />);
-  const dock = within(screen.getByRole("region", { name: "Your attention" }));
-  const text = await dock.findByText("Waiting for approval · echo full command");
-  expect(text).toHaveAttribute("data-truncate");
-  expect(text).toHaveAttribute("title", "Waiting for approval · echo full command");
+  const row = document.querySelector<HTMLElement>("[data-permission-id]");
+  if (!row) throw new Error("Missing row");
+  expect(row.querySelector("[title]")).toHaveAttribute("title", "echo full command\nsecond line");
   view.rerender(
     <Board
       snapshot={recoverySnapshot({ ...stint, events: [tool, { ...permission, details: "{}" }] })}
     />,
   );
-  const fallback = await dock.findByText("Waiting for approval · tool fallback");
-  expect(fallback).toHaveAttribute("title", "Waiting for approval · tool fallback");
+  expect(row.querySelector("[title]")).toHaveAttribute("title", "tool fallback\nsecond line");
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+test("non-plan permissions stay out of the request dock", () => {
+  const request = recoveryPermission("live");
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(
+    <Board snapshot={recoverySnapshot({ ...recoveryStint("resumed"), events: [request] })} />,
+  );
+  const area = screen.getByRole("region", { name: "Requests" });
+  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });

@@ -7,7 +7,7 @@ export function fixtureEvents(): StintEvent[] {
     events = mergeStintEvent(events, event);
   };
   add({ type: "message", id: "agent-preparation-1", text: "Preparation" });
-  add({ type: "conversation_state", state: "working" });
+  add({ type: "conversation_state", state: "working", at: "2026-01-01T10:00:00Z" });
   for (let i = 0; i < 600; i++) {
     add({ type: "thought_delta", id: `thought-${i}`, text: `Thinking ${i}` });
     add({ type: "tool_call", toolCallId: `call-${i}`, kind: "execute", title: `Command ${i}` });
@@ -22,6 +22,10 @@ export function fixtureEvents(): StintEvent[] {
     if (i % 100 === 0) {
       add({ type: "message_delta", id: `message-${i}`, text: `Message ${i}` });
       add({ type: "message_delta", id: `message-${i}`, text: " continued" });
+      if (i === 100) {
+        add({ type: "conversation_state", state: "waiting", at: "2026-01-01T10:00:05Z" });
+        add({ type: "conversation_state", state: "working", at: "2026-01-01T10:00:06Z" });
+      }
     }
   }
   add({

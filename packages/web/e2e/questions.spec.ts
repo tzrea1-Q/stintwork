@@ -165,7 +165,7 @@ for (const language of ["en", "zh-CN"] as const) {
           (await questionRow.boundingBox())?.y ?? 0,
         );
         const area = page.getByRole("region", { name: t.needsYou.yourAttention, exact: true });
-        await expect(area.getByText("Echo my answers (Recommended)")).toBeVisible();
+        await expect(area.getByText("Echo my answers", { exact: true })).toBeVisible();
         const composer = page.getByRole("group", { name: t.conversation.reply });
         await expect(composer.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
         await expect(
@@ -181,10 +181,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await composer.getByRole("textbox").fill("Custom answer");
         await expect(composer.getByRole("textbox")).toHaveValue("Custom answer");
         await expect(area.locator("kbd").first()).toHaveText("1");
-        await area.getByRole("radio", { name: "Echo my answers (Recommended)" }).focus();
+        await area
+          .getByRole("radio", { name: `Echo my answers (${t.conversation.codexRecommended})` })
+          .focus();
         await page.keyboard.press("Space");
         await expect(
-          area.getByRole("radio", { name: "Echo my answers (Recommended)" }),
+          area.getByRole("radio", { name: `Echo my answers (${t.conversation.codexRecommended})` }),
         ).toBeChecked();
         await page.screenshot({
           path: info.outputPath(`codex-${language}-${width}-${scheme}.png`),

@@ -16,7 +16,7 @@ import {
   type Stint,
   type StintEvent,
 } from "@stintwork/core";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -25,6 +25,7 @@ import { deriveTimelineRows, type TimelineRow } from "./rows";
 import { formatDuration } from "./duration";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
 import { QuestionEntry, WorkEntry } from "./WorkEntry";
+import { PendingPermissionStep } from "./PendingPermissionStep";
 import { summarizeToolGroup } from "./summary";
 
 export function Timeline({
@@ -78,6 +79,13 @@ export function Timeline({
     return () => controller.abort();
   }, [stint.agent, hasSettings]);
   const advertised = [...stint.events].reverse().flatMap((event) => stintConfigOptions([event]));
+  const pendingIds = pendingStintPermissions(stint).map(
+    (request) => request.logicalRequestId ?? request.requestId,
+  );
+  const previousPending = useRef(new Set(pendingIds));
+  useEffect(() => {
+    previousPending.current = new Set(pendingIds);
+  });
   const rows = deriveTimelineRows(
     replay && stint.status === "running" ? { ...stint, status: "interrupted" } : stint,
   );
@@ -167,12 +175,22 @@ export function Timeline({
         const permission = row.event;
         const waiting =
           !replay &&
-          pendingStintPermissions(stint).some(
+          pendingStintPermissions(stint).find(
             (request) =>
               request.requestId === permission.requestId &&
               request.attemptId === permission.attemptId,
           );
-        if (waiting) return renderEvent(row.event, index, false, previous.events[0]);
+        if (waiting)
+          return (
+            <PendingPermissionStep
+              key={`${permission.requestId}:${permission.attemptId}`}
+              stintId={stint.id}
+              arrived={!previousPending.current.has(waiting.logicalRequestId ?? waiting.requestId)}
+              request={waiting}
+              tool={previous.events[0]}
+              agent={agentName(stint.agent, profile ? [profile] : [])}
+            />
+          );
         return (
           <WorkEntry
             key={`permission-step:${index}`}
@@ -182,6 +200,27 @@ export function Timeline({
             approval={renderEvent(row.event, index, false, previous.events[0])}
           />
         );
+      }
+      if (
+        row.event.type === "permission_request" &&
+        !replay &&
+        permissionPlanDetails(row.event.details) === undefined
+      ) {
+        const permission = row.event;
+        const request = pendingStintPermissions(stint).find(
+          (entry) =>
+            entry.requestId === permission.requestId && entry.attemptId === permission.attemptId,
+        );
+        if (request)
+          return (
+            <PendingPermissionStep
+              key={`${request.requestId}:${request.attemptId}`}
+              stintId={stint.id}
+              arrived={!previousPending.current.has(request.logicalRequestId ?? request.requestId)}
+              request={request}
+              agent={agentName(stint.agent, profile ? [profile] : [])}
+            />
+          );
       }
       if (row.event.type === "question_request") {
         const requestId = row.event.requestId;
@@ -242,7 +281,21 @@ export function Timeline({
               ? t.timeline.worked
               : t.timeline.workedFor(formatDuration(row.duration, t))
           }
-          className="[&>summary]:border-b [&>summary]:border-border"
+          description={summarizeToolGroup(
+            row.rows.flatMap((child) => ("events" in child ? child.events : [])),
+            t,
+          )}
+          trailing={
+            row.endedAt ? (
+              <time className="ml-auto text-xs text-muted-foreground" dateTime={row.endedAt}>
+                {new Date(row.endedAt).toLocaleTimeString([], {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </time>
+            ) : null
+          }
+          className="[&>summary]:border-b [&>summary]:border-border [&>summary]:text-sm [&>summary]:text-muted-foreground"
         >
           <div data-turn-rows className="flex flex-col gap-(--conversation-row-gap)">
             {row.rows.map((child, childIndex) => renderRow(child, childIndex, row.rows, true))}
@@ -296,11 +349,22 @@ export function Timeline({
         const reads = entries.slice(i, end);
         if (reads.length > 1) {
           rendered.push(
-            <div key={`reads:${i}`} className="min-w-0">
-              <p className="flex min-h-(--conversation-row-height) items-center gap-2 text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground">
-                <Eye aria-hidden="true" className="size-4 shrink-0" />
-                {t.timeline.read(reads.length)}
-              </p>
+            <AnimatedDisclosure
+              key={`reads:${i}`}
+              workRow
+              label={
+                <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                  <Eye aria-hidden="true" className="size-4 shrink-0" />
+                  <span
+                    className="min-w-0 truncate"
+                    data-truncate
+                    title={t.timeline.read(reads.length)}
+                  >
+                    {t.timeline.read(reads.length)}
+                  </span>
+                </span>
+              }
+            >
               {reads.map((event, offset) => (
                 <WorkEntry
                   key={
@@ -316,7 +380,7 @@ export function Timeline({
                   worktreePath={stint.worktree.path}
                 />
               ))}
-            </div>,
+            </AnimatedDisclosure>,
           );
         } else
           rendered.push(
@@ -348,15 +412,17 @@ export function Timeline({
         i++;
       }
     }
-    if (entries.length > 1)
-      return (
-        <AnimatedDisclosure key={`work:${key}`} label={summarizeToolGroup(entries, t)}>
+    return (
+      <Fragment key={`work:${key}`}>
+        {entries.length > 1 ? (
           <div className="flex max-h-[min(18rem,50dvh)] flex-col gap-(--conversation-row-gap) overflow-y-auto">
             {rendered}
           </div>
-        </AnimatedDisclosure>
-      );
-    return <Fragment key={`work:${key}`}>{rendered}</Fragment>;
+        ) : (
+          rendered
+        )}
+      </Fragment>
+    );
   };
   return (
     <div data-timeline-rows className="flex flex-col gap-(--conversation-block-gap)">

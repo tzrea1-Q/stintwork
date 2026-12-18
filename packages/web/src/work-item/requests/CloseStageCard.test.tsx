@@ -1962,20 +1962,56 @@ test("approval button keeps move wording when no stint starts", () => {
 });
 
 test.each([
-  [en, "Approve and start ticket 01 · Codex"],
-  [zhCN, "批准并开始工单 01 · Codex"],
-] as const)("approval button names the next ticket", (t, label) => {
+  ["All tickets (3)", "Approve and implement 3 tickets in order · Codex", { kind: "all" }],
+  ["This round (01, 03)", "Approve round · tickets 01, 03 · Codex", { kind: "round" }],
+  ["One ticket (01)", "Approve and start ticket 01 · Codex", { kind: "ticket", ticket: 1 }],
+] as const)("approval sends selected scope %s", async (choice, label, scope) => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, options) =>
+      options?.method === "POST"
+        ? response({})
+        : response({ blockers: [], proposals: [], unresolved: null }),
+    );
+  const ticket = (number: number, blockedBy: number[]) => ({
+    number,
+    blockedBy,
+    status: "ready-for-agent",
+    resolved: false,
+    blocked: false,
+    slug: String(number),
+    title: `Ticket ${number}`,
+    path: String(number),
+    body: "",
+    comments: [],
+  });
   const target = {
     ...state,
-    t,
     agents: [{ id: "codex", displayName: "Codex" }],
     item: {
       ...state.item,
       stage: "tickets",
+      tickets: [ticket(1, []), ticket(2, [1]), ticket(3, [])],
       activeStint: { ...state.item.activeStint, finishing: false, waiting: true },
       nextStageStart: { stage: "implement", ticket: 1, agent: "codex", willStart: true },
     },
   } as unknown as DrawerState;
   render(<CloseStageCard state={target} onJump={() => {}} />);
-  expect(screen.getByRole("button", { name: label })).toBeVisible();
+  await userEvent.click(screen.getByRole("radio", { name: choice }));
+  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
+  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await userEvent.click(screen.getByRole("button", { name: label }));
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([, options]) =>
+          options?.method === "POST" && JSON.parse(String(options.body)).scope.kind === scope.kind,
+      ),
+    ).toBe(true),
+  );
+  const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(call?.[1]?.body)).scope).toEqual(scope);
 });
