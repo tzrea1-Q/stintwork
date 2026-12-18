@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
-import { createAgentRegistry, systemProcesses } from "@stintwork/agents";
+import { createAgentRegistry, systemProcesses, type RegisteredAgent } from "@stintwork/agents";
 import { expect, test, vi } from "vitest";
 import { parseDocument } from "yaml";
 import { createProjectServer } from "./index.js";
@@ -30,7 +30,9 @@ test.each([
   "tickets",
   "tickets-blocked",
   "tickets-login",
+  "tickets-prepare",
 ] as const)("approval next start: %s", async (scenario) => {
+  const ticketRetry = scenario === "tickets-login" || scenario === "tickets-prepare";
   const root = await mkdtemp(join(tmpdir(), "next-start-flow-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -53,18 +55,14 @@ test.each([
       scenario === "no-skill" ||
       scenario === "tickets" ||
       scenario === "tickets-blocked" ||
-      scenario === "tickets-login"
+      ticketRetry
     ) {
       await mkdir(join(root, ".stintwork/workflows"), { recursive: true });
       await writeFile(
         join(root, ".stintwork/workflows/feature.yaml"),
         `id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: clarify, name: Clarify, column: clarify, skill: /clarify, gate: manual }\n${scenario === "no-skill" ? "  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }" : "  - { id: implement, name: Implement, column: implement, skill: /implement, gate: manual }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }"}\n`,
       );
-      if (
-        scenario === "tickets" ||
-        scenario === "tickets-blocked" ||
-        scenario === "tickets-login"
-      ) {
+      if (scenario === "tickets" || scenario === "tickets-blocked" || ticketRetry) {
         await mkdir(join(root, ".scratch/first/issues"), { recursive: true });
         await writeFile(
           join(root, ".scratch/first/issues/01-first.md"),
@@ -89,7 +87,7 @@ test.each([
       ],
       { settingsControls: true },
     );
-    const agent = {
+    const agent: RegisteredAgent = {
       ...fakeAgentProfiles.codex,
       launch: (...args: Parameters<typeof launcher>) => {
         const handle = launcher(...args);
@@ -135,7 +133,7 @@ test.each([
     }
     if (
       scenario === "login" ||
-      scenario === "tickets-login" ||
+      ticketRetry ||
       scenario === "old-blocked" ||
       scenario === "old-failed" ||
       scenario === "retry" ||
@@ -147,6 +145,19 @@ test.each([
       scenario === "recover-reopened"
     )
       agent.availability = { available: false, canStart: true, kind: "login-required" };
+    const prepared = vi.fn();
+    if (scenario === "tickets-prepare") {
+      agent.availability = { available: false, canStart: true, kind: "not-prepared" };
+      agent.prepare = async (options) => {
+        const selection = { source: "installed" as const, reason: "compatible" as const };
+        await options.beforePrepare?.(
+          { ...selection, agent: "codex", adapterVersion: "1.0.0", phase: "selected" },
+          options.signal as AbortSignal,
+        );
+        prepared();
+        return selection;
+      };
+    }
     const nextPreview = await (
       await project.app.request("/api/work-items/first/close-stage")
     ).json();
@@ -164,7 +175,7 @@ test.each([
         willStart: false,
         reason: "blocked",
       });
-    else if (scenario === "tickets" || scenario === "tickets-login")
+    else if (scenario === "tickets" || ticketRetry)
       expect(nextPreview.next).toEqual({
         stage: "implement",
         agent: "codex",
@@ -213,7 +224,7 @@ test.each([
       ).toBeNull();
       return;
     }
-    if (scenario === "tickets-login") {
+    if (ticketRetry) {
       await expect
         .poll(
           async () =>
@@ -227,11 +238,28 @@ test.each([
       expect(oldIntent).toMatchObject({
         ticket: 1,
         cause: { stage: "clarify" },
-        lastFailure: { code: "login-required" },
+        lastFailure: {
+          code: scenario === "tickets-prepare" ? "agent-not-prepared" : "login-required",
+        },
       });
-      agent.availability = { available: true };
       vi.spyOn(systemProcesses, "read").mockReturnValue([]);
-      const retried = await post("/api/work-items/first/sequence/resume", {});
+      const path = "/api/work-items/first/sequence/resume";
+      let confirmation = {};
+      if (scenario === "tickets-prepare") {
+        const preview = await post(path, {});
+        expect(preview.status).toBe(409);
+        const { preparation } = await preview.json();
+        expect(preparation).toMatchObject({ agent: "codex", source: "installed" });
+        confirmation = { confirm: true, preparation };
+        const expired = await project.app.request(path, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-stintwork-start": "old" },
+          body: JSON.stringify(confirmation),
+        });
+        expect(await expired.json()).toEqual({ code: "intent-changed-or-owned" });
+        expect(prepared).not.toHaveBeenCalled();
+      } else agent.availability = { available: true };
+      const retried = await post(path, confirmation);
       expect(retried.status, await retried.clone().text()).toBe(202);
       await expect
         .poll(
@@ -247,6 +275,7 @@ test.each([
         ticket: 1,
         cause: { stage: "clarify", resume: true },
       });
+      if (scenario === "tickets-prepare") expect(prepared).toHaveBeenCalledTimes(1);
       return;
     }
     if (scenario === "tickets-blocked") {

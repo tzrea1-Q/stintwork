@@ -9,6 +9,7 @@ import {
   type ProjectSnapshot,
   type WorkflowDefinitions,
 } from "@stintwork/core";
+import { stageVisits } from "../timeline/rows";
 import type { BoardWorkItem } from "../../WorkItemCard";
 
 type Permission = ReturnType<typeof pendingStintPermissions>[number];
@@ -16,6 +17,9 @@ type Gate = ReturnType<typeof gateReadiness>;
 export type DeveloperRequest =
   | { kind: "permission"; id: string; request: Permission }
   | { kind: "question"; id: string; request: ReturnType<typeof pendingStintQuestions>[number] }
+  | { kind: "ship"; id: string }
+  | { kind: "recovery"; id: string; mode: "retry" | "resume" }
+  | { kind: "restart"; id: string; stint: BoardWorkItem["stints"][number] }
   | { kind: "reply"; id: string }
   | { kind: "start-stage"; id: string; stage: string }
   | { kind: "close-stage"; id: string; gate: Gate }
@@ -30,6 +34,7 @@ export function developerRequests(
   workflows: WorkflowDefinitions,
   attentionItems: readonly AttentionItem[] = [],
 ): DeveloperRequest[] {
+  if (item.merged) return [];
   const active = item.activeStint;
   const permissions = active ? pendingStintPermissions(active) : [];
   const permissionRequest = (request: Permission): DeveloperRequest => ({
@@ -74,6 +79,47 @@ export function developerRequests(
   const stageStints = gateStints(item, workflows);
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
+  const intent = item.nextStart;
+  const paused = item.sequence?.state === "paused" ? item.sequence : undefined;
+  if (
+    !active &&
+    !item.hasCloseStageProgress &&
+    !item.recoveryCleanupBlocked &&
+    stage &&
+    stage.gate !== "merge"
+  ) {
+    const retry =
+      intent &&
+      intent.workItem === item.slug &&
+      intent.targetStage === stage.id &&
+      ["blocked", "failed", "uncertain"].includes(intent.state) &&
+      item.reviewRound?.reason !== "checkpoint-moved" &&
+      (!paused || (paused.reason === "start-failed" && paused.ticket === intent.ticket));
+    if (retry || paused) {
+      requests.push({
+        kind: "recovery",
+        mode: retry ? "retry" : "resume",
+        id: `recovery:${JSON.stringify([item.slug, stage.id, retry ? intent.startId : paused])}`,
+      });
+    } else if (
+      (!intent || !["ready", "starting", "close-pending", "uncertain"].includes(intent.state)) &&
+      (stageStint?.status === "interrupted" ||
+        item.stints.some(
+          (stint) => stint.stage === stage.id && stint.status === "preparation-failed",
+        ))
+    ) {
+      // Gate evidence excludes preparation attempts. Only the latest attempt in this visit
+      // can offer a fresh brief after a manual start or restart recovery failed.
+      const latest = stageVisits(item, workflows[item.workflow], item.stints).at(-1)?.stints.at(-1);
+      if (
+        latest &&
+        ((latest.status === "preparation-failed" && !latest.cause) ||
+          (latest.status === "interrupted" && latest.recovery?.state === "fallback"))
+      ) {
+        requests.push({ kind: "restart", id: `restart:${latest.id}`, stint: latest });
+      }
+    }
+  }
   const finishedTickets =
     stage?.column === "implement" &&
     !active &&
@@ -127,6 +173,7 @@ export function developerRequests(
       })),
   );
 
+  if (stage?.gate === "merge" && !close) requests.push({ kind: "ship", id: `ship:${item.slug}` });
   return requests;
 }
 
@@ -137,10 +184,14 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
     const position = workflow?.stages.findIndex((stage) => stage.id === workItem.stage) ?? -1;
     const stage = workflow?.stages[position];
     const previous = workflow?.stages[position - 1];
+    const requests = developerRequests(workItem, snapshot.workflows, snapshot.attentionItems);
     const start: DeveloperRequest[] =
       !active &&
       !workItem.merged &&
       stage?.skill &&
+      stage.gate !== "merge" &&
+      !requests.some(({ kind }) => kind === "recovery" || kind === "restart") &&
+      !["ready", "starting", "close-pending"].includes(workItem.nextStart?.state ?? "") &&
       previous &&
       workItem.stages[previous.id]?.approved &&
       !workItem.stints.some(
@@ -148,20 +199,12 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
       )
         ? [{ kind: "start-stage", id: `start-stage:${workItem.slug}`, stage: stage.id }]
         : [];
-    return [...developerRequests(workItem, snapshot.workflows, snapshot.attentionItems), ...start]
-      .filter(
-        (
-          request,
-        ): request is Extract<
-          DeveloperRequest,
-          { kind: "reply" | "question" | "close-stage" | "start-stage" }
-        > =>
-          request.kind === "reply" ||
-          request.kind === "question" ||
-          request.kind === "close-stage" ||
-          request.kind === "start-stage",
-      )
-      .map((request) => ({ workItem, request }));
+    return (
+      [...requests, ...start]
+        // These two already have attention items from the project snapshot.
+        .filter((request) => request.kind !== "permission" && request.kind !== "memory-proposal")
+        .map((request) => ({ workItem, request }))
+    );
   });
 }
 

@@ -16,7 +16,7 @@ import {
 import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
 import { agentName } from "../../agent-name";
-import { useErrorText } from "../../i18n/language";
+import { eventError, useErrorText } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
 import { Button } from "../../ui/Button";
 import { AgentIcon } from "../../ui/AgentIcon";
@@ -32,6 +32,8 @@ import { developerRequests, type DeveloperRequest } from "./queue";
 import { QuestionPanel } from "./QuestionPanel";
 import { PlanCard } from "./PlanCard";
 import { stageName } from "../../i18n/workflow-names";
+import { StintRecovery } from "../../StintRecovery";
+import { StageBriefPreview, TicketBriefPreview } from "../../BriefPreview";
 import { ShipActions } from "../../ShipActions";
 import { PermissionAnswer } from "../../PermissionAnswer";
 import { ApprovalText } from "../ApprovalText";
@@ -220,7 +222,16 @@ export function RequestArea({
       }
     }
   }
+  const recovery = requests.find((request) => request.kind === "recovery");
+  const ship = requests.find((request) => request.kind === "ship");
+  const starting = item.nextStart?.state === "ready" || item.nextStart?.state === "starting";
   const sequenceReply = current?.kind === "reply" && item.sequence?.state === "waiting";
+  const inlineRequest =
+    current &&
+    (current.kind === "permission" ||
+      current.kind === "question" ||
+      current.kind === "memory-proposal" ||
+      current.kind === "reply");
   const count = t.conversation.requestCount(index + 1, requests.length);
   const context = active
     ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
@@ -277,22 +288,92 @@ export function RequestArea({
       <section
         ref={area}
         tabIndex={-1}
+        data-request-id={currentId}
         data-request-section
         aria-label={t.conversation.requests}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
-          {item.sequence?.state === "paused" && <SequenceBanner state={state} />}
-          {state.stage?.gate === "merge" && !item.merged && (
-            <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
-          )}
           {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
-          {item.sequence?.state !== "paused" &&
-            item.reviewRound?.reason !== "checkpoint-moved" &&
-            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-              <NextStartBanner key={item.nextStart?.startId} state={state} />
-            )}
+          {starting && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+            <NextStartBanner key={item.nextStart?.startId} state={state} />
+          )}
         </div>
+        {/* Keep pending operations and refusals scoped to their request across switches. */}
+        {recovery && (
+          <div
+            key={recovery.id}
+            hidden={current !== recovery}
+            className="shrink-0"
+            data-request-body
+          >
+            {current === recovery && pager}
+            {recovery.mode === "retry" ? (
+              <NextStartBanner
+                key={JSON.stringify([
+                  item.nextStart?.attempts.at(-1)?.id,
+                  item.nextStart?.state,
+                  item.nextStart?.lastFailure?.code,
+                ])}
+                state={state}
+              />
+            ) : (
+              <SequenceBanner state={state} />
+            )}
+          </div>
+        )}
+        {current?.kind === "restart" && (
+          <div className="shrink-0 [overflow-wrap:anywhere]" data-request-body>
+            {pager}
+            {current.stint.status === "preparation-failed" ? (
+              <p role="alert" className="whitespace-pre-wrap text-attention-foreground">
+                {t.conversation.nextStart.preparationFailed} ·{" "}
+                {agentName(current.stint.agent, state.agents)}
+                {current.stint.error &&
+                  `
+${eventError(current.stint.errorMessage, current.stint.error, t)}`}
+              </p>
+            ) : (
+              <StintRecovery stint={current.stint} variant="inline" />
+            )}
+            {state.nextTicket ? (
+              <TicketBriefPreview
+                conversational
+                item={item}
+                ticket={state.nextTicket}
+                workflows={workflows}
+                githubReadOnly={state.githubReadOnly}
+              />
+            ) : (
+              <StageBriefPreview
+                conversational
+                item={item}
+                agents={state.agents}
+                workflows={workflows}
+                githubReadOnly={state.githubReadOnly}
+              />
+            )}
+          </div>
+        )}
+        {ship && (
+          <div hidden={current !== ship} className="shrink-0" data-request-body>
+            {current === ship && pager}
+            <ShipActions
+              key={JSON.stringify([
+                ship.id,
+                state.mainBranch,
+                item.pullRequest?.url,
+                item.pullRequest?.headCommit,
+                item.pullRequest?.base,
+              ])}
+              item={item}
+              mainBranch={state.mainBranch}
+              workflows={workflows}
+              onPausePolling={state.setShipPaused}
+              visible={current === ship && !state.reviewOpen}
+            />
+          </div>
+        )}
         {/* Keep in-progress gate choices when switching to a blocker. */}
         {closeRequest && (
           <div
@@ -311,7 +392,7 @@ export function RequestArea({
           </div>
         )}
         {sequenceReply && <SequenceBanner state={state} pager={pager} />}
-        {current && current.kind !== "close-stage" && !sequenceReply && (
+        {inlineRequest && !sequenceReply && (
           <RequestAttachment
             {...(active
               ? {

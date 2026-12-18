@@ -730,6 +730,8 @@ export const zhCN: Catalog = {
       label: "交付操作",
       shipped: "已交付",
       ship: "交付",
+      destination: "合并目标",
+      methods: { merge: "合并", squash: "压缩合并", rebase: "变基合并" },
       localExplanation: "合并到主检出目录，记录合并，然后移除工作树和分支。",
       refusals: "交付阻碍",
       view: "在 GitHub 上查看",
@@ -766,7 +768,7 @@ export const zhCN: Catalog = {
       sentBack: (stage: string) => joinChinese("已退回至", stage, "。"),
       pullRequest: (number: number | string | undefined) => `拉取请求 #${number}`,
       confirmMethod: (method: string) =>
-        method === "merge" ? "确认合并" : joinChinese("确认以", method, "方式合并"),
+        method === "merge" ? "确认合并" : method === "squash" ? "确认压缩合并" : "确认变基合并",
       mergeMethod: "合并方式：",
       mergedAt: "合并于 ",
       remote: "远程仓库：",

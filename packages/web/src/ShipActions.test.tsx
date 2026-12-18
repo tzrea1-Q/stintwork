@@ -281,3 +281,13 @@ test("a finished Review stint predating reopen asks for a new Review stint, not 
     within(conditions).queryByText("The stage stint must finish before approving."),
   ).not.toBeInTheDocument();
 });
+
+test("a successful response without a recorded merge cannot announce Shipped", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ merged: {} }))));
+  render(<ShipActions item={project().workItems[0]} />);
+  const local = screen.getByRole("button", { name: "Merge locally" });
+  await userEvent.click(local);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText(/Shipped/)).toBeNull();
+  expect(local).toBeEnabled();
+});

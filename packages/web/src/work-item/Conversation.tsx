@@ -854,18 +854,19 @@ export function Conversation({
                 <p>{t.stints.noStints}</p>
                 {state.showStageAction &&
                   state.stage &&
+                  state.stage.gate !== "merge" &&
+                  item.nextStart?.state !== "failed" &&
+                  item.nextStart?.state !== "blocked" &&
                   !item.activeStint &&
                   item.sequence?.state !== "paused" &&
                   !nextStartPreventsManualStart(item.nextStart, item.reviewRound) && (
-                    <>
-                      <StageBriefPreview
-                        conversational
-                        item={item}
-                        agents={state.agents}
-                        workflows={state.workflows}
-                        githubReadOnly={state.githubReadOnly}
-                      />
-                    </>
+                    <StageBriefPreview
+                      conversational
+                      item={item}
+                      agents={state.agents}
+                      workflows={state.workflows}
+                      githubReadOnly={state.githubReadOnly}
+                    />
                   )}
               </div>
             )}

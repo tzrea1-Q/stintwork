@@ -290,7 +290,12 @@ test.each(["merge", "squash", "rebase"])(
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.click(
       confirmation.getByRole("button", {
-        name: mergeMethod === "merge" ? "确认合并" : `确认以 ${mergeMethod} 方式合并`,
+        name:
+          mergeMethod === "merge"
+            ? "确认合并"
+            : mergeMethod === "squash"
+              ? "确认压缩合并"
+              : "确认变基合并",
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(

@@ -529,6 +529,7 @@ export function Board({
           <WorkItemDrawer
             conversation
             projectPermissionLevel={snapshot.permissionLevel}
+            mainBranch={snapshot.branch}
             mainHead={snapshot.mainHead}
             localTracker={snapshot.setup.tracker === "local-markdown"}
             workflows={snapshot.workflows}

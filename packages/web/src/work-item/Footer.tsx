@@ -39,24 +39,22 @@ export function Footer({
   } = state;
   const starting = useBriefPreviewStarting();
   if (conversation && item.merged) return null;
-  const shipRequest = conversation && stage?.gate === "merge" && !item.merged;
+  const requests = conversation ? developerRequests(item, workflows) : [];
+  const restart = requests.some(({ kind }) => kind === "restart");
   const nextPending =
     !!item.nextStart &&
     ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
   const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
   const requestsPending =
-    conversation &&
-    (shipRequest ||
-      developerRequests(item, workflows).length > 0 ||
-      nextPending ||
-      item.sequence?.state === "paused" ||
-      item.sequence?.state === "waiting");
+    conversation && (requests.length > 0 || nextPending || item.sequence?.state === "waiting");
   const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
     showStageAction &&
+    !restart &&
+    !(conversation && stage?.gate === "merge") &&
     !(conversation && item.reviewRound?.reason === "report-invalid") &&
     !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&
-    !(conversation && item.stints.length === 0 && !item.activeStint);
+    !(conversation && !nextPending && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
@@ -84,7 +82,7 @@ export function Footer({
           />
         </section>
       )}
-      {nextTicket && item.sequence?.state !== "paused" && (
+      {nextTicket && !restart && item.sequence?.state !== "paused" && (
         <div
           className={
             startPrimary && !requestsPending

@@ -835,6 +835,12 @@ export function addStintRoutes(
       return context.json({ code: "invalid-retry" }, 400);
     const intent = readStartIntent(root, context.req.param("slug"));
     if (!intent) return context.json({ code: "intent-not-found" }, 404);
+    const expected = context.req.header("x-stintwork-start");
+    if (
+      expected &&
+      expected !== encodeURIComponent(JSON.stringify([intent.startId, intent.attempts.at(-1)?.id]))
+    )
+      return context.json({ code: "intent-changed-or-owned" }, 409);
     if (
       !["blocked", "failed", "uncertain"].includes(intent.state) ||
       startingIntents.has(intent.workItem) ||
@@ -955,13 +961,20 @@ export function addStintRoutes(
         return context.json({ code: "sequence-not-paused" }, 409);
       if (!project.worktreePaths.has(slug))
         return context.json({ state: "paused", reason: "tracker-unavailable" }, 409);
+      const expected = context.req.header("x-stintwork-start");
+      if (expected && status.reason !== "start-failed")
+        return context.json({ code: "intent-changed-or-owned" }, 409);
       if (status.reason === "start-failed") {
         return await app.request(
           new URL(`/api/work-items/${encodeURIComponent(slug)}/next-start/retry`, context.req.url),
           {
             method: "POST",
-            headers: { "content-type": "application/json", "x-stintwork-sequence-resume": "1" },
-            body: "{}",
+            headers: {
+              "content-type": "application/json",
+              "x-stintwork-sequence-resume": "1",
+              ...(expected ? { "x-stintwork-start": expected } : {}),
+            },
+            body: await context.req.text(),
           },
         );
       }

@@ -25,6 +25,7 @@ const maxDetailWidth = () => Math.max(400, Math.floor(window.innerWidth * 0.6));
 export function useDrawerState({
   item,
   initialUrlOpen = false,
+  mainBranch,
   mainHead,
   localTracker = true,
   milestone,
@@ -49,6 +50,7 @@ export function useDrawerState({
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
+  mainBranch?: string;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
@@ -352,6 +354,7 @@ export function useDrawerState({
   return {
     item,
     initialUrlOpen,
+    mainBranch,
     mainHead,
     localTracker,
     milestone,

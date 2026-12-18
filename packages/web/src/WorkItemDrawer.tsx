@@ -27,6 +27,7 @@ import { useDrawerState } from "./work-item/useDrawerState";
 export function WorkItemDrawer({
   item,
   initialUrlOpen = false,
+  mainBranch,
   mainHead,
   localTracker = true,
   milestone,
@@ -51,6 +52,7 @@ export function WorkItemDrawer({
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
+  mainBranch?: string;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
@@ -101,6 +103,7 @@ export function WorkItemDrawer({
     item,
     projectPermissionLevel,
     initialUrlOpen,
+    mainBranch,
     mainHead,
     localTracker,
     milestone,

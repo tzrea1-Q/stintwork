@@ -731,6 +731,8 @@ export const en = {
       label: "Ship actions",
       shipped: "Shipped",
       ship: "Ship",
+      destination: "Merge destination",
+      methods: { merge: "merge", squash: "squash", rebase: "rebase" },
       localExplanation:
         "Merge into the main checkout, record the merge, then remove the worktree and branch.",
       refusals: "Shipping refusals",

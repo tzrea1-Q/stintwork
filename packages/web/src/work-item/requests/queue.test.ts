@@ -377,3 +377,85 @@ test("stage close retains unresolved ticket handoffs", () => {
   ];
   expect(conversationAttentionItems(snapshot).map(({ id }) => id)).toEqual(["ticket"]);
 });
+
+test("only the current start or paused ticket needs recovery, once in both lists", () => {
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.activeStint = null;
+  item.stints = [];
+  item.stages.tickets = { approved: { commit: "abc" } };
+  item.nextStart = {
+    workItem: item.slug,
+    cause: { stage: "tickets", commit: "abc" },
+    targetStage: "implement",
+    agent: "codex",
+    ticket: 1,
+    settings: { permissionLevel: "ask" },
+    startId: "start",
+    attempts: [{ id: "attempt" }],
+    state: "blocked",
+    lastFailure: { code: "agent-not-prepared" },
+  };
+  const requests = () => developerRequests(item, snapshot.workflows);
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "retry" }]);
+  item.sequence = {
+    state: "paused",
+    reason: "start-failed",
+    ticket: 1,
+    failure: "agent-not-prepared",
+  };
+  expect(additionalRequests(snapshot).map(({ request }) => request)).toEqual(requests());
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "retry" }]);
+  item.sequence = { state: "paused", reason: "tracker-unavailable" };
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "resume" }]);
+  item.sequence = undefined;
+  item.nextStart.state = "starting";
+  expect(additionalRequests(snapshot)).toEqual([]);
+  item.nextStart.state = "failed";
+  item.stage = "review";
+  expect(requests()).toEqual([]);
+  item.stage = "ship";
+  expect(requests()).toEqual([{ kind: "ship", id: `ship:${item.slug}` }]);
+  item.merged = { at: "2026-12-18T10:00:00Z", commit: "abc" };
+  expect(requests()).toEqual([]);
+  expect(additionalRequests(snapshot)).toEqual([]);
+});
+
+test("recovery fallback expires with the visit or yields to saved cleanup progress", () => {
+  const snapshot = recoverySnapshot({
+    ...recoveryStint("fallback"),
+    status: "interrupted",
+    endedAt: "2026-10-26T10:05:00Z",
+  });
+  const item = snapshot.workItems[0];
+  const kinds = () => developerRequests(item, snapshot.workflows).map(({ kind }) => kind);
+  expect(kinds()).toEqual(["restart"]);
+  item.hasCloseStageProgress = true;
+  item.recoveryCleanupBlocked = true;
+  expect(kinds()).toEqual(["close-stage"]);
+  item.hasCloseStageProgress = false;
+  item.recoveryCleanupBlocked = false;
+  item.stages.do = { reopened: { at: "2026-10-26T11:00:00Z" } };
+  expect(kinds()).toEqual([]);
+});
+
+test("manual preparation failure offers a fresh brief only until superseded", () => {
+  const snapshot = recoverySnapshot({
+    ...recoveryStint(),
+    recovery: undefined,
+    status: "preparation-failed",
+    endedAt: "2026-10-26T10:05:00Z",
+  });
+  const item = snapshot.workItems[0];
+  const kinds = () => developerRequests(item, snapshot.workflows).map(({ kind }) => kind);
+  expect(kinds()).toEqual(["restart"]);
+  item.stints.unshift({
+    ...item.stints[0],
+    id: "later",
+    startedAt: "2026-10-26T11:00:00Z",
+    status: "finished",
+  });
+  expect(kinds()).toEqual(["close-stage"]);
+});

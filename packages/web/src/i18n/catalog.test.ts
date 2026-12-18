@@ -436,8 +436,8 @@ test("merge confirmation names each method naturally", () => {
   ]);
   expect(["merge", "squash", "rebase"].map(zhCN.review.ship.confirmMethod)).toEqual([
     "确认合并",
-    "确认以 squash 方式合并",
-    "确认以 rebase 方式合并",
+    "确认压缩合并",
+    "确认变基合并",
   ]);
 });
 

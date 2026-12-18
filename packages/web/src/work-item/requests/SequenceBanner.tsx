@@ -43,12 +43,12 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
         `/api/work-items/${encodeURIComponent(item.slug)}/sequence/resume`,
         { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
       );
-      if (!response.ok) setError(true);
+      if (response.ok) return;
+      setError(true);
     } catch {
       setError(true);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   const banner = (
     <ComposerBanner.Root
