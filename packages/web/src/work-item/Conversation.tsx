@@ -355,7 +355,7 @@ function MergeEvent({
       label={
         <>
           {name && (
-            <strong data-truncate className="max-w-1/4 shrink-0 truncate" title={name}>
+            <strong data-truncate className="max-w-1/3 shrink-0 truncate" title={name}>
               {name}
             </strong>
           )}
@@ -494,7 +494,7 @@ function StageVisit({
       warning={result !== "passed" || !!exception}
       label={
         <>
-          <strong data-truncate className="max-w-1/4 shrink-0 truncate" title={name}>
+          <strong data-truncate className="max-w-1/3 shrink-0 truncate" title={name}>
             {name}
           </strong>
           <span className="truncate" data-truncate title={outcome}>

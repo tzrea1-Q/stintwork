@@ -54,9 +54,9 @@ for (const language of ["en", "zh-CN"] as const) {
         }));
         item.stints = stints.map(summarizeStint).reverse();
         item.activeStint = null;
-        let closePreviews = 0;
+        const gateRequests: string[] = [];
         await page.route(`**/api/work-items/${item.slug}/close-stage`, (route) => {
-          closePreviews++;
+          gateRequests.push(route.request().method());
           return route.fulfill({
             json: {
               stage: item.stage,
@@ -136,7 +136,7 @@ for (const language of ["en", "zh-CN"] as const) {
             name: new RegExp(ready.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
           }),
         ).toBeVisible();
-        expect(closePreviews).toBe(0);
+        await expect.poll(() => gateRequests).toEqual(["GET"]);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation-history.png") });
         await expect(main.getByRole("button", { name: t.stints.openReview })).toBeVisible();
@@ -144,6 +144,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(main.getByRole("tab", { name: t.detailTabs.overview })).toBeVisible();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation.png") });
+        expect(gateRequests).toEqual(["GET"]);
       });
     }
   }

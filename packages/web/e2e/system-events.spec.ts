@@ -15,7 +15,12 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     test(`system events and language switch ${width}px ${scheme}`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: scheme });
-      await stubLanguagePreference(page, "en");
+      const preferences = await stubLanguagePreference(page, "en");
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() !== "GET" && /\/api\/(stints|work-items)/.test(request.url()))
+          writes.push(request.url());
+      });
       await stubModelCatalog(page);
       const path = `docs/${"原文-unbroken".repeat(45)}.md`;
       const error = `EACCES ${path}`;
@@ -32,6 +37,7 @@ for (const width of [1440, 1024, 768, 390, 360]) {
       active.waiting = true;
       const request = recoveryPermission("live");
       active.events = [
+        { type: "developer_message", id: "reply", text: "Keep these examples 原文" },
         request,
         {
           ...request,
@@ -62,7 +68,22 @@ for (const width of [1440, 1024, 768, 390, 360]) {
         },
       };
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-      await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.routeWebSocket("**/api/live", (socket) => {
+        socket.send(JSON.stringify(snapshot));
+        socket.send(
+          JSON.stringify({
+            type: "stint",
+            stintId: active.id,
+            workItem: item.slug,
+            sequence: 1,
+            entry: {
+              type: "event",
+              at: "2026-10-26T11:05:00Z",
+              event: { type: "message_delta", id: "update", text: "Live answer 原文" },
+            },
+          }),
+        );
+      });
       await page.route("**/api/stints/previous", (route) =>
         route.fulfill({ json: { stint: previous } }),
       );
@@ -76,6 +97,19 @@ for (const width of [1440, 1024, 768, 390, 360]) {
             .click();
         }
         const history = page.getByRole("region", { name: t.conversation.title, exact: true });
+        const logs = history.getByRole("log", { name: t.stints.messages });
+        await expect(logs).toHaveCount(2);
+        await expect(logs.first().getByText("Agent content 原文")).toHaveCount(1);
+        await expect(logs.last().getByText("Live answer 原文")).toHaveCount(1);
+        await expect(logs.last().getByText("Keep these examples 原文")).toHaveCount(1);
+        await expect(logs.last()).toHaveAttribute("aria-live", "polite");
+        await expect(page.getByRole("main", { name: item.title })).toBeVisible();
+        const brief = logs
+          .last()
+          .getByRole("button", { name: t.conversation.stageBrief(t.workflows.quick.stages.do) });
+        await brief.press("Enter");
+        expect(await logs.last().locator("pre").textContent()).toBe(active.brief.prompt);
+        await brief.press("Space");
         const copy = t.conversation.event;
         const rows = history
           .locator("summary")
@@ -124,6 +158,8 @@ for (const width of [1440, 1024, 768, 390, 360]) {
         ).toEqual([]);
         expect(await history.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
       }
+      expect(preferences).toEqual([{ language: "zh-CN" }]);
+      expect(writes).toEqual([]);
     });
   }
 }
