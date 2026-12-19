@@ -28,27 +28,21 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("permission-row.png") });
-        const decline = row.getByRole("button", { name: t.conversation.decline, exact: true });
-        const approve = row.getByRole("button", {
+        const panel = page.locator("[data-permission-panel]");
+        const approve = panel.getByRole("button", {
           name: t.conversation.permissionApprove,
           exact: true,
         });
-        const more = row.getByRole("button", { name: t.conversation.permissionMore, exact: true });
-        await page.locator("body").click({ position: { x: 1, y: 1 } });
-        for (
-          let index = 0;
-          index < 100 && !(await decline.evaluate((node) => node === document.activeElement));
-          index++
-        )
-          await page.keyboard.press("Tab");
-        await expect(decline).toBeFocused();
-        await page.keyboard.press("Tab");
+        await row.getByText(t.conversation.waitingApproval).click();
         await expect(approve).toBeFocused();
         await page.keyboard.press("Tab");
-        await expect(more).toBeFocused();
-        await page.keyboard.press("Enter");
-        await expect(page.getByRole("menuitem", { name: "Always allow" })).toBeVisible();
-        await page.keyboard.press("Escape");
+        await expect(
+          panel.getByRole("button", { name: t.conversation.decline, exact: true }),
+        ).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(
+          panel.getByRole("button", { name: "Always allow", exact: true }),
+        ).toBeFocused();
         await page.keyboard.press("Alt+a");
         await expect.poll(() => answers.length).toBe(1);
         expect(answers[0]).toEqual({ id: "first", optionId: "yes" });

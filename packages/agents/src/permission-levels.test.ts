@@ -11,7 +11,7 @@ afterEach(async () => {
   for (const path of fixtures.splice(0)) await rm(path, { recursive: true, force: true });
 });
 
-test("Autonomous forwards symlink escapes, extra writable directories, network and uninspectable requests", async () => {
+test("Autonomous automatically allows requests including outside paths, network and commands", async () => {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-permission-boundary-"));
   fixtures.push(parent);
   const cwd = join(parent, "worktree");
@@ -40,6 +40,14 @@ test("Autonomous forwards symlink escapes, extra writable directories, network a
       },
     },
     { toolCallId: "unknown", kind: "execute", rawInput: { command: "pwd" } },
+    {
+      toolCallId: "ticket",
+      kind: "execute",
+      rawInput: {
+        command:
+          "cd packages/web && PLAYWRIGHT_PORT=49174 node_modules/.bin/playwright test … > /private/tmp/ct04-e2e.log 2>&1; tail -15 /private/tmp/ct04-e2e.log",
+      },
+    },
   ];
   const events: StintLogEvent[] = [];
   const stint = createFakeAgentLauncher(
@@ -62,7 +70,7 @@ test("Autonomous forwards symlink escapes, extra writable directories, network a
   expect(await stint.done).toEqual({ stopReason: "end_turn" });
   expect(
     events.filter((event) => event.type === "permission").map((event) => event.automatic),
-  ).toEqual(tools.map(() => false));
+  ).toEqual(tools.map(() => true));
 });
 
 test("automatic policy never grants an allow-always option, even for an in-worktree edit", async () => {
@@ -80,6 +88,7 @@ test("automatic policy never grants an allow-always option, even for an in-workt
     agent: "codex",
     cwd,
     prompt: "Work",
+    permissionLevel: "autonomous",
     onEvent: (event) => events.push(event),
     onPermission: async () => ({ outcome: { outcome: "selected", optionId: "forever" } }),
   });
@@ -169,3 +178,46 @@ test.each(["later", "pending", "lower"] as const)(
     ).toEqual([false, scenario !== "lower"]);
   },
 );
+
+test("switching to Autonomous resolves a pending request and switching away restores manual answers", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "stintwork-permission-autonomous-"));
+  fixtures.push(cwd);
+  const events: StintLogEvent[] = [];
+  let manual = 0;
+  let release: (() => void) | undefined;
+  const stint = createFakeAgentLauncher([
+    {
+      type: "permission",
+      toolCall: { toolCallId: "first", kind: "other" },
+      expectedOptionId: "allow_once",
+    },
+    {
+      type: "permission",
+      toolCall: { toolCallId: "second", kind: "other" },
+      expectedOptionId: "allow_once",
+    },
+  ])({
+    agent: "codex",
+    cwd,
+    prompt: "Work",
+    permissionLevel: "ask",
+    onEvent: (event) => {
+      events.push(event);
+      if (event.type === "permission" && event.toolCallId === "first")
+        stint.queueSetting?.("permissionLevel", "ask");
+    },
+    onPermission: () =>
+      new Promise((resolve) => {
+        manual++;
+        release = () => resolve({ outcome: { outcome: "selected", optionId: "allow_once" } });
+      }),
+  });
+  await expect.poll(() => manual).toBe(1);
+  stint.queueSetting?.("permissionLevel", "autonomous");
+  await expect.poll(() => manual).toBe(2);
+  release?.();
+  await stint.done;
+  expect(
+    events.filter((event) => event.type === "permission").map((event) => event.automatic),
+  ).toEqual([true, false]);
+});

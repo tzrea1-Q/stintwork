@@ -14,6 +14,9 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.permissionPanelTitle": [["Codex"]],
+  "conversation.permissionWaitingCount": [[1], [2]],
+  "conversation.permissionOutside": [["/tmp"]],
   "review.findings.sendBack": [["Finding"]],
   "review.checks.fullOutput": [["Test"]],
   "conversation.closeStage.approvalBlocked": [["Finding"]],

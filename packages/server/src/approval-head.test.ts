@@ -184,3 +184,24 @@ test("an uncommitted worktree copy follows the checkout history", () => {
   f.write(worktree);
   expect(f.check(worktree, () => f.text)).toBe(true);
 });
+
+test("cached approval versions agree with a fresh history after HEAD advances", () => {
+  const f = fixture();
+  const reviewed = git(f.root, "rev-parse", "HEAD");
+  f.write();
+  f.commitWorkflow();
+  const args = {
+    directory: f.root,
+    root: f.root,
+    path: ".scratch/item/workflow.yaml",
+    stage: "spec",
+    approval: { at: "2026-01-01T00:00:00Z", commit: reviewed },
+  };
+  expect(approvalHeadChanged({ ...args, historyKey: [git(f.root, "rev-parse", "HEAD")] })).toBe(
+    false,
+  );
+  f.advance();
+  expect(approvalHeadChanged({ ...args, historyKey: [git(f.root, "rev-parse", "HEAD")] })).toBe(
+    approvalHeadChanged(args),
+  );
+});

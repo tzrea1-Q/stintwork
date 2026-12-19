@@ -210,7 +210,8 @@ test("snapshot rebuilds remain bounded as memory proposals increase", async () =
 test.skipIf(process.env.STINTWORK_PERF !== "1")(
   "measures a walkthrough-scale stage approval",
   async () => {
-    await measure(30, 10, 35, 1000);
+    const result = await measure(30, 10, 35, 1000);
+    expect(result.maxTickGap).toBeLessThan(250);
   },
   300000,
 );

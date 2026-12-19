@@ -7,6 +7,8 @@ import { headIdentity } from "./git-identity.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 const localCache = new Map<string, boolean>();
+const versionCache = new Map<string, string | undefined>();
+const parentCache = new Map<string, string>();
 
 export function approvalHeadChanged({
   directory,
@@ -49,25 +51,43 @@ export function approvalHeadChanged({
     );
   };
   const checkHistory = (cwd: string, allowCheckout: boolean): boolean | undefined => {
-    const readVersion = (commit: string) =>
-      execFileSync("git", ["ls-tree", "--name-only", commit, "--", path], {
+    const readVersion = (commit: string) => {
+      const versionKey = JSON.stringify([cwd, commit, path]);
+      if (historyKey && versionCache.has(versionKey)) return versionCache.get(versionKey);
+      const text = execFileSync("git", ["ls-tree", "--name-only", commit, "--", path], {
         cwd,
         encoding: "utf8",
       }).trim()
         ? execFileSync("git", ["show", `${commit}:${path}`], { cwd, encoding: "utf8" })
         : undefined;
+      if (historyKey) {
+        if (versionCache.size >= 2048)
+          versionCache.delete(versionCache.keys().next().value as string);
+        versionCache.set(versionKey, text);
+      }
+      return text;
+    };
     const commits = execFileSync("git", ["log", "--format=%H", "--", path], {
       cwd,
       encoding: "utf8",
     }).trim();
     for (const introduced of commits ? commits.split("\n") : []) {
       if (!matches(readVersion(introduced))) continue;
-      const parent = execFileSync("git", ["show", "-s", "--format=%P", introduced], {
-        cwd,
-        encoding: "utf8",
-      })
-        .trim()
-        .split(" ")[0];
+      const parentKey = JSON.stringify([cwd, introduced]);
+      let parent = historyKey ? parentCache.get(parentKey) : undefined;
+      if (parent === undefined) {
+        parent = execFileSync("git", ["show", "-s", "--format=%P", introduced], {
+          cwd,
+          encoding: "utf8",
+        })
+          .trim()
+          .split(" ")[0];
+        if (historyKey) {
+          if (parentCache.size >= 2048)
+            parentCache.delete(parentCache.keys().next().value as string);
+          parentCache.set(parentKey, parent);
+        }
+      }
       if (!parent) throw new Error("Approval introducing commit has no parent");
       if (matches(readVersion(parent))) continue;
       if (allowCheckout && matches(checkoutText?.()))

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { codexProfile, claudeProfile, grokProfile } from "../../agents/src/profiles.js";
 import {
+  antigravityProfile,
+  claudeProfile,
+  codexProfile,
+  grokProfile,
+} from "../../agents/src/profiles.js";
+import {
+  agentUnavailable,
   createMemoryRepoFiles,
   indexProject,
   permissionLevels,
   permissionPaths,
   permissionPolicy,
-  agentUnavailable,
   projectPermissionLevel,
   updateProjectPermissionLevel,
 } from "./index.js";
@@ -72,9 +77,10 @@ test("permission warnings carry typed messages while retaining every English war
 });
 
 test.each([
-  [codexProfile, ["read-only", "workspace-write", "workspace-write"]],
-  [claudeProfile, ["default", "acceptEdits", "acceptEdits"]],
+  [codexProfile, ["read-only", "workspace-write", "agent-full-access"]],
+  [claudeProfile, ["default", "acceptEdits", "bypassPermissions"]],
   [grokProfile, [null, null, null]],
+  [antigravityProfile, ["default", "default", "accept-edits"]],
 ] as const)(
   "%s maps every permission level without disabling the agent's boundary",
   (profile, modes) => {

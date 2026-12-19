@@ -2,11 +2,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
-import { createFakeAgentLauncher } from "./testing.js";
 import { stageCloseInstruction } from "@stintwork/core";
-import { continuationInstruction } from "./index.js";
+import { expect, test } from "vitest";
 import { handoffPrompt } from "./handoff.js";
+import { continuationInstruction } from "./index.js";
+import { createFakeAgentLauncher } from "./testing.js";
 
 test.each([
   ["switch_mode", "reject_once", "agent-reject"],
@@ -116,40 +116,46 @@ test("the Claude fake launcher starts with Claude's permission mode and selected
   }
 });
 
-test("a permission change is applied at the next turn using an advertised mode", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "stint-setting-"));
-  try {
-    let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
-    const events: string[] = [];
-    const launcher = createFakeAgentLauncher([{ type: "expect-mode", mode: "read-only" }], [], {
-      afterTurnRequests: [[{ type: "expect-mode", mode: "workspace-write" }]],
-    });
-    const stint = launcher({
-      agent: "codex",
-      cwd,
-      permissionLevel: "ask",
-      prompt: "Work",
-      onEvent: (event) => {
-        if (event.type === "other" && event.kind === "settings_applied")
-          events.push(String(event.update.value));
-      },
-      awaitDeveloper: ({ turn }) =>
-        turn === 1
-          ? new Promise((resolve) => {
-              reply = resolve;
-            })
-          : Promise.resolve({ kind: "finish" }),
-    });
-    await expect.poll(() => reply !== undefined).toBe(true);
-    stint.queueSetting?.("permissionLevel", "autonomous");
-    expect(events).toEqual([]);
-    reply?.({ kind: "reply", id: "next", text: "Continue" });
-    await stint.done;
-    expect(events).toEqual(["autonomous"]);
-  } finally {
-    await rm(cwd, { recursive: true, force: true });
-  }
-});
+test.each([
+  ["ask", "read-only", "autonomous", "agent-full-access"],
+  ["autonomous", "agent-full-access", "ask", "read-only"],
+] as const)(
+  "permission changes from %s to %s at the next turn",
+  async (initial, initialMode, next, nextMode) => {
+    const cwd = await mkdtemp(join(tmpdir(), "stint-setting-"));
+    try {
+      let reply: ((action: { kind: "reply"; id: string; text: string }) => void) | undefined;
+      const events: string[] = [];
+      const launcher = createFakeAgentLauncher([{ type: "expect-mode", mode: initialMode }], [], {
+        afterTurnRequests: [[{ type: "expect-mode", mode: nextMode }]],
+      });
+      const stint = launcher({
+        agent: "codex",
+        cwd,
+        permissionLevel: initial,
+        prompt: "Work",
+        onEvent: (event) => {
+          if (event.type === "other" && event.kind === "settings_applied")
+            events.push(String(event.update.value));
+        },
+        awaitDeveloper: ({ turn }) =>
+          turn === 1
+            ? new Promise((resolve) => {
+                reply = resolve;
+              })
+            : Promise.resolve({ kind: "finish" }),
+      });
+      await expect.poll(() => reply !== undefined).toBe(true);
+      stint.queueSetting?.("permissionLevel", next);
+      expect(events).toEqual([]);
+      reply?.({ kind: "reply", id: "next", text: "Continue" });
+      await stint.done;
+      expect(events).toEqual([next]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+);
 
 test("advertised model and effort are forwarded on the next turn", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "stint-model-setting-"));
@@ -160,7 +166,7 @@ test("advertised model and effort are forwarded on the next turn", async () => {
       settingsControls: true,
       afterTurnRequests: [
         [
-          { type: "expect-mode", mode: "workspace-write" },
+          { type: "expect-mode", mode: "agent-full-access" },
           { type: "expect-setting", setting: "model", value: "model-b" },
           { type: "expect-setting", setting: "reasoning_effort", value: "high" },
         ],
@@ -229,7 +235,7 @@ test("restored settings are applied before the next agent prompt", async () => {
   try {
     const launcher = createFakeAgentLauncher(
       [
-        { type: "expect-mode", mode: "workspace-write" },
+        { type: "expect-mode", mode: "agent-full-access" },
         { type: "expect-setting", setting: "model", value: "model-b" },
         { type: "expect-setting", setting: "reasoning_effort", value: "high" },
       ],

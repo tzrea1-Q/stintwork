@@ -110,8 +110,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await group.click();
       await main.getByRole("button", { name: t.timeline.latest }).click();
       await main
-        .getByRole("region", { name: t.conversation.title })
-        .locator("[data-permission-id]")
+        .locator("[data-permission-panel]")
         .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
         .click();
       const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });

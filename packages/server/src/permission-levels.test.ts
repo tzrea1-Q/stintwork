@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { symlinkSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createAgentRegistry, type AgentLauncher } from "@stintwork/agents";
+import { type AgentLauncher, createAgentRegistry } from "@stintwork/agents";
 import {
   createFakeAgentLauncher,
-  fakeAgentProfiles,
   type FakeAgentStep,
+  fakeAgentProfiles,
 } from "@stintwork/agents/testing";
 import {
-  permissionLevels,
-  permissionPolicy,
   type Brief,
   type ProjectSnapshot,
+  permissionLevels,
+  permissionPolicy,
   type Stint,
   type StintLogEntry,
 } from "@stintwork/core";
@@ -332,7 +332,12 @@ test.each(Object.keys(fakeAgentProfiles) as (keyof typeof fakeAgentProfiles)[])(
       expect(response.status).toBe(201);
       const { stint }: { stint: Stint } = await response.json();
       expect(stint.brief.permissionLevel).toBe(level);
-      const automatic = [level !== "ask", level === "autonomous", false, false];
+      const automatic = [
+        level !== "ask",
+        level === "autonomous",
+        level === "autonomous",
+        level === "autonomous",
+      ];
       for (const [index, toolCallId] of [
         "edit",
         "command",

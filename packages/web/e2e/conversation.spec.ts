@@ -437,7 +437,8 @@ for (const language of ["en", "zh-CN"] as const) {
         .getByRole("region", { name: t.conversation.title })
         .locator("[data-permission-id]");
       await expect(permission.locator("[title]").first()).toHaveText("echo hello");
-      await permission
+      await main
+        .locator("[data-permission-panel]")
         .getByRole("button", { name: t.conversation.approvalApprove, exact: true })
         .click();
       expect(answers).toBe(1);
