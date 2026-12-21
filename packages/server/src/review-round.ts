@@ -3,14 +3,12 @@ import {
   gateStints,
   hasUnresolvedHandoff,
   type ProjectSnapshot,
-  type Stint,
   type WorkflowDefinitions,
 } from "@stintwork/core";
 
 export function reviewRound(
   item: ProjectSnapshot["workItems"][number],
   workflows: WorkflowDefinitions,
-  history: readonly Stint[],
 ): ProjectSnapshot["workItems"][number]["reviewRound"] {
   if (
     workflows[item.workflow]?.stages.find((stage) => stage.id === item.stage)?.gate !== "evidence"
@@ -18,19 +16,24 @@ export function reviewRound(
     return;
   const stints = gateStints(item, workflows);
   const latest = stints.at(-1);
-  const full = history.find((stint) => stint.id === latest?.id);
-  const fix = [...stints].reverse().find((stint) => stint.kind === "fix");
-  const fullFix = history.find((stint) => stint.id === fix?.id);
-  const automatic =
-    !!fullFix?.cause?.automaticFix ||
-    !!item.nextStart?.cause.automaticFix ||
-    !!latest?.error?.startsWith("automatic-fix-unrecorded:");
-  const report = [...stints].reverse().find((stint) => stint.kind !== "fix")?.findings;
-  const findings = report?.findings?.length;
+  const fix =
+    latest?.kind === "fix"
+      ? latest
+      : stints.find(
+          (stint) => stint.kind === "fix" && stint.id === latest?.cause?.reReview?.fixStintId,
+        );
+  const report = latest?.kind === "fix" ? undefined : latest?.findings;
+  const findings = latest?.kind === "fix" ? latest.findingIds?.length : report?.findings?.length;
   const reReviewPending =
     latest?.kind === "fix" && item.nextStart?.cause.reReview?.fixStintId === latest.id;
   const fixPending =
-    latest?.kind !== "fix" && item.nextStart?.cause.automaticFix?.reviewStintId === latest?.id;
+    !!latest &&
+    latest.kind !== "fix" &&
+    item.nextStart?.cause.automaticFix?.reviewStintId === latest.id;
+  const automatic =
+    !!fix?.cause?.automaticFix ||
+    fixPending ||
+    !!latest?.error?.startsWith("automatic-fix-unrecorded:");
   const phase =
     latest?.status === "running"
       ? latest.kind === "fix"
@@ -53,8 +56,8 @@ export function reviewRound(
     item.nextStart.lastFailure?.code === "checkpoint-moved"
       ? "checkpoint-moved"
       : latest?.kind === "fix" &&
-          full?.handoff?.unresolved &&
-          hasUnresolvedHandoff(full.handoff.unresolved)
+          latest?.handoff?.unresolved &&
+          hasUnresolvedHandoff(latest.handoff.unresolved)
         ? "fix-unresolved"
         : latest?.error?.startsWith("automatic-fix-unrecorded:")
           ? "automatic-fix-unrecorded"
@@ -67,7 +70,7 @@ export function reviewRound(
     phase,
     automatic,
     ...(reason ? { reason } : {}),
-    ...(reason === "fix-unresolved" ? { unresolved: full?.handoff?.unresolved } : {}),
+    ...(reason === "fix-unresolved" ? { unresolved: latest?.handoff?.unresolved } : {}),
     ...(findings === undefined ? {} : { findings }),
   };
 }

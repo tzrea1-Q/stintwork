@@ -6,15 +6,18 @@ import { CoreTextError, readResponseJson, useLanguage } from "./i18n/language";
 import { Button } from "./ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/Dialog";
 import { Markdown } from "./ui/Markdown";
+import { Textarea } from "./ui/Textarea";
 
 export function HandoffAnswer({
   item,
   onError,
   onSuccess,
   showDetails = true,
+  canResolve = true,
 }: {
   item: HandoffUnresolvedAttentionItem;
   showDetails?: boolean;
+  canResolve?: boolean;
   onError: (reason: string | Error) => void;
   onSuccess?: () => void;
 }) {
@@ -70,14 +73,15 @@ export function HandoffAnswer({
         }}
       >
         <label htmlFor={noteId}>{t.needsYou.developerNote}</label>
-        <textarea
+        <Textarea
+          className="my-1 block"
           id={noteId}
           value={note}
           disabled={sending || submitted}
           onChange={(event) => setNote(event.target.value)}
         />
         <p className="muted text-muted-foreground">{t.needsYou.noteHelp}</p>
-        <div className="stint-permission-actions flex flex-wrap gap-2 [&_span]:text-xs">
+        <div className="stint-permission-actions mt-2 flex flex-wrap gap-2 [&_span]:text-xs">
           <Button variant="primary" type="submit" disabled={!note.trim() || sending || submitted}>
             {t.needsYou.saveNote}
           </Button>
@@ -85,7 +89,7 @@ export function HandoffAnswer({
             type="button"
             ref={trigger}
             variant="danger"
-            disabled={sending || submitted}
+            disabled={sending || submitted || !canResolve}
             onClick={() => setConfirming(true)}
           >
             {t.needsYou.markResolved}
@@ -116,7 +120,7 @@ export function HandoffAnswer({
             <Button
               type="button"
               variant="danger"
-              disabled={sending}
+              disabled={sending || !canResolve}
               onClick={() => void answer(null, true)}
             >
               {t.needsYou.confirmResolve}

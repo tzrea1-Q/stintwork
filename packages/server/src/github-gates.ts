@@ -1,42 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   coreText,
   coreTextWire,
+  createMemoryRepoFiles,
   errorText,
+  evidenceStale,
+  failedChecksApproval,
+  gateReadiness,
   githubEvidenceDigest,
   githubEvidenceDigestV2,
   githubEvidenceDigestV3,
   githubTicketsDependencyReady,
-  orderTickets,
-  gateReadiness,
-  failedChecksApproval,
-  evidenceStale,
-  workflowGate,
-  readWorkflow,
   loadWorkflows,
-  createMemoryRepoFiles,
+  orderTickets,
   type ProjectSnapshot,
+  readWorkflow,
+  workflowGate,
 } from "@stintwork/core";
-import { execFileSync } from "node:child_process";
 import { checkpointChangedPaths } from "@stintwork/git";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { Hono } from "hono";
 import { parseDocument } from "yaml";
+import { gateClosingSet } from "./close-stage-proposals.js";
 import {
+  type GithubDiscovery,
+  GithubReadError,
   githubTrackerRepository,
   githubViewer,
-  GithubReadError,
-  type GithubDiscovery,
 } from "./github-discovery.js";
+import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
+import { resolveGithubWorkflow } from "./github-snapshot.js";
 import { dependencyOnlyIncomplete, readGithubTickets } from "./github-tickets.js";
+import { createMemoryProposalReader } from "./memory-proposals.js";
+import type { ReviewEvidenceReader } from "./review-evidence.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { saveGithubWorkflow } from "./workflow-writes.js";
-import { resolveGithubWorkflow } from "./github-snapshot.js";
-import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
-import { createMemoryProposalReader } from "./memory-proposals.js";
-import { gateClosingSet } from "./close-stage-proposals.js";
-import type { ReviewEvidenceReader } from "./review-evidence.js";
 
 export async function verifyGithubGateIdentity(
   root: string,
@@ -493,6 +494,10 @@ export function addGithubGateRoutes(
           ...(failedChecks ? { failedChecks } : {}),
           remote: { version: 3 as const, parentId: item.id, digest: observed },
         };
+        const tickets = (await currentDetail)?.tickets.map(({ number, state, stateReason }) => ({
+          number,
+          resolved: state === "closed" && stateReason === "completed",
+        }));
         const workflowCommit = await saveGithubWorkflow(
           directory,
           github,
@@ -510,7 +515,7 @@ export function addGithubGateRoutes(
             if (head() !== commit) throw new Error("gate-head-changed");
             return workflowGate(
               source,
-              { workflow, stage: current as string },
+              { workflow, stage: current as string, tickets },
               stage.id,
               action,
               record,

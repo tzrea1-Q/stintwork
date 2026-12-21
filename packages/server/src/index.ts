@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreText,
-  coreTextFields,
-  coreTextWire,
-  applyStintLogEntry,
-  deriveAttentionItems,
-  type Health,
-  type Stint,
-  type StintLogEntry,
-  indexProject,
-  indexStints,
-  planSetup,
-  summarizeStint,
-  type Warning,
-} from "@stintwork/core";
+
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { accessSync, lstatSync, readdirSync } from "node:fs";
@@ -21,63 +7,77 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-
 import { createAgentRegistry, describeAgents } from "@stintwork/agents";
+import {
+  applyStintLogEntry,
+  coreText,
+  coreTextFields,
+  coreTextWire,
+  deriveAttentionItems,
+  type Health,
+  indexProject,
+  indexStints,
+  planSetup,
+  type Stint,
+  type StintLogEntry,
+  summarizeStint,
+  type Warning,
+} from "@stintwork/core";
 import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
-import { addBriefPreviewRoute } from "./brief-preview.js";
-import { readCloseProgress } from "./close-stage-progress.js";
-import { addProjectLanguageRoute } from "./project-language.js";
-import { addProjectPermissionRoute } from "./project-permissions.js";
-import { createNodeRepoFiles } from "./repo-files.js";
-import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
-import { readStartIntent, readWorkItemPermission } from "./next-start.js";
-import { nextStartSettings } from "./next-start-settings.js";
-import { nextStageChoice } from "./next-stage-choice.js";
-import { itemSequence } from "./sequence-status.js";
-import { reviewRound } from "./review-round.js";
-import { addStintRoutes, type StintServerOptions } from "./stints.js";
-import { measureSnapshot } from "./snapshot-metrics.js";
-import { createProjectFiles } from "./work-item-files.js";
-import {
-  addStintHistoryRoute,
-  recoverInterruptedStints,
-  projectStintPermissions,
-  projectStintQuestions,
-  readStint,
-} from "./stint-history.js";
 import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availability.js";
-import { addHandoffAnswerRoute } from "./handoff-answers.js";
-import { addWorkItemDiffRoute } from "./work-item-diff.js";
+import { projectLocalApprovals } from "./approval-head.js";
+import { addBriefPreviewRoute } from "./brief-preview.js";
 import { addCheckRoutes, createChecks } from "./checks.js";
-import { createReviewEvidenceReader } from "./review-evidence.js";
-import { addRoadmapRoute } from "./roadmap.js";
+import { readCloseProgress } from "./close-stage-progress.js";
 import { addWorkItemCreationRoutes } from "./create-work-item.js";
-import { addSetupRoutes } from "./setup.js";
+import { addWorkflowCustomisationRoutes } from "./customise-workflow.js";
+import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
 import {
   classifyGithubError,
-  GithubReadError,
   discoverGithubWorkItems,
-  githubOrigin,
-  githubViewer,
-  githubLocalViewer,
-  githubTrackerRepository,
   type GithubDiscovery,
+  GithubReadError,
+  githubLocalViewer,
+  githubOrigin,
+  githubTrackerRepository,
+  githubViewer,
 } from "./github-discovery.js";
-import {
-  createDetailPublisher,
-  githubRateLimitCoolingDown,
-  readGithubTickets,
-} from "./github-tickets.js";
-import { projectLocalApprovals } from "./approval-head.js";
+import { addGithubGateRoutes, verifyGithubGateIdentity } from "./github-gates.js";
 import {
   bindGithubIdentities,
   githubSnapshotFiles,
   projectGithubGates,
 } from "./github-snapshot.js";
-import { addGithubGateRoutes, verifyGithubGateIdentity } from "./github-gates.js";
-import { addWorkflowCustomisationRoutes } from "./customise-workflow.js";
+import {
+  createDetailPublisher,
+  githubRateLimitCoolingDown,
+  readGithubTickets,
+} from "./github-tickets.js";
+import { addHandoffAnswerRoute } from "./handoff-answers.js";
+import { nextStageChoice } from "./next-stage-choice.js";
+import { readStartIntent, readWorkItemPermission } from "./next-start.js";
+import { nextStartSettings } from "./next-start-settings.js";
+import { addProjectLanguageRoute } from "./project-language.js";
+import { addProjectPermissionRoute } from "./project-permissions.js";
+import { createNodeRepoFiles } from "./repo-files.js";
+import { createReviewEvidenceReader } from "./review-evidence.js";
+import { reviewRound } from "./review-round.js";
+import { addRoadmapRoute } from "./roadmap.js";
+import { itemSequence } from "./sequence-status.js";
+import { addSetupRoutes } from "./setup.js";
+import { measureSnapshot } from "./snapshot-metrics.js";
+import {
+  addStintHistoryRoute,
+  projectStintPermissions,
+  projectStintQuestions,
+  readStint,
+  recoverInterruptedStints,
+} from "./stint-history.js";
+import { addStintRoutes, type StintServerOptions } from "./stints.js";
+import { addWorkItemDiffRoute } from "./work-item-diff.js";
+import { createProjectFiles } from "./work-item-files.js";
 
 export { createNodeRepoFiles } from "./repo-files.js";
 export type { StintServerOptions } from "./stints.js";
@@ -480,6 +480,10 @@ export function createProjectServer(
       } catch {
         /* Keep the snapshot available if the intent is damaged. */
       }
+    }
+    readReviewEvidence(project, snapshot);
+    snapshot.warnings.push(...project.warnings);
+    for (const item of snapshot.workItems) {
       item.nextStageStart = nextStageChoice(
         item,
         snapshot.workflows,
@@ -487,7 +491,7 @@ export function createProjectServer(
         sequenceStints.filter((stint) => stint.workItem === item.slug),
       );
       item.sequence = itemSequence(item, snapshot, sequenceStints);
-      item.reviewRound = reviewRound(item, snapshot.workflows, sequenceStints);
+      item.reviewRound = reviewRound(item, snapshot.workflows);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
@@ -511,7 +515,7 @@ export function createProjectServer(
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
-        item.binding === "live" &&
+        item.binding !== "reconnecting" &&
         !hasPermissionBinding(item.stintId, item.requestId, item.attemptId)
       )
         item.binding = "reconnecting";
@@ -948,8 +952,7 @@ export function createProjectServer(
       );
       item.sequence = itemSequence(item, snapshot, ordered);
     }
-    if (reviewChanged)
-      item.reviewRound = reviewRound(item, snapshot.workflows, [...history.values()]);
+    if (reviewChanged) item.reviewRound = reviewRound(item, snapshot.workflows);
     if (
       !before ||
       !entry ||

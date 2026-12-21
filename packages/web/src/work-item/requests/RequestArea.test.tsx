@@ -49,11 +49,13 @@ test.each(["question", "plan"] as const)(
     expect(area.parentElement?.parentElement).toHaveClass("flex", "flex-col", "min-h-0", "flex-1");
     expect(area).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
     expect(area.firstElementChild).toHaveClass("shrink-0");
-    expect(attachment).toHaveClass("shrink-0");
     if (kind === "question") {
+      expect(attachment).toHaveClass("shrink-0");
       expect(attachment).toHaveClass("min-h-0", "max-h-full", "mb-0");
       expect(dock.closest("[data-composer-banner-surface]")).toHaveClass("min-h-0");
       expect(dock.querySelector("form")).toHaveClass("min-h-0", "flex-1");
+    } else {
+      expect(attachment).toHaveClass("flex-1");
     }
     expect(area.nextElementSibling).toHaveClass("shrink-0");
     expect(dock.querySelector("[data-request-scroll]")).not.toContainElement(
@@ -94,6 +96,62 @@ test("plan size is retained per request and new plans start expanded", async () 
     "false",
   );
   view.unmount();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+test("plan revisions stay with the selected request and leave the reply draft intact", async () => {
+  const active = {
+    ...recoveryStint("resumed"),
+    events: [claudePlan, { ...claudePlan, requestId: "second" }],
+  };
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  const view = render(<Board snapshot={recoverySnapshot(active)} />);
+  const reply = screen.getByRole("textbox", { name: "Reply to the agent" });
+  await user.type(reply, "Reply draft");
+  const dock = within(screen.getByRole("region", { name: "Your attention" }));
+  const revise = async () => {
+    await user.click(dock.getByRole("button", { name: "Revise" }));
+    return dock.getByRole("textbox");
+  };
+  await user.type(await revise(), "First plan");
+  await user.click(dock.getByRole("button", { name: "Next request" }));
+  expect(await revise()).toHaveValue("");
+  await user.click(dock.getByRole("button", { name: "Previous request" }));
+  expect(await revise()).toHaveValue("First plan");
+  expect(reply).toHaveValue("Reply draft");
+  view.unmount();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+test("opening the stage card replaces the permission actions and allows returning to them", async () => {
+  const active = {
+    ...recoveryStint("resumed"),
+    waiting: true,
+    events: [recoveryPermission("live")],
+  };
+  const snapshot = recoverySnapshot(active);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(
+        JSON.stringify({ proposals: [], blockers: ["permission-pending"], unresolved: null }),
+      ),
+    );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const area = screen.getByRole("region", { name: "Requests" });
+  expect(within(area).getByRole("region", { name: "Your attention" })).toBeVisible();
+  expect(within(area).queryByRole("button", { name: /Do gate/ })).toBeNull();
+  await userEvent.click(within(area).getByRole("button", { name: "Next request" }));
+  expect(area.querySelectorAll("[data-request-actions]")).toHaveLength(1);
+  expect(within(area).queryByRole("button", { name: /^Approve$/ })).toBeNull();
+  await userEvent.setup().click(within(area).getByRole("button", { name: "Previous request" }));
+  expect(within(area).getByRole("button", { name: /^Approve$/ })).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
@@ -233,7 +291,7 @@ test("keyboard shortcuts wait for the oldest permission before answering the nex
   window.history.replaceState(null, "", "/");
 });
 
-test("a permission is answered in the timeline and leaves one decision in the conversation", () => {
+test("a permission is answered in the dock and leaves one decision in the conversation", () => {
   const request = recoveryPermission("live");
   const active = { ...recoveryStint("resumed"), waiting: false, events: [request] };
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
@@ -245,7 +303,7 @@ test("a permission is answered in the timeline and leaves one decision in the co
   expect(timelineRequest).toHaveTextContent("Waiting for approval");
   expect(within(conversation).queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
-  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(within(area).getByRole("button", { name: "Approve" })).toBeVisible();
   const answered = {
     ...active,
     events: [
@@ -502,12 +560,19 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   const area = screen.getByRole("region", { name: "Requests" });
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
-  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(within(area).getByRole("button", { name: "Next request" })).toBeEnabled();
+  expect(within(area).getByRole("status", { name: /1.*3/ })).toBeVisible();
+  expect(within(area).getByRole("button", { name: "Previous request" })).toBeDisabled();
+  await user.click(within(area).getByRole("button", { name: "Next request" }));
+  expect(within(area).getByRole("status", { name: /2.*3/ })).toBeVisible();
+  expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
+  await user.click(within(area).getByRole("button", { name: "Previous request" }));
   const panel = document.querySelector<HTMLElement>("[data-permission-panel]");
   if (!panel) throw new Error("Missing permission panel");
-  await user.click(within(panel).getByRole("button", { name: "Approve" }));
-  expect(await within(panel).findByRole("alert")).toHaveTextContent("Try again");
-  expect(within(panel).getByRole("button", { name: "Approve" })).toBeEnabled();
+  const dock = within(panel);
+  await user.click(dock.getByRole("button", { name: "Approve" }));
+  expect(await dock.findByRole("alert")).toHaveTextContent("Try again");
+  expect(dock.getByRole("button", { name: "Approve" })).toBeEnabled();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
@@ -535,8 +600,9 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   if (!waitingItem) throw new Error("Missing waiting item");
   await user.click(within(waitingItem).getByRole("button", { name: /Recovery/ }));
   const area = await screen.findByRole("region", { name: "Requests" });
+  expect(screen.getByText(/Codex is waiting for your reply/)).toBeVisible();
+  expect(screen.getByText("Request 3 of 3")).toBeVisible();
   expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
@@ -553,7 +619,7 @@ test("recovered permission stays visible and disabled until its live binding ret
   const user = userEvent.setup();
   const view = render(<Board snapshot={snapshot} />);
   const dock = screen.getByRole("region", { name: "Requests" });
-  expect(within(dock).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(within(dock).getByRole("button", { name: "Approve" })).toBeVisible();
   const approve = screen.getByRole("button", { name: "Approve" });
   const decline = screen.getByRole("button", { name: "Decline" });
   expect(approve).toHaveAttribute("aria-disabled", "true");
@@ -908,7 +974,7 @@ test("question Other uses the composer without overwriting a queued reply draft"
   window.history.replaceState(null, "", "/");
 });
 
-test("only the expanded close card requests a preview", async () => {
+test("only the visible gate loads its preview before approval", async () => {
   const snapshot = recoverySnapshot({ ...recoveryStint("resumed"), waiting: true });
   const item = snapshot.workItems[0];
   snapshot.workItems = [
@@ -928,9 +994,9 @@ test("only the expanded close card requests a preview", async () => {
     );
   window.history.replaceState(null, "", `/?view=pipeline&item=${item.slug}`);
   const view = render(<Board snapshot={snapshot} />);
-  const bar = await screen.findByRole("button", { name: /is ready for your approval/ });
+  const bar = await screen.findByRole("button", { name: /Do gate/ });
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
-    0,
+    1,
   );
   await userEvent.setup().click(bar);
   await waitFor(() =>
@@ -945,7 +1011,7 @@ test("only the expanded close card requests a preview", async () => {
   window.history.replaceState(null, "", "/");
 });
 
-test("a stage banner joins the question and puts the pager in its actions", async () => {
+test("a question takes priority and switches to the gate without submitting", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     new Response(JSON.stringify({ proposals: [], blockers: [], unresolved: null })),
   );
@@ -980,15 +1046,8 @@ test("a stage banner joins the question and puts the pager in its actions", asyn
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const question = screen.getByRole("radio", { name: "A" });
-  const approval = screen.getByRole("button", { name: "Approve and move to Spec" });
   expect(question).toBeVisible();
-  expect(approval).toBeVisible();
-  const stage = approval.closest("[data-composer-banner-surface]");
-  const questionBanner = question.closest("[data-composer-banner-surface]");
-  if (!stage || !questionBanner) throw new Error("Missing attached banners");
-  expect(
-    stage.compareDocumentPosition(questionBanner) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Approve and move to Spec" })).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Next request" }));
   const actions = screen
     .getByRole("button", { name: "Previous request" })
@@ -996,7 +1055,8 @@ test("a stage banner joins the question and puts the pager in its actions", asyn
   expect(actions).toContainElement(
     await screen.findByRole("button", { name: "Approve and move to Spec" }),
   );
-  expect(actions).toHaveTextContent("Request 2 of 2");
+  expect(actions).toHaveTextContent("Request 2 of 3");
+  expect(question).not.toBeInTheDocument();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -1044,7 +1104,7 @@ test("a question and pending plan keep Submit and Stop available together", asyn
   window.history.replaceState(null, "", "/");
 });
 
-test("handoff permission is inline with secondary options and a durable answer", async () => {
+test("a handoff permission exposes secondary options and advances to the gate on success", async () => {
   const request = {
     ...recoveryPermission("live"),
     options: [
@@ -1074,7 +1134,7 @@ test("handoff permission is inline with secondary options and a durable answer",
   );
   expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeDisabled();
   // The answer stays visible in the panel until the snapshot settles the request.
-  await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent(/Allow once/));
+  await waitFor(() => expect(within(panel).getByText(/Answered/)).toHaveTextContent(/Allow once/));
   expect(within(panel).queryByRole("button", { name: "Approve" })).toBeNull();
   view.unmount();
   fetcher.mockRestore();
@@ -1164,15 +1224,15 @@ test("timeline permission exposes the full command and tool fallback", async () 
   window.history.replaceState(null, "", "/");
 });
 
-test("non-plan permissions stay out of the request dock", () => {
+test("non-plan permissions are in the request dock", () => {
   const request = recoveryPermission("live");
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(
     <Board snapshot={recoverySnapshot({ ...recoveryStint("resumed"), events: [request] })} />,
   );
   const area = screen.getByRole("region", { name: "Requests" });
-  expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(within(area).queryByRole("button", { name: "Next request" })).toBeNull();
+  expect(within(area).getByRole("button", { name: "Approve" })).toBeVisible();
+  expect(within(area).getByRole("status", { name: "Request 1 of 1" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   view.unmount();
   window.history.replaceState(null, "", "/");
@@ -1201,7 +1261,7 @@ test("a start-failed sequence shows one recovery banner", () => {
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const area = screen.getByRole("region", { name: "Requests" });
-  expect(within(area).getAllByRole("status")).toHaveLength(1);
+  expect(area.querySelectorAll("[data-composer-banner-surface]")).toHaveLength(1);
   expect(within(area).getByText("Ticket 03 could not start.")).toBeVisible();
   expect(within(area).getByRole("button", { name: "Retry" })).toBeVisible();
   expect(within(area).queryByText("Ticket sequence paused")).toBeNull();

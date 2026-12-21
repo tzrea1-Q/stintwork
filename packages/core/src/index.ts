@@ -1,126 +1,148 @@
 // SPDX-License-Identifier: Apache-2.0
-export { githubWorkflowPath } from "./github-workflow-path.js";
+
 export {
-  githubEvidenceJson,
-  githubEvidenceJsonV2,
-  githubEvidenceJsonV3,
-  githubEvidenceDigestV2,
-  githubEvidenceDigestV3,
-  githubEvidenceDigest,
-  type GithubEvidenceInput,
-} from "./github-evidence.js";
-export { type RiskyPath, isRiskyPaths } from "./stints.js";
-export { riskyPathAccepted } from "./review-evidence.js";
-export {
-  coreTextEnglish,
-  coreText,
-  coreTextWire,
-  readCoreTextWire,
-  coreTextFields,
-  CoreTextError,
-  errorText,
   type CoreText,
-  isCoreTextMessage,
+  CoreTextError,
   type CoreTextMessage,
+  coreText,
+  coreTextEnglish,
+  coreTextFields,
+  coreTextWire,
+  errorText,
+  isCoreTextMessage,
+  readCoreTextWire,
 } from "./core-text.js";
 export {
   deriveWorkItemSlug,
   prepareWorkItemCreation,
   type WorkItemCreation,
 } from "./create-work-item.js";
+export {
+  type GithubEvidenceInput,
+  githubEvidenceDigest,
+  githubEvidenceDigestV2,
+  githubEvidenceDigestV3,
+  githubEvidenceJson,
+  githubEvidenceJsonV2,
+  githubEvidenceJsonV3,
+} from "./github-evidence.js";
+export { githubWorkflowPath } from "./github-workflow-path.js";
+export { riskyPathAccepted } from "./review-evidence.js";
+export { isRiskyPaths, type RiskyPath } from "./stints.js";
 export type Health = {
   ok: true;
   repo: string;
 };
+export type {
+  AgentAvailability,
+  AgentCapabilityProfile,
+  AgentPermissionOption,
+  AgentPreparationProgress,
+  AgentProfile,
+  AgentSelection,
+  AgentSkillLocation,
+} from "./agents.js";
+export { agentUnavailable } from "./agents.js";
 export {
-  isFindingContent,
-  isReviewFindings,
+  type AttentionItem,
+  type AttentionItemSource,
+  type CheckpointWarningAttentionItem,
+  deriveAttentionItems,
+  type GateAttentionItem,
+  type HandoffUnresolvedAttentionItem,
+  type LoginRequiredAttentionItem,
+  type PermissionAttentionItem,
+  type StaleApprovalAttentionItem,
+} from "./attention.js";
+export {
+  type Brief,
+  type BriefHandoff,
+  type BriefInput,
+  type BriefPointer,
+  briefAvailability,
+  compileBrief,
+  formatBlockers,
+  type Language,
+  languageInstruction,
+  stageCloseInstruction,
+} from "./brief.js";
+export { bundledWorkflowYaml as builtInWorkflowYaml } from "./bundled-workflows.js";
+export {
+  type CheckExecution,
+  type CheckLiveMessage,
+  type CheckResult,
+  type CheckStatus,
+  isCheckExecution,
+  latestCheckResults,
+  type WorkItemChecks,
+} from "./checks.js";
+export {
+  type DeveloperNote,
+  hasUnresolvedHandoff,
+  pendingDeveloperNotes,
+  stageUnresolvedHandoff,
+} from "./developer-notes.js";
+export {
   type FindingAxis,
   type FindingSeverity,
+  isFindingContent,
+  isReviewFindings,
   type ReviewFinding,
   type ReviewFindings,
 } from "./findings.js";
+export { firstStintWorkflow } from "./first-stint-workflow.js";
+export { type GateCondition, githubTicketsDependencyReady } from "./gate-output.js";
 export {
-  readProjectConfig,
-  defaultCheckCommands,
-  type CheckCommand,
-  type ProjectConfig,
-} from "./project-config.js";
-export {
-  isCheckExecution,
-  latestCheckResults,
-  type CheckStatus,
-  type CheckResult,
-  type CheckExecution,
-  type CheckLiveMessage,
-  type WorkItemChecks,
-} from "./checks.js";
-export type {
-  AgentAvailability,
-  AgentSelection,
-  AgentPreparationProgress,
-  AgentCapabilityProfile,
-  AgentPermissionOption,
-  AgentProfile,
-  AgentSkillLocation,
-} from "./agents.js";
+  approvalReopenState,
+  type GateRecord,
+  type GateWorkItem,
+  gateReadiness,
+  gateStints,
+  gateUnresolvedItems,
+  githubGateIncludesTickets,
+  workflowGate,
+} from "./gates.js";
+export { unifiedLineDiff } from "./line-diff.js";
 export {
   deriveMemoryProposals,
   isProjectMemoryPath,
   type MemoryProposalAttentionItem,
 } from "./memory-proposals.js";
 export {
-  parseReviewDecisions,
-  recordReviewDecision,
-  type ReviewDecision,
-} from "./review-decisions.js";
-export { parseReviewDeveloperNotes, recordReviewDeveloperNote } from "./review-decisions.js";
-export { agentUnavailable } from "./agents.js";
-export {
   defaultPermissionLevel,
   isPermissionLevel,
+  type PermissionLevel,
   permissionLevels,
-  permissionPolicy,
   permissionPaths,
   permissionPlan,
   permissionPlanDetails,
+  permissionPolicy,
   projectPermissionLevel,
   updateProjectPermissionLevel,
-  type PermissionLevel,
 } from "./permission-levels.js";
-export { stageAgent, workflowStageAgent } from "./stage-agent.js";
+export { indexProject, type ProjectSnapshot } from "./project.js";
 export {
-  deriveAttentionItems,
-  type AttentionItem,
-  type AttentionItemSource,
-  type PermissionAttentionItem,
-  type LoginRequiredAttentionItem,
-  type HandoffUnresolvedAttentionItem,
-  type CheckpointWarningAttentionItem,
-  type GateAttentionItem,
-  type StaleApprovalAttentionItem,
-} from "./attention.js";
+  type CheckCommand,
+  defaultCheckCommands,
+  type ProjectConfig,
+  readProjectConfig,
+} from "./project-config.js";
+export * from "./pull-requests.js";
+export { questionContent } from "./question-answers.js";
 export {
-  hasUnresolvedHandoff,
-  stageUnresolvedHandoff,
-  pendingDeveloperNotes,
-  type DeveloperNote,
-} from "./developer-notes.js";
+  parseReviewDecisions,
+  parseReviewDeveloperNotes,
+  type ReviewDecision,
+  recordReviewDecision,
+  recordReviewDeveloperNote,
+} from "./review-decisions.js";
 export {
-  gateReadiness,
-  gateStints,
-  gateUnresolvedItems,
-  githubGateIncludesTickets,
-  workflowGate,
-  type GateRecord,
-  type GateWorkItem,
-} from "./gates.js";
-export { githubTicketsDependencyReady, type GateCondition } from "./gate-output.js";
-export {
+  configuredChecks,
+  type EvidenceContext,
   evidenceStale,
   failedChecksApproval,
+  failedChecksForApproval,
   latestReviewStint,
-  type EvidenceContext,
   type ReviewGateCondition,
 } from "./review-evidence.js";
 export type {
@@ -129,7 +151,73 @@ export type {
   StintToolFields,
   StintToolUpdate,
 } from "./rich-stint-events.js";
-
+export { assignMilestones, type Milestone, parseRoadmap } from "./roadmap.js";
+export { editRoadmap, type RoadmapChange, serializeRoadmap } from "./roadmap-editing.js";
+export { type SequenceStatus, sequenceStatus } from "./sequence-status.js";
+export { detectSetup, type SetupReport } from "./setup.js";
+export {
+  planSetup,
+  type SetupChange,
+  type SetupCheckId,
+  type SetupPlan,
+  setupPaths,
+} from "./setup-plan.js";
+export {
+  type AgentSkillAvailability,
+  knownSkillLocation,
+  type StageSkillAvailability,
+  skillAvailability,
+} from "./skill-availability.js";
+export { stageAgent, workflowStageAgent } from "./stage-agent.js";
+export {
+  type MergeRecord,
+  readWorkflow,
+  resolveStages,
+  type StagedIndex,
+  type StagedWorkItem,
+  type StageRecords,
+  workflowMerge,
+} from "./stages.js";
+export type { StartIntent } from "./start-intent.js";
+export { pendingStintPermissions } from "./stint-permissions.js";
+export { pendingStintQuestions } from "./stint-questions.js";
+export {
+  type StintSetting,
+  type StintSettings,
+  settingOption,
+  stintConfigOptions,
+  stintSettings,
+} from "./stint-settings.js";
+export {
+  applyStintLogEntry,
+  type CheckpointWarning,
+  foldStintLog,
+  indexStints,
+  isBriefHandoff,
+  isCheckpointWarnings,
+  isStintEvent,
+  isStintLogEntry,
+  mergeStintEvent,
+  reconstructReplies,
+  type Stint,
+  type StintEvent,
+  type StintLaunch,
+  type StintLiveMessage,
+  type StintLogEntry,
+  type StintLogEvent,
+  type StintPhase,
+  type StintProcessAttempt,
+  type StintProgress,
+  type StintRecovery,
+  type StintRecoveryData,
+  type StintRecoveryEntry,
+  type StintStatus,
+  type StintSummary,
+  summarizeStint,
+} from "./stints.js";
+export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
+export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+export { composeWorkItemFiles } from "./work-item-files.js";
 export {
   createMemoryRepoFiles,
   indexWorkItems,
@@ -141,104 +229,16 @@ export {
   type WorkItem,
   type WorkItemIndex,
 } from "./work-items.js";
-
-export {
-  readWorkflow,
-  resolveStages,
-  workflowMerge,
-  type StageRecords,
-  type StagedIndex,
-  type StagedWorkItem,
-  type MergeRecord,
-} from "./stages.js";
 export {
   type BoardColumn,
   builtInWorkflows,
+  type GateKind,
   loadWorkflows,
   parseWorkflowDefinition,
-  type GateKind,
-  type WorkflowDefinitions,
-  type WorkflowIndex,
   type StageId,
   type WorkflowDefinition,
+  type WorkflowDefinitions,
   type WorkflowId,
+  type WorkflowIndex,
   type WorkflowStage,
 } from "./workflows.js";
-export { assignMilestones, parseRoadmap, type Milestone } from "./roadmap.js";
-export { editRoadmap, serializeRoadmap, type RoadmapChange } from "./roadmap-editing.js";
-export { detectSetup, type SetupReport } from "./setup.js";
-export { unifiedLineDiff } from "./line-diff.js";
-export {
-  planSetup,
-  setupPaths,
-  type SetupChange,
-  type SetupCheckId,
-  type SetupPlan,
-} from "./setup-plan.js";
-export {
-  skillAvailability,
-  knownSkillLocation,
-  type StageSkillAvailability,
-  type AgentSkillAvailability,
-} from "./skill-availability.js";
-export { indexProject, type ProjectSnapshot } from "./project.js";
-export { composeWorkItemFiles } from "./work-item-files.js";
-export { firstStintWorkflow } from "./first-stint-workflow.js";
-export { bundledWorkflowYaml as builtInWorkflowYaml } from "./bundled-workflows.js";
-export {
-  applyStintLogEntry,
-  foldStintLog,
-  indexStints,
-  isBriefHandoff,
-  isStintEvent,
-  isStintLogEntry,
-  isCheckpointWarnings,
-  mergeStintEvent,
-  reconstructReplies,
-  summarizeStint,
-  type Stint,
-  type StintEvent,
-  type StintLogEvent,
-  type StintLiveMessage,
-  type StintLogEntry,
-  type StintStatus,
-  type StintSummary,
-  type StintLaunch,
-  type StintProcessAttempt,
-  type StintProgress,
-  type StintPhase,
-  type StintRecovery,
-  type StintRecoveryEntry,
-  type StintRecoveryData,
-  type CheckpointWarning,
-} from "./stints.js";
-export {
-  type Brief,
-  type BriefHandoff,
-  type BriefInput,
-  type BriefPointer,
-  briefAvailability,
-  formatBlockers,
-  compileBrief,
-} from "./brief.js";
-export * from "./pull-requests.js";
-
-export { pendingStintPermissions } from "./stint-permissions.js";
-export { approvalReopenState } from "./gates.js";
-
-export { languageInstruction, stageCloseInstruction, type Language } from "./brief.js";
-export {
-  stintSettings,
-  stintConfigOptions,
-  settingOption,
-  type StintSetting,
-  type StintSettings,
-} from "./stint-settings.js";
-export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
-export { questionContent } from "./question-answers.js";
-export { pendingStintQuestions } from "./stint-questions.js";
-
-export type { StartIntent } from "./start-intent.js";
-export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
-
-export { sequenceStatus, type SequenceStatus } from "./sequence-status.js";

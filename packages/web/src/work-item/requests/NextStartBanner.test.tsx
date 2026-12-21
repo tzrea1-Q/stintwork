@@ -47,6 +47,20 @@ test.each([en, zhCN])("starting is quiet and hides when its stint appears", (t) 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+test("a folded preparation failure keeps the reason and retry in reach", () => {
+  const item = {
+    ...state.item,
+    stints: [{ id: "attempt", status: "preparation-failed" } as never],
+    nextStart: { ...intent, state: "failed" as const, lastFailure: { code: "preparation-failed" } },
+  };
+  const view = render(<NextStartBanner state={{ ...state, item }} />);
+  expect(screen.getByText(en.conversation.nextStart.preparationFailed)).toBeVisible();
+  expect(screen.getByRole("button", { name: en.conversation.nextStart.retry })).toBeEnabled();
+  const nextStart = { ...item.nextStart, state: "uncertain" as const };
+  view.rerender(<NextStartBanner state={{ ...state, item: { ...item, nextStart } }} />);
+  expect(screen.getByText(en.conversation.nextStart.uncertain)).toBeVisible();
+});
+
 test.each([en, zhCN])("a moved checkpoint explains the manual Review and offers no retry", (t) => {
   const item = {
     ...state.item,
@@ -100,50 +114,81 @@ test("uncertain retry shows the server refusal and succeeds on retry", async () 
   expect(screen.getByText(en.conversation.nextStart.starting("Spec", "Codex"))).toBeVisible();
 });
 
-test.each([en, zhCN])("prepares only after confirmation and follows the snapshot", async (t) => {
-  const preparation = {
-    agent: "codex",
-    source: "bundled",
-    reason: "missing",
-    phase: "selected",
-    adapterVersion: "2.1.1",
-    downloadBytes: 136113744,
-  };
-  const fetcher = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ code: "agent-not-prepared", preparation }), { status: 409 }),
-    )
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ code: "preparation-failed" }), { status: 409 }),
-    )
-    .mockResolvedValueOnce(new Response("{}", { status: 202 }));
-  const item = {
-    ...state.item,
-    nextStart: { ...intent, state: "failed" as const, lastFailure: { code: "agent-not-prepared" } },
-  };
-  const user = userEvent.setup();
-  const view = render(<NextStartBanner state={{ ...state, item, t }} />);
-  await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
-  expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string)).toEqual({});
-  expect(
-    await screen.findByText(`${t.stints.preparation.source}: ${t.stints.preparation.bundled}`),
-  ).toBeVisible();
-  expect(screen.getByRole("button", { name: t.stints.preparation.confirm })).toHaveFocus();
-  expect(screen.getByText(/2\.1\.1/)).toBeVisible();
-  expect(screen.getByText(t.stints.preparation.bundledNotice(136))).toBeVisible();
-  await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
-  expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual({
-    confirm: true,
-    preparation,
-  });
-  expect(await screen.findByRole("alert")).toHaveTextContent(t.conversation.nextStart.retryFailed);
-  await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
-  view.rerender(<NextStartBanner state={{ ...state, t, item: { ...item, nextStart: intent } }} />);
-  expect(
-    screen.getByText(t.conversation.nextStart.starting(t === en ? "Spec" : "规格", "Codex")),
-  ).toBeVisible();
-});
+test.each([
+  [en, false],
+  [zhCN, false],
+  [en, true],
+  [zhCN, true],
+] as const)(
+  "prepares only after confirmation and follows the snapshot (case %#)",
+  async (t, paused) => {
+    const preparation = {
+      agent: "codex",
+      source: "bundled",
+      reason: "missing",
+      phase: "selected",
+      adapterVersion: "2.1.1",
+      downloadBytes: 136113744,
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "agent-not-prepared", preparation }), { status: 409 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "preparation-failed" }), { status: 409 }),
+      )
+      .mockResolvedValueOnce(new Response("{}", { status: 202 }));
+    const item = {
+      ...state.item,
+      nextStart: {
+        ...intent,
+        state: "failed" as const,
+        lastFailure: { code: "agent-not-prepared" },
+      },
+      sequence: paused
+        ? {
+            state: "paused" as const,
+            reason: "start-failed" as const,
+            ticket: 1,
+            failure: "agent-not-prepared",
+          }
+        : undefined,
+    };
+    const user = userEvent.setup();
+    const view = render(<NextStartBanner state={{ ...state, item, t }} />);
+    await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
+    expect(fetcher.mock.calls[0][0]).toBe(
+      `/api/work-items/first/${paused ? "sequence/resume" : "next-start/retry"}`,
+    );
+    expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string)).toEqual({});
+    expect(
+      await screen.findByText(`${t.stints.preparation.source}: ${t.stints.preparation.bundled}`),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: t.stints.preparation.confirm })).toHaveFocus();
+    expect(screen.getByText(/2\.1\.1/)).toBeVisible();
+    expect(screen.getByText(t.stints.preparation.bundledNotice(136))).toBeVisible();
+    await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
+    expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual({
+      confirm: true,
+      preparation,
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t.conversation.nextStart.retryFailed,
+    );
+    const other = t === en ? zhCN : en;
+    view.rerender(<NextStartBanner state={{ ...state, item, t: other }} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(other.conversation.nextStart.retryFailed);
+    view.rerender(<NextStartBanner state={{ ...state, item, t }} />);
+    await user.click(screen.getByRole("button", { name: t.stints.preparation.confirm }));
+    view.rerender(
+      <NextStartBanner state={{ ...state, t, item: { ...item, nextStart: intent } }} />,
+    );
+    expect(
+      screen.getByText(t.conversation.nextStart.starting(t === en ? "Spec" : "规格", "Codex")),
+    ).toBeVisible();
+  },
+);
 
 test("shows the installed adapter download notice", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -175,7 +220,12 @@ test("the work item footer shows a failed start without an active stint", async 
   item.stage = "spec";
   item.column = "spec";
   item.activeStint = null;
-  item.nextStart = { ...intent, state: "failed", lastFailure: { code: "start-failed" } };
+  item.nextStart = {
+    ...intent,
+    workItem: item.slug,
+    state: "failed",
+    lastFailure: { code: "start-failed" },
+  };
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const fetcher = vi
     .spyOn(globalThis, "fetch")

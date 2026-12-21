@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtInWorkflows, summarizeStint } from "@stintwork/core";
+import { builtInWorkflows, deriveAttentionItems, summarizeStint } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { missingEvidence } from "../HandoffCard";
 import { en } from "../i18n/en";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { conversationSegments, segmentLabel } from "./Conversation";
+import { FixProgress, ReviewReport, reviewRounds } from "./timeline/ReviewRounds";
 import type { DrawerState } from "./useDrawerState";
 
 test("segments sort oldest first and merge the live stint by id", () => {
@@ -71,10 +72,15 @@ test.each([
     window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
     const view = render(<Board snapshot={snapshot} />);
     const main = screen.getByRole("main", { name: item.title });
-    expect(within(main).getByText("Shipped")).toBeVisible();
-    expect(within(main).getByText(expected, { exact: false })).toBeVisible();
     expect(
-      within(main).getByText(expected, { exact: false }).querySelector("time"),
+      within(main).getByRole("button", { name: /Ship.*Merged.*Shipped/, expanded: false }),
+    ).toBeVisible();
+    expect(within(main).getByText(expected, { exact: false })).toBeVisible();
+    await (await import("@testing-library/user-event")).default
+      .setup()
+      .click(within(main).getByRole("button", { name: /Ship.*Merged.*Shipped/ }));
+    expect(
+      within(main).getByRole("region", { name: "Conversation" }).querySelector("time"),
     ).toHaveAttribute("datetime", "2026-10-26T11:00:00Z");
     expect(within(main).queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
     expect(within(main).queryByRole("button", { name: /Start .* stint/ })).not.toBeInTheDocument();
@@ -184,15 +190,15 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   const segment = conversation.querySelector(":scope > div > ol > li") as HTMLElement;
   expect(within(segment).getByRole("heading", { level: 3, name: /Codex/ })).toBeInTheDocument();
   expect(within(segment).getByRole("button", { name: /Codex/ })).toBeVisible();
-  expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
   const user = (await import("@testing-library/user-event")).default.setup();
   await user.click(within(segment).getByRole("button", { name: /Codex/ }));
+  expect(segment.querySelector("time")).toHaveAttribute("datetime", ended.startedAt);
   expect(segment).toHaveTextContent("finished");
   expect(within(segment).queryByRole("status", { name: "Stint" })).not.toBeInTheDocument();
   expect(await within(segment).findByText("Stint resumed after server restart")).toBeVisible();
-  expect(within(segment).getByText("Recovery details").closest("details")).not.toHaveAttribute(
-    "open",
-  );
+  expect(
+    within(segment).getByText(en.stints.recovery.states.resumed).closest("details"),
+  ).not.toHaveAttribute("open");
   view.rerender(<Board snapshot={structuredClone(snapshot)} />);
   await waitFor(() =>
     expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/api/stints/"))).toHaveLength(
@@ -377,7 +383,7 @@ test("inspection sheet closes with Escape and returns focus to its header toggle
   vi.unstubAllGlobals();
 });
 
-test("approved stages remain visible in the timeline", async () => {
+test("a passed Quick visit folds before Review's first stint and expands by keyboard", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
@@ -402,12 +408,20 @@ test("approved stages remain visible in the timeline", async () => {
   snapshot.workItems[0].stages.do = {
     approved: { by: "Developer", at: "2026-10-26T12:00:00Z", commit: "abc" },
   };
+  snapshot.attentionItems = deriveAttentionItems(snapshot);
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(new Response(JSON.stringify({ stint })));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  expect(screen.queryByText(en.needsYou.developerNote)).toBeNull();
+  const row = screen.getByRole("button", { name: /Do.*1 stint.*Passed/, expanded: false });
+  expect(screen.queryByText(/Approved Do → Review/)).toBeNull();
+  row.focus();
+  const user = (await import("@testing-library/user-event")).default.setup();
+  await user.keyboard("{Enter}");
   expect(await screen.findByText(/Approved Do → Review/)).toBeVisible();
+  expect(row).toHaveFocus();
   expect(screen.getByRole("heading", { name: /^Review$/ })).toHaveClass(
     "text-base",
     "before:bg-border",
@@ -419,13 +433,56 @@ test("approved stages remain visible in the timeline", async () => {
   );
   expect(screen.getByText(en.conversation.stageOutput.review)).toBeVisible();
   expect(screen.getByText("Developer", { exact: false })).toBeVisible();
+  await user.keyboard(" ");
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(row).toHaveFocus();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
 });
 
+test("a reopen invalidates downstream gates without borrowing today's ticket counts", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { createMemoryRepoFiles, indexProject } = await import("@stintwork/core");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const [item] = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/first/spec.md": "# First",
+      ".scratch/first/issues/01-one.md": "# One\nStatus: resolved\nBlocked by: none",
+      ".scratch/first/workflow.yaml": `workflow: feature
+stage: implement
+stages:
+  spec:
+    approved: { by: Dev, at: 2026-10-01, commit: first }
+  tickets:
+    approved: { by: Dev, at: 2026-10-02, commit: second, ticketCounts: { total: 2, resolved: 0 } }
+  implement:
+    approved: { by: Dev, at: 2026-10-03, commit: third }
+    reopened: { by: Dev, at: 2026-10-05, commit: fifth }
+  review:
+    approved: { by: Dev, at: 2026-10-04, commit: fourth }
+`,
+    }),
+    { name: "Fixture" },
+  ).workItems;
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  const history = within(screen.getByRole("region", { name: "Conversation" }));
+  expect(history.getByRole("button", { name: /Spec.*Spec produced.*Passed/ })).toBeVisible();
+  expect(history.getByRole("button", { name: /Tickets.*2 tickets created.*Passed/ })).toBeVisible();
+  const old = history.getByRole("button", {
+    name: /Implement.*Ticket count unavailable.*Stale approval/,
+  });
+  expect(history.getByRole("button", { name: /Review.*Stale approval/ })).toBeVisible();
+  expect(history.getByRole("heading", { name: "Implement" })).toBeVisible();
+  await userEvent.setup().click(old);
+  expect(history.getByText("third")).toBeVisible();
+  expect(history.getAllByText(en.conversation.visit.noHistory).length).toBeGreaterThan(0);
+  view.unmount();
+});
+
 test("follows growth and anchors a disclosure until navigation returns to the end", async () => {
-  const { act, fireEvent, render, screen } = await import("@testing-library/react");
+  const { act, fireEvent, render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
   const { recoverySnapshot } = await import("../recovery-test-fixtures");
@@ -500,7 +557,7 @@ test("follows growth and anchors a disclosure until navigation returns to the en
   expect(top).toBe(676);
   fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
   expect(top).toBe(716);
-  const summary = screen.getByText("Recovery details").closest("summary");
+  const summary = within(viewport).getByText(en.stints.recovery.states.resuming).closest("summary");
   if (!summary) throw new Error("Missing recovery disclosure");
   let summaryDocumentTop = top + 200;
   vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
@@ -569,9 +626,16 @@ test("memory decisions remain read-only in their originating stint", async () =>
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const history = screen.getByRole("region", { name: "Conversation" });
-  expect(await within(history).findByText("Accepted memory proposal GLOSSARY.md")).toBeVisible();
-  expect(within(history).getByText("Rejected memory proposal AGENTS.md")).toBeVisible();
-  expect(within(history).queryByRole("button", { name: /memory proposal/i })).toBeNull();
+  const accepted = within(history).getByRole("button", {
+    name: /Accepted memory proposal.*GLOSSARY.md/,
+    expanded: false,
+  });
+  expect(
+    within(history).getByRole("button", { name: /Rejected memory proposal.*AGENTS.md/ }),
+  ).toBeVisible();
+  await (await import("@testing-library/user-event")).default.setup().click(accepted);
+  expect(within(history).getByText(/Developer/)).toBeVisible();
+  expect(within(history).queryByRole("button", { name: /^(Accept|Reject)$/ })).toBeNull();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
@@ -727,6 +791,9 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
     expect(
       within(conversation).getByText(t.conversation.nextStart.cause(t === en ? "Clarify" : "澄清")),
     ).toBeVisible();
+    await (await import("@testing-library/user-event")).default
+      .setup()
+      .click(within(conversation).getByText(t.conversation.event.fallback));
     expect(
       within(conversation).getByText(t.conversation.nextStart.fallback("retired", "default")),
     ).toBeVisible();
@@ -817,6 +884,67 @@ test.each([en, (await import("../i18n/zh-CN")).zhCN])(
   },
 );
 
+test("only recorded links group Review stints within a visit, even across unrelated stints", () => {
+  const base = { ...summarizeStint(recoveryStint()), stage: "review", status: "finished" as const };
+  const cause = { stage: "review", commit: "same" };
+  const clean = { ...base, id: "first", findings: { commit: "same", findings: [] } };
+  const legacy = { ...clean, kind: "fix" as const, id: "legacy" };
+  const fix = {
+    ...legacy,
+    id: "auto",
+    cause: {
+      ...cause,
+      automaticFix: {
+        reviewStintId: clean.id,
+        reportCommit: "same",
+        reportDigest: "a".repeat(64),
+      },
+    },
+  };
+  const requested = { ...legacy, id: "requested", cause: { ...cause, reviewNote: "note" } };
+  const follow = (id: string, fixStintId: string) => ({
+    ...base,
+    id,
+    cause: { ...cause, reReview: { fixStintId } },
+  });
+  const missing = follow("missing", fix.id);
+  const retry = follow("retry", requested.id);
+  const visit = reviewRounds([clean, legacy, fix, missing, requested, retry], true);
+  expect(visit.rounds.map((round) => round.stints.map(({ id }) => id))).toEqual([
+    ["first", "auto", "missing"],
+    ["legacy"],
+    ["requested", "retry"],
+  ]);
+  expect(reviewRounds([clean, fix, missing, requested], true).latest).toBe(missing.id);
+  expect(reviewRounds([clean, fix], false).latest).toBeFalsy();
+  expect(reviewRounds([missing], true).rounds[0].stints).toEqual([missing]);
+});
+
+test("check progress stays with the requested fix identified by the re-review intent", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const fix = {
+    ...summarizeStint(recoveryStint()),
+    kind: "fix" as const,
+    id: "requested",
+    cause: { stage: "review", commit: "same", reviewNote: "note" },
+  };
+  const checkExecution = { id: "execution", endedAt: null as string | null };
+  const state = {
+    t: en,
+    item: {
+      nextStart: { startId: "execution", cause: { reReview: { fixStintId: fix.id } } },
+      checkExecution,
+    },
+  } as unknown as DrawerState;
+  const view = render(<FixProgress stint={fix} state={state} linked />);
+  expect(screen.getByRole("status")).toHaveTextContent(en.conversation.reviewRound.checking);
+  checkExecution.endedAt = "2026-10-26T12:00:00Z";
+  view.rerender(<FixProgress stint={fix} state={state} linked />);
+  expect(screen.getByText(en.conversation.reviewRound.checked)).toBeVisible();
+  view.rerender(<FixProgress stint={{ ...fix, id: "other" }} state={state} linked />);
+  expect(screen.getByText(en.conversation.reviewRound.checksUnknown)).toBeVisible();
+});
+
 test("a fix divider preserves the preceding Review report and shows the fix brief and handoff", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
@@ -830,7 +958,19 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
     endedAt: "2026-10-26T11:00:00Z",
     checkpointCommit: "abc",
   };
-  const review = { ...base, id: "review", findings: { commit: "abc", findings: [] } };
+  const review = {
+    ...base,
+    id: "review",
+    events: [
+      { type: "message" as const, id: "partial", collection: "findings" as const, text: "Part 1" },
+    ],
+    findings: {
+      commit: "abc",
+      findings: null,
+      error: "stint.findingsIncomplete",
+      errorDetail: "Connection lost",
+    },
+  };
   const fix = {
     ...base,
     id: "fix",
@@ -875,19 +1015,69 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
   expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
-  expect(within(conversation).getByText(/Tests · failed · Stale/)).toBeVisible();
-  expect(within(conversation).getByText("10 ms")).toBeVisible();
-  expect(within(conversation).getByText("failed")).toBeVisible();
-  expect(within(conversation).getByRole("link", { name: "Full output: Tests" })).toHaveAttribute(
-    "href",
-    expect.stringContaining("/checks/output?"),
+  const checks = within(conversation).getByRole("list", { name: "Latest checks" });
+  expect(checks).toHaveTextContent("Tests");
+  expect(checks).toHaveTextContent("Stale");
+  expect(checks).toHaveTextContent("abc");
+  expect(checks).toHaveTextContent("10 ms");
+  expect(checks).toHaveTextContent("Output excerpt");
+  expect(within(checks).getByRole("button", { name: "Command and output: Tests" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
+  const user = (await import("@testing-library/user-event")).default.setup();
+  expect(within(conversation).queryByText("Fix handoff text")).toBeNull();
+  await user.click(within(conversation).getByRole("button", { name: "Handoff" }));
   expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
-  expect((await within(conversation).findAllByText("Fix brief text")).length).toBeGreaterThan(0);
+  await user.click(
+    await within(conversation).findByRole("button", { name: en.conversation.fixBrief }),
+  );
+  expect(within(conversation).getByText("Fix brief text")).toBeVisible();
   expect(within(conversation).getAllByRole("region", { name: "Review findings" })).toHaveLength(1);
+  expect(within(conversation).queryByText("Part 1")).toBeNull();
+  await user.click(within(conversation).getByRole("button", { name: en.review.findings.rawReply }));
+  expect(within(conversation).getByText("Part 1")).toBeVisible();
+  expect(within(conversation).getByText("Connection lost")).toBeVisible();
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  ["Bad ", "format", "Partial ", "correction"],
+  ["Partial correction"],
+  ["Bad format with a longer correction"],
+])("an interrupted repair retains the original and the correction from %j", async (...raw) => {
+  const { render, screen } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const firstRawReply = "Bad format";
+  const stint = {
+    ...summarizeStint(recoveryStint()),
+    status: "finished" as const,
+    findings: {
+      commit: "abc",
+      findings: null,
+      error: "stint.findingsRepairFailed",
+      errorDetail: "Connection lost",
+      firstRawReply,
+      rawReply: firstRawReply,
+    },
+  };
+  render(
+    <ReviewReport
+      stint={stint}
+      state={{ t: en, item: recoverySnapshot().workItems[0] }}
+      current
+      references={new Map()}
+      raw={raw}
+    />,
+  );
+  expect(screen.getByText(en.conversation.reviewRound.unknown)).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: en.review.findings.rawReply }));
+  expect(screen.getByText(firstRawReply)).toBeVisible();
+  expect(screen.getByText(raw.length === 1 ? raw[0] : "Partial correction")).toBeVisible();
+  expect(screen.getByText("Connection lost")).toBeVisible();
 });
 
 test("the conversation records approval over failed checks", async () => {
@@ -922,6 +1112,11 @@ test("the conversation records approval over failed checks", async () => {
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  const row = conversation.getByRole("button", {
+    name: /Review.*Approved with failed checks/,
+    expanded: false,
+  });
+  await (await import("@testing-library/user-event")).default.setup().click(row);
   expect(conversation.getByText("Known failure")).toBeVisible();
   expect(conversation.getByText(/Test.*1234567/)).toBeVisible();
   view.unmount();

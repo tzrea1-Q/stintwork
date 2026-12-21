@@ -240,9 +240,22 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await page.goto(`/?view=pipeline&item=${item.slug}`);
           const area = page.getByRole("region", { name: t.conversation.requests });
-          if (await area.getByRole("button", { name: t.conversation.nextRequest }).count())
-            await area.getByRole("button", { name: t.conversation.nextRequest }).click();
-          if (status === "waiting" || status === "stopped") {
+          if (status === "waiting") {
+            await expect(
+              area.getByRole("status", { name: t.conversation.requestCount(1, 2) }),
+            ).toBeVisible();
+            const next = area.getByRole("button", { name: t.conversation.nextRequest });
+            await next.focus();
+            await page.keyboard.press("Enter");
+            const reply = page.locator("[data-composer-reply]");
+            await expect(reply).toBeFocused();
+            await reply.fill("Change request 原文");
+            const previous = area.getByRole("button", { name: t.conversation.previousRequest });
+            await previous.focus();
+            await page.keyboard.press("Enter");
+            await expect(reply).toHaveValue("Change request 原文");
+          }
+          if (status === "stopped") {
             await expect(
               area.getByRole("button", {
                 name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
@@ -293,9 +306,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 1024, 768, 390]) {
-    test(`question and close action remain visible together ${language} ${width}`, async ({
-      page,
-    }) => {
+    test(`the gate points back to a blocking question ${language} ${width}`, async ({ page }) => {
       const t = language === "en" ? en : zhCN;
       await page.setViewportSize({ width, height: 900 });
       await stubLanguagePreference(page);
@@ -332,15 +343,26 @@ for (const language of ["en", "zh-CN"] as const) {
       item.stints = [summarizeStint(stint)];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
       await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+      await page.route("**/api/work-items/*/close-stage", (route) =>
+        route.fulfill({
+          json: { blockers: ["question-pending"], proposals: [], unresolved: null },
+        }),
+      );
       await page.goto(`/?view=pipeline&item=${item.slug}`);
       const request = page.getByRole("region", { name: t.conversation.requests });
       await expect(request.getByRole("radio", { name: "A" })).toBeVisible();
       await expect(
-        page.getByRole("button", {
-          name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
-          exact: true,
-        }),
+        request.getByRole("status", { name: t.conversation.requestCount(1, 3) }),
       ).toBeVisible();
+      await request.getByRole("button", { name: t.conversation.nextRequest }).click();
+      await expect(request.getByText(t.conversation.closeStage.question)).toBeVisible();
+      await expect(
+        request.getByRole("button", {
+          name: t.conversation.closeStage.title(t.workflows.feature.stages.spec),
+        }),
+      ).toBeDisabled();
+      await request.getByRole("button", { name: t.conversation.closeStage.jump }).click();
+      await expect(request.getByRole("radio", { name: "A" })).toBeVisible();
       await assertLayout(page);
     });
   }

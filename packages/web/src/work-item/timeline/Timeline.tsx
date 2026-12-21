@@ -25,6 +25,7 @@ import { formatDuration } from "./duration";
 import { LiveThinking, WorkingRow } from "./LiveProgress";
 import { PendingPermissionStep } from "./PendingPermissionStep";
 import { deriveTimelineRows, type TimelineRow } from "./rows";
+import { SystemEvent } from "./SystemEvent";
 import {
   formatToolGroupSummary,
   liveThoughtLine,
@@ -182,12 +183,24 @@ export function Timeline({
                   ? "Extra High"
                   : (optionName ?? raw);
         return (
-          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
-            {label}: {valueLabel} ·{" "}
-            {row.event.kind === "settings_carried"
-              ? t.conversation.settingsCarried
-              : t.conversation.settingsApplied}
-          </p>
+          <SystemEvent
+            key={`setting:${index}`}
+            label={
+              label +
+              " · " +
+              (row.event.kind === "settings_carried"
+                ? t.conversation.event.carried
+                : t.conversation.settingsApplied)
+            }
+            context={valueLabel}
+          >
+            <p>
+              {label}: {valueLabel} ·{" "}
+              {row.event.kind === "settings_carried"
+                ? t.conversation.settingsCarried
+                : t.conversation.settingsApplied}
+            </p>
+          </SystemEvent>
         );
       }
       if (row.event.type === "other" && row.event.kind === "settings_unavailable") {
@@ -199,13 +212,18 @@ export function Timeline({
               ? t.stints.modelPicker.speed
               : t.stints.modelPicker.effort;
         return (
-          <p key={`setting:${index}`} className="text-sm text-muted-foreground">
+          <SystemEvent
+            key={`setting:${index}`}
+            warning
+            label={`${label} · ${t.conversation.event.unavailable}`}
+            context={String(valueName || value)}
+          >
             {t.coreText["agent.settingUnavailable"]({
               setting: label,
               value: String(valueName || value),
               current: String(currentName || currentValue || "default"),
             })}
-          </p>
+          </SystemEvent>
         );
       }
       const previous = siblings[index - 1];
@@ -280,10 +298,16 @@ export function Timeline({
             previous.event.type === "permission" ||
             previous.event.type === "question_request" ||
             previous.event.type === "question_answer"));
-      return renderEvent(row.event, index, afterWork, undefined, previous?.kind === "turn-fold");
+      return renderEvent(row.event, index, afterWork, undefined, row.final);
     }
     if (row.kind === "working") return <WorkingRow key="working" startedAt={row.startedAt} />;
     if (row.kind === "attempt-fold") return null;
+    if (row.kind === "turn-fold" && !row.rows.length && row.duration !== undefined)
+      return (
+        <p key={`duration:${index}`} className="text-sm text-muted-foreground">
+          {t.timeline.workedFor(formatDuration(row.duration, t))}
+        </p>
+      );
     if (row.kind === "turn-fold")
       return (
         <AnimatedDisclosure

@@ -19,8 +19,8 @@ import {
   stintSettings,
 } from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CoreTextError, renderCoreText, useLanguage } from "../i18n/language";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { CoreTextError, renderCoreText, useErrorText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
@@ -76,7 +76,13 @@ export function Composer({
   const [text, setText] = useState(() => saved.current?.text ?? "");
   const [pending, setPending] = useState(false);
   const [finishing, setFinishing] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useErrorText({
+    failed: t.conversation.actionFailed,
+    delivered: t.conversation.replyAlreadySent,
+    ended: t.conversation.replyEnded,
+    finishing: t.conversation.replyFinishing,
+    duplicate: t.conversation.replyDuplicate,
+  });
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [settingsPending, setSettingsPending] = useState(false);
@@ -96,7 +102,7 @@ export function Composer({
       });
       if (!response.ok) throw new Error();
     } catch {
-      setError(t.conversation.actionFailed);
+      setError({ key: "failed" });
     } finally {
       setSettingsPending(false);
     }
@@ -149,7 +155,7 @@ export function Composer({
       if (attempt === stopAttempt.current) stopState("landed");
     } catch {
       if (attempt === stopAttempt.current) {
-        setError(t.conversation.actionFailed);
+        setError({ key: "failed" });
         stopState("timedOut");
       }
     }
@@ -244,17 +250,13 @@ export function Composer({
         const body: unknown = await response.json().catch(() => null);
         if (body && typeof body === "object" && "code" in body && body.code === "reply-delivered") {
           if (editing?.id === id) cancelEdit();
-          throw new Error(t.conversation.replyAlreadySent);
-        }
-        throw new Error(t.conversation.actionFailed);
+          setError({ key: "delivered" });
+        } else setError({ key: "failed" });
+        return;
       }
       if (editing?.id === id) cancelEdit();
-    } catch (cause) {
-      setError(
-        cause instanceof Error && cause.name !== "TypeError"
-          ? cause.message
-          : t.conversation.actionFailed,
-      );
+    } catch {
+      setError({ key: "failed" });
     } finally {
       sending.current = false;
       setPending(false);
@@ -308,6 +310,7 @@ export function Composer({
       setText("");
       onOptimisticReply?.(reply);
     }
+    let accepted = false;
     try {
       const response =
         action === "replies" && key.current
@@ -324,18 +327,20 @@ export function Composer({
           body && typeof body === "object" && "reasonMessage" in body
             ? body.reasonMessage
             : undefined;
-        throw new Error(
-          typeof reason === "string"
-            ? renderCoreText(reasonMessage, reason, t)
-            : code === "ended"
-              ? t.conversation.replyEnded
-              : code === "finishing"
-                ? t.conversation.replyFinishing
+        if (typeof reason === "string")
+          setError(new CoreTextError({ reason, reasonMessage }, reason));
+        else
+          setError({
+            key:
+              code === "ended" || code === "finishing"
+                ? code
                 : code === "duplicate-id"
-                  ? t.conversation.replyDuplicate
-                  : t.conversation.actionFailed,
-        );
+                  ? "duplicate"
+                  : "failed",
+          });
+        return;
       }
+      accepted = true;
       if (action === "replies") {
         setText("");
         key.current = undefined;
@@ -346,18 +351,14 @@ export function Composer({
           /* Storage may be unavailable. */
         }
       }
-    } catch (cause) {
-      if (reply) {
+    } catch {
+      setError({ key: "failed" });
+    } finally {
+      if (reply && !accepted) {
         onOptimisticReply?.(reply, true);
         setText(reply.text);
       }
-      setError(
-        cause instanceof Error && cause.message && cause.name !== "TypeError"
-          ? cause.message
-          : t.conversation.actionFailed,
-      );
-      if (action === "finish") setFinishing(false);
-    } finally {
+      if (action === "finish" && !accepted) setFinishing(false);
       sending.current = false;
       setPending(false);
     }

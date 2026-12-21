@@ -107,34 +107,24 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const main = page.getByRole("main", { name: item.title });
-        const picker = main.getByRole("button", { name: t.stints.modelPicker.model });
+        const picker = main.getByRole("button", { name: t.stints.modelPicker.model, exact: true });
         await expect(picker).toContainText("Model B");
-        await expect(
-          main.getByText(
-            `${t.stints.modelPicker.speed}: ${t.stints.modelPicker.fast} · ${t.conversation.settingsApplied}`,
-          ),
-        ).toBeVisible();
-        await expect(
-          main.getByText(
-            `${t.conversation.settingsPermission}: ${t.stints.permissionLevels.ask} · ${t.conversation.settingsCarried}`,
-          ),
-        ).toBeVisible();
-        await expect(
-          main.getByText(
-            `${t.stints.modelPicker.model}: Model A · ${t.conversation.settingsCarried}`,
-          ),
-        ).toBeVisible();
-        await expect(
-          main.getByText(
-            `${t.stints.modelPicker.effort}: High · ${t.conversation.settingsApplied}`,
-          ),
-        ).toBeVisible();
-        await expect(
-          main.getByText(t.conversation.settingsApplied, { exact: false }).first(),
-        ).toBeVisible();
-        await expect(
-          main.getByText(t.conversation.settingsCarried, { exact: false }).first(),
-        ).toBeVisible();
+        for (const [label, value, result] of [
+          [t.stints.modelPicker.speed, t.stints.modelPicker.fast, t.conversation.settingsApplied],
+          [
+            t.conversation.settingsPermission,
+            t.stints.permissionLevels.ask,
+            t.conversation.event.carried,
+          ],
+          [t.stints.modelPicker.model, "Model A", t.conversation.event.carried],
+          [t.stints.modelPicker.effort, "High", t.conversation.settingsApplied],
+        ]) {
+          const row = main
+            .getByRole("button")
+            .filter({ hasText: `${label} · ${result}` })
+            .filter({ hasText: value });
+          await expect(row).toBeVisible();
+        }
         await picker.focus();
         await page.keyboard.press("Enter");
         await expect(

@@ -1,39 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ReviewRound } from "./ReviewRound";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+
 import {
-  ShieldCheck,
-  LoaderCircle,
-  Circle,
-  CircleCheck,
-  CircleAlert,
+  type CoreText,
+  configuredChecks,
+  evidenceStale,
+  failedChecksForApproval,
+  gateStints,
+  latestReviewStint,
+  type ReviewDecision,
+  unifiedLineDiff,
+} from "@stintwork/core";
+import type { WorkItemDiff } from "@stintwork/git";
+import {
   ChevronDown,
+  Circle,
+  CircleAlert,
+  CircleCheck,
   FileText,
+  LoaderCircle,
+  ShieldCheck,
 } from "lucide-react";
-import { ComposerBanner } from "../ComposerBanner";
-import { AgentIcon } from "../../ui/AgentIcon";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
+import { StageBriefPreview } from "../../BriefPreview";
+import { eventError, readResponseJson, renderCoreText, useErrorText } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
+import { findingTone, reviewFindings } from "../../ReviewFindings";
+import { ReviewDiff } from "../../ReviewOverlay";
+import { AgentIcon } from "../../ui/AgentIcon";
+import { Badge } from "../../ui/Badge";
 import { Button, InlineButton } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
 import {
   Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
   DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
 } from "../../ui/Dialog";
-import { Badge } from "../../ui/Badge";
 import { Markdown } from "../../ui/Markdown";
-import { unifiedLineDiff, type CoreText, type ReviewDecision } from "@stintwork/core";
-import { readResponseJson, renderCoreText } from "../../i18n/language";
-import { reviewFindings } from "../../ReviewFindings";
-import { ReviewDiff } from "../../ReviewOverlay";
-import { StageBriefPreview } from "../../BriefPreview";
-import type { WorkItemDiff } from "@stintwork/git";
+import { ComposerBanner } from "../ComposerBanner";
+import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
-import { ticketOrder } from "./ticket-order";
+import { ReviewRound } from "./ReviewRound";
 import { TicketScopeChoice } from "./TicketScopeChoice";
+import { ticketOrder } from "./ticket-order";
 
 type Proposal = {
   path: string;
@@ -225,10 +236,12 @@ export function CloseStageCard({
   state,
   onJump,
   onSelect,
+  visible = true,
   openRequest = false,
   pager,
 }: {
   state: DrawerState;
+  visible?: boolean;
   openRequest?: boolean;
   pager?: ReactNode;
   onJump: (kind: "permission" | "question" | "reply" | "working") => void;
@@ -286,7 +299,7 @@ export function CloseStageCard({
     : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
-  const [exceptionOpen, setExceptionOpen] = useState(false);
+  const [exceptionFor, setExceptionFor] = useState<string>();
   const [exceptionReason, setExceptionReason] = useState("");
   const [acceptingFinding, setAcceptingFinding] = useState<{ id: string; title: string } | null>(
     null,
@@ -298,7 +311,18 @@ export function CloseStageCard({
   useEffect(() => setFindingDecisions(item.reviewDecisions ?? []), [item.reviewDecisions]);
   const confirmedItemsRef = useRef<string>();
   const [changed, setChanged] = useState<string[]>([]);
-  const [error, setError] = useState("");
+  const [conflictPath, setConflictPath] = useState("");
+  const [error, setError] = useErrorText({
+    memoryConflict: labels.memoryConflict(conflictPath),
+    loadFailed: labels.loadFailed,
+    recoveryFailed: labels.recoveryFailed,
+    checksFailed: t.review.checks.updateError,
+    decisionFailed: t.review.diff.updateError,
+    changed: labels.changed,
+    noCheckpoint: labels.noCheckpoint,
+    failedClose: labels.failedClose,
+    memoryFailed: labels.memoryFailed,
+  });
   const [refusal, setRefusal] = useState<{
     reason?: string;
     conditions?: RefusalCondition[];
@@ -307,13 +331,23 @@ export function CloseStageCard({
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
-  const starting = useRef(false);
   const [complete, setComplete] = useState(false);
   const loadVersion = useRef(0);
   const lastRefreshKey = useRef<string>();
   const active = item.activeStint;
   const refreshKey = JSON.stringify({
     stage: item.stage,
+    tickets: item.tickets?.map(({ number, status, resolved, blockedBy }) => [
+      number,
+      status,
+      resolved,
+      blockedBy,
+    ]),
+    hasSpec: item.spec !== null,
+    warnings: item.outputWarnings,
+    github: item.github,
+    reviewError: item.reviewEvidenceError,
+    risks: item.riskyPaths,
     stageRecord: item.stage ? item.stages?.[item.stage] : undefined,
     gateWriteActive: item.gateWriteActive,
     progress: item.hasCloseStageProgress,
@@ -330,12 +364,17 @@ export function CloseStageCard({
       stint.stage,
       stint.status,
       stint.checkpointCommit,
+      stint.handoff?.unresolved,
+      stint.handoffAnswer,
+      stint.findings?.commit,
+      stint.findings?.findings?.map(({ id }) => id),
     ]),
     memoryProposals: item.memoryProposals?.map((proposal) => [
       proposal.path,
       proposal.checkpointCommit,
     ]),
     checks: item.checks,
+    checkCommands: item.checkCommands,
     checkExecution: item.checkExecution,
     reviewDecisions: item.reviewDecisions,
     evidenceChangedPaths: item.evidenceChangedPaths,
@@ -398,21 +437,20 @@ export function CloseStageCard({
     [url, labels.loadFailed, multipleStints],
   );
   useEffect(() => {
-    if (
-      (!expanded && workflow.stages[stageIndex]?.gate !== "evidence") ||
-      busy ||
-      complete ||
-      lastRefreshKey.current === refreshKey
-    )
-      return;
+    if (!visible || busy || complete || lastRefreshKey.current === refreshKey) return;
     const controller = new AbortController();
     void load(controller.signal, () => {
       lastRefreshKey.current = refreshKey;
+      setError("");
+      setRefusal(undefined);
     }).catch(() => {
-      if (!controller.signal.aborted) setError(labels.loadFailed);
+      if (!controller.signal.aborted) {
+        setPreview(null);
+        setError({ key: "loadFailed" });
+      }
     });
     return () => controller.abort();
-  }, [expanded, busy, complete, refreshKey, load, labels.loadFailed, workflow, stageIndex]);
+  }, [visible, busy, complete, refreshKey, load, setError]);
   useEffect(() => {
     if (!closing) return;
     const controller = new AbortController();
@@ -439,11 +477,11 @@ export function CloseStageCard({
         },
       );
       if (!response.ok) {
-        setError(labels.recoveryFailed);
+        setError({ key: "recoveryFailed" });
       }
       await load();
     } catch {
-      setError(labels.recoveryFailed);
+      setError({ key: "recoveryFailed" });
     } finally {
       setBusy(false);
     }
@@ -455,10 +493,46 @@ export function CloseStageCard({
       const response = await fetch(`/api/work-items/${encodeURIComponent(item.slug)}/checks`, {
         method: "POST",
       });
-      if (!response.ok) throw new Error(labels.failedClose);
+      if (!response.ok) throw new Error();
       await load();
     } catch {
-      setError(labels.failedClose);
+      setError({ key: "checksFailed" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveMemory(group: Group) {
+    const grouped = group.proposals.length > 1;
+    const proposal = group.proposals[0];
+    const target = grouped
+      ? { path: group.path, hash: group.hash }
+      : { id: `memory-proposal:${JSON.stringify([proposal.stintId, group.path])}` };
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/work-items/${encodeURIComponent(item.slug)}/memory-proposals/${grouped ? "group-decision" : "decision"}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...target,
+            status: decisions[group.path] === "reject" ? "rejected" : "accepted",
+          }),
+        },
+      );
+      await load();
+      if (!response.ok) {
+        const result = await readResponseJson(response);
+        if (result.code === "memory-file-conflict") {
+          setConflictPath(group.path);
+          setError({ key: "memoryConflict" });
+        } else {
+          setError({ key: result.code === "proposals-changed" ? "changed" : "memoryFailed" });
+        }
+      }
+    } catch {
+      setError({ key: "memoryFailed" });
     } finally {
       setBusy(false);
     }
@@ -489,7 +563,7 @@ export function CloseStageCard({
       await load();
       return true;
     } catch {
-      setError(t.review.diff.updateError);
+      setError({ key: "decisionFailed" });
       return false;
     } finally {
       setBusy(false);
@@ -588,7 +662,7 @@ export function CloseStageCard({
               }
             : old,
         );
-        setError(labels.changed);
+        setError({ key: "changed" });
         return;
       }
       if (result.code === "unresolved-unconfirmed") {
@@ -622,12 +696,13 @@ export function CloseStageCard({
       if (result.code === "approval-failed")
         setRefusal({ reason: result.reason, conditions: result.conditions });
       if (result.code === "memory-file-conflict") {
-        setError(labels.memoryConflict(String(result.path ?? "")));
+        setConflictPath(String(result.path ?? ""));
+        setError({ key: "memoryConflict" });
         return;
       }
-      setError(result.code === "no-checkpoint" ? labels.noCheckpoint : labels.failedClose);
+      setError({ key: result.code === "no-checkpoint" ? "noCheckpoint" : "failedClose" });
     } catch {
-      setError(labels.failedClose);
+      setError({ key: "failedClose" });
     } finally {
       loadVersion.current++;
       closingRef.current = false;
@@ -669,22 +744,79 @@ export function CloseStageCard({
                   : labels.approvalFailed);
   const stage = workflow.stages[stageIndex];
   const isReview = stage?.gate === "evidence";
-  const requirements = isReview ? (preview?.requirements ?? []) : [];
-  const unmet = requirements.some((condition) => !condition.ready && condition.id !== "memory");
-  const unmetConditions = requirements.filter((condition) => !condition.ready);
+  const requirements = (preview?.requirements ?? []).filter(
+    ({ id, ready }) => isReview || (!ready && id !== "memory"),
+  );
+  const pending = requirements.filter((condition) => !condition.ready);
+  // Closing can decide the proposals in this preview, but cannot clear other memory blockers.
+  const unmet = pending.some(
+    ({ id }) => id !== "memory" || (!preview?.proposals.length && !preview?.groups?.length),
+  );
   const metConditions = requirements.filter((condition) => condition.ready);
+  const report =
+    isReview && item.stints ? latestReviewStint(item.stints, item.stage)?.findings : undefined;
+  const reportMissing =
+    isReview &&
+    (item.reviewRound?.reason === "report-invalid" ||
+      pending.some(({ id, label }) => id === "review" && label.code === "gate.findingsMissing"));
+  const staleReport = report && evidenceStale(item, report.commit);
+  const checks = item.checkCommands ? configuredChecks(item) : (item.checks ?? []);
+  const checking =
+    item.checkExecution?.endedAt === null ||
+    checks.some((check) => check?.status === "pending" || check?.status === "running");
+  const staleChecks =
+    !!item.headCommit && checks.some((check) => check && evidenceStale(item, check.commit));
+  const checkMessage = checking
+    ? labels.checksRunning
+    : checks.some((check) => check?.status === "cancelled")
+      ? labels.checksInterrupted
+      : checks.some((check) => check?.status === "failed")
+        ? labels.checksFailed
+        : !checks.length || checks.includes(undefined)
+          ? labels.checksMissing
+          : undefined;
+  // Missing results also fail freshness. Only ask for a new review if the report itself is stale.
+  const unmetConditions = pending.filter(({ id }) => {
+    if (id === "findings" && reportMissing) return false;
+    if (
+      id === "freshness" &&
+      !item.reviewEvidenceError &&
+      !staleReport &&
+      !staleChecks &&
+      (reportMissing || checking || checks.includes(undefined))
+    )
+      return false;
+    return true;
+  });
+  const refreshing = lastRefreshKey.current !== refreshKey;
+  const locked = busy || !!active || checking || !!state.githubReadOnly || !!item.gateWriteActive;
   const findings =
-    isReview && item.stints
+    isReview && !reportMissing && !staleReport && item.stints
       ? reviewFindings(item.stints, findingDecisions, item, item.stage).findings.filter(
           (finding) => !finding.historical && finding.status === "open",
         )
       : [];
+  const references =
+    findings.length && item.stages
+      ? reviewRounds(gateStints(item, state.workflows), true).references
+      : undefined;
+  const failedChecks = failedChecksForApproval(item);
   const canApproveFailed =
-    unmetConditions.length === 1 &&
-    unmetConditions[0].id === "checks" &&
-    !!item.checks?.some((check) => check.status === "failed") &&
-    item.checks.every((check) => check.status === "failed" || check.status === "passed") &&
-    item.checkExecution?.endedAt !== null &&
+    isReview &&
+    pending.length === 1 &&
+    pending[0].id === "checks" &&
+    failedChecks.length > 0 &&
+    !refreshing &&
+    !checking &&
+    !staleReport &&
+    !staleChecks &&
+    !reportMissing &&
+    !item.reviewEvidenceError &&
+    !item.gateWriteActive &&
+    !findings.length &&
+    !preview?.proposals.length &&
+    preview?.canClose !== false &&
+    (confirmed || (!preview?.unresolved && !preview?.unresolvedItems?.length)) &&
     !active &&
     !state.githubReadOnly &&
     !preview?.blockers.length &&
@@ -731,37 +863,62 @@ export function CloseStageCard({
           : !preview && (expanded || busy)
             ? labels.loading
             : nextStep);
-  function begin() {
-    if (starting.current) return;
-    starting.current = true;
-    setBusy(true);
-    setError("");
-    void load()
-      .then(async (data) => {
-        if (
-          data.canClose === false ||
-          data.cleanupReason ||
-          data.recoveryCleanupReason ||
-          data.blockers.length ||
-          data.unresolved ||
-          data.unresolvedItems?.length ||
-          (isReview &&
-            data.requirements?.some(
-              (condition) => !condition.ready && condition.id !== "memory",
-            )) ||
-          data.proposals.length
-        )
-          setExpanded(true);
-        else await close(data);
-      })
-      .catch(() => {
-        setError(labels.loadFailed);
-        setExpanded(true);
-      })
-      .finally(() => {
-        starting.current = false;
-        setBusy(false);
-      });
+  const pendingDecisions = files.length > 0 || showConfirmationReason;
+  const detailsVisible = expanded && detailsOpen;
+  function showDetails() {
+    setExpanded(true);
+    setDetailsOpen(true);
+    onSelect?.();
+  }
+  function conditionAction(condition: (typeof requirements)[number]) {
+    if (condition.id === "checks" || (condition.id === "freshness" && staleChecks)) {
+      if (
+        checking ||
+        active ||
+        item.checkCommands?.length === 0 ||
+        item.reviewEvidenceError ||
+        (condition.id === "freshness" && unmetConditions.some(({ id }) => id === "checks"))
+      )
+        return null;
+      return (
+        <Button size="xs" variant="outline" disabled={locked} onClick={() => void runChecks()}>
+          {t.review.checks.run}
+        </Button>
+      );
+    }
+    if (condition.id === "memory") {
+      if (!files.length) return null;
+      return (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            showDetails();
+            proposalsRef.current?.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus();
+          }}
+        >
+          {labels.proposals}
+        </Button>
+      );
+    }
+    if (
+      !isReview ||
+      condition.id === "review" ||
+      (condition.id === "freshness" && (staleReport || reportMissing || !!item.reviewEvidenceError))
+    )
+      return null;
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => {
+          state.setReviewTarget?.(condition.id === "risky-paths" ? "risky-paths" : "findings");
+          state.setReviewOpen(true);
+        }}
+      >
+        {t.stints.openReview}
+      </Button>
+    );
   }
   const banner = (
     <ComposerBanner.Root
@@ -770,6 +927,7 @@ export function CloseStageCard({
       className={!active ? "w-full" : undefined}
       density="spacious"
       role="region"
+      data-gate-card
       aria-label={title}
     >
       <ComposerBanner.Row layout="approval">
@@ -815,7 +973,11 @@ export function CloseStageCard({
               t={t}
             />
           )}
-          {(!blockers.length || recovery || failed || error || state.githubReadOnly) && (
+          {((!blockers.length && !unmet) ||
+            recovery ||
+            failed ||
+            error ||
+            state.githubReadOnly) && (
             <span
               role={failed || recovery || error ? "alert" : undefined}
               className={
@@ -830,7 +992,7 @@ export function CloseStageCard({
               {failedStep?.error === "approval-failed" && refusal && (
                 <span className="block">
                   {refusal.reason && !reasonCondition && (
-                    <span className="block">{refusal.reason}</span>
+                    <span className="block">{eventError(undefined, refusal.reason, t)}</span>
                   )}
                   {refusal.conditions
                     ?.filter((condition) => !condition.ready)
@@ -850,45 +1012,17 @@ export function CloseStageCard({
             </span>
           )}
           {isReview && item.reviewRound?.phase === "waiting" && <ReviewRound state={state} />}
-          {!expanded &&
-            unmetConditions.map((firstUnmet) => (
-              <span key={firstUnmet.id} className="w-full break-words text-muted-foreground">
-                <span>
-                  {firstUnmet.id === "checks"
-                    ? item.checks?.some((check) => check.status === "cancelled")
-                      ? labels.checksInterrupted
-                      : item.checks?.some((check) => check.status === "failed")
-                        ? labels.checksFailed
-                        : !item.checks?.length
-                          ? labels.checksMissing
-                          : renderCoreText(firstUnmet.label, firstUnmet.label.text, t)
-                    : renderCoreText(firstUnmet.label, firstUnmet.label.text, t)}
-                </span>
-                {" · "}
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy || (firstUnmet.id === "checks" && !!active)}
-                  onClick={() => {
-                    if (firstUnmet.id === "checks") void runChecks();
-                    else if (firstUnmet.id === "memory") setExpanded(true);
-                    else {
-                      state.setReviewTarget?.(
-                        firstUnmet.id === "risky-paths" ? "risky-paths" : "findings",
-                      );
-                      state.setReviewOpen(true);
-                    }
-                  }}
-                >
-                  {firstUnmet.id === "checks"
-                    ? t.review.checks.run
-                    : firstUnmet.id === "memory"
-                      ? labels.proposals
-                      : t.stints.openReview}
-                </Button>
-              </span>
-            ))}
-          {unmet && (
+          {!detailsVisible && pendingDecisions && (
+            <InlineButton tone="muted" onClick={showDetails}>
+              {labels.decisions(
+                files.length,
+                unresolvedItems.length || Number(!!preview?.unresolved),
+              )}
+            </InlineButton>
+          )}
+          {showConfirmationReason && detailsVisible && <span>{labels.confirmNeeded}</span>}
+
+          {unmet && !detailsVisible && (
             <span className="w-full break-words text-muted-foreground">
               {labels.approvalBlocked(
                 unmetConditions
@@ -897,7 +1031,7 @@ export function CloseStageCard({
               )}
             </span>
           )}
-          {isReview && !active && item.reviewRound?.reason === "report-invalid" && (
+          {reportMissing && !active && state.workflows && (
             <StageBriefPreview
               item={item}
               workflows={state.workflows}
@@ -938,7 +1072,15 @@ export function CloseStageCard({
                       ? labels.queued
                       : kind === "working"
                         ? labels.working
-                        : labels.blocked;
+                        : code === "checkpoint-missing"
+                          ? labels.noCheckpoint
+                          : code === "handoff-missing"
+                            ? t.coreText["gate.handoffMissing"]
+                            : code === "worktree-unavailable"
+                              ? t.coreText["server.worktreeUnavailable"]
+                              : code === "no-stage-stint" || code === "stint-not-ended"
+                                ? t.coreText["gate.stintUnfinished"]
+                                : labels.blocked;
               return (
                 <span key={code} className="text-muted-foreground">
                   {text}{" "}
@@ -954,7 +1096,14 @@ export function CloseStageCard({
         <ComposerBanner.Actions data-request-actions>
           {pager}
           {canApproveFailed && (
-            <Button size="sm" disabled={busy} onClick={() => setExceptionOpen(true)}>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setExceptionReason("");
+                setExceptionFor(refreshKey);
+              }}
+            >
               {labels.approveFailed}
             </Button>
           )}
@@ -976,7 +1125,9 @@ export function CloseStageCard({
               variant="primary"
               onClick={() => {
                 setError("");
-                void load().catch(() => setError(labels.loadFailed));
+                void load(undefined, () => {
+                  lastRefreshKey.current = refreshKey;
+                }).catch(() => setError({ key: "loadFailed" }));
               }}
             >
               {labels.retry}
@@ -987,15 +1138,17 @@ export function CloseStageCard({
               variant="primary"
               disabled={
                 busy ||
-                (!preview && expanded) ||
-                (!recovery && blockers.length > 0) ||
-                (isReview && (!preview || unmet)) ||
-                state.githubReadOnly
+                !preview ||
+                state.githubReadOnly ||
+                (recovery
+                  ? !item.activeStint
+                  : (isReview && (refreshing || checking || reportMissing)) ||
+                    blockers.length > 0 ||
+                    unmet)
               }
               onClick={() => {
                 if (recovery) void retryRecovery();
-                else if (!expanded) begin();
-                else if (!preview) begin();
+                else if (pendingDecisions && !detailsVisible) showDetails();
                 else {
                   if (showConfirmationReason) setConfirmed(true);
                   void close(preview, confirmed || showConfirmationReason);
@@ -1006,7 +1159,7 @@ export function CloseStageCard({
                 labels.retryRecovery
               ) : failed ? (
                 labels.retry
-              ) : showConfirmationReason && !nextAgent ? (
+              ) : showConfirmationReason && detailsVisible && !nextAgent ? (
                 labels.confirmApprove
               ) : (
                 <>
@@ -1020,19 +1173,34 @@ export function CloseStageCard({
           )}
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
-      <Dialog open={exceptionOpen} onOpenChange={setExceptionOpen}>
+      <Dialog
+        open={exceptionFor === refreshKey && canApproveFailed}
+        onOpenChange={(open) => {
+          if (!open) setExceptionFor(undefined);
+        }}
+      >
         <DialogContent aria-describedby={`${id}-failed-description`}>
           <DialogTitle>{labels.approveFailedConfirm}</DialogTitle>
           <DialogDescription id={`${id}-failed-description`}>
             {labels.approveFailedDescription}
           </DialogDescription>
+          <ul
+            aria-label={t.conversation.event.failedChecks}
+            className="max-h-40 overflow-y-auto text-sm wrap-anywhere"
+          >
+            {failedChecks.map(({ name, commit }) => (
+              <li key={name}>
+                {name} · <code>{commit}</code>
+              </li>
+            ))}
+          </ul>
           <form
             className="mt-4 grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
               if (!canApproveFailed || !exceptionReason.trim()) return;
-              setExceptionOpen(false);
-              void close(preview, confirmed, exceptionReason.trim());
+              setExceptionFor(undefined);
+              void close(preview, confirmed, exceptionReason);
             }}
           >
             <label className="grid gap-2">
@@ -1060,7 +1228,7 @@ export function CloseStageCard({
         </DialogContent>
       </Dialog>
       <Dialog
-        open={acceptingFinding !== null}
+        open={!!acceptingFinding && findings.some(({ id }) => id === acceptingFinding.id)}
         onOpenChange={(open) => {
           if (!open) setAcceptingFinding(null);
         }}
@@ -1072,7 +1240,7 @@ export function CloseStageCard({
             className="mt-4 grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!acceptingFinding || !findingReason.trim()) return;
+              if (!acceptingFinding || locked || !findingReason.trim()) return;
               const findingId = acceptingFinding.id;
               void decideFinding("decision", {
                 id: findingId,
@@ -1098,7 +1266,8 @@ export function CloseStageCard({
                   {t.review.findings.cancel}
                 </Button>
               </DialogClose>
-              <Button type="submit" variant="primary" disabled={busy || !findingReason.trim()}>
+              {error && <p role="alert">{error}</p>}
+              <Button type="submit" variant="primary" disabled={locked || !findingReason.trim()}>
                 {t.review.findings.save}
               </Button>
             </div>
@@ -1149,151 +1318,138 @@ export function CloseStageCard({
           ))}
       {recovery && (
         <pre hidden={!recoveryDetails} className="whitespace-pre-wrap break-words">
-          {preview?.recoveryCleanupReason}
+          {preview?.recoveryCleanupReason &&
+            eventError(undefined, preview.recoveryCleanupReason, t)}
         </pre>
       )}
       {recovery && error && <p role="alert">{error}</p>}
-      {!recovery && expanded && preview && detailsOpen && hasDetails && (
-        <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
-          {isReview && requirements.length > 0 && (
-            <div className="space-y-1">
-              <h4 className="text-xs font-medium text-muted-foreground">{labels.reviewEvidence}</h4>
-              <ul className="space-y-2">
-                {unmetConditions.map((condition) => (
-                  <li key={condition.id} className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {condition.ready ? (
-                        <CircleCheck className="size-3.5 text-success-foreground" />
-                      ) : (
-                        <CircleAlert className="size-3.5 text-attention-foreground" />
-                      )}
-                      <span>{renderCoreText(condition.label, condition.label.text, t)}</span>
-                      <span className="sr-only">
-                        {condition.ready ? labels.done : labels.pending}
-                      </span>
-                      {!(condition.id === "review" && !active && state.workflows) && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busy || (condition.id === "checks" && !!active)}
-                          onClick={() => {
-                            if (condition.id === "memory")
-                              proposalsRef.current
-                                ?.querySelector<HTMLInputElement>("input[type=checkbox]")
-                                ?.focus();
-                            else if (condition.id === "checks") void runChecks();
-                            else {
-                              state.setReviewTarget?.(
-                                condition.id === "risky-paths" ? "risky-paths" : "findings",
-                              );
-                              state.setReviewOpen(true);
-                            }
-                          }}
-                        >
-                          {condition.id === "checks"
-                            ? t.review.checks.run
-                            : condition.id === "memory"
-                              ? labels.proposals
-                              : t.stints.openReview}
-                        </Button>
-                      )}
-                    </div>
-                    {!condition.ready && (
-                      <div className="pl-5">
-                        {condition.id === "checks" && (
-                          <p className="text-muted-foreground">
-                            {item.checks?.some((check) => check.status === "cancelled")
-                              ? labels.checksInterrupted
-                              : item.checks?.some((check) => check.status === "failed")
-                                ? labels.checksFailed
-                                : !item.checks?.length
-                                  ? labels.checksMissing
-                                  : renderCoreText(condition.action, condition.action.text, t)}
-                          </p>
-                        )}
-                        {condition.id !== "checks" && (
-                          <p className="text-muted-foreground">
-                            {renderCoreText(condition.action, condition.action.text, t)}
-                          </p>
-                        )}
-                        {condition.id === "review" && !active && state.workflows && (
-                          <StageBriefPreview
-                            item={item}
-                            workflows={state.workflows}
-                            agents={state.agents}
-                            githubReadOnly={state.githubReadOnly}
-                            conversational
-                          />
-                        )}
-                      </div>
-                    )}
+      {!recovery && !!requirements.length && (
+        <div aria-live="polite" className="space-y-1 ps-9 pt-2 wrap-anywhere sm:ps-8">
+          {isReview && detailsVisible && (
+            <h4 className="text-xs font-medium text-muted-foreground">{labels.reviewEvidence}</h4>
+          )}
+          <ul className="space-y-1">
+            {unmetConditions.map((condition) => {
+              const message =
+                condition.id === "checks"
+                  ? canApproveFailed
+                    ? labels.failedWarning
+                    : checkMessage
+                  : condition.id === "memory" && files.length
+                    ? labels.decideMemory
+                    : condition.id === "freshness"
+                      ? item.reviewEvidenceError
+                        ? t.review.checks.readError
+                        : [staleReport && labels.staleReview, staleChecks && labels.staleChecks]
+                            .filter(Boolean)
+                            .join(" ")
+                      : undefined;
+              return (
+                <li
+                  key={condition.id}
+                  className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+                >
+                  {detailsVisible && (
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <CircleAlert className="size-3.5 shrink-0 text-attention-foreground" />
+                      {renderCoreText(condition.label, condition.label.text, t)}
+                    </span>
+                  )}
+                  {!(
+                    !canApproveFailed &&
+                    !checking &&
+                    (condition.label.code === "gate.checksFailedNames" ||
+                      condition.label.code === "gate.checksFailedTests")
+                  ) && (
+                    <span
+                      className={
+                        canApproveFailed
+                          ? "font-medium text-attention-foreground"
+                          : "text-muted-foreground"
+                      }
+                    >
+                      {message || renderCoreText(condition.action, condition.action.text, t)}
+                    </span>
+                  )}
+                  {conditionAction(condition)}
+                </li>
+              );
+            })}
+          </ul>
+          {detailsVisible && !!metConditions.length && (
+            <details>
+              <summary>{labels.metConditions(metConditions.length)}</summary>
+              <ul>
+                {metConditions.map((condition) => (
+                  <li key={condition.id}>
+                    {renderCoreText(condition.label, condition.label.text, t)}
                   </li>
                 ))}
               </ul>
-              {!!metConditions.length && (
-                <details>
-                  <summary>{labels.metConditions(metConditions.length)}</summary>
-                  <ul>
-                    {metConditions.map((condition) => (
-                      <li key={condition.id}>
-                        {renderCoreText(condition.label, condition.label.text, t)}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </div>
+            </details>
           )}
+        </div>
+      )}
+      {!recovery && detailsVisible && preview && hasDetails && (
+        <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
           {findings.length > 0 && (
             <section
               aria-label={t.stints.reviewFindings}
               className="max-h-48 overflow-y-auto overscroll-contain"
             >
-              {findings.map((finding) => (
-                <article
-                  key={finding.id}
-                  aria-label={finding.title}
-                  className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border py-2"
-                >
-                  <Badge
-                    variant={
-                      finding.severity === "blocker" || finding.severity === "major"
-                        ? "danger"
-                        : finding.severity === "minor"
-                          ? "warning"
-                          : "secondary"
-                    }
+              {findings.map((finding) => {
+                const ref = references?.get(finding.id);
+                const title = ref
+                  ? t.conversation.reviewRound.reference(ref.round, ref.number)
+                  : finding.id;
+                return (
+                  <article
+                    key={finding.id}
+                    aria-label={title}
+                    className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border py-2"
                   >
-                    {t.review.findings.severities[finding.severity]}
-                  </Badge>
-                  <strong className="min-w-0 break-words">{finding.title}</strong>
-                  <code className="min-w-0 break-all">
-                    {finding.path}:{finding.line}
-                  </code>
-                  <span className="ms-auto flex flex-wrap gap-2">
-                    <Button
-                      size="xs"
-                      disabled={busy || !!active}
-                      onClick={() => {
-                        setFindingReason("");
-                        setAcceptingFinding({ id: finding.id, title: finding.title });
-                      }}
-                    >
-                      {t.review.findings.accept}
-                    </Button>
-                    {item.sendBackReason !== "no-implementation-stage" && (
+                    <Badge variant={findingTone[finding.severity].badge}>
+                      {t.review.findings.severities[finding.severity]}
+                    </Badge>
+                    <strong className="min-w-0 break-words">{title}</strong>
+                    <code className="min-w-0 break-all">
+                      {finding.path}:{finding.line}
+                    </code>
+                    <span className="ms-auto flex flex-wrap gap-2">
                       <Button
                         size="xs"
-                        disabled={busy || !!active}
-                        aria-label={t.review.findings.sendBack(finding.title)}
-                        onClick={() => void decideFinding("send-back", { ids: [finding.id] })}
+                        disabled={locked}
+                        onClick={() => {
+                          setFindingReason("");
+                          setError("");
+                          setAcceptingFinding({ id: finding.id, title });
+                        }}
                       >
-                        {t.review.diff.sendBack}
+                        {t.review.findings.accept}
                       </Button>
-                    )}
-                  </span>
-                </article>
-              ))}
+                      <Button
+                        size="xs"
+                        disabled={locked}
+                        onClick={() =>
+                          void decideFinding("decision", { id: finding.id, status: "resolved" })
+                        }
+                      >
+                        {t.review.findings.resolve}
+                      </Button>
+                      {item.sendBackReason !== "no-implementation-stage" && (
+                        <Button
+                          size="xs"
+                          disabled={locked}
+                          aria-label={t.review.findings.sendBack(title)}
+                          onClick={() => void decideFinding("send-back", { ids: [finding.id] })}
+                        >
+                          {t.review.diff.sendBack}
+                        </Button>
+                      )}
+                    </span>
+                  </article>
+                );
+              })}
             </section>
           )}
           {files.length > 0 && (
@@ -1362,6 +1518,17 @@ export function CloseStageCard({
                             )}
                         </div>
                       )}
+                      {isReview && unmet && group.proposals[0]?.stintId && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          aria-label={`${labels.saveMemory} · ${group.path}`}
+                          disabled={locked}
+                          onClick={() => void saveMemory(group)}
+                        >
+                          {labels.saveMemory}
+                        </Button>
+                      )}
                     </li>
                   );
                 })}
@@ -1371,6 +1538,17 @@ export function CloseStageCard({
           {(preview.unresolved || unresolvedItems.length > 0) && (
             <div className="space-y-2 pt-2">
               <h4 className="text-xs font-medium text-muted-foreground">{labels.confirmStep}</h4>
+              {isReview && unmet && (
+                <label htmlFor={`${id}-confirm`} className="flex items-center gap-2">
+                  <Checkbox
+                    id={`${id}-confirm`}
+                    checked={confirmed}
+                    disabled={busy}
+                    onChange={(event) => setConfirmed(event.target.checked)}
+                  />
+                  {labels.confirm}
+                </label>
+              )}
               {multiUnresolved ? (
                 unresolvedItems.map((entry) => (
                   <div key={entry.stintId} className="space-y-2">

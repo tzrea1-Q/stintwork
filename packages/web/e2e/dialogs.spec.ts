@@ -963,9 +963,13 @@ for (const language of ["en", "zh-CN"] as const) {
             }),
           ).toHaveAttribute("aria-valuenow", "0");
           await expect(
-            checks.getByRole("img", { name: t.review.checks.statuses.failed }),
+            checks.getByText(t.review.checks.statuses.failed, { exact: true }),
           ).toBeVisible();
-          const output = checks.locator("pre");
+          await checks
+            .getByRole("button", { name: t.review.checks.commandOutput("Fixture check") })
+            .click();
+          await expect(checks.getByText(t.review.checks.unavailable)).toBeVisible();
+          const output = checks.getByRole("log").locator("pre");
           await output.scrollIntoViewIfNeeded();
           await expect(output).toHaveCSS("white-space", "pre");
           expect(

@@ -53,6 +53,7 @@ for (const language of ["en", "zh-CN"] as const) {
           id: "fix",
           kind: "fix" as const,
           findingIds: [finding.id],
+          cause: { stage: "review", commit: "reviewed", reviewNote: "note" },
           startedAt: "2026-10-26T12:00:00Z",
           findings: undefined,
           brief: { ...review.brief, prompt: "Fix the input validation." },
@@ -73,6 +74,19 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.route("**/api/stints/*", (route) =>
           route.fulfill({ json: { stint: route.request().url().endsWith("/fix") ? fix : review } }),
+        );
+        await page.route("**/api/work-items/*/close-stage", (route) =>
+          route.fulfill({
+            json: {
+              stage: "review",
+              nextStage: "ship",
+              blockers: [],
+              canClose: false,
+              proposals: [],
+              unresolved: null,
+              requirements: [],
+            },
+          }),
         );
         await page.route("**/api/work-items/*/diff", (route) =>
           route.fulfill({
@@ -119,6 +133,20 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           conversation.getByText(t.conversation.nextStart.findingsSentBack(1)),
         ).toBeVisible();
+        const copy = t.conversation.reviewRound;
+        const requested = conversation.getByRole("region", { name: copy.title(2) });
+        await expect(requested.getByText(copy.requested)).toBeVisible();
+        await expect(conversation.getByText(finding.title, { exact: true })).toHaveCount(1);
+        const original = conversation.getByRole("article", { name: finding.title });
+        await expect(original).toContainText(t.review.findings.statuses["sent-back"]);
+        await expect(original).toContainText(t.review.findings.severities.major);
+        await expect(original).toContainText("src/example.ts:1");
+        const reference = requested.getByRole("link", { name: copy.reference(1, 1) });
+        await reference.focus();
+        await page.keyboard.press("Enter");
+        await expect(original).toBeFocused();
+        await expect(conversation.getByText("Input validated.")).toHaveCount(0);
+        await conversation.getByRole("button", { name: t.stints.handoff, exact: true }).click();
         await expect(conversation.getByText("Input validated.")).toBeVisible();
         await expect(conversation.getByText(t.conversation.fixBrief)).toBeVisible();
         await expect(

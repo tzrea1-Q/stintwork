@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  errorText,
-  coreTextWire,
-  CoreTextError,
-  coreText,
-  defaultCheckCommands,
-  isCheckExecution,
-  latestCheckResults,
-  readProjectConfig,
-  type CheckExecution,
-  type CheckLiveMessage,
-  type WorkItemChecks,
-} from "@stintwork/core";
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ensureLocalIgnore } from "./stint-repo-writes.js";
+import type { ProjectSnapshot } from "@stintwork/core";
+import {
+  type CheckExecution,
+  type CheckLiveMessage,
+  CoreTextError,
+  coreText,
+  coreTextWire,
+  defaultCheckCommands,
+  errorText,
+  isCheckExecution,
+  latestCheckResults,
+  readProjectConfig,
+  type WorkItemChecks,
+} from "@stintwork/core";
 
 import type { Hono } from "hono";
-import { createNodeRepoFiles } from "./repo-files.js";
-import type { ProjectFilesReader } from "./work-item-files.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
-import type { ProjectSnapshot } from "@stintwork/core";
+import { createNodeRepoFiles } from "./repo-files.js";
 import { readEvidenceChangedPaths } from "./review-evidence.js";
+import { ensureLocalIgnore } from "./stint-repo-writes.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 
 const excerptLimit = 8192;
 function git(worktree: string, ...args: string[]) {
@@ -99,11 +99,15 @@ export function createChecks(
         const entry: unknown = JSON.parse(line);
         if (isCheckExecution(entry)) latest = entry;
       }
-      if (latest) executions.push(latest);
+      if (latest) {
+        // Older logs carry the execution identity only on the enclosing record.
+        for (const result of latest.results) result.executionId = latest.id;
+        executions.push(latest);
+      }
     }
     return executions.sort((first, second) => first.startedAt.localeCompare(second.startedAt));
   }
-  function evidence(slug: string, all = history()) {
+  function evidence(slug: string, item?: ProjectSnapshot["workItems"][number], all = history()) {
     const executions = all.filter((execution) => execution.workItem === slug);
     const current = active.get(slug)?.execution;
     if (current) {
@@ -111,37 +115,62 @@ export function createChecks(
       if (index >= 0) executions[index] = current;
       else executions.push(current);
     }
-    return { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    const latest = { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    if (!item) return latest;
+    const fixes = new Map(
+      item.stints
+        .filter((stint) => stint.kind === "fix")
+        .map((stint) => [stint.id, stint.checkpointCommit]),
+    );
+    const intent = item.nextStart;
+    const reviewChecks = executions.flatMap((entry) => {
+      // Before checks recorded the fix, only the matching re-review intent can identify it.
+      const fixStintId =
+        entry.fixStintId ??
+        (entry.id === intent?.startId && entry.commit === intent.cause.commit
+          ? intent.cause.reReview?.fixStintId
+          : undefined);
+      return entry.endedAt && fixStintId && fixes.get(fixStintId) === entry.commit
+        ? [{ ...entry, fixStintId }]
+        : [];
+    });
+    return { ...latest, reviewChecks };
   }
-  function output(slug: string, name: string, commit: string) {
-    const execution = history()
-      .reverse()
-      .find(
-        (entry) =>
-          entry.workItem === slug &&
-          entry.commit === commit &&
-          entry.results.some((result) => result.name === name),
-      );
-    if (!execution) return undefined;
+  function output(slug: string, name: string, commit: string, id?: string) {
+    const matches = history().filter(
+      (entry) =>
+        (id === undefined || entry.id === id) &&
+        entry.workItem === slug &&
+        entry.commit === commit &&
+        entry.results.some((result) => result.name === name),
+    );
+    // A legacy request without an execution ID is safe only for a unique match.
+    if (matches.length !== 1) return undefined;
+    const execution = matches[0];
     const log = readRegular(root, `.stintwork/local/checks/${execution.id}.jsonl`);
     if (log === undefined) return undefined;
-    return log
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        const entry: unknown = JSON.parse(line);
-        return entry &&
-          typeof entry === "object" &&
-          "type" in entry &&
-          entry.type === "output" &&
-          "name" in entry &&
-          entry.name === name &&
-          "text" in entry &&
-          typeof entry.text === "string"
-          ? [entry.text]
-          : [];
-      })
-      .join("");
+    const chunks: string[] = [];
+    for (const line of log.split("\n").filter(Boolean)) {
+      const entry: unknown = JSON.parse(line);
+      if (isCheckExecution(entry)) {
+        if (entry.id !== execution.id || entry.workItem !== slug || entry.commit !== commit)
+          return undefined;
+        // Resuming a cancelled check reuses its execution file.
+        if (entry.results.some((result) => result.name === name && result.status === "pending"))
+          chunks.length = 0;
+      } else if (
+        entry &&
+        typeof entry === "object" &&
+        "type" in entry &&
+        entry.type === "output" &&
+        "name" in entry &&
+        entry.name === name &&
+        "text" in entry &&
+        typeof entry.text === "string"
+      )
+        chunks.push(entry.text);
+    }
+    return chunks.join("");
   }
   function recover() {
     for (const execution of history()) {
@@ -161,7 +190,7 @@ export function createChecks(
   function start(
     slug: string,
     worktree: string,
-    resume?: { id: string; commit: string },
+    resume?: { id: string; commit: string; fixStintId?: string },
   ): CheckExecution {
     if (closing) throw new CoreTextError({ code: "server.stopping" });
     if (active.has(slug)) throw new CoreTextError({ code: "checks.alreadyActive" });
@@ -175,21 +204,30 @@ export function createChecks(
     if (resume && resume.commit !== commit)
       throw new CoreTextError({ code: "checks.worktreeChanged" });
     const previous = resume && history().find((entry) => entry.id === resume.id);
-    if (previous && (previous.workItem !== slug || previous.commit !== commit))
+    if (
+      previous &&
+      (previous.workItem !== slug ||
+        previous.commit !== commit ||
+        (previous.fixStintId && previous.fixStintId !== resume?.fixStintId))
+    )
       throw new Error("Recorded checks no longer match this intent.");
     if (
       previous?.endedAt &&
       previous.results.every((result) => result.status === "passed" || result.status === "failed")
     )
       return previous;
+    const id = resume?.id ?? randomUUID();
     const execution: CheckExecution = previous ?? {
-      id: resume?.id ?? randomUUID(),
+      id,
       workItem: slug,
+      ...(resume?.fixStintId ? { fixStintId: resume.fixStintId } : {}),
       commit,
       startedAt: new Date().toISOString(),
       endedAt: null,
       results: configured.map((command) => ({
         ...command,
+        executionId: id,
+        outputLength: 0,
         commit,
         status: "pending",
         durationMs: 0,
@@ -200,7 +238,12 @@ export function createChecks(
     if (previous) {
       execution.endedAt = null;
       for (const result of execution.results)
-        if (result.status === "cancelled" || result.status === "running") result.status = "pending";
+        if (result.status === "cancelled" || result.status === "running") {
+          result.status = "pending";
+          result.durationMs = 0;
+          result.outputExcerpt = "";
+          result.outputLength = 0;
+        }
       appendFileSync(path, `${JSON.stringify(execution)}\n`);
     } else writeFileSync(path, `${JSON.stringify(execution)}\n`, { flag: "wx", mode: 0o600 });
     let cancelled = false;
@@ -256,6 +299,7 @@ export function createChecks(
           });
           let outputError: unknown;
           const output = (text: string) => {
+            result.outputLength = (result.outputLength ?? 0) + text.length;
             result.outputExcerpt = (result.outputExcerpt + text).slice(-excerptLimit);
             try {
               appendFileSync(
@@ -414,7 +458,7 @@ export function addCheckRoutes(
     if (!name || !commit || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(commit))
       return context.text("Invalid check", 400);
     try {
-      const text = checks.output(slug, name, commit);
+      const text = checks.output(slug, name, commit, context.req.query("execution"));
       if (text === undefined) return context.text("Check output not found", 404);
       context.header("X-Content-Type-Options", "nosniff");
       return context.text(text);

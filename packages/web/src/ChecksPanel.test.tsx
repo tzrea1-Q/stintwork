@@ -30,7 +30,7 @@ function evidence(checks: CheckResult[] = [result]): WorkItemChecks {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-test.each(["running", "passed", "failed", "cancelled"] as const)(
+test.each(["pending", "running", "passed", "failed", "cancelled"] as const)(
   "panel shows %s evidence, output, duration and its commit",
   async (status) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(evidence([{ ...result, status }]))));
@@ -39,7 +39,11 @@ test.each(["running", "passed", "failed", "cancelled"] as const)(
     await waitFor(() => expect(list).toHaveTextContent(status));
     expect(list).toHaveTextContent(commit);
     expect(list).toHaveTextContent("32 ms");
-    expect(list).toHaveTextContent("proof");
+    const trigger = within(list).getByRole("button", { name: "Command and output: Test" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    trigger.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(await within(list).findByRole("log")).toHaveTextContent("proof");
     expect(within(list).getByText("node test.js")).toBeInTheDocument();
   },
 );
@@ -70,6 +74,7 @@ test("live checks update output, offer cancellation and become stale on a new br
       }}
     />,
   );
+  await user.click(screen.getByRole("button", { name: "Command and output: Test" }));
   expect(screen.getByRole("log")).toHaveTextContent("streamed before completion");
   fetch.mockImplementation(async (_url, options) =>
     options?.method === "POST" ? reply({ execution }, 202) : reply(evidence()),
@@ -130,6 +135,7 @@ test("checks use core freshness: bookkeeping stays fresh, code changes show the 
   );
   const list = screen.getByRole("list", { name: "Latest checks" });
   expect(list).toHaveTextContent("Stale");
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
   expect(list).toHaveTextContent(commit);
 });
 
@@ -177,13 +183,109 @@ test("action failures are visible and leave retry enabled", async () => {
 test("summarizes passing checks and keeps failed output available", async () => {
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValue(reply(evidence([result, { ...result, name: "Lint", status: "failed" }]))),
+    vi.fn().mockResolvedValue(
+      reply({
+        ...evidence([result, { ...result, name: "Lint", status: "failed" }]),
+        commands: [...commands, { ...commands[0], name: "Lint" }],
+      }),
+    ),
   );
   render(<ChecksPanel item={{ slug: "first" }} />);
   const progress = await screen.findByRole("progressbar", { name: "1 of 2 passing" });
   expect(progress).toHaveAttribute("aria-valuenow", "1");
-  expect(screen.getByRole("img", { name: "failed" })).toBeInTheDocument();
+  expect(screen.getByText("failed")).toBeVisible();
+  expect(screen.getByText("proof")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Command and output: Lint" }));
   expect(screen.getByRole("log", { name: "Output: Lint" })).toHaveTextContent("proof");
 });
+
+test("a renamed command cannot count an earlier pass, and unconfigured checks stay distinct", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      reply({
+        ...evidence(),
+        commands: [{ name: "Test", command: "node other.js" }],
+      }),
+    ),
+  );
+  render(<ChecksPanel item={{ slug: "first" }} />);
+  expect(await screen.findByText("Not yet run")).toBeVisible();
+  expect(screen.getByText("Not in the current configuration")).toBeVisible();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+});
+
+test("late output cannot cross same-commit reruns and missing or partial logs are labeled", async () => {
+  const user = userEvent.setup();
+  let resolveFirst!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const fetch = vi.fn(async (path: string) => {
+    if (!path.includes("/output?")) return reply(evidence());
+    if (path.endsWith("execution=first")) return first;
+    if (path.endsWith("execution=second")) return new Response("part");
+    return new Response("Not found", { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const panel = (id: string) => (
+    <ChecksPanel
+      item={{
+        slug: "first",
+        headCommit: commit,
+        checkCommands: commands,
+        checks: [
+          {
+            ...result,
+            executionId: id,
+            outputLength: 10,
+            outputExcerpt: id,
+          },
+        ],
+      }}
+    />
+  );
+  const view = render(panel("first"));
+  const trigger = () => screen.getByRole("button", { name: "Command and output: Test" });
+  await user.click(trigger());
+  await screen.findByText("Loading output…");
+  view.rerender(panel("second"));
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  await user.click(trigger());
+  resolveFirst(new Response("earlier output"));
+  expect(await screen.findByText("Partial output")).toBeVisible();
+  expect(screen.getByRole("log")).toHaveTextContent("part");
+  expect(screen.queryByText("earlier output")).toBeNull();
+  view.rerender(panel("third"));
+  await user.click(trigger());
+  expect(await screen.findByText("Full output unavailable.")).toBeVisible();
+  expect(screen.getByRole("log")).toHaveTextContent("third");
+  expect(screen.queryByText("part")).toBeNull();
+});
+
+test.each([
+  ["legacy output", undefined, "Recorded output · completeness unknown"],
+  ["", 0, "No command output recorded."],
+] as const)(
+  "distinguishes recorded output %j from a verified full log",
+  async (text, outputLength, label) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        path.includes("/output?")
+          ? new Response(text)
+          : reply(
+              evidence([
+                { ...result, executionId: execution.id, outputExcerpt: text, outputLength },
+              ]),
+            ),
+      ),
+    );
+    render(<ChecksPanel item={{ slug: "first" }} />);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Command and output: Test" }));
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByText("Full output: Test")).toBeNull();
+  },
+);
