@@ -6,17 +6,17 @@ import { dirname, join } from "node:path";
 import { createAgentRegistry } from "@stintwork/agents";
 import {
   createFakeAgentLauncher,
-  fakeAgentProfiles,
   type FakeAgentStep,
+  fakeAgentProfiles,
 } from "@stintwork/agents/testing";
 import type { ProjectSnapshot, Stint, WorkItemChecks } from "@stintwork/core";
+import * as gitOperations from "@stintwork/git";
 import {
   createCheckpoint,
   ensureWorktree,
   listWorkItemWorktrees,
   withRepoLock,
 } from "@stintwork/git";
-import * as gitOperations from "@stintwork/git";
 import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -165,8 +165,9 @@ test("Review refuses an agent's committed risks until every path is explicitly a
       async () => (await (await project.app.request(`${endpoint}/checks`)).json()).checkExecution,
     )
     .toBeNull();
+  await expect.poll(async () => (await snapshot(project)).workItems[0].gateWriteActive).toBe(false);
   const approval = await post(project, `${endpoint}/gates/review/approve`);
-  expect(approval.status).toBe(409);
+  expect(approval.status, await approval.clone().text()).toBe(409);
   expect(
     (await approval.json()).conditions.find(
       (condition: { id: string }) => condition.id === "risky-paths",

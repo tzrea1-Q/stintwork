@@ -84,8 +84,10 @@ import {
   commitStintworkSetup,
   committedRiskyPaths,
   createCheckpoint,
+  discardConflictMerge,
   ensureWorktree,
   installWorktreeDependencies,
+  withRepoLock,
   worktreeGitDirectories,
 } from "@stintwork/git";
 import { Context, type Hono } from "hono";
@@ -101,6 +103,7 @@ import {
   writeCloseProgress,
 } from "./close-stage-progress.js";
 import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
+import { conflictState } from "./conflict-state.js";
 import { InvalidCreationStart } from "./create-work-item.js";
 import {
   addFindingDecisionRoutes,
@@ -535,6 +538,7 @@ export function addStintRoutes(
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
     const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
     const blockers: string[] = [];
+    if (conflictState(project.worktreePaths.get(slug))) blockers.push("merge-in-progress");
     if (!stage || !stages[position + 1] || stage.gate === "merge") blockers.push("not-manual-gate");
     if (!stint) blockers.push("no-stage-stint");
     else if (stint.status === "running") {
@@ -1608,6 +1612,11 @@ export function addStintRoutes(
     )
       return context.json({ code: "invalid-close-request" }, 400);
     const slug = context.req.param("slug");
+    if (conflictState(readProjectFiles().worktreePaths.get(slug)))
+      return context.json(
+        coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+        409,
+      );
     if (closingStages.has(slug)) return context.json({ code: "close-in-progress" }, 409);
     closingStages.add(slug);
     const request = (path: string, data?: unknown) =>
@@ -2296,6 +2305,82 @@ export function addStintRoutes(
       throw error;
     }
   };
+  for (const action of ["continue", "discard"] as const) {
+    app.post(`/api/work-items/:slug/conflict-merge/${action}`, async (context) => {
+      const origin = context.req.header("origin");
+      if (origin && origin !== new URL(context.req.url).origin)
+        return context.json(
+          coreTextWire({ reason: coreText({ code: "server.originMismatch" }) }),
+          403,
+        );
+      if (
+        context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !==
+        "application/json"
+      )
+        return context.json({ code: "invalid-request" }, 400);
+      try {
+        const slug = context.req.param("slug");
+        return await withRepoLock(root, async () => {
+          const project = readProjectFiles();
+          const worktree = project.worktreePaths.get(slug);
+          const merge = conflictState(worktree);
+          if (!merge || !worktree) return context.json({ code: "merge-not-in-progress" }, 409);
+          const indexed = indexStints(project.files);
+          if (
+            active.has(slug) ||
+            startingIntents.has(slug) ||
+            indexed.stints.some((stint) => stint.workItem === slug && stint.status === "running")
+          )
+            return context.json({ code: "stint-active" }, 409);
+          if (action === "discard") {
+            await discardConflictMerge(worktree, merge.mainCommit);
+            removeStartIntent(root, slug);
+            refresh();
+            return context.json({ state: "discarded" });
+          }
+          const mergeStints = indexed.stints
+            .filter(
+              (stint) =>
+                stint.workItem === slug &&
+                stint.cause?.mergeConflicts?.mainCommit === merge.mainCommit,
+            )
+            .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+          const latest = mergeStints.at(-1);
+          const cause = latest?.cause;
+          const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+          const item = snapshot.workItems.find((entry) => entry.slug === slug);
+          if (
+            !latest ||
+            !cause?.mergeConflicts ||
+            !cause.reviewNote ||
+            !item?.stage ||
+            item.stage !== latest.stage
+          )
+            return context.json({ code: "merge-cause-unavailable" }, 409);
+          const dispatch = prepareFix({
+            slug,
+            stage: item.stage,
+            implementation: item.stage,
+            commit: cause.commit,
+            noteId: cause.reviewNote,
+            findingIds: [],
+            mergeConflicts: {
+              ...cause.mergeConflicts,
+              paths: merge.unresolved.length
+                ? merge.unresolved
+                : (mergeStints.find((stint) => stint.cause?.reviewNote === cause.reviewNote)?.cause
+                    ?.mergeConflicts?.paths ?? cause.mergeConflicts.paths),
+            },
+          });
+          dispatch(true);
+          refresh();
+          return context.json({ state: "starting", stage: item.stage });
+        });
+      } catch (error) {
+        return context.json(coreTextWire({ reason: errorText(error) }), 409);
+      }
+    });
+  }
   addFindingDecisionRoutes(
     app,
     readProjectFiles,
@@ -2667,8 +2752,9 @@ export function addStintRoutes(
           !preparationFailed &&
           !(
             started.stint.cause?.mergeConflicts &&
-            details.handoff &&
-            hasUnresolvedHandoff(details.handoff.unresolved)
+            (status !== "finished" ||
+              !details.handoff ||
+              hasUnresolvedHandoff(details.handoff.unresolved))
           ) &&
           !(
             setupError instanceof CoreTextError &&
@@ -4046,6 +4132,27 @@ export function addStintRoutes(
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
+    const mergeProject = readProjectFiles();
+    const existingMerge = conflictState(mergeProject.worktreePaths.get(slug));
+    if (existingMerge) {
+      const recorded =
+        indexStints(mergeProject.files).stints.find(
+          (stint) =>
+            stint.workItem === slug &&
+            stint.cause?.mergeConflicts?.mainCommit === existingMerge.mainCommit,
+        )?.cause ?? readStartIntent(root, slug)?.cause;
+      if (
+        !cause?.mergeConflicts ||
+        cause.mergeConflicts.mainCommit !== existingMerge.mainCommit ||
+        !recorded?.mergeConflicts ||
+        recorded.mergeConflicts.mainBranch !== cause.mergeConflicts.mainBranch ||
+        recorded.reviewNote !== cause.reviewNote
+      )
+        return context.json(
+          coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+          409,
+        );
+    }
     const fixBrief = cause?.reviewNote
       ? {
           noteId: cause.reviewNote,

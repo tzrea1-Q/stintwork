@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError, githubWorkflowPath, isProjectMemoryPath } from "@stintwork/core";
+
 import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { clearConflictMergeSnapshot, readConflictMerge } from "./conflict-merge.js";
+import { CoreTextError, githubWorkflowPath, isProjectMemoryPath } from "@stintwork/core";
+import { clearConflictMergeMetadata, readConflictMerge } from "./conflict-merge.js";
 import { riskyPathReasons } from "./risky-paths.js";
 
 const execute = promisify(execFile);
@@ -112,17 +113,14 @@ export async function createCheckpoint(
           })
       : undefined;
     if (!stat && stagedSize === undefined) continue;
-    let fromMain = false;
-    if (merge && stat?.isFile()) {
+    let reasons = riskyPathReasons(path, Math.max(stat?.size ?? 0, stagedSize ?? 0));
+    if (reasons.length && merge && stat?.isFile()) {
       const [actual, main] = await Promise.all([
         git(["hash-object", "--", path]),
         git(["rev-parse", `${merge.mainCommit}:${path}`]).catch(() => ""),
       ]);
-      fromMain = actual === main;
+      if (actual === main) reasons = [];
     }
-    const reasons = fromMain
-      ? []
-      : riskyPathReasons(path, Math.max(stat?.size ?? 0, stagedSize ?? 0));
     if (reasons.length) warnings.push({ path, reasons, excluded: true });
   }
   onWarnings?.(warnings);
@@ -158,7 +156,7 @@ export async function createCheckpoint(
         `Checkpoint: stint ${stint.id}; work item ${stint.workItem}; ticket ${stint.ticket ?? "none"}; ${stint.status}`,
       ],
     );
-    await clearConflictMergeSnapshot(worktree).catch(() => {});
+    await clearConflictMergeMetadata(worktree).catch(() => {});
   } else if (changed.length) {
     await commitWithIdentity(
       (args) =>

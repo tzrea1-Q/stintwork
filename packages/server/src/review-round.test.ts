@@ -118,3 +118,35 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
   ).toMatchObject({ reason: "no-implementation-stage" });
   expect(reviewRound({ ...base, stage: "implement" }, builtInWorkflows)).toBeUndefined();
 });
+
+test("merge conflict fix reports its files while running and unresolved state afterwards", () => {
+  const cause = {
+    stage: "review",
+    commit: "head",
+    mergeConflicts: { mainBranch: "main", mainCommit: "a".repeat(40), paths: ["file"] },
+  };
+  const fix = {
+    ...review,
+    id: "fix",
+    kind: "fix",
+    status: "running",
+    cause,
+    startedAt: "2026-01-01T00:00:01Z",
+  } as Stint;
+  const item = {
+    ...base,
+    stints: [fix, review],
+    conflictMerge: {
+      mainBranch: "main",
+      mainCommit: cause.mergeConflicts.mainCommit,
+      unresolved: ["file"],
+    },
+  };
+  expect(reviewRound(item, builtInWorkflows)).toMatchObject({
+    phase: "fixing",
+    mergeConflicts: { mainBranch: "main", files: ["file"] },
+  });
+  expect(
+    reviewRound({ ...item, stints: [{ ...fix, status: "failed" }, review] }, builtInWorkflows),
+  ).toMatchObject({ phase: "waiting", reason: "merge-unresolved" });
+});

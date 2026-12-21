@@ -1,45 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  errorText,
-  coreTextWire,
-  coreText,
-  briefAvailability,
-  formatBlockers,
-  compileBrief,
-  indexProject,
-  readWorkflow,
-  createMemoryRepoFiles,
-  loadWorkflows,
-  indexStints,
-  pendingDeveloperNotes,
-  parseReviewDeveloperNotes,
-  stageAgent,
-  projectPermissionLevel,
-  permissionPolicy,
-  type PermissionLevel,
-  type DeveloperNote,
-  type ProjectSnapshot,
-} from "@stintwork/core";
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { type AgentRegistry, refreshAgentAvailability, findingsFormat } from "@stintwork/agents";
-import type { Hono } from "hono";
-import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
+import { type AgentRegistry, findingsFormat, refreshAgentAvailability } from "@stintwork/agents";
 import {
-  githubRateLimitCoolingDown,
-  dependencyOnlyIncomplete,
-  readGithubTickets,
-  type createDetailPublisher,
-} from "./github-tickets.js";
-import { classifyGithubError, GithubReadError, type GithubDiscovery } from "./github-discovery.js";
+  briefAvailability,
+  compileBrief,
+  coreText,
+  coreTextWire,
+  createMemoryRepoFiles,
+  type DeveloperNote,
+  errorText,
+  formatBlockers,
+  indexProject,
+  indexStints,
+  loadWorkflows,
+  type PermissionLevel,
+  type ProjectSnapshot,
+  parseReviewDeveloperNotes,
+  pendingDeveloperNotes,
+  permissionPolicy,
+  projectPermissionLevel,
+  readWorkflow,
+  stageAgent,
+} from "@stintwork/core";
+import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
+import type { Hono } from "hono";
+import { classifyGithubError, type GithubDiscovery, GithubReadError } from "./github-discovery.js";
+import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
 import { requireCurrentGithubApproval } from "./github-gates.js";
 import {
   githubSnapshotFiles,
   projectGithubGates,
   resolveGithubWorkflow,
 } from "./github-snapshot.js";
-import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
+import {
+  type createDetailPublisher,
+  dependencyOnlyIncomplete,
+  githubRateLimitCoolingDown,
+  readGithubTickets,
+} from "./github-tickets.js";
 
 export type GithubBriefSource = {
   getGithub: () => GithubDiscovery | undefined;
@@ -57,8 +57,8 @@ export type GithubBriefSource = {
   detailSucceeded?: (github: GithubDiscovery, number: number) => void;
 };
 
-import { readProjectLanguage } from "./project-language.js";
 import { chosenModelAgent, chosenModelChoice } from "./next-start-settings.js";
+import { readProjectLanguage } from "./project-language.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function addBriefPreviewRoute(
@@ -441,10 +441,15 @@ export async function prepareStintBrief(
       ).stdout.trim();
     try {
       const base = await git(["merge-base", "HEAD", fix.mergeConflicts.mainCommit]);
-      const [ours, theirs] = await Promise.all([
-        git(["log", "--format=%h %s", `${base}..HEAD`]),
-        git(["log", "--format=%h %s", `${base}..${fix.mergeConflicts.mainCommit}`]),
-      ]);
+      const list = async (end: string) => {
+        const range = `${base}..${end}`;
+        const [log, count] = await Promise.all([
+          git(["log", "-n", "60", "--format=%h %s", range]),
+          git(["rev-list", "--count", range]),
+        ]);
+        return `${log || "(none)"}\n${Math.max(0, Number(count) - 60)} commits omitted.`;
+      };
+      const [ours, theirs] = await Promise.all([list("HEAD"), list(fix.mergeConflicts.mainCommit)]);
       mergeBrief = `\n\n## Resolve merge conflicts\nMerge ${fix.mergeConflicts.mainBranch} at ${fix.mergeConflicts.mainCommit}.\nConflicted files:\n${fix.mergeConflicts.paths.map((path) => `- ${path}`).join("\n")}\n\nWork item commits since merge base:\n${ours || "(none)"}\n\nMain commits since merge base:\n${theirs || "(none)"}\n\nKeep the intent of both sides. Read each side's tickets, ADRs or commit messages when unsure. Leave no conflict markers. Do not commit, abort, restart or stash the merge. Run focused checks. Put anything you cannot decide under Unresolved in the handoff.`;
     } catch (error) {
       return { reason: errorText(error, true), status: 409 as const };

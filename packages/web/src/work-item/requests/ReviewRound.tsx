@@ -13,9 +13,15 @@ export function reviewProgress(state: DrawerState) {
   return round.phase === "checking"
     ? labels.checking
     : round.phase === "fixing"
-      ? round.automatic
-        ? labels.fixing(round.findings ?? 0, agent)
-        : labels.fixingManual(round.findings ?? 0, agent)
+      ? round.mergeConflicts
+        ? labels.resolvingConflicts(
+            round.mergeConflicts.files.length,
+            round.mergeConflicts.mainBranch,
+            agent,
+          )
+        : round.automatic
+          ? labels.fixing(round.findings ?? 0, agent)
+          : labels.fixingManual(round.findings ?? 0, agent)
       : round.phase === "re-reviewing"
         ? labels.reReviewing(agent)
         : labels.reviewing(agent);

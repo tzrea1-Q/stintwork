@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
   beginConflictMerge,
+  committedRiskyPaths,
   createCheckpoint,
   discardConflictMerge,
   readConflictMerge,
-  committedRiskyPaths,
 } from "./index.js";
 
 const dirs: string[] = [];
@@ -134,32 +134,39 @@ test("add/add and delete/modify conflicts require resolution", async () => {
   expect(git(root, "status", "--porcelain")).toBe("");
 });
 
-test("discard removes stint changes while preserving preexisting ignored files", async () => {
+test("discard leaves ignored files and directories untouched", async () => {
   const { root, main } = await fixture();
-  await writeFile(join(root, ".gitignore"), "ignored/\n");
+  await writeFile(join(root, ".gitignore"), ".env\nignored/\n");
   git(root, "add", ".gitignore");
   git(root, "commit", "-qm", "ignore files");
+  await writeFile(join(root, ".env"), "before");
   await mkdir(join(root, "ignored"));
-  await writeFile(join(root, "ignored", "keep"), "keep");
-  const before = git(root, "rev-parse", "HEAD");
+  await writeFile(join(root, "ignored", "keep"), "before");
   await beginConflictMerge(root, main);
-  await writeFile(join(root, ".gitignore"), "changed\n");
-  await writeFile(join(root, "ignored", "keep"), "changed ignored");
-  await writeFile(join(root, "ignored", "new"), "new ignored");
+  await writeFile(join(root, ".env"), "during");
+  await writeFile(join(root, "ignored", "keep"), "during");
+  await writeFile(join(root, "ignored", "new"), "new");
   await mkdir(join(root, "nested"));
   git(join(root, "nested"), "init", "-q");
-  await writeFile(join(root, "nested", "file"), "nested");
-  await writeFile(join(root, "new"), "new");
-  git(root, "add", "new");
-  await mkdir(join(root, "extra"));
-  await writeFile(join(root, "extra", "new"), "new");
   await discardConflictMerge(root, main);
-  expect(git(root, "rev-parse", "HEAD")).toBe(before);
-  expect(git(root, "status", "--porcelain")).toBe("");
-  expect(await readFile(join(root, ".gitignore"), "utf8")).toBe("ignored/\n");
-  expect(await readFile(join(root, "ignored", "keep"), "utf8")).toBe("keep");
-  await expect(readFile(join(root, "ignored", "new"))).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(readFile(join(root, "nested", "file"))).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(readFile(join(root, "new"))).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(readFile(join(root, "extra", "new"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(root, ".env"), "utf8")).toBe("during");
+  expect(await readFile(join(root, "ignored", "keep"), "utf8")).toBe("during");
+  expect(await readFile(join(root, "ignored", "new"), "utf8")).toBe("new");
+  expect(git(join(root, "nested"), "rev-parse", "--is-inside-work-tree")).toBe("true");
+});
+
+test("merge metadata contains no copy of the worktree", async () => {
+  const { root, main } = await fixture();
+  await mkdir(join(root, "node_modules"));
+  await writeFile(join(root, "node_modules", "large"), "ignored");
+  await writeFile(join(root, ".git", "info", "exclude"), "node_modules/\n");
+  await beginConflictMerge(root, main);
+  const entries = await readdir(join(root, ".git"));
+  expect(entries.filter((name) => name.startsWith("stintwork-conflict-merge"))).toEqual([
+    "stintwork-conflict-merge.json",
+  ]);
+  const metadata = JSON.parse(
+    await readFile(join(root, ".git", "stintwork-conflict-merge.json"), "utf8"),
+  );
+  expect(Object.keys(metadata).sort()).toEqual(["files", "headCommit", "mainCommit"]);
 });

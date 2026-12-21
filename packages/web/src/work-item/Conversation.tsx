@@ -30,6 +30,7 @@ import {
 import { stageName } from "../i18n/workflow-names";
 import { LatestChecks } from "../LatestChecks";
 import { StintStream } from "../StintStream";
+import { shortHash } from "../short-id";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -249,6 +250,33 @@ function Segment({
     <li className="min-w-0 border-t border-border py-2">
       <h3 className="sr-only">{segmentLabel(stint, state)}</h3>
       {start}
+      {stint.cause?.mergeConflicts &&
+        [...state.item.stints]
+          .filter(
+            (entry) =>
+              entry.cause?.mergeConflicts && entry.cause.reviewNote === stint.cause?.reviewNote,
+          )
+          .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))[0]
+          ?.id === stint.id && (
+          <SystemEvent
+            label={t.review.ship.conflictTimeline(
+              stint.cause.mergeConflicts.mainBranch,
+              shortHash(stint.cause.mergeConflicts.mainCommit),
+              stint.cause.mergeConflicts.paths.length,
+            )}
+          >
+            <p>
+              <code>{stint.cause.mergeConflicts.mainCommit}</code>
+            </p>
+            <ul>
+              {stint.cause.mergeConflicts.paths.map((path) => (
+                <li key={path}>
+                  <code>{path}</code>
+                </li>
+              ))}
+            </ul>
+          </SystemEvent>
+        )}
       {!failed && recorded && (
         <StintStream
           stint={recorded}

@@ -20,6 +20,7 @@ export type DeveloperRequest =
   | { kind: "permission"; id: string; request: Permission }
   | { kind: "question"; id: string; request: ReturnType<typeof pendingStintQuestions>[number] }
   | { kind: "ship"; id: string }
+  | { kind: "conflict-merge"; id: string }
   | { kind: "recovery"; id: string; mode: "retry" | "resume" }
   | { kind: "restart"; id: string; stint: BoardWorkItem["stints"][number] }
   | { kind: "handoff-unresolved"; id: string; handoff: HandoffUnresolvedAttentionItem }
@@ -114,10 +115,13 @@ export function developerRequests(
   const stageStints = gateStints(item, workflows);
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
+  if (item.conflictMerge && !active && !item.stints.some((stint) => stint.status === "running"))
+    requests.push({ kind: "conflict-merge", id: `conflict-merge:${item.slug}` });
   const intent = item.nextStart;
   const paused = item.sequence?.state === "paused" ? item.sequence : undefined;
   if (
     !active &&
+    !item.conflictMerge &&
     !item.hasCloseStageProgress &&
     !item.recoveryCleanupBlocked &&
     stage &&
@@ -172,6 +176,7 @@ export function developerRequests(
       stageStint.status === "stopped" ||
       (stage?.gate === "evidence" && stageStint.status === "failed"));
   const close =
+    !item.conflictMerge &&
     !!item.stage &&
     (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
     (item.hasCloseStageProgress ||
@@ -246,6 +251,7 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
     const start: DeveloperRequest[] =
       !active &&
       !workItem.merged &&
+      !workItem.conflictMerge &&
       stage?.skill &&
       stage.gate !== "merge" &&
       !requests.some(({ kind }) => kind === "recovery" || kind === "restart") &&

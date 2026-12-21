@@ -1,6 +1,6 @@
 # 41 — Let the agent resolve merge conflicts at Ship
 
-Status: ready-for-agent
+Status: done
 Blocked by: 39, 40
 
 ## What to build
@@ -18,17 +18,25 @@ Offer **Resolve with <agent>** / `让 <Agent> 解决冲突` next to the conflict
 
 ## Acceptance criteria
 
-- [ ] When a local merge or a pull request preview reports conflicts, and no pull request is open yet, the card shows the conflicted files, **Resolve with <agent>** as the primary action and the existing **Send back** as the secondary one.
-- [ ] One click reopens Review, starts the merge and starts the stint with the work item's model and permission level. The conversation shows one system event: which commit of main is being merged and how many files conflict.
-- [ ] When the stint finishes with no unresolved items and no conflicts left, its checkpoint is a merge commit whose second parent is the recorded main commit. Checks and one re-review follow without a click. After approval, **Merge locally** succeeds if main has not moved.
-- [ ] If conflict markers or unmerged paths remain when the stint ends, or the handoff has unresolved items, no checkpoint is made with them in it. The card says what is left, and offers Continue and **Discard this merge**, which returns the worktree to its commit from before the merge.
-- [ ] Stop, a crashed agent and an app restart in the middle all keep the merge in progress, and Continue picks it up again. The merge is never started twice or against another commit.
-- [ ] While a merge is unfinished, approving a gate, shipping, and starting an unrelated stint in that worktree are refused with a reason.
-- [ ] If the worktree has uncommitted changes, or the conflicts have disappeared, nothing is changed and the card says so.
-- [ ] The re-review's brief tells the reviewer that the range contains a merge, and to judge the resolution rather than all of main's changes.
-- [ ] An ADR records this path and adds it to decision 0033's Ship section. `docs/getting-started.md` is updated. `GLOSSARY.md` gains a term only if one is needed.
-- [ ] Tests with real repositories: a clean resolution to a local merge, leftovers, discard, stop and continue, restart in the middle, main moving again, a dirty worktree, a file that is large on main, the refusals above, and one browser test of the whole path with the fake agent.
+- [x] When a local merge or a pull request preview reports conflicts, and no pull request is open yet, the card shows the conflicted files, **Resolve with <agent>** as the primary action and the existing **Send back** as the secondary one.
+- [x] One click reopens Review, starts the merge and starts the stint with the work item's model and permission level. The conversation shows one system event: which commit of main is being merged and how many files conflict.
+- [x] When the stint finishes with no unresolved items and no conflicts left, its checkpoint is a merge commit whose second parent is the recorded main commit. Checks and one re-review follow without a click. After approval, **Merge locally** succeeds if main has not moved.
+- [x] If conflict markers or unmerged paths remain when the stint ends, or the handoff has unresolved items, no checkpoint is made with them in it. The card says what is left, and offers Continue and **Discard this merge**, which returns the worktree to its commit from before the merge.
+- [x] Stop, a crashed agent and an app restart in the middle all keep the merge in progress, and Continue picks it up again. The merge is never started twice or against another commit.
+- [x] While a merge is unfinished, approving a gate, shipping, and starting an unrelated stint in that worktree are refused with a reason.
+- [x] If the worktree has uncommitted changes, or the conflicts have disappeared, nothing is changed and the card says so.
+- [x] The re-review's brief tells the reviewer that the range contains a merge, and to judge the resolution rather than all of main's changes.
+- [x] An ADR records this path and adds it to decision 0033's Ship section. `docs/getting-started.md` is updated. `GLOSSARY.md` gains a term only if one is needed.
+- [x] Tests with real repositories: a clean resolution to a local merge, leftovers, discard, stop and continue, restart in the middle, main moving again, a dirty worktree, a file that is large on main, the refusals above, and one browser test of the whole path with the fake agent.
 
 ## Out of scope
 
 Conflicts on a pull request that is already open. Resolving there also means pushing the branch again; it keeps **Send back** for now.
+
+## Comments
+
+2026-12-21 Codex: Implemented the Git, server and interface path and added the routed browser spec. Focused real-repository and fake-agent server tests and web unit tests passed in earlier steps. The routed browser spec could not run because this sandbox refused the local test server socket (EPERM); it is not a real end-to-end fake-agent browser run. Restart with a merge in progress was tested, but abrupt process-crash recovery was not verified. Those acceptance items remain open.
+
+2026-12-21 Codex: Added and passed real-repository fake-agent tests for a process crash after one of two resolutions, concurrent Continue refusal, a moving main branch, a second resolve request during the merge, and continuation after a stopped-server restart. Added an unstubbed real-server browser flow with isolated temporary cache paths; it was typechecked but not run. The browser acceptance item remains open for the maintainer.
+
+2026-12-21 Claude: Ran `resolve-conflicts-flow.spec.ts` against a real server, a temporary repository and the fake agent: it passes from the refused local merge to the shipped work item. Audited the screenshots in both languages and themes: one primary action once conflicts are reported, the unfinished merge on the composer banner, no ordinary start offered during a merge, and the running banner attached to the composer. Fixed keyboard focus, which was lost when the conflict section replaced the button that was pressed.

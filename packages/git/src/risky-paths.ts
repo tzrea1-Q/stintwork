@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError } from "@stintwork/core";
+
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
+import { CoreTextError } from "@stintwork/core";
 
 export type RiskyPath = {
   path: string;
@@ -110,42 +111,40 @@ export function committedRiskyPaths(root: string, base: string, head = "HEAD") {
     "--",
   ]).trim();
   const entries = commits ? commits.split("\n") : [];
-  const mergeCheckpoints = new Set<string>();
+  const mergeCheckpoints = new Map<string, Map<string, string>>();
   const mergedMainCommits = new Set<string>();
-  for (const entry of entries) {
-    const [commit, ...parents] = entry.split(" ");
-    if (
-      parents.length !== 2 ||
-      !git(root, ["show", "-s", "--format=%s", commit]).startsWith("Checkpoint: stint ")
-    )
-      continue;
-    mergeCheckpoints.add(commit);
-    for (const merged of git(root, ["rev-list", parents[1], `^${parents[0]}`])
-      .trim()
-      .split("\n"))
-      if (merged) mergedMainCommits.add(merged);
+  if (entries.some((entry) => entry.split(" ").length === 3)) {
+    for (const entry of entries) {
+      const [commit, ...parents] = entry.split(" ");
+      if (
+        parents.length !== 2 ||
+        !git(root, ["show", "-s", "--format=%s", commit]).startsWith("Checkpoint: stint ")
+      )
+        continue;
+      const blobs = new Map<string, string>();
+      for (const line of git(root, ["ls-tree", "-r", "-z", "--full-tree", parents[1]])
+        .split("\0")
+        .filter(Boolean)) {
+        const match = /^\d+ blob ([a-f0-9]+)\t([\s\S]*)$/.exec(line);
+        if (match) blobs.set(match[2], match[1]);
+      }
+      mergeCheckpoints.set(commit, blobs);
+      for (const merged of git(root, ["rev-list", parents[1], `^${parents[0]}`])
+        .trim()
+        .split("\n"))
+        if (merged) mergedMainCommits.add(merged);
+    }
   }
   for (const entry of entries) {
     const [commit, ...parents] = entry.split(" ");
     if (mergedMainCommits.has(commit)) continue;
-    const actualParents = parents;
     for (const parent of parents.length
       ? mergeCheckpoints.has(commit)
         ? [parents[0]]
         : parents
       : [null]) {
       for (const { path, reasons, blob } of scanRiskyPaths(root, parent, commit)) {
-        if (
-          mergeCheckpoints.has(commit) &&
-          actualParents.slice(1).some((merged) => {
-            try {
-              return git(root, ["rev-parse", `${merged}:${path}`]).trim() === blob;
-            } catch {
-              return false;
-            }
-          })
-        )
-          continue;
+        if (mergeCheckpoints.get(commit)?.get(path) === blob) continue;
         const warning = warnings.get(path) ?? {
           path,
           reasons: [],

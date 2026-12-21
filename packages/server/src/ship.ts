@@ -1,62 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreTextWire,
-  createMemoryRepoFiles,
-  errorText,
-  coreText,
-  workflowGate,
-  workflowMerge,
-  workflowPullRequest,
-  pullRequestText,
-  evidenceStale,
-  riskyPathAccepted,
-  readWorkflow,
-  loadWorkflows,
-  type PullRequestPreview,
-  type MergeRecord,
-} from "@stintwork/core";
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import {
+  coreText,
+  coreTextWire,
+  createMemoryRepoFiles,
+  errorText,
+  evidenceStale,
+  loadWorkflows,
+  type MergeRecord,
+  type PullRequestPreview,
+  pullRequestText,
+  readWorkflow,
+  riskyPathAccepted,
+  workflowGate,
+  workflowMerge,
+  workflowPullRequest,
+} from "@stintwork/core";
 
 import {
-  dryRunLocalMerge,
-  mergeLocalWorkItem,
-  LocalMergeRefusal,
-  withRepoLock,
   cleanupMergedWorkItem,
+  dryRunLocalMerge,
+  LocalMergeRefusal,
+  mergeLocalWorkItem,
   updateMainAfterPullRequest,
+  withRepoLock,
 } from "@stintwork/git";
 import type { Hono } from "hono";
-import type { ProjectFilesReader } from "./work-item-files.js";
+import type { GithubBriefSource } from "./brief-preview.js";
+import { conflictState } from "./conflict-state.js";
+import { validateGithubIdentities } from "./github-discovery.js";
+import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
+import { requireCurrentGithubApproval } from "./github-gates.js";
+import { resolveGithubWorkflow } from "./github-snapshot.js";
+import { githubRateLimitCoolingDown, readGithubTickets } from "./github-tickets.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
+import {
+  createPullRequest,
+  fetchPullRequestChecks,
+  fetchPullRequestChecksWithView,
+  findPullRequest,
+  githubRepository,
+  mergePullRequest,
+  pullRequestMergeMethod,
+  readPullRequestChecks,
+  shipGit,
+  viewPullRequest,
+} from "./pull-requests.js";
+import { createNodeRepoFiles } from "./repo-files.js";
 import { type ReviewEvidenceReader, readEvidenceChangedPaths } from "./review-evidence.js";
+import { saveWorkItemReview } from "./review-writes.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 import {
   assertWorkflowUnchanged,
   saveGithubWorkflow,
   saveWorkItemWorkflow,
 } from "./workflow-writes.js";
-import { saveWorkItemReview } from "./review-writes.js";
-import { createNodeRepoFiles } from "./repo-files.js";
-import { resolveProjectSnapshot } from "./project-snapshot.js";
-import { resolveGithubWorkflow } from "./github-snapshot.js";
-import { validateGithubIdentities } from "./github-discovery.js";
-import { requireCurrentGithubApproval } from "./github-gates.js";
-import { githubRateLimitCoolingDown, readGithubTickets } from "./github-tickets.js";
-import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
-import type { GithubBriefSource } from "./brief-preview.js";
-
-import {
-  githubRepository,
-  shipGit,
-  createPullRequest,
-  findPullRequest,
-  fetchPullRequestChecks,
-  fetchPullRequestChecksWithView,
-  readPullRequestChecks,
-  viewPullRequest,
-  mergePullRequest,
-  pullRequestMergeMethod,
-} from "./pull-requests.js";
 
 export function addShipRoutes(
   app: Hono,
@@ -137,6 +137,8 @@ export function addShipRoutes(
         readReviewEvidence?.(project, snapshot);
         const item = snapshot.workItems.find((item) => item.slug === slug);
         if (!item) throw new LocalMergeRefusal({ code: "server.workItemNotFound" });
+        if (conflictState(project.worktreePaths.get(slug)))
+          throw new LocalMergeRefusal({ code: "ship.mergeInProgress" });
         if (
           snapshot.workflows[item.workflow].stages.find(({ id }) => id === item.stage)?.gate !==
             "merge" &&

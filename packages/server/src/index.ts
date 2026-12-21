@@ -2,12 +2,11 @@
 
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { accessSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { accessSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { readConflictMergeSync } from "@stintwork/git";
 import { createAgentRegistry, describeAgents } from "@stintwork/agents";
 import {
   applyStintLogEntry,
@@ -21,9 +20,11 @@ import {
   planSetup,
   type Stint,
   type StintLogEntry,
+  stageAgent,
   summarizeStint,
   type Warning,
 } from "@stintwork/core";
+import { readConflictMergeSync } from "@stintwork/git";
 import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
@@ -60,7 +61,7 @@ import {
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { readStartIntent, readWorkItemPermission } from "./next-start.js";
-import { nextStartSettings } from "./next-start-settings.js";
+import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
 import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
@@ -519,6 +520,26 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot);
     snapshot.warnings.push(...project.warnings);
     for (const item of snapshot.workItems) {
+      const stages = snapshot.workflows[item.workflow].stages;
+      const shipIndex = stages.findIndex(
+        (stage) => stage.id === item.stage && stage.gate === "merge",
+      );
+      if (shipIndex >= 0) {
+        const target =
+          stages.slice(0, shipIndex).find((stage) => stage.gate === "evidence") ??
+          stages
+            .slice(0, shipIndex)
+            .reverse()
+            .find((stage) => stage.skill);
+        if (target)
+          item.conflictResolutionAgent =
+            chosenModelAgent(sequenceStints.filter((stint) => stint.workItem === item.slug)) ??
+            stageAgent(item, target.id, [...agentRegistry.values()], snapshot.workflows);
+      }
+      if (item.conflictMerge && item.stage)
+        item.conflictResolutionAgent =
+          chosenModelAgent(sequenceStints.filter((stint) => stint.workItem === item.slug)) ??
+          stageAgent(item, item.stage, [...agentRegistry.values()], snapshot.workflows);
       item.nextStageStart = nextStageChoice(
         item,
         snapshot.workflows,

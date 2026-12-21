@@ -103,11 +103,13 @@ export type ProjectSnapshot = {
       phase: "reviewing" | "fixing" | "checking" | "re-reviewing" | "waiting";
       automatic: boolean;
       reason?:
+        | "merge-unresolved"
         | "fix-unresolved"
         | "automatic-fix-unrecorded"
         | "no-implementation-stage"
         | "report-invalid"
         | "checkpoint-moved";
+      mergeConflicts?: { mainBranch: string; files: string[] };
       findings?: number;
       unresolved?: string;
     };
@@ -123,6 +125,7 @@ export type ProjectSnapshot = {
     hasCloseStageProgress?: boolean;
     recoveryCleanupBlocked?: boolean;
     worktreePath?: string;
+    conflictResolutionAgent?: string;
     conflictMerge?: { mainBranch: string; mainCommit: string; unresolved: string[] };
     reviewDecisions?: ReviewDecision[];
     memoryProposals?: MemoryProposalAttentionItem[];

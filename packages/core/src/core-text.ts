@@ -303,11 +303,12 @@ export const coreTextEnglish = {
   "ship.confirmPush":
     "Explicit push confirmation for this exact preview is required. Preview again if the head or remote changed.",
   "checks.activeStint": "Finish the active stint or workflow write before checking a commit.",
+  "ship.mergeInProgress": "Finish or discard the conflict merge before continuing.",
   "ship.pendingGitOperation": "Finish the main checkout's pending Git operation before merging.",
   "ship.mergeQueued":
     "GitHub has not completed the merge (it may be queued). Worktree and branch retained; retry after it merges.",
   "server.invalidJson": "Invalid JSON.",
-  "ship.conflicts": "Merge conflicts with the main branch. Send back to resolve them.",
+  "ship.conflicts": "There are merge conflicts with the main branch.",
   "ship.stageRequired": "Merge locally requires the Ship stage.",
   "ship.mainBranchRequired": "Merge locally requires the main checkout on its main branch.",
   "checks.notActive": "No active checks for this work item.",

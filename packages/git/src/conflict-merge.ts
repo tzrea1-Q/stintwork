@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError } from "@stintwork/core";
+
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { cp, lstat, mkdtemp, readFile, readdir, rm, writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { lstat, readFile, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
+import { CoreTextError } from "@stintwork/core";
 import { withGitIdentity } from "./checkpoints.js";
 
 const execute = promisify(execFile);
@@ -37,10 +38,25 @@ async function head(git: (args: string[]) => Promise<string>) {
 
 type Saved = {
   mainCommit: string;
-  headCommit?: string;
-  snapshot?: string;
+  headCommit: string;
   files: Record<string, string | null>;
 };
+function isUnresolved(
+  path: string,
+  data: Buffer | undefined,
+  active: Set<string>,
+  saved: Saved | undefined,
+  mainCommit: string,
+): boolean {
+  return (
+    !!data &&
+    (markers(data.toString("utf8")) ||
+      (active.has(path) &&
+        (saved?.mainCommit !== mainCommit ||
+          saved.files[path] === undefined ||
+          saved.files[path] === digest(data))))
+  );
+}
 async function unmerged(git: (args: string[]) => Promise<string>) {
   return [
     ...new Set(
@@ -98,14 +114,7 @@ export function readConflictMergeSync(worktree: string, originalPaths: readonly 
       if (["ENOENT", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
       throw error;
     }
-    if (
-      markers(data.toString("utf8")) ||
-      (active.has(path) &&
-        (saved?.mainCommit !== mainCommit ||
-          saved.files[path] === undefined ||
-          saved.files[path] === digest(data)))
-    )
-      unresolved.push(path);
+    if (isUnresolved(path, data, active, saved, mainCommit)) unresolved.push(path);
   }
   return { mainCommit, unresolved: unresolved.sort() };
 }
@@ -130,14 +139,7 @@ export async function readConflictMerge(worktree: string, originalPaths: readonl
   for (const path of paths) {
     const data = await contents(worktree, path);
     if (!data) continue;
-    if (
-      markers(data.toString("utf8")) ||
-      (active.has(path) &&
-        (saved?.mainCommit !== mainCommit ||
-          saved.files[path] === undefined ||
-          saved.files[path] === digest(data)))
-    )
-      unresolved.push(path);
+    if (isUnresolved(path, data, active, saved, mainCommit)) unresolved.push(path);
   }
   return { mainCommit, unresolved: unresolved.sort() };
 }
@@ -172,24 +174,10 @@ export async function beginConflictMerge(worktree: string, mainCommit: string) {
   if ((await git(["status", "--porcelain=v1", "--untracked-files=all"])).trim())
     throw new CoreTextError({ code: "git.mergeDirty" });
   const headCommit = (await git(["rev-parse", "HEAD"])).trim();
-  const snapshot = await mkdtemp(`${await metadataPath(git)}-snapshot-`);
-  try {
-    for (const entry of await readdir(worktree)) {
-      if (entry === ".git") continue;
-      await cp(join(worktree, entry), join(snapshot, entry), {
-        recursive: true,
-        preserveTimestamps: true,
-        verbatimSymlinks: true,
-      });
-    }
-    await writeFile(
-      await metadataPath(git),
-      JSON.stringify({ mainCommit: target, headCommit, snapshot, files: {} }),
-    );
-  } catch (error) {
-    await rm(snapshot, { recursive: true, force: true });
-    throw error;
-  }
+  await writeFile(
+    await metadataPath(git),
+    JSON.stringify({ mainCommit: target, headCommit, files: {} }),
+  );
   await withGitIdentity(git, [
     "-c",
     "rerere.enabled=false",
@@ -208,23 +196,18 @@ export async function beginConflictMerge(worktree: string, mainCommit: string) {
   if (await head(git))
     await writeFile(
       await metadataPath(git),
-      JSON.stringify({ mainCommit: target, headCommit, snapshot, files }),
+      JSON.stringify({ mainCommit: target, headCommit, files }),
     );
-  if (!(await head(git))) await clearConflictMergeSnapshot(worktree);
+  if (!(await head(git))) await clearConflictMergeMetadata(worktree);
   return readConflictMerge(worktree);
 }
 
-export async function clearConflictMergeSnapshot(worktree: string) {
+export async function clearConflictMergeMetadata(worktree: string) {
   const git = gitAt(worktree);
   const path = await metadataPath(git);
-  const saved: Saved = JSON.parse(await readFile(path, "utf8"));
-  if (
-    !saved.snapshot?.startsWith(`${path}-snapshot-`) ||
-    saved.snapshot.slice(path.length + 10).includes("/")
-  )
-    throw new CoreTextError({ code: "git.mergePending" });
-  await rm(saved.snapshot, { recursive: true, force: true });
-  await unlink(path);
+  await unlink(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
 }
 export async function discardConflictMerge(worktree: string, mainCommit: string) {
   const git = gitAt(worktree);
@@ -233,21 +216,15 @@ export async function discardConflictMerge(worktree: string, mainCommit: string)
   if (
     saved.mainCommit !== mainCommit ||
     !saved.headCommit ||
-    !saved.snapshot ||
-    !saved.snapshot.startsWith(`${await metadataPath(git)}-snapshot-`) ||
-    saved.snapshot.slice((await metadataPath(git)).length + 10).includes("/") ||
     (await git(["rev-parse", "HEAD"])).trim() !== saved.headCommit
   )
     throw new CoreTextError({ code: "git.mergePending" });
-  await git(["merge", "--abort"]);
-  await git(["reset", "--hard", saved.headCommit]);
-  await git(["clean", "-ffdx"]);
-  for (const entry of await readdir(saved.snapshot!)) {
-    await cp(join(saved.snapshot!, entry), join(worktree, entry), {
-      recursive: true,
-      preserveTimestamps: true,
-      verbatimSymlinks: true,
-    });
+  try {
+    await git(["merge", "--abort"]);
+  } catch {
+    await git(["reset", "--merge", saved.headCommit]);
   }
-  await clearConflictMergeSnapshot(worktree);
+  await git(["reset", "--hard", saved.headCommit]);
+  await git(["clean", "-fd"]);
+  await clearConflictMergeMetadata(worktree);
 }

@@ -261,6 +261,9 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
           typeof item.hasCloseStageProgress === "boolean") &&
         (item.recoveryCleanupBlocked === undefined ||
           typeof item.recoveryCleanupBlocked === "boolean") &&
+        (item.conflictResolutionAgent === undefined ||
+          (typeof item.conflictResolutionAgent === "string" &&
+            item.conflictResolutionAgent.length > 0)) &&
         (item.conflictMerge === undefined ||
           (isRecord(item.conflictMerge) &&
             typeof item.conflictMerge.mainBranch === "string" &&

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { once } from "node:events";
-import { WebSocket } from "ws";
 import { ensureWorktree } from "@stintwork/git";
 import { expect, test, vi } from "vitest";
+import { WebSocket } from "ws";
 import { fakeGh } from "../test/fake-gh.js";
 import { createProjectServer } from "./index.js";
 
@@ -84,10 +84,13 @@ test("every registered write route has an identity classification", async () => 
       "/api/work-items/:slug/permission-level",
       "/api/work-items/:slug/sequence/resume",
       "/api/work-items/:slug/close-stage",
+      "/api/work-items/:slug/conflict-merge/continue",
+      "/api/work-items/:slug/conflict-merge/discard",
       "/api/work-items/:slug/checks",
       "/api/work-items/:slug/mark-shipped",
       "/api/work-items/:slug/ship/merge-local",
       "/api/work-items/:slug/ship/send-back",
+      "/api/work-items/:slug/ship/resolve-conflicts",
       "/api/work-items/:slug/ship/open-pr",
       "/api/work-items/:slug/ship/merge-pr",
     ];
@@ -105,13 +108,16 @@ test("every registered write route has an identity classification", async () => 
     expect(registered.sort()).toEqual(classified.sort());
   } finally {
     await server?.stop();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
 test.each([
   ["merge local", "/api/work-items/github-1/ship/merge-local", {}],
   ["send back from Ship", "/api/work-items/github-1/ship/send-back", {}],
+  ["resolve conflicts", "/api/work-items/github-1/ship/resolve-conflicts", {}],
+  ["continue conflict merge", "/api/work-items/github-1/conflict-merge/continue", {}],
+  ["discard conflict merge", "/api/work-items/github-1/conflict-merge/discard", {}],
   ["open PR", "/api/work-items/github-1/ship/open-pr", {}],
   ["merge PR", "/api/work-items/github-1/ship/merge-pr", {}],
   ["approve gate", "/api/github/items/1/gates/approve", {}],
@@ -218,7 +224,7 @@ test.each([
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -347,8 +353,13 @@ test.each([
     } finally {
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
-      await rm(`${root}-worktrees`, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await rm(`${root}-worktrees`, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
     }
   },
 );
@@ -441,7 +452,7 @@ process.exit(result.status ?? 1);
     await writeFile(release, "");
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -538,7 +549,7 @@ test.each(["changed", "logout", "offline"])(
     } finally {
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -610,7 +621,7 @@ test("offline discovery cannot authorize an unavailable viewer", async () => {
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -680,7 +691,7 @@ test.each([
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -765,7 +776,7 @@ test("offline auth retains data only while the local account matches and coalesc
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -844,7 +855,7 @@ test("offline reads wait for an in-flight local account check", async () => {
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -934,7 +945,7 @@ test.each(["changed", "case", "refresh", "token"])(
       await server?.stop();
       process.env.PATH = oldPath;
       vi.unstubAllEnvs();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -1021,7 +1032,7 @@ test.each(["account", "origin"])(
       socket?.terminate();
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -1094,7 +1105,7 @@ test("viewer recovery cannot restore an obsolete failure after a failed reposito
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1158,7 +1169,7 @@ test("discovery returns conflict while a detail read is in flight", async () => 
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1208,7 +1219,7 @@ test("tracker changes start and clear discovery without restarting", async () =>
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1292,7 +1303,7 @@ test.each([false, true])(
     } finally {
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -1401,7 +1412,7 @@ test("viewer polling is client-scoped, preserves data on failure, and stops with
     socket?.terminate();
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1470,7 +1481,7 @@ test.each(["origin", "account id"])(
     } finally {
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -1529,7 +1540,7 @@ test("stopping cancels an in-flight viewer authentication before the user check"
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1627,7 +1638,7 @@ test.each(["offline discovery", "rate limit"])(
     } finally {
       await server?.stop();
       process.env.PATH = oldPath;
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   },
 );
@@ -1715,7 +1726,7 @@ test("viewer polling respects discovery rate limit until its retry deadline", as
     socket?.terminate();
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -1779,6 +1790,6 @@ test("concurrent requests refresh before expiry and redact at expiry", async () 
   } finally {
     await server?.stop();
     process.env.PATH = oldPath;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

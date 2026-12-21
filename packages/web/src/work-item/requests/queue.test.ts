@@ -583,3 +583,24 @@ test("uncertain delivery is actionable only while the same stint can accept anot
   item.activeStint = null;
   expect(requests()).toEqual([]);
 });
+
+test("an inactive merge has one conflict request ahead of the gate and appears in Needs you", () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = item.stints.map((stint) => ({ ...stint, status: "failed" as const }));
+  item.stage = "review";
+  item.conflictMerge = { mainBranch: "main", mainCommit: "a".repeat(40), unresolved: ["file"] };
+  const requests = developerRequests(item, snapshot.workflows);
+  expect(requests.filter((request) => request.kind === "conflict-merge")).toHaveLength(1);
+  expect(requests.some((request) => request.kind === "close-stage")).toBe(false);
+  expect(
+    additionalRequests(snapshot).some(({ request }) => request.kind === "conflict-merge"),
+  ).toBe(true);
+  item.activeStint = recoveryStint("resumed");
+  expect(
+    developerRequests(item, snapshot.workflows).some(
+      (request) => request.kind === "conflict-merge",
+    ),
+  ).toBe(false);
+});

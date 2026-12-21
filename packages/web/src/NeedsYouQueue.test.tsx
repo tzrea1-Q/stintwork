@@ -12,11 +12,11 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { Board } from "./Board";
-import { recoverySnapshot, recoveryStint } from "./recovery-test-fixtures";
 import { en } from "./i18n/en";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
 import { zhCN } from "./i18n/zh-CN";
 import { sortAttentionItems } from "./NeedsYouQueue";
+import { recoverySnapshot, recoveryStint } from "./recovery-test-fixtures";
 import { StintStream } from "./StintStream";
 
 beforeEach(() => {
@@ -1361,4 +1361,18 @@ test("Needs you reads close progress from snapshots without requesting previews"
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/close-stage"))).toHaveLength(
     0,
   );
+});
+
+test("Needs you lists an unfinished conflict merge", async () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  item.activeStint = null;
+  item.stints = item.stints.map((stint) => ({ ...stint, status: "failed" as const }));
+  item.stage = "review";
+  item.column = "review";
+  item.conflictMerge = { mainBranch: "main", mainCommit: "a".repeat(40), unresolved: ["code.txt"] };
+  snapshot.attentionItems = [];
+  render(<Board snapshot={snapshot} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /Needs you/ }));
+  expect(screen.getByRole("heading", { name: "Merge conflicts" })).toBeVisible();
 });
