@@ -24,7 +24,7 @@ test("the waiting banner focuses the only composer and disappears on optimistic 
   const input = screen.getByRole("textbox", { name: en.conversation.reply });
   expect(view.container.querySelectorAll("textarea")).toHaveLength(1);
   expect(input).toHaveFocus();
-  expect(view.container.querySelector("[data-composer-banner-surface=attached]")).toContainElement(
+  expect(view.container.querySelector("[data-reply-panel]")).toContainElement(
     screen.getByText(/No tickets yet/),
   );
   fireEvent.change(input, { target: { value: "Yes" } });

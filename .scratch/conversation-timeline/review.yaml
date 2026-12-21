@@ -1,0 +1,79 @@
+decisions:
+  - id: memory-proposal:["ab0b557d-259b-4ade-a585-7b1f70c8478d","GLOSSARY.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-17T11:06:15.103Z
+  - id: memory-proposal:["ab0b557d-259b-4ade-a585-7b1f70c8478d","docs/adr/0037-the-work-item-conversation-is-a-timeline-of-stages.md"]
+    kind: memory-proposal
+    status: accepted
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-17T11:07:36.699Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:1
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:54:50.075Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:2
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:54:56.255Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:3
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:54:59.998Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:4
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:03.027Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:5
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:06.291Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:6
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:09.178Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:7
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:12.055Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:8
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:15.256Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:9
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:19.768Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:10
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:21.838Z
+  - id: d678b9b4-551a-42f2-a0ed-109e94dfbf3e:11
+    kind: finding
+    status: resolved
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-21T02:55:32.991Z

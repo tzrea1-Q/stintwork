@@ -41,6 +41,9 @@ for (const language of ["en", "zh-CN"] as const) {
       item.activeStint = active;
       item.stints = [summarizeStint(failed), summarizeStint(active)];
       await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.route("**/api/stints/failed-preparation", (route) =>
+        route.fulfill({ json: { stint: failed } }),
+      );
       let socket: import("@playwright/test").WebSocketRoute | undefined;
       await page.routeWebSocket("**/api/live", (live) => {
         socket = live;
@@ -104,9 +107,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await group.focus();
       await expect(group).toBeFocused();
       await page.keyboard.press("Enter");
-      await group.locator("..").locator("[data-work-group] > button").nth(1).click();
-      await conversation.getByRole("button", { name: "Command 1", exact: true }).click();
-      await expect(conversation.getByText("Output 1", { exact: true })).toBeVisible();
+      await group.locator("..").locator("[data-work-group] > button").first().click();
+      await conversation.getByRole("button", { name: "Command 0", exact: true }).click();
+      await expect(conversation.getByText("Output 0", { exact: true })).toBeVisible();
       await group.click();
       await main.getByRole("button", { name: t.timeline.latest }).click();
       await main
@@ -116,7 +119,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const latestAfterAnswer = main.getByRole("button", { name: t.timeline.latest });
       if (await latestAfterAnswer.isVisible()) await latestAfterAnswer.click();
       await expect(queue.getByText("Fixture reply")).toBeVisible();
-      const completedTurn = conversation.getByRole("button", { name: t.timeline.worked }).last();
+      const completedTurn = conversation.getByRole("button", { name: t.timeline.worked }).first();
       await expect(completedTurn).toBeVisible();
       await completedTurn.click();
       await expect(conversation.getByText("Latest fixture message")).toBeVisible();
@@ -180,9 +183,24 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         const snapshot = structuredClone(dialogSnapshot);
         const item = snapshot.workItems[0];
+        const handoff =
+          "## Where I stopped\nOriginal handoff 原文\n## Unresolved\nNone\n## Suggested next\nReview";
+        const rawReply = "No findings";
         const active = {
           ...recoveryStint("resumed"),
           id: "finished-turn",
+          stage: "review",
+          status: "finished" as const,
+          endedAt: "2026-10-26T10:00:12Z",
+          checkpointCommit: "abcdeff",
+          handoff: {
+            stint: "finished-turn",
+            agent: "codex",
+            stoppedAt: "Original handoff 原文",
+            unresolved: "None",
+            nextStep: "Review",
+          },
+          findings: { commit: "abcdeff", findings: [], rawReply },
           workItem: item.slug,
           waiting: true,
           brief: {
@@ -195,7 +213,8 @@ for (const language of ["en", "zh-CN"] as const) {
               state: "working" as const,
               at: "2026-10-26T10:00:00Z",
             },
-            { type: "message" as const, id: "middle", text: "Intermediate message" },
+            { type: "message" as const, id: "middle", text: "## Where I stopped\nSame answer" },
+            { type: "message" as const, id: "repeat", text: "Same answer" },
             { type: "tool_call" as const, toolCallId: "one", kind: "execute", title: "Read files" },
             { type: "message" as const, id: "final", text: "Final message" },
             {
@@ -203,10 +222,30 @@ for (const language of ["en", "zh-CN"] as const) {
               state: "waiting" as const,
               at: "2026-10-26T10:00:08Z",
             },
+            {
+              type: "message" as const,
+              id: "handoff",
+              collection: "handoff" as const,
+              text: handoff,
+            },
+            {
+              type: "message" as const,
+              id: "report",
+              collection: "findings" as const,
+              text: rawReply,
+            },
           ],
         };
-        item.activeStint = active;
+        item.activeStint = null;
+        item.stage = "review";
+        item.column = "review";
         item.stints = [summarizeStint(active)];
+        await page.route("**/api/stints/finished-turn", (route) =>
+          route.fulfill({ json: { stint: active } }),
+        );
+        await page.route(`**/api/work-items/${item.slug}/close-stage`, (route) =>
+          route.fulfill({ json: { proposals: [], blockers: [], unresolved: null } }),
+        );
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         await page.goto(`/?view=pipeline&item=${item.slug}`);
@@ -216,15 +255,32 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await expect(turn).toHaveCount(1);
         await expect(conversation.getByText("Final message")).toBeVisible();
-        await expect(conversation.getByText("Intermediate message")).toHaveCount(0);
+        await expect(conversation.getByText("Same answer", { exact: true })).toHaveCount(2);
+        await expect(conversation.getByRole("heading", { name: "Where I stopped" })).toBeVisible();
+        await expect(conversation.locator(".stint-event-message")).toHaveCount(3);
         await turn.focus();
         await page.keyboard.press("Enter");
-        await expect(conversation.getByText("Intermediate message")).toBeVisible();
-        const brief = conversation.locator("details").filter({ hasText: t.conversation.showBrief });
-        await expect(brief.locator("summary")).toContainText("Build a useful feature.");
-        await expect(brief.locator("summary")).not.toContainText("/grill-with-docs");
-        await brief.getByText(t.conversation.showBrief).click();
-        await expect(brief.getByRole("heading", { name: "Brief final line" })).toBeVisible();
+        await expect(conversation.getByRole("button", { name: "Read files" })).toBeVisible();
+        await page.keyboard.press("Enter");
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("materials-folded.png") });
+        for (const [name, text] of [
+          [t.conversation.stageBrief(t.workflows.feature.stages.review), active.brief.prompt],
+          [t.stints.handoff, handoff],
+          [t.review.findings.rawReply, rawReply],
+        ]) {
+          const disclosure = conversation.getByRole("button", { name, exact: true });
+          await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+          await disclosure.focus();
+          await page.keyboard.press("Enter");
+          await expect(disclosure).toBeFocused();
+          expect(await disclosure.locator("..").locator("pre").textContent()).toBe(text);
+          await assertLayout(page);
+          if (name !== t.stints.handoff) await page.keyboard.press("Space");
+        }
+        await conversation
+          .getByRole("button", { name: t.stints.handoff, exact: true })
+          .scrollIntoViewIfNeeded();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("finished-turn-expanded.png") });
       });

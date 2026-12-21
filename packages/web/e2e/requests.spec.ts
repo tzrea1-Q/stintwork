@@ -129,16 +129,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(permission.locator("pre")).toHaveText(
         `echo ${"long-command ".repeat(100)}`.trim(),
       );
-      await expect(area.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);
-      await area
-        .getByRole("button", {
-          name: new RegExp(
-            t.conversation.closeStage
-              .ready(language === "en" ? "Clarify" : "澄清")
-              .replace(/[?？]/g, "."),
-          ),
-        })
-        .click();
+      const actions = permission.locator("[data-request-actions]");
+      for (const position of [0, 1]) {
+        await permission.locator("pre").evaluate((node, fraction) => {
+          node.scrollTop = fraction * node.scrollHeight;
+        }, position);
+        await expect(actions).toBeInViewport({ ratio: 1 });
+        await expect(
+          actions.getByRole("button", { name: t.conversation.permissionApprove, exact: true }),
+        ).toBeVisible();
+      }
+      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
+      await area.getByRole("button", { name: t.conversation.previousRequest }).click();
+      await area.getByRole("button", { name: t.conversation.nextRequest }).click();
       await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeVisible();
       await expect(
         area.getByRole("region", {

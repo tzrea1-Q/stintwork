@@ -1,0 +1,37 @@
+title: Conversation timeline
+workflow: feature
+stage: ship
+intent: "Make the work item conversation a timeline of stages: finished stages
+  fold into one outcome row, stints show what the agent said once, system facts
+  become one-line event rows, a Review round is one card, checks are readable,
+  everything that needs the developer is docked above the composer, and every
+  Stintwork string is in the developer's language. Exit: the long
+  readingtime-shaped conversation reaches its Review stage within 2,500 px at
+  1440 px, and the maintainer accepts the walkthrough."
+stages:
+  clarify:
+    agent: codex
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-17T11:08:27.198Z
+      commit: 518ccecc5bb39cb00e35839786545f702c6493e3
+  spec:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-17T11:24:48.513Z
+      commit: b1fc0a8dda0e183f03cb316c969e11d62ab1586a
+  tickets:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-17T12:12:44.754Z
+      commit: ac1d60f21bb346786c03ad525e4bae83fbe2c1a3
+  implement:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T01:31:35.327Z
+      commit: a3a4ee4eb9cd44894609a246ba26691c0fd77c1c
+  review:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T03:00:07.959Z
+      commit: ccca509ccb1fbb981148ecbfc2d8c8a2ef42da36

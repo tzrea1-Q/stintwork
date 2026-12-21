@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { StructuredQuestion } from "./structured-questions.js";
+
 import type { Brief, BriefHandoff } from "./brief.js";
+import { type CoreTextMessage, readCoreTextWire } from "./core-text.js";
 import { isReviewFindings, type ReviewFindings } from "./findings.js";
-import type { RepoFiles, Warning } from "./work-items.js";
 import { isPermissionLevel, type PermissionLevel } from "./permission-levels.js";
-import { readCoreTextWire, type CoreTextMessage } from "./core-text.js";
 import {
   isRichStintEvent,
   type RichStintEvent,
   type StintToolUpdate,
 } from "./rich-stint-events.js";
+import type { StructuredQuestion } from "./structured-questions.js";
+import type { RepoFiles, Warning } from "./work-items.js";
 
 export type StintStatus =
   | "running"
@@ -178,7 +179,14 @@ export type StintEvent =
     }
   | { type: "reply_edit"; id: string; text: string }
   | { type: "conversation_state"; state: "working" | "waiting" | "finishing"; at?: string }
-  | { type: "message"; id: string; text: string; message?: CoreTextMessage; at?: string }
+  | {
+      type: "message";
+      id: string;
+      text: string;
+      message?: CoreTextMessage;
+      at?: string;
+      collection?: "handoff" | "findings";
+    }
   | { type: "thought"; id: string; text: string }
   | {
       type: "permission";
@@ -256,6 +264,7 @@ export type StintSummary = Pick<
   | "stage"
   | "kind"
   | "findingIds"
+  | "cause"
   | "ticket"
   | "agent"
   | "status"
@@ -320,7 +329,16 @@ export type StintLiveMessage = {
   entry: StintLogEntry;
 };
 
-export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEvent): StintEvent[] {
+export function mergeStintEvent(
+  events: readonly StintEvent[],
+  event: StintLogEvent,
+  phase?: StintPhase,
+): StintEvent[] {
+  if (
+    event.type === "developer_message" &&
+    events.some((entry) => entry.type === "developer_message" && entry.id === event.id)
+  )
+    return [...events];
   if (
     event.type === "question_answer" &&
     events.some(
@@ -397,12 +415,20 @@ export function mergeStintEvent(events: readonly StintEvent[], event: StintLogEv
   const index = events.findIndex(
     (previous) => previous.type === type && "id" in previous && previous.id === event.id,
   );
+  // The first fragment owns the message's origin, including on replay of older logs.
+  if (index < 0 && message.type === "message" && !message.message) {
+    if (event.type === "message" && event.collection) message.collection = event.collection;
+    else if (phase === "handoff" || phase === "findings") message.collection = phase;
+  }
   return index < 0
     ? [...events, message]
     : events.map((previous, position) =>
         position === index
           ? {
               ...message,
+              ...(previous.type === "message" && previous.collection
+                ? { collection: previous.collection }
+                : {}),
               ...(previous.type === "message" && previous.at && !("at" in message)
                 ? { at: previous.at }
                 : {}),
@@ -635,6 +661,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
               entry.event.type === "tool_call_update"
             ? { ...entry.event, at: entry.event.at ?? entry.at }
             : entry.event,
+        stint.recovery?.progress?.phase,
       ),
     };
   return {
@@ -674,6 +701,7 @@ export function summarizeStint(stint: Stint): StintSummary {
     workItem,
     stage,
     ...(stint.kind ? { kind: stint.kind } : {}),
+    ...(stint.cause ? { cause: stint.cause } : {}),
     ...(stint.findingIds ? { findingIds: stint.findingIds } : {}),
     ticket,
     agent,
@@ -799,7 +827,11 @@ export function isStintEvent(value: unknown): value is StintEvent {
     : (event.type === "message" || event.type === "thought") &&
         typeof event.id === "string" &&
         typeof event.text === "string" &&
-        (event.type !== "message" || event.at === undefined || typeof event.at === "string");
+        (event.type !== "message" ||
+          ((event.at === undefined || typeof event.at === "string") &&
+            (event.collection === undefined ||
+              event.collection === "handoff" ||
+              event.collection === "findings")));
 }
 
 export function isStintLogEntry(value: unknown): value is StintLogEntry {

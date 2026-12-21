@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { type CoreText, coreText } from "./core-text.js";
 import type { ProjectSnapshot } from "./project.js";
-import type { StintSummary, RiskyPath } from "./stints.js";
 
 import type { ReviewDecision } from "./review-decisions.js";
-import { coreText, type CoreText } from "./core-text.js";
+import type { RiskyPath, StintSummary } from "./stints.js";
 
 export function riskyPathAccepted(risk: RiskyPath, decisions: readonly ReviewDecision[] = []) {
   return decisions.some(
@@ -59,6 +60,24 @@ export type ReviewGateCondition = {
   action: CoreText;
 };
 
+export function configuredChecks(item: ProjectSnapshot["workItems"][number]) {
+  return (item.checkCommands ?? []).map((command) =>
+    item.checks?.find((check) => check.name === command.name && check.command === command.command),
+  );
+}
+
+export function failedChecksForApproval(item: ProjectSnapshot["workItems"][number]) {
+  const results = configuredChecks(item);
+  if (
+    item.checkExecution?.endedAt === null ||
+    results.some((result) => result?.status !== "failed" && result?.status !== "passed")
+  )
+    return [];
+  return results.flatMap((result) =>
+    result?.status === "failed" ? [{ name: result.name, commit: result.commit }] : [],
+  );
+}
+
 export function failedChecksApproval(
   item: ProjectSnapshot["workItems"][number],
   gate: { reason: CoreText | null; conditions: { id: string; ready: boolean }[] },
@@ -69,26 +88,17 @@ export function failedChecksApproval(
   if (gate.conditions.some((condition) => condition.id === "freshness" && !condition.ready))
     return { code: "evidence-stale" };
   const unmet = gate.conditions.filter((condition) => !condition.ready);
-  const results = (item.checkCommands ?? []).map((command) =>
-    item.checks?.find((check) => check.name === command.name && check.command === command.command),
-  );
+  const checks = failedChecksForApproval(item);
   if (
     gate.reason?.code !== "gate.runChecks" ||
     unmet.length !== 1 ||
     unmet[0].id !== "checks" ||
-    item.checkExecution?.endedAt === null ||
-    !results.some((result) => result?.status === "failed") ||
-    results.some((result) => result?.status !== "failed" && result?.status !== "passed")
+    !checks.length
   )
     return { code: "failed-checks-not-eligible" };
   if (typeof reason !== "string" || !reason.trim())
     return { code: "failed-checks-reason-required" };
-  return {
-    reason: reason.trim(),
-    checks: results.flatMap((result) =>
-      result?.status === "failed" ? [{ name: result.name, commit: result.commit }] : [],
-    ),
-  };
+  return { reason, checks };
 }
 
 export function reviewGateConditions(
@@ -97,11 +107,7 @@ export function reviewGateConditions(
   stageId = "review",
 ): ReviewGateCondition[] {
   const report = latestReviewStint(item.stints, stageId)?.findings;
-  const checks = (item.checkCommands ?? []).map((command) =>
-    item.checks?.find(
-      (result) => result.name === command.name && result.command === command.command,
-    ),
-  );
+  const checks = configuredChecks(item);
   const undecided = report?.findings?.filter(
     (finding) =>
       !item.reviewDecisions?.some(

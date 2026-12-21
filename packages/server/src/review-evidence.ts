@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { deriveAttentionItems, type ProjectSnapshot, type Stint } from "@stintwork/core";
-import { checkpointChangedPaths, branchRiskyPaths, branchRiskyPathsAsync } from "@stintwork/git";
+import { branchRiskyPaths, branchRiskyPathsAsync, checkpointChangedPaths } from "@stintwork/git";
 import type { createChecks } from "./checks.js";
-import { createMemoryProposalReader } from "./memory-proposals.js";
-import type { ProjectFilesReader } from "./work-item-files.js";
-import { readPullRequestChecks } from "./pull-requests.js";
 import { headIdentity, refIdentities } from "./git-identity.js";
+import { createMemoryProposalReader } from "./memory-proposals.js";
+import { readPullRequestChecks } from "./pull-requests.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 
 const changedPathsCache = new Map<string, string[]>();
 
@@ -80,7 +80,7 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
       if (path) item.worktreePath = path;
       try {
         checkHistory ??= checks.history();
-        Object.assign(item, checks.evidence(item.slug, checkHistory));
+        Object.assign(item, checks.evidence(item.slug, item, checkHistory));
         item.checkCommands = checks.commands();
         if (item.pullRequest)
           item.pullRequestChecks = readPullRequestChecks(root, item.pullRequest);

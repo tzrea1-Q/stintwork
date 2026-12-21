@@ -54,9 +54,9 @@ for (const language of ["en", "zh-CN"] as const) {
         }));
         item.stints = stints.map(summarizeStint).reverse();
         item.activeStint = null;
-        let closePreviews = 0;
+        const gateRequests: string[] = [];
         await page.route(`**/api/work-items/${item.slug}/close-stage`, (route) => {
-          closePreviews++;
+          gateRequests.push(route.request().method());
           return route.fulfill({
             json: {
               stage: item.stage,
@@ -107,7 +107,7 @@ for (const language of ["en", "zh-CN"] as const) {
           if (!stage) throw new Error("Missing fixture stage");
           await expect(segments.nth(index)).toContainText(stageName(workflow, stage, t));
           await expect(segments.nth(index)).toContainText("Codex");
-          await segments.nth(index).locator(":scope > details > summary").click();
+          await segments.nth(index).getByRole("button", { name: /Codex/ }).click();
           await expect(
             segments.nth(index).getByText(t.stints.statuses.finished, { exact: true }),
           ).toBeVisible();
@@ -116,8 +116,13 @@ for (const language of ["en", "zh-CN"] as const) {
           ).toBeVisible();
           if (stint.ticket !== null)
             await expect(segments.nth(index)).toContainText(t.stints.briefTicket(stint.ticket));
+          if (stint.handoff)
+            await segments
+              .nth(index)
+              .getByRole("button", { name: t.stints.handoff, exact: true })
+              .click();
           await expect(segments.nth(index)).toContainText(
-            index === 3 ? t.stints.noHandoff : `Closure ${index}`,
+            index === 3 ? t.conversation.event.handoffMissing : `Closure ${index}`,
           );
           await expect(segments.nth(index)).toContainText(
             index === 3 ? t.stints.noCheckpoint : "aaaaaaa",
@@ -131,7 +136,7 @@ for (const language of ["en", "zh-CN"] as const) {
             name: new RegExp(ready.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
           }),
         ).toBeVisible();
-        expect(closePreviews).toBe(0);
+        await expect.poll(() => gateRequests).toEqual(["GET"]);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation-history.png") });
         await expect(
@@ -141,6 +146,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(main.getByRole("tab", { name: t.detailTabs.overview })).toBeVisible();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conversation.png") });
+        expect(gateRequests).toEqual(["GET"]);
       });
     }
   }

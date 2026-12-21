@@ -1,33 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreTextWire,
-  coreText,
-  indexStints,
-  pendingStintQuestions,
-  type RepoFiles,
-  type StintLogEntry,
-  type Stint,
-  type Warning,
-  isStintLogEntry,
-} from "@stintwork/core";
+
+import { execFileSync } from "node:child_process";
 
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { processIdentity, systemProcesses } from "@stintwork/agents";
-import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   closeSync,
   fstatSync,
+  mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   realpathSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
   rmdirSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
+import { join } from "node:path";
+import { processIdentity, systemProcesses } from "@stintwork/agents";
+import {
+  coreText,
+  coreTextWire,
+  indexStints,
+  isStintLogEntry,
+  pendingStintQuestions,
+  type RepoFiles,
+  type Stint,
+  type StintLogEntry,
+  type Warning,
+} from "@stintwork/core";
 
 import type { Hono } from "hono";
 
@@ -141,7 +142,7 @@ export function projectStintPermissions(
         events: stint.events.map((event) =>
           event.type === "permission_request" &&
           !event.automatic &&
-          event.binding === "live" &&
+          event.binding !== "reconnecting" &&
           !hasPermissionBinding(stint.id, event.requestId, event.attemptId)
             ? { ...event, binding: "reconnecting" as const }
             : event,

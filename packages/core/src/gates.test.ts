@@ -2,7 +2,13 @@
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { deriveAttentionItems } from "./attention.js";
-import { gateReadiness, gateStints, workflowGate, type GateRecord } from "./gates.js";
+import {
+  type GateRecord,
+  gateReadiness,
+  gateStints,
+  gateUnresolvedItems,
+  workflowGate,
+} from "./gates.js";
 import { indexProject } from "./project.js";
 import type { StintSummary } from "./stints.js";
 import { createMemoryRepoFiles } from "./work-items.js";
@@ -144,7 +150,11 @@ test("GitHub reopen and re-approval preserve the reopened record", () => {
     "approve",
     approved,
   );
-  expect(parse(afterApproval).stages.clarify).toEqual({ approved, reopened });
+  expect(parse(afterApproval).stages.clarify).toEqual({
+    approved,
+    reopened,
+    superseded: [{ approved: original }],
+  });
 });
 
 test("gate refusal carries a stable message without changing its English reason", () => {
@@ -382,7 +392,7 @@ test("gate records preserve versioned GitHub evidence in YAML", () => {
     workflow: "feature",
     stage: "review",
     github: { issueId: "I_1" },
-    stages: { implement: { approved: record } },
+    stages: { implement: { approved: { ...record, ticketCounts: { total: 1, resolved: 1 } } } },
   });
 });
 
@@ -485,4 +495,34 @@ test("implement gate tracks ticket resolution as a condition", () => {
   expect(gate.conditions.find((condition) => condition.id === "ticket-resolution")?.ready).toBe(
     true,
   );
+});
+
+test("the gate only asks for handoffs that still need a decision", () => {
+  const workItem = item("review");
+  workItem.stints = ["answered", "resolved", "pending"].map((id) =>
+    stint("review", {
+      id,
+      handoff: {
+        stint: id,
+        agent: "codex",
+        stoppedAt: "Done",
+        unresolved: "Same question",
+        nextStep: "Review",
+      },
+      ...(id === "answered" ? { handoffAnswer: { at: "2026-10-09T10:06:00Z", note: "Yes" } } : {}),
+    }),
+  );
+  workItem.reviewDecisions = [
+    {
+      kind: "handoff-unresolved",
+      id: "resolved",
+      status: "resolved",
+      at: "2026-10-09T10:06:00Z",
+      by: "Developer",
+      reason: "Handled",
+    },
+  ];
+  expect(gateUnresolvedItems(workItem)).toEqual([
+    { stintId: "pending", unresolved: "Same question" },
+  ]);
 });

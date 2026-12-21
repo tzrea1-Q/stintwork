@@ -30,15 +30,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("approves the command with its allow-once option", async () => {
   const fetcher = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal("fetch", fetcher);
-  render(
-    <PermissionPanel
-      stintId="s"
-      request={request}
-      agent="Codex"
-      count={1}
-      events={[tool, request]}
-    />,
-  );
+  render(<PermissionPanel stintId="s" request={request} agent="Codex" events={[tool, request]} />);
   expect(screen.getByText("npm test")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(fetcher).toHaveBeenCalledWith(
@@ -56,15 +48,7 @@ test("shows an answer failure and permits retry", async () => {
       text: async () => JSON.stringify({ reason: "Denied by server" }),
     }),
   );
-  render(
-    <PermissionPanel
-      stintId="s"
-      request={request}
-      agent="Codex"
-      count={1}
-      events={[tool, request]}
-    />,
-  );
+  render(<PermissionPanel stintId="s" request={request} agent="Codex" events={[tool, request]} />);
   await userEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Denied by server");
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
@@ -119,13 +103,7 @@ test("the timeline link focuses the docked approval", async () => {
   render(
     <>
       <PendingPermissionStep stintId="s" request={request} tool={tool} agent="Codex" />
-      <PermissionPanel
-        stintId="s"
-        request={request}
-        agent="Codex"
-        count={1}
-        events={[tool, request]}
-      />
+      <PermissionPanel stintId="s" request={request} agent="Codex" events={[tool, request]} />
     </>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Waiting for approval" }));
@@ -148,7 +126,6 @@ test.each(["focused", "dialog", "reconnecting"] as const)(
         stintId="s"
         request={{ ...request, binding: condition === "reconnecting" ? "reconnecting" : "live" }}
         agent="Codex"
-        count={1}
         events={[]}
       />,
     );

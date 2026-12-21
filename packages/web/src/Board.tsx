@@ -3,11 +3,11 @@ import { builtInWorkflows, type ProjectSnapshot } from "@stintwork/core";
 import { ChevronRight, FolderOpen, ShieldAlert } from "lucide-react";
 import { LayoutGroup, MotionConfig, MotionGlobalConfig, m } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BoardWorkflowFilter } from "./BoardWorkflowFilter";
 import { BoardToolbar } from "./board/BoardToolbar";
 import { ShippedLane } from "./board/ShippedLane";
 import { StageStrip } from "./board/StageStrip";
 import { UnstagedLane } from "./board/UnstagedLane";
-import { BoardWorkflowFilter } from "./BoardWorkflowFilter";
 import { BoardMotionContext, countBoardChanges } from "./board-motion";
 import { Column } from "./Column";
 import { CommandPalette } from "./CommandPalette";
@@ -529,12 +529,13 @@ export function Board({
           <WorkItemDrawer
             conversation
             projectPermissionLevel={snapshot.permissionLevel}
+            mainBranch={snapshot.branch}
             mainHead={snapshot.mainHead}
             localTracker={snapshot.setup.tracker === "local-markdown"}
             workflows={snapshot.workflows}
-            attentionCount={
-              snapshot.attentionItems.filter((entry) => entry.workItem === openItem.slug).length
-            }
+            attentionItems={snapshot.attentionItems.filter(
+              (entry) => entry.workItem === openItem.slug,
+            )}
             pendingPermissions={snapshot.attentionItems.some((item) => item.kind === "permission")}
             onOpenNeedsYou={() => {
               setFocusAttentionId(null);

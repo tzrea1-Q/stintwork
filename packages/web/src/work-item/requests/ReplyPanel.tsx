@@ -18,10 +18,12 @@ export function ReplyPanel({
   state,
   stint,
   onApprove,
+  pager,
 }: {
   state: DrawerState;
   stint: Stint;
   onApprove: () => void;
+  pager?: React.ReactNode;
 }) {
   const { item, t } = state;
   const name = agentName(stint.agent, state.agents);
@@ -54,6 +56,7 @@ export function ReplyPanel({
           {t.conversation.replyWaiting(name)}
           {missing && ` · ${missing}`}
         </p>
+        {pager}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="outline">

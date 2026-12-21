@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import * as core from "@stintwork/core";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createAgentRegistry, type AgentStintOptions } from "@stintwork/agents";
+import { type AgentStintOptions, createAgentRegistry } from "@stintwork/agents";
 import {
   createFakeAgentLauncher,
-  fakeAgentProfiles,
   type FakeAgentStep,
+  fakeAgentProfiles,
 } from "@stintwork/agents/testing";
+import * as core from "@stintwork/core";
 import {
   evidenceStale,
   gateReadiness,
   latestReviewStint,
+  type ProjectSnapshot,
   recordReviewDecision,
   recordReviewDeveloperNote,
-  type ProjectSnapshot,
   type Stint,
   type WorkItemChecks,
 } from "@stintwork/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
-import { writeStartIntent } from "./next-start.js";
 import * as nextStart from "./next-start.js";
+import { writeStartIntent } from "./next-start.js";
 import * as stintHistory from "./stint-history.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
@@ -377,6 +377,72 @@ test("an automatic fix runs checks and one re-review before waiting at the gate"
   expect(rereview?.findings).toMatchObject({ commit: fix?.checkpointCommit, findings: [] });
   expect(snapshot.reviewRound).toMatchObject({ phase: "waiting", automatic: true, findings: 0 });
 });
+
+test("a same-commit rerun leaves the fix's check result and output intact after restart", async () => {
+  const { project, root, restart } = await fixture();
+  await write(
+    root,
+    "check.cjs",
+    `
+    const fs = require("node:fs");
+    fs.mkdirSync(".stintwork/local", { recursive: true });
+    const first = !fs.existsSync(".stintwork/local/checked");
+    fs.writeFileSync(".stintwork/local/checked", "yes");
+    console.log(first ? "original failure" : "rerun passed");
+    process.exit(first ? 1 : 0);
+  `,
+  );
+  git(root, "add", "check.cjs");
+  git(root, "commit", "-qm", "Fail once");
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(
+      async () =>
+        (await item(project)).stints.filter(
+          (entry) => entry.status === "finished" && entry.kind !== "fix",
+        ).length,
+      { timeout: 20000 },
+    )
+    .toBe(2);
+  const snapshot = await item(project);
+  const fix = snapshot.stints.find((entry) => entry.kind === "fix");
+  const original = snapshot.checks?.[0];
+  expect(original).toMatchObject({
+    status: "failed",
+    commit: fix?.checkpointCommit,
+    outputExcerpt: expect.stringContaining("original failure"),
+  });
+  const rerun = (await checks(project)).checks[0];
+  expect(rerun).toMatchObject({
+    status: "passed",
+    commit: original?.commit,
+    outputExcerpt: expect.stringContaining("rerun passed"),
+  });
+  expect(rerun.executionId).not.toBe(original?.executionId);
+  const server = await restart();
+  const refreshed = await item(server);
+  expect(refreshed.checks).toEqual([rerun]);
+  expect(refreshed.reviewChecks).toMatchObject([
+    { id: original?.executionId, fixStintId: fix?.id, results: [original] },
+  ]);
+  const output = await server.app.request(
+    `${endpoint}/checks/output?name=Test&commit=${rerun.commit}&execution=${original?.executionId}`,
+  );
+  expect(await output.text()).toBe("original failure\n");
+
+  // A legacy log is still traceable until its matching intent is gone.
+  const path = join(root, ".stintwork/local/checks", `${original?.executionId}.jsonl`);
+  const log = await readFile(path, "utf8");
+  expect(log).toContain(`"fixStintId":"${fix?.id}"`);
+  await writeFile(path, log.replaceAll(`"fixStintId":"${fix?.id}",`, ""));
+  expect((await item(await restart())).reviewChecks).toEqual(refreshed.reviewChecks);
+  nextStart.removeStartIntent(root, "first");
+  const unlinked = await item(await restart());
+  expect(unlinked.reviewChecks).toEqual([]);
+  expect(unlinked.checks).toEqual([rerun]);
+}, 30_000);
 
 test("review and sequence projections survive a concurrent work item and restart", async () => {
   const { root, restart } = await fixture(
@@ -1561,10 +1627,10 @@ async function refused(project: ReturnType<typeof createProjectServer>) {
   return response.json();
 }
 
-test.each(["reason", "findings", "stale", "accepted"] as const)(
+test.each(["reason", "findings", "stale", "accepted", "close-stage"] as const)(
   "failed-check approval public action: %s",
   async (scenario) => {
-    const { project, root } = await fixture(
+    const { project, root, restart } = await fixture(
       [scenario === "findings" ? findingReply : "No findings"],
       [],
       true,
@@ -1573,7 +1639,7 @@ test.each(["reason", "findings", "stale", "accepted"] as const)(
     await write(
       root,
       ".stintwork/config",
-      "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+      "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n  - name: Lint\n    command: node -e 'process.exit(2)'\n",
     );
     expect((await post(project, `${endpoint}/checks`)).status).toBe(202);
     await expect.poll(async () => (await item(project)).checks?.[0].status).toBe("failed");
@@ -1584,10 +1650,19 @@ test.each(["reason", "findings", "stale", "accepted"] as const)(
       git(review.worktree.path, "add", "src/example.ts");
       git(review.worktree.path, "commit", "-qm", "Change evidence");
     }
-    const response = await post(project, `${endpoint}/gates/review/approve`, {
-      failedChecksReason: scenario === "reason" ? "  " : "Known failure",
-    });
-    if (scenario !== "accepted") {
+    const reason = "  Known failure 原文\nFollow up tomorrow.  ";
+    const response =
+      scenario === "close-stage"
+        ? await post(project, `${endpoint}/close-stage`, {
+            decisions: {},
+            previewHashes: {},
+            unresolvedConfirmed: false,
+            failedChecksReason: reason,
+          })
+        : await post(project, `${endpoint}/gates/review/approve`, {
+            failedChecksReason: scenario === "reason" ? "  " : reason,
+          });
+    if (scenario !== "accepted" && scenario !== "close-stage") {
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({
         code: {
@@ -1601,16 +1676,20 @@ test.each(["reason", "findings", "stale", "accepted"] as const)(
     }
     expect(response.status).toBe(200);
     const record = (await item(project)).stages.review.approved;
-    expect(record).toMatchObject({
-      failedChecks: {
-        reason: "Known failure",
-        checks: [{ name: "Test", commit: evidence?.commit }],
-      },
-    });
+    const failures = ["Test", "Lint"].map((name) => ({ name, commit: evidence?.commit }));
+    expect(record).toMatchObject({ failedChecks: { reason, checks: failures } });
     const message = git(review.worktree.path, "log", "-1", "--format=%B");
-    expect(message).toContain("Known failure");
-    expect(message).toContain("Test");
-    expect(message).toContain(evidence?.commit);
+    expect(message).toContain(JSON.stringify(reason));
+    expect(message).toContain(JSON.stringify(failures));
+    await write(
+      root,
+      ".stintwork/config",
+      "checks:\n  - name: Test\n    command: node check.cjs\n  - name: Lint\n    command: node check.cjs\n",
+    );
+    await checks(project);
+    const refreshed = await item(await restart());
+    expect(refreshed.checks?.[0].status).toBe("passed");
+    expect(refreshed.stages.review.approved).toEqual(record);
   },
   30_000,
 );

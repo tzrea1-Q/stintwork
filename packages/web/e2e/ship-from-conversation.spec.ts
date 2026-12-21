@@ -68,9 +68,15 @@ for (const language of ["en", "zh-CN"] as const)
         await expect.poll(() => merged).toBe(1);
         await page.reload();
         const main = page.getByRole("main", { name: item.title });
-        await expect(main.getByText(t.card.shipped, { exact: true })).toBeVisible();
+        await expect(
+          main
+            .getByRole("region", { name: t.conversation.title })
+            .getByText(t.card.shipped, { exact: true }),
+        ).toBeVisible();
         await expect(main.getByText(t.conversation.merged(undefined, "abc1234"))).toBeVisible();
-        await expect(main.getByRole("button", { name: t.review.ship.local })).toHaveCount(0);
+        await expect(
+          main.getByRole("button", { name: t.review.ship.local, exact: true }),
+        ).toHaveCount(0);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("ship-merged.png") });
         item.merged = { at: "2026-10-26T11:00:00Z", commit: "abc123456789", pr: "42" };

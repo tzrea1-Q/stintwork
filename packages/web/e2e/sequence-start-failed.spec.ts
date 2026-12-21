@@ -45,7 +45,7 @@ test("a paused sequence prepares its agent and starts the ticket", async ({ page
     socket = connection;
     connection.send(JSON.stringify(snapshot));
   });
-  await page.route("**/api/work-items/*/next-start/retry", (route) => {
+  await page.route("**/api/work-items/*/sequence/resume", (route) => {
     posted = route.request().postDataJSON();
     if (!(posted as { confirm?: boolean }).confirm)
       return route.fulfill({ status: 409, json: { code: "agent-not-prepared", preparation } });

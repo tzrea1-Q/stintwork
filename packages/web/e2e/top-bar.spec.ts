@@ -111,6 +111,11 @@ for (const language of ["en", "zh-CN"] as const) {
               name: projectName,
               branch: branchName,
               attentionItems: [],
+              // Paused ticket sequences are requests too; this test needs an empty queue.
+              workItems: snapshot.workItems.map((item: object) => ({
+                ...item,
+                sequence: undefined,
+              })),
               setup: {
                 ...snapshot.setup,
                 hasIssueTracker: true,

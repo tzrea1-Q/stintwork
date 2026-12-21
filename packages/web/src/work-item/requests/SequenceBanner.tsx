@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+
+import type { SequenceStatus } from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import type { Catalog } from "../../i18n/en";
 import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
-import { TicketScopeChoice, ticketNumber, type TicketScope } from "./TicketScopeChoice";
+import { type TicketScope, TicketScopeChoice, ticketNumber } from "./TicketScopeChoice";
 import { ticketOrder } from "./ticket-order";
-import type { SequenceStatus } from "@stintwork/core";
-import type { Catalog } from "../../i18n/en";
 
 function sequenceMessage(
   sequence: Extract<SequenceStatus, { state: "waiting" | "paused" }>,
@@ -32,7 +33,7 @@ function sequenceMessage(
   return labels.noEligible(sequence.tickets.map(number).join(", "));
 }
 
-export function SequenceBanner({ state }: { state: DrawerState }) {
+export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: ReactNode }) {
   const { item, t } = state;
   const [busy, setBusy] = useState(false);
   const [scope, setScope] = useState<TicketScope>("all");
@@ -59,12 +60,12 @@ export function SequenceBanner({ state }: { state: DrawerState }) {
           }),
         },
       );
-      if (!response.ok) setError(true);
+      if (response.ok) return;
+      setError(true);
     } catch {
       setError(true);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   const banner = (
     <ComposerBanner.Root
@@ -100,6 +101,7 @@ export function SequenceBanner({ state }: { state: DrawerState }) {
           )}
           {error && <span role="alert">{labels.resumeFailed}</span>}
         </ComposerBanner.Content>
+        {pager && <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>}
         {sequence.state === "paused" && (
           <ComposerBanner.Actions>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void resume()}>

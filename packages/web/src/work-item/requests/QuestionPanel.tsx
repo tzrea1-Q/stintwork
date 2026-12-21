@@ -4,13 +4,13 @@
 
 import { questionContent, type StintEvent } from "@stintwork/core";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
 import { Textarea } from "../../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import { questionDisplayText } from "../timeline/question-answer";
-import { derivePendingUserInputProgress, type Answers } from "./pendingUserInput";
+import { type Answers, derivePendingUserInputProgress } from "./pendingUserInput";
 
 type QuestionRequest = Extract<StintEvent, { type: "question_request" }>;
 
@@ -127,6 +127,7 @@ export function QuestionPanel({
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (
         !question ||
+        (onInput && !target?.closest("[data-request-body]")) ||
         pending ||
         event.altKey ||
         event.ctrlKey ||

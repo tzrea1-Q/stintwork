@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test } from "@playwright/test";
-import { summarizeStint } from "@stintwork/core";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { createMemoryRepoFiles, indexProject, summarizeStint, workflowGate } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoverySnapshot, recoveryStint } from "../src/recovery-test-fixtures";
@@ -13,6 +13,110 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const language of ["en", "zh-CN"] as const) {
+  test(`reopening Implement keeps each visit on live updates and replay ${language}`, async ({
+    page,
+  }, info) => {
+    const t = language === "en" ? en : zhCN;
+    const names = t.workflows.feature.stages;
+    const copy = t.conversation.visit;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(
+      (value) => localStorage.setItem("stintwork.language", value),
+      language,
+    );
+    const snapshot = recoverySnapshot();
+    const item = snapshot.workItems[0];
+    const at = (hour: number) => `2026-10-26T${hour}:00:00Z`;
+    const stints = [1, 1, 2, null].map((ticket, index) => ({
+      ...recoveryStint("resumed"),
+      id: `visit-${index}`,
+      ticket,
+      stage: ticket ? "implement" : "review",
+      startedAt: at(10 + index * 2),
+      endedAt: at(11 + index * 2),
+      status: "finished" as const,
+      events: [{ type: "message" as const, id: "reply", text: `Reply ${index}` }],
+    }));
+    item.stints = stints.map(summarizeStint).reverse();
+    item.activeStint = null;
+    item.workflow = "feature";
+    item.stage = "implement";
+    let yaml: string | undefined;
+    const tickets = [1, 2].map((number) => ({ number, resolved: true }));
+    function gate(action: "approve" | "reopen", hour: number) {
+      yaml = workflowGate(
+        yaml,
+        { workflow: item.workflow, stage: item.stage, tickets },
+        "implement",
+        action,
+        { by: "Dev", at: at(hour), commit: `commit-${hour}` },
+      );
+      const { stages, stage, column } = indexProject(
+        createMemoryRepoFiles({
+          ".scratch/recovery/workflow.yaml": yaml,
+          ".scratch/recovery/spec.md": "# Recovery",
+        }),
+        { name: "Fixture" },
+      ).workItems[0];
+      Object.assign(item, { stages, stage, column });
+    }
+    gate("approve", 15);
+    let live: WebSocketRoute | undefined;
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "GET" && /\/api\/(stints|work-items)/.test(request.url()))
+        writes.push(request.url());
+    });
+    await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+    await page.route("**/api/work-items/recovery/close-stage", (route) =>
+      route.fulfill({ json: { proposals: [], blockers: [], unresolved: null } }),
+    );
+    await page.routeWebSocket("**/api/live", (socket) => {
+      live = socket;
+      socket.send(JSON.stringify(snapshot));
+    });
+    await page.route("**/api/stints/visit-*", (route) =>
+      route.fulfill({
+        json: { stint: stints.find((stint) => route.request().url().endsWith(stint.id)) },
+      }),
+    );
+    await page.goto("/?view=pipeline&item=recovery");
+    const history = page.getByRole("region", { name: t.conversation.title });
+    const first = history.getByRole("button", {
+      name: new RegExp(`${names.implement}.*${copy.resolved(2, 2)}`),
+    });
+    await expect(first).toContainText(copy.passed);
+    await expect(history.getByText("Reply 3")).toBeVisible();
+    gate("reopen", 18);
+    live?.send(JSON.stringify(snapshot));
+    await expect(first).toContainText(copy.stale);
+    await expect(
+      history.getByRole("heading", { name: names.implement, exact: true }),
+    ).toBeVisible();
+    await expect(history.getByText(copy.missing)).toBeVisible();
+    await expect(history).toHaveText(
+      new RegExp(`${copy.stale}.*Reply 3.*${names.implement}.*${copy.reopened}`, "s"),
+    );
+    tickets.push({ number: 3, resolved: true });
+    gate("approve", 19);
+    live?.send(JSON.stringify(snapshot));
+    const latest = history.getByRole("button", {
+      name: new RegExp(`${copy.resolved(3, 3)}.*${copy.passed}`),
+    });
+    await expect(latest).toBeVisible();
+    await page.reload();
+    await expect(latest).toBeVisible();
+    await expect(first).toContainText(copy.stale);
+    await first.press("Space");
+    await expect(history).toHaveText(/Reply 0.*Reply 1.*Reply 2.*commit-15.*Reply 3/s);
+    await first.press("Enter");
+    await expect(first).toBeFocused();
+    await expect(history.getByText("Reply 0")).toHaveCount(0);
+    await assertLayout(page);
+    await page.screenshot({ path: info.outputPath("visits.png") });
+    expect(writes).toEqual([]);
+  });
+
   for (const width of [1440, 1024, 768, 390]) {
     for (const unresolved of ["Which format?", "None"]) {
       test(`conversation gate ${language} ${width} ${unresolved}`, async ({ page }, info) => {
@@ -102,6 +206,15 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.reload();
         const conversation = page.getByRole("region", { name: t.conversation.title });
+        const row = conversation.getByRole("button", {
+          name: new RegExp(t.conversation.visit.passed),
+        });
+        await expect(row).toHaveAttribute("aria-expanded", "false");
+        await row.press("Enter");
+        await expect(row).toBeFocused();
+        await conversation
+          .getByRole("button", { name: t.stints.handoff, exact: true })
+          .press("Enter");
         await expect(conversation.getByText(unresolved, { exact: true })).toBeVisible();
         await expect(
           conversation.getByText(
@@ -190,7 +303,12 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(divider).toHaveClass(/text-base/);
         await expect(divider.locator("span")).toHaveClass(/rounded-full/);
         await expect(conversation.getByText(t.conversation.stageOutput.spec)).toBeVisible();
-        await expect(divider.locator("..").getByText("abcdef0", { exact: true })).toBeVisible();
+        await expect(
+          conversation.getByRole("button", {
+            name: new RegExp(t.conversation.visit.passed),
+            expanded: false,
+          }),
+        ).toBeVisible();
         await expect(
           page.getByRole("button", {
             name: t.conversation.startStage(language === "en" ? "Spec" : "规格"),

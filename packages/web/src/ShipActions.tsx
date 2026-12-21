@@ -7,37 +7,53 @@ import {
   type PullRequestPreview,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { CircleDot, GitBranch, GitPullRequest } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
+import { stageName } from "./i18n/workflow-names";
+import { PullRequestChecksPanel } from "./PullRequestChecksPanel";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
-import { PropertyList, PropertyRow } from "./ui/PropertyRow";
-import { StatusChip } from "./ui/StatusChip";
 import type { BoardWorkItem } from "./WorkItemCard";
 
 export function ShipActions({
   item,
   workflows = builtInWorkflows,
+  mainBranch,
+  visible = true,
   onPausePolling,
 }: {
   item: BoardWorkItem;
   workflows?: WorkflowDefinitions;
+  mainBranch?: string;
+  visible?: boolean;
   onPausePolling?: (paused: boolean) => void;
 }) {
   const { t } = useLanguage();
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
-  const [error, setError] = useErrorText();
+  const [progressKey, setProgress] = useState<"publishing" | "merging" | "verifying" | "working">(
+    "working",
+  );
+  const progress = t.review.ship[progressKey];
+  const [error, setError] = useErrorText({ invalid: t.connection.errors.invalidResponse });
   const [paths, setPaths] = useState<string[]>([]);
   const [conflicts, setConflicts] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
+  const [result, setResult] = useState<
+    { commit: string; pr?: number } | { stage: string; name: string }
+  >();
+  const workflow = workflows[item.workflow];
+  const sentBack =
+    result && "stage" in result && workflow.stages.find((stage) => stage.id === result.stage);
+  const message = !result
+    ? ""
+    : "commit" in result
+      ? t.review.ship.shippedAt(result.pr, result.commit)
+      : t.review.ship.sentBack(sentBack ? stageName(workflow, sentBack, t) : result.name);
   const [preview, setPreview] = useState<PullRequestPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeMethod, setMergeMethod] = useState<MergeMethod | null>(null);
-  const [opened, setOpened] = useState(item.pullRequest);
+  const [opened, setOpened] = useState<typeof item.pullRequest>();
   const publishingTrigger = useRef<HTMLButtonElement>(null);
   const mergeTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -46,11 +62,24 @@ export function ShipActions({
   }, [busy, previewOpen, mergeOpen, onPausePolling]);
   const pullRequest = item.pullRequest ?? opened;
   const ci = item.pullRequestChecks;
-  const stages = workflows[item.workflow].stages;
+  const stages = workflow.stages;
   const reviewStage = stages.find(({ gate }) => gate === "evidence");
+  const approval = item.stages[reviewStage?.id ?? "review"]?.approved;
+  const reviewed =
+    approval &&
+    typeof approval === "object" &&
+    "commit" in approval &&
+    typeof approval.commit === "string"
+      ? approval.commit
+      : undefined;
+  const destination = pullRequest?.base ?? (mainBranch === "HEAD" ? undefined : mainBranch);
   const mergeReady =
-    !!item.stages[reviewStage?.id ?? "review"]?.approved &&
+    !!reviewed &&
+    !!pullRequest &&
     !!ci &&
+    ci.number === pullRequest.number &&
+    ci.headCommit === pullRequest.headCommit &&
+    (ci.state === "OPEN" || ci.state === "MERGED") &&
     ci.checks.length > 0 &&
     ci.checks.every((check) => check.bucket === "pass") &&
     !evidenceStale(item, ci.headCommit);
@@ -61,7 +90,14 @@ export function ShipActions({
       : []),
     ...(item.memoryProposals?.length ? [t.review.ship.memory] : []),
     ...(item.checkExecution?.endedAt === null ? [t.review.ship.checks] : []),
-    ...(item.reviewEvidenceError ? [item.reviewEvidenceError] : []),
+    ...(item.reviewEvidenceError
+      ? [
+          item.reviewEvidenceError.replace(
+            /^Cannot read Review evidence: /,
+            `${t.coreText["ship.evidenceUnreadable"]} `,
+          ),
+        ]
+      : []),
   ];
   async function action(
     name: "merge-local" | "send-back" | "preview-pr" | "open-pr" | "preview-merge-pr" | "merge-pr",
@@ -69,10 +105,12 @@ export function ShipActions({
     setBusy(true);
     setProgress(
       name === "open-pr"
-        ? t.review.ship.publishing
+        ? "publishing"
         : name === "merge-pr"
-          ? t.review.ship.merging
-          : t.review.ship.verifying,
+          ? "merging"
+          : name === "merge-local" || name === "send-back"
+            ? "working"
+            : "verifying",
     );
     setError("");
     setPaths([]);
@@ -104,6 +142,10 @@ export function ShipActions({
         return;
       }
       if (name === "preview-merge-pr") {
+        if (!Object.hasOwn(t.review.ship.methods, result.mergeMethod)) {
+          setError({ key: "invalid" });
+          return;
+        }
         setMergeMethod(result.mergeMethod);
         setMergeOpen(true);
         return;
@@ -113,13 +155,21 @@ export function ShipActions({
         setPreviewOpen(false);
         return;
       }
-      setMessage(
-        name === "merge-local" || name === "merge-pr"
-          ? t.review.ship.shippedAt(
-              name === "merge-pr" ? pullRequest?.number : undefined,
-              result.merged.commit,
-            )
-          : t.review.ship.sentBack(result.stageName),
+      if (
+        name !== "send-back" &&
+        (typeof result.merged?.commit !== "string" || !result.merged.commit.trim())
+      ) {
+        setMergeOpen(false);
+        setError({ key: "invalid" });
+        return;
+      }
+      setResult(
+        name === "send-back"
+          ? { stage: result.stage, name: result.stageName }
+          : {
+              commit: result.merged.commit,
+              pr: name === "merge-pr" ? pullRequest?.number : undefined,
+            },
       );
       setMergeOpen(false);
     } catch (cause) {
@@ -133,9 +183,9 @@ export function ShipActions({
   return (
     <section
       aria-label={t.review.ship.label}
-      className="handoff-card my-3 rounded-sm border border-border bg-muted p-3 [overflow-wrap:anywhere] [&_h4]:font-semibold [&_dt]:font-semibold [&_dl>div]:mt-2 [&>p]:mt-2"
+      className="handoff-card my-2 rounded-2xl border border-border bg-card p-3 [overflow-wrap:anywhere] [&_h4]:font-semibold [&_dt]:font-semibold [&_dl>div]:mt-2 [&>p]:mt-2"
     >
-      <h3 className="drawer-section-heading mb-3 flex items-center gap-2 text-base font-semibold">
+      <h3 className="drawer-section-heading mb-2 flex items-center gap-2 text-base font-semibold text-foreground">
         {item.merged ? t.review.ship.shipped : t.review.ship.ship}
       </h3>
       {item.merged ? (
@@ -147,13 +197,26 @@ export function ShipActions({
             <>
               {" "}
               · {t.review.ship.pullRequest(item.merged.pr)}
-              {item.merged.method && <> ({item.merged.method})</>}
+              {item.merged.method && <> ({t.review.ship.methods[item.merged.method]})</>}
             </>
           )}
         </p>
       ) : (
         <>
-          <p>{t.review.ship.localExplanation}</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-foreground">
+            <span>
+              {t.review.findings.reviewedCommit}
+              <code>{reviewed || t.conversation.event.unavailable}</code>
+            </span>
+            <span>
+              {t.review.ship.destination} ·{" "}
+              <code>
+                {pullRequest && `${pullRequest.repo} / `}
+                {destination || t.conversation.event.unavailable}
+              </code>
+            </span>
+          </div>
+          {!pullRequest && <p>{t.review.ship.localExplanation}</p>}
           {blockers.length > 0 && (
             <ul aria-label={t.review.ship.refusals}>
               {blockers.map((reason) => (
@@ -163,57 +226,31 @@ export function ShipActions({
           )}
           {pullRequest ? (
             <>
-              <PropertyList>
-                <PropertyRow
-                  icon={GitPullRequest}
-                  label={t.review.ship.pullRequest(pullRequest.number)}
-                  value={
-                    <a href={pullRequest.url} target="_blank" rel="noreferrer">
-                      {t.review.ship.view}
-                    </a>
-                  }
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <a className="underline" href={pullRequest.url} target="_blank" rel="noreferrer">
+                  {t.review.ship.view}
+                </a>
+                <code>{pullRequest.branch}</code>
+                <Button
+                  type="button"
+                  ref={mergeTrigger}
+                  variant="primary"
+                  disabled={busy || blockers.length > 0 || !!message || !mergeReady}
+                  onClick={() => void action("preview-merge-pr")}
+                >
+                  {t.review.ship.mergePr}
+                </Button>
+              </div>
+              <p>{mergeReady ? t.review.ship.rechecks : t.review.ship.notReady}</p>
+              {visible && (
+                <PullRequestChecksPanel
+                  item={{ ...item, pullRequest }}
+                  paused={busy || mergeOpen || !!message}
                 />
-                <PropertyRow
-                  icon={GitBranch}
-                  label={t.review.ship.branch}
-                  value={<code>{pullRequest.branch}</code>}
-                />
-                <PropertyRow
-                  icon={CircleDot}
-                  label={t.review.visualRefresh07.status}
-                  value={
-                    <StatusChip
-                      status={
-                        ci?.state === "MERGED"
-                          ? "success"
-                          : ci?.state === "CLOSED"
-                            ? "stopped"
-                            : ci?.state === "OPEN"
-                              ? "running"
-                              : "attention"
-                      }
-                    >
-                      {ci?.state && Object.hasOwn(t.review.pr.states, ci.state)
-                        ? t.review.pr.states[ci.state as keyof typeof t.review.pr.states]
-                        : (ci?.state ?? t.review.pr.buckets.pending)}
-                    </StatusChip>
-                  }
-                />
-              </PropertyList>
-              <p>{t.review.ship.rechecks}</p>
-              {!mergeReady && <p>{t.review.ship.notReady}</p>}
-              <Button
-                type="button"
-                ref={mergeTrigger}
-                variant="primary"
-                disabled={busy || blockers.length > 0 || !!message || !mergeReady}
-                onClick={() => void action("preview-merge-pr")}
-              >
-                {t.review.ship.mergePr}
-              </Button>
+              )}
               {mergeMethod && (
                 <Dialog
-                  open={mergeOpen}
+                  open={visible && mergeOpen}
                   onOpenChange={(open) => {
                     if (!open && !busy) setMergeOpen(false);
                   }}
@@ -235,9 +272,13 @@ export function ShipActions({
                       {t.review.ship.confirmMerge}
                     </DialogTitle>
                     <p>
+                      {t.review.findings.reviewedCommit}
+                      <code>{reviewed}</code>
+                    </p>
+                    <p>
                       {t.review.ship.pullRequest(pullRequest.number)} →{" "}
                       <code>{pullRequest.base}</code> · {t.review.ship.mergeMethod}{" "}
-                      <strong>{mergeMethod}</strong>
+                      <strong>{t.review.ship.methods[mergeMethod]}</strong>
                     </p>
                     <Button
                       type="button"
@@ -277,7 +318,7 @@ export function ShipActions({
           )}
           {preview && (
             <Dialog
-              open={previewOpen}
+              open={visible && previewOpen}
               onOpenChange={(open) => {
                 if (!open && !busy) setPreviewOpen(false);
               }}
@@ -304,6 +345,12 @@ export function ShipActions({
                     <p>{t.review.ship.confirmPushTitle}</p>
                     <p>{t.review.ship.pushWarning}</p>
                   </>
+                )}
+                {reviewed && (
+                  <p>
+                    {t.review.findings.reviewedCommit}
+                    <code>{reviewed}</code>
+                  </p>
                 )}
                 <p>
                   {t.review.ship.remote}
@@ -337,7 +384,7 @@ export function ShipActions({
                   type="button"
                   variant="danger"
                   className="h-auto min-h-8 whitespace-normal py-1"
-                  disabled={busy}
+                  disabled={busy || blockers.length > 0 || !!pullRequest}
                   onClick={() => void action("open-pr")}
                 >
                   {preview.existingPrUrl
@@ -360,7 +407,11 @@ export function ShipActions({
                   </li>
                 ))}
               </ul>
-              <Button type="button" disabled={busy} onClick={() => void action("send-back")}>
+              <Button
+                type="button"
+                disabled={busy || !!message}
+                onClick={() => void action("send-back")}
+              >
                 {t.review.ship.sendBack}
               </Button>
             </section>

@@ -186,12 +186,13 @@ for (const language of ["en", "zh-CN"] as const) {
           requestArea.getByRole("button", { name: t.conversation.approvalApprove, exact: true }),
         ).toBeDisabled();
         await capture(page, info, "slow-load-reconnecting", ".work-item-drawer");
-        const details = live.getByText(t.stints.recovery.details, { exact: true });
+        const details = live.getByRole("button", {
+          name: t.stints.recovery.states.resuming,
+          exact: true,
+        });
         await details.focus();
         await page.keyboard.press("Enter");
-        const disclosure = live.locator(
-          '.stint-stream > .stint-recovery > [data-slot="card-content"] > details',
-        );
+        const disclosure = live.locator("details.stint-recovery");
         await expect(
           disclosure,
           "Recovery details must be an open disclosure inside the active stint stream",

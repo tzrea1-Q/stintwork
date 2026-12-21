@@ -2,21 +2,21 @@
 // SPDX-FileCopyrightText: 2026 T3 Tools Inc.
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ProposedPlanCard.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type PermissionLevel, permissionPlanDetails } from "@stintwork/core";
 import { ChevronDown, ListChecks, Maximize2, Minimize2 } from "lucide-react";
-import { permissionPlanDetails, type PermissionLevel } from "@stintwork/core";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
-import { ComposerBanner } from "../ComposerBanner";
-import { Markdown } from "../../ui/Markdown";
-import { Textarea } from "../../ui/Textarea";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../ui/DropdownMenu";
+import { Markdown } from "../../ui/Markdown";
+import { Textarea } from "../../ui/Textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
+import { ComposerBanner } from "../ComposerBanner";
 import type { DeveloperRequest } from "./queue";
 
 type Permission = Extract<DeveloperRequest, { kind: "permission" }>["request"];
@@ -41,11 +41,10 @@ export function PlanCard({
   permissionLevel?: PermissionLevel;
 }) {
   const { t } = useLanguage();
-  const storageKey = `stintwork.reply.${stintId}`;
+  const storageKey = `stintwork.plan.${JSON.stringify([stintId, request.requestId, request.attemptId])}`;
   const [text, setText] = useState(() => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
-      return typeof saved?.text === "string" ? saved.text : "";
+      return sessionStorage.getItem(storageKey) ?? "";
     } catch {
       return "";
     }
@@ -116,12 +115,10 @@ export function PlanCard({
       );
       if (!response.ok) throw new Error();
       onAnswered?.();
-      if (action === "revise") {
-        try {
-          sessionStorage.removeItem(storageKey);
-        } catch {
-          /* Optional draft storage. */
-        }
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {
+        /* Optional draft storage. */
       }
     } catch {
       sending.current = false;
@@ -249,10 +246,7 @@ export function PlanCard({
               const next = event.target.value;
               setText(next);
               try {
-                sessionStorage.setItem(
-                  storageKey,
-                  JSON.stringify({ text: next, id: crypto.randomUUID() }),
-                );
+                sessionStorage.setItem(storageKey, next);
               } catch {
                 /* Optional draft storage. */
               }

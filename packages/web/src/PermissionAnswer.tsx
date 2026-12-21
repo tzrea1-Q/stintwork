@@ -5,13 +5,11 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingApprovalActions.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import type { AgentProfile, StintEvent } from "@stintwork/core";
-import { useState } from "react";
 import { Shield } from "lucide-react";
+import { useRef, useState } from "react";
 import { useLanguage } from "./i18n/language";
-import { usePermissionAnswer } from "./work-item/timeline/usePermissionAnswer";
 import { PermissionDetails } from "./PermissionDetails";
 import { Button, InlineButton } from "./ui/Button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
 import {
   DropdownMenu,
@@ -19,6 +17,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./ui/DropdownMenu";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
+import { usePermissionAnswer } from "./work-item/timeline/usePermissionAnswer";
 
 type PermissionAnswerProps = {
   composer?: boolean;
@@ -63,6 +63,7 @@ function PermissionAnswerBinding({
   notify = showContext,
 }: PermissionAnswerProps) {
   const { t } = useLanguage();
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
   const {
@@ -242,7 +243,7 @@ function PermissionAnswerBinding({
             {more.length > 0 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" disabled={disabled}>
+                  <Button ref={detailsTrigger} variant="outline" disabled={disabled}>
                     {t.conversation.approvalMore}
                   </Button>
                 </DropdownMenuTrigger>
@@ -266,14 +267,17 @@ function PermissionAnswerBinding({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Button variant="outline" onClick={() => setMoreOpen(true)}>
+              <Button ref={detailsTrigger} variant="outline" onClick={() => setMoreOpen(true)}>
                 {t.conversation.approvalShowDetails}
               </Button>
             )}
           </div>
         )}
         <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
-          <DialogContent onKeyDown={(event) => event.stopPropagation()}>
+          <DialogContent
+            returnFocusRef={detailsTrigger}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
             <DialogTitle>{t.conversation.approvalShowDetails}</DialogTitle>
             <PermissionDetails details={request.details} />
           </DialogContent>

@@ -9,9 +9,9 @@ import type { ProjectSnapshot } from "@stintwork/core";
 import { ensureWorktree } from "@stintwork/git";
 import { afterEach, expect, test, vi } from "vitest";
 import { parse } from "yaml";
+import * as briefPreview from "./brief-preview.js";
 import { createProjectServer } from "./index.js";
 import * as workflowWrites from "./workflow-writes.js";
-import * as briefPreview from "./brief-preview.js";
 
 const oldPath = process.env.PATH;
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
@@ -175,6 +175,16 @@ test("approval in the main checkout records HEAD, preserves preferences, advance
     },
   });
   expect((await action(project, "spec", "reopen")).status).toBe(409);
+  await writeFile(
+    join(root, ".scratch/first/issues/02-second.md"),
+    "# Second\nStatus: resolved\nBlocked by: none",
+  );
+  expect((await action(project)).status).toBe(200);
+  expect((await snapshot(project)).workItems[0].stages.implement).toMatchObject({
+    superseded: [{ approved: { commit: before, ticketCounts: { total: 1, resolved: 1 } } }],
+    reopened: { commit: approval },
+    approved: { ticketCounts: { total: 2, resolved: 2 } },
+  });
 });
 
 test("worktree gate actions commit only workflow.yaml and leave main and unrelated staged changes untouched", async () => {
@@ -496,14 +506,19 @@ test("a local approval in a worktree whose commit races a HEAD advance is report
   await expectRacedApproval(true);
 });
 
-test("a normal local approval response and snapshot are unchanged", async () => {
+test("a normal local approval records ticket counts without changing the response shape", async () => {
   const { root, project } = await fixture();
   const worktree = await ensureWorktree(root, "first");
   const response = await action(project);
   expect(response.status).toBe(200);
   expect(Object.keys(await response.json()).sort()).toEqual(["commit", "record", "stage"]);
   const approval = (await snapshot(project)).workItems[0].stages.implement.approved;
-  expect(Object.keys(approval as object).sort()).toEqual(["at", "by", "commit"]);
+  expect(approval).toEqual({
+    at: expect.any(String),
+    by: "Developer Tests",
+    commit: expect.any(String),
+    ticketCounts: { total: 1, resolved: 1 },
+  });
   const head = git(worktree.path, "rev-parse", "HEAD");
   await mkdir(join(root, ".stintwork/local/stints"), { recursive: true });
   await writeFile(

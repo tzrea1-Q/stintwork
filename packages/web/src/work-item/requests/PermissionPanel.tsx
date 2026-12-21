@@ -53,16 +53,16 @@ export function PermissionPanel({
   stintId,
   request,
   agent,
-  count,
   worktree,
   events,
+  pager,
 }: {
   stintId: string;
   request: Request;
   agent: string;
-  count: number;
   worktree?: string;
   events: StintEvent[];
+  pager?: React.ReactNode;
 }) {
   const { t } = useLanguage();
   const { state, error, answer } = usePermissionAnswer(stintId, request);
@@ -89,8 +89,10 @@ export function PermissionPanel({
       aria-label={t.conversation.permissionPanelTitle(agent)}
       className="flex min-h-0 min-w-0 flex-col gap-2 text-(length:--conversation-row-font-size) [&>*]:shrink-0"
     >
-      <p className="font-medium text-foreground">{t.conversation.permissionPanelTitle(agent)}</p>
-      {count > 1 && <p role="status">{t.conversation.permissionWaitingCount(count)}</p>}
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-medium text-foreground">{t.conversation.permissionPanelTitle(agent)}</p>
+        {pager}
+      </div>
       {reason && (
         <p>
           {reason.kind === "outside"
@@ -110,7 +112,7 @@ export function PermissionPanel({
         </p>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
+          <div data-request-actions className="flex flex-wrap gap-2">
             {approve && (
               <Button
                 data-permission-primary

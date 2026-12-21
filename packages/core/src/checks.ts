@@ -3,6 +3,8 @@ import type { CheckCommand } from "./project-config.js";
 
 export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled";
 export type CheckResult = CheckCommand & {
+  executionId?: string;
+  outputLength?: number;
   status: CheckStatus;
   commit: string;
   durationMs: number;
@@ -11,6 +13,7 @@ export type CheckResult = CheckCommand & {
 export type CheckExecution = {
   id: string;
   workItem: string;
+  fixStintId?: string;
   commit: string;
   startedAt: string;
   endedAt: string | null;
@@ -31,6 +34,8 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
   return (
     typeof execution.id === "string" &&
     /^[a-f\d-]{36}$/i.test(execution.id) &&
+    (execution.fixStintId === undefined ||
+      (typeof execution.fixStintId === "string" && !!execution.fixStintId.trim())) &&
     typeof execution.workItem === "string" &&
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(execution.workItem) &&
     typeof execution.commit === "string" &&
@@ -47,6 +52,9 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
         typeof result.command === "string" &&
         ["pending", "running", "passed", "failed", "cancelled"].includes(result.status) &&
         result.commit === execution.commit &&
+        (result.executionId === undefined || result.executionId === execution.id) &&
+        (result.outputLength === undefined ||
+          (Number.isSafeInteger(result.outputLength) && result.outputLength >= 0)) &&
         Number.isFinite(result.durationMs) &&
         result.durationMs >= 0 &&
         typeof result.outputExcerpt === "string",

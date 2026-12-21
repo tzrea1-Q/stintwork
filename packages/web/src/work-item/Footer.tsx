@@ -6,10 +6,10 @@ import { agentName } from "../agent-name";
 import { StageBriefPreview, TicketBriefPreview, useBriefPreviewStarting } from "../BriefPreview";
 import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
-import { RequestArea } from "./requests/RequestArea";
-import { developerRequests } from "./requests/queue";
-import type { DrawerState } from "./useDrawerState";
 import { nextStartPreventsManualStart } from "./next-start";
+import { developerRequests } from "./requests/queue";
+import { RequestArea } from "./requests/RequestArea";
+import type { DrawerState } from "./useDrawerState";
 export function showStartCard({
   conversation,
   active,
@@ -61,23 +61,22 @@ export function Footer({
   } = state;
   const starting = useBriefPreviewStarting();
   if (conversation && item.merged) return null;
-  const shipRequest = conversation && stage?.gate === "merge" && !item.merged;
+  const requests = conversation ? developerRequests(item, workflows, state.attentionItems) : [];
+  const restart = requests.some(({ kind }) => kind === "restart");
   const nextPending =
     !!item.nextStart &&
     ["ready", "starting", "blocked", "failed", "uncertain"].includes(item.nextStart.state);
   const nextWorking = !!item.nextStart && ["ready", "starting"].includes(item.nextStart.state);
   const requestsPending =
-    conversation &&
-    (shipRequest ||
-      developerRequests(item, workflows).length > 0 ||
-      nextPending ||
-      item.sequence?.state === "paused" ||
-      item.sequence?.state === "waiting");
+    conversation && (requests.length > 0 || nextPending || item.sequence?.state === "waiting");
   const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
     showStageAction &&
+    !restart &&
+    !(conversation && stage?.gate === "merge") &&
+    !(conversation && item.reviewRound?.reason === "report-invalid") &&
     !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&
-    !(conversation && item.stints.length === 0 && !item.activeStint);
+    !(conversation && !nextPending && item.stints.length === 0 && !item.activeStint);
   const message =
     (activeTab !== "overview" || item.merged) && (gateAction.message || gateAction.error);
   const startCard = showStartCard({
@@ -115,7 +114,7 @@ export function Footer({
           />
         </section>
       )}
-      {nextTicket && item.sequence?.state !== "paused" && (
+      {nextTicket && !restart && item.sequence?.state !== "paused" && (
         <div
           className={
             startPrimary && !requestsPending
@@ -171,7 +170,7 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:has([data-permission-id])]:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] [&:has([data-plan-expanded=true])]:!max-h-none [&:has([data-plan-expanded=true])]:shrink [&:has([data-queued-replies])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:where(:has([data-permission-id],[data-request-body],[data-gate-card]))]:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] [&:has([data-plan-expanded=true])]:!max-h-none [&:has([data-plan-expanded=true])]:shrink [&:has([data-queued-replies])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >

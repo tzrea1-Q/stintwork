@@ -2,6 +2,7 @@
 
 import {
   type AgentProfile,
+  type AttentionItem,
   briefAvailability,
   builtInWorkflows,
   gateReadiness,
@@ -25,6 +26,7 @@ const maxDetailWidth = () => Math.max(400, Math.floor(window.innerWidth * 0.6));
 export function useDrawerState({
   item,
   initialUrlOpen = false,
+  mainBranch,
   mainHead,
   localTracker = true,
   milestone,
@@ -36,7 +38,7 @@ export function useDrawerState({
   githubReadOnly = false,
   githubRetryAt,
   pendingPermissions = false,
-  attentionCount = 0,
+  attentionItems = [],
   onOpenNeedsYou,
   full = false,
   onFullChange,
@@ -49,10 +51,11 @@ export function useDrawerState({
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
+  mainBranch?: string;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
-  attentionCount?: number;
+  attentionItems?: AttentionItem[];
   onOpenNeedsYou?: () => void;
   githubReadOnly?: boolean;
   githubRetryAt?: string;
@@ -352,6 +355,7 @@ export function useDrawerState({
   return {
     item,
     initialUrlOpen,
+    mainBranch,
     mainHead,
     localTracker,
     milestone,
@@ -363,7 +367,8 @@ export function useDrawerState({
     githubReadOnly,
     githubRetryAt,
     pendingPermissions,
-    attentionCount,
+    attentionItems,
+    attentionCount: attentionItems.length,
     onOpenNeedsYou,
     full,
     onFullChange,

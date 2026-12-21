@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { stageAgent } from "@stintwork/core";
-import { agentName } from "./agent-name";
 import {
   type AgentProfile,
-  type PermissionLevel,
+  type AttentionItem,
   builtInWorkflows,
   type Milestone,
+  type PermissionLevel,
+  stageAgent,
   type Warning,
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { useEffect, useRef, useState } from "react";
+import { agentName } from "./agent-name";
 import { BriefPreviewOwner } from "./BriefPreview";
 import { ChecksPanel } from "./ChecksPanel";
 import { ReviewOverlay } from "./ReviewOverlay";
@@ -27,6 +28,7 @@ import { useDrawerState } from "./work-item/useDrawerState";
 export function WorkItemDrawer({
   item,
   initialUrlOpen = false,
+  mainBranch,
   mainHead,
   localTracker = true,
   milestone,
@@ -38,7 +40,7 @@ export function WorkItemDrawer({
   githubReadOnly = false,
   githubRetryAt,
   pendingPermissions = false,
-  attentionCount = 0,
+  attentionItems = [],
   onOpenNeedsYou,
   full = false,
   onFullChange,
@@ -51,10 +53,11 @@ export function WorkItemDrawer({
   onFullChange?: (full: boolean) => void;
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
+  mainBranch?: string;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
-  attentionCount?: number;
+  attentionItems?: AttentionItem[];
   onOpenNeedsYou?: () => void;
   githubReadOnly?: boolean;
   githubRetryAt?: string;
@@ -101,6 +104,7 @@ export function WorkItemDrawer({
     item,
     projectPermissionLevel,
     initialUrlOpen,
+    mainBranch,
     mainHead,
     localTracker,
     milestone,
@@ -112,7 +116,7 @@ export function WorkItemDrawer({
     githubReadOnly,
     githubRetryAt,
     pendingPermissions,
-    attentionCount,
+    attentionItems,
     onOpenNeedsYou,
     full,
     onFullChange,

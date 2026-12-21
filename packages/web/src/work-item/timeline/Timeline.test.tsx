@@ -49,11 +49,11 @@ test.each(["en", "zh-CN"] as const)("setting notices use picker labels in %s", (
       <Timeline stint={{ ...recoveryStint("resumed"), events }} renderEvent={() => null} />
     </LanguageProvider>,
   );
-  expect(screen.getByText(/Model B ·/)).toBeVisible();
-  expect(screen.getByText(/High ·/)).toBeVisible();
-  expect(screen.getByText(/unknown ·/)).toBeVisible();
+  expect(screen.getByText(/Model B/)).toBeVisible();
+  expect(screen.getByText(/High/)).toBeVisible();
+  expect(screen.getByText(/unknown/)).toBeVisible();
   for (const value of language === "en" ? ["Fast", "Ask", "Autonomous"] : ["快速", "问询", "自主"])
-    expect(screen.getByText(new RegExp(`${value} ·`))).toBeVisible();
+    expect(screen.getByText(value)).toBeVisible();
   localStorage.removeItem("stintwork.language");
 });
 
@@ -90,7 +90,7 @@ test("setting notices use the saved catalog when the stint did not advertise a m
   };
   try {
     render(<Timeline stint={stint} renderEvent={() => null} />);
-    expect(await screen.findByText(/Catalog model ·/)).toBeVisible();
+    expect(await screen.findByText(/Catalog model/)).toBeVisible();
   } finally {
     fetcher.mockRestore();
   }

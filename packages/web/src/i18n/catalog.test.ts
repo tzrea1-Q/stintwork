@@ -15,10 +15,20 @@ const unchanged = new Set([
 ]);
 const samples: Record<string, unknown[][]> = {
   "conversation.permissionPanelTitle": [["Codex"]],
-  "conversation.permissionWaitingCount": [[1], [2]],
   "conversation.permissionOutside": [["/tmp"]],
+  "conversation.visit.created": [[1], [2]],
+  "conversation.visit.resolved": [
+    [1, 1],
+    [2, 2],
+  ],
+  "conversation.visit.stints": [[1], [2]],
   "review.findings.sendBack": [["Finding"]],
+  "review.checks.exited": [["7"]],
   "review.checks.fullOutput": [["Test"]],
+  "conversation.closeStage.decisions": [
+    [1, 1],
+    [2, 0],
+  ],
   "conversation.closeStage.approvalBlocked": [["Finding"]],
   "conversation.closeStage.metConditions": [[1], [2]],
   "coreText.gate.findingsUndecided": [[{ count: "1" }], [{ count: "2" }]],
@@ -31,6 +41,8 @@ const samples: Record<string, unknown[][]> = {
   "coreText.gate.riskyPathsPending": [[{ count: "1" }], [{ count: "2" }]],
   "conversation.nextStart.findingCount": [[1], [3]],
   "conversation.replyWaiting": [["Codex"]],
+  "conversation.reviewRound.title": [[1], [2]],
+  "conversation.reviewRound.reference": [[1, 2]],
   "conversation.reviewRound.reviewing": [["Codex"]],
   "conversation.reviewRound.fixingManual": [
     [1, "Codex"],
@@ -140,6 +152,7 @@ const samples: Record<string, unknown[][]> = {
   "coreText.github.relationshipCap": [[{ issue: "12" }]],
   "coreText.github.relationshipIncomplete": [[{ issue: "12" }]],
   "stints.recovery.checkpointFailedUnknown": [["disk full 原文"]],
+  "stints.recovery.setupTimeout": [["60"], ["0.125"]],
   "stints.recovery.saved": [["abc123"]],
   "stints.recovery.checkpointFailed": [["/worktrees/工程", "disk full 原文"]],
   "coreText.recovery.blocked": [[{ detail: "Possible writer 123 原文" }]],
@@ -440,8 +453,8 @@ test("merge confirmation names each method naturally", () => {
   ]);
   expect(["merge", "squash", "rebase"].map(zhCN.review.ship.confirmMethod)).toEqual([
     "确认合并",
-    "确认以 squash 方式合并",
-    "确认以 rebase 方式合并",
+    "确认压缩合并",
+    "确认变基合并",
   ]);
 });
 

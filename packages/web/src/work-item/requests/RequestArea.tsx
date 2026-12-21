@@ -5,6 +5,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  type HandoffUnresolvedAttentionItem,
   isPermissionLevel,
   type PermissionLevel,
   pendingStintPermissions,
@@ -13,12 +14,15 @@ import {
   stintSettings,
 } from "@stintwork/core";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
-import { useErrorText } from "../../i18n/language";
+import { StageBriefPreview, TicketBriefPreview } from "../../BriefPreview";
+import { HandoffAnswer } from "../../HandoffAnswer";
+import { eventError, useErrorText, useLanguage } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
 import { MemoryProposal } from "../../MemoryProposal";
 import { ShipActions } from "../../ShipActions";
+import { StintRecovery } from "../../StintRecovery";
 import { AgentIcon } from "../../ui/AgentIcon";
 import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
@@ -31,10 +35,69 @@ import { NextStartBanner } from "./NextStartBanner";
 import { PermissionPanel } from "./PermissionPanel";
 import { PlanCard } from "./PlanCard";
 import { QuestionPanel } from "./QuestionPanel";
-import { developerRequests } from "./queue";
+import { type DeveloperRequest, developerRequests } from "./queue";
 import { ReplyPanel } from "./ReplyPanel";
 import { ReviewRound } from "./ReviewRound";
 import { SequenceBanner } from "./SequenceBanner";
+
+function HandoffRequest({
+  handoff,
+  active,
+  onSuccess,
+}: {
+  handoff: HandoffUnresolvedAttentionItem;
+  active: boolean;
+  onSuccess: () => void;
+}) {
+  const [error, setError] = useErrorText();
+  return (
+    <div data-request-scroll className="min-h-0 overflow-y-auto p-1 [overflow-wrap:anywhere]">
+      <HandoffAnswer item={handoff} onSuccess={onSuccess} onError={setError} canResolve={!active} />
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SendAgain({
+  stintId,
+  replyId,
+  text,
+  onSuccess,
+}: {
+  stintId: string;
+  replyId: string;
+  text: string;
+  onSuccess: () => void;
+}) {
+  const { t } = useLanguage();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  async function send() {
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: replyId, text }),
+      });
+      if (!response.ok) throw new Error();
+      onSuccess();
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div>
+      <Button type="button" variant="outline" disabled={pending} onClick={() => void send()}>
+        {t.conversation.sendAgain}
+      </Button>
+      {error && <p role="alert">{t.conversation.actionFailed}</p>}
+    </div>
+  );
+}
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -109,6 +172,12 @@ function IdleComposer({ state }: { state: DrawerState }) {
   );
 }
 
+function responseKey(request: DeveloperRequest) {
+  return request.kind === "permission"
+    ? JSON.stringify([request.id, request.request.requestId, request.request.attemptId])
+    : request.id;
+}
+
 export function RequestArea({
   state,
   onOptimisticReply,
@@ -122,9 +191,8 @@ export function RequestArea({
   const { item, workflows, t } = state;
   const [compactPlans, setCompactPlans] = useState<Set<string>>(() => new Set());
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
-  const allRequests = developerRequests(item, workflows);
-  const hasReplyPanel = allRequests.some((request) => request.kind === "reply");
-  const requests = allRequests.filter((request) => !answered.has(request.id));
+  const allRequests = developerRequests(item, workflows, state.attentionItems);
+  const requests = allRequests.filter((request) => !answered.has(responseKey(request)));
   useEffect(() => {
     setCompactPlans((previous) => {
       const remaining = new Set(
@@ -134,7 +202,7 @@ export function RequestArea({
     });
     setAnswered((previous) => {
       const remaining = new Set(
-        [...previous].filter((id) => allRequests.some((request) => request.id === id)),
+        [...previous].filter((id) => allRequests.some((request) => responseKey(request) === id)),
       );
       return remaining.size === previous.size ? previous : remaining;
     });
@@ -161,27 +229,13 @@ export function RequestArea({
     window.addEventListener("stintwork:request", select);
     return () => window.removeEventListener("stintwork:request", select);
   }, []);
-  useEffect(() => {
-    if (!selected?.startsWith("permission:")) return;
-    const frame = requestAnimationFrame(() => {
-      const button = document.querySelector<HTMLButtonElement>(
-        "[data-permission-panel] [data-permission-primary]",
-      );
-      button?.scrollIntoView?.({ block: "nearest" });
-      button?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [selected]);
-  useEffect(() => {
-    if (selected === `reply:${item.activeStint?.id}` && !hasReplyPanel) {
-      document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
-    }
-  }, [selected, item.activeStint?.id, hasReplyPanel]);
   const index = Math.max(
     0,
     requests.findIndex((request) => request.id === selected),
   );
   const current = requests[index];
+  const isPlan =
+    current?.kind === "permission" && permissionPlanDetails(current.request.details) !== undefined;
   const replyVisible = current?.kind === "reply";
   useEffect(() => {
     if (!replyVisible) return;
@@ -195,18 +249,33 @@ export function RequestArea({
         ?.focus({ preventScroll: true });
   }, [replyVisible]);
   const advance = () => {
-    if (
-      current &&
-      requests.some(
-        (request) =>
-          request.id !== current.id &&
-          (request.kind === "permission" || request.kind === "question"),
-      )
-    ) {
-      setAnswered((previous) => new Set([...previous, current.id]));
-      setSelected(null);
-    }
+    setAnswered((previous) => new Set([...previous, responseKey(current)]));
+    setSelected((id) => (id === current.id ? null : id));
   };
+  const currentId = current?.id;
+  const switched = useRef(false);
+  function select(id: string) {
+    switched.current = true;
+    setSelected(id);
+  }
+  useLayoutEffect(() => {
+    if (area.current) area.current.scrollTop = 0;
+    if (currentId === `reply:${item.activeStint?.id}` && selected === currentId) {
+      document.querySelector<HTMLTextAreaElement>("[data-composer-reply]")?.focus();
+    } else if (switched.current) {
+      (panel.current ?? area.current)?.focus({ preventScroll: true });
+    }
+    switched.current = false;
+  }, [currentId, selected, item.activeStint?.id]);
+  useEffect(() => {
+    if (!selected?.startsWith("permission:")) return;
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLButtonElement>("[data-permission-panel] [data-permission-primary]")
+        ?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected]);
   const active = item.activeStint;
   const permissions = active
     ? pendingStintPermissions(active).filter(
@@ -251,7 +320,7 @@ export function RequestArea({
     if (
       arrived &&
       composer &&
-      document.activeElement !== composer &&
+      document.activeElement === document.body &&
       !composer.value &&
       (current?.kind === "permission" || current?.kind === "question")
     ) {
@@ -291,33 +360,9 @@ export function RequestArea({
   }, []);
   const RequestAttachment = active ? ComposerBanner.Attachment : Fragment;
   const closeRequest = requests.find((request) => request.kind === "close-stage");
-  const stacked =
-    !!closeRequest &&
-    (!item.reviewRound || item.reviewRound.phase === "waiting") &&
-    !!current &&
-    current.kind !== "close-stage";
-  // When the close-stage card and a request share the area, keep the request's actions
-  // in view next to the composer; the stage card scrolls away above it.
-  const currentId = current?.id;
-  useEffect(() => {
-    if (stacked && currentId && area.current) area.current.scrollTop = area.current.scrollHeight;
-  }, [stacked, currentId]);
-  const isPlan =
-    current?.kind === "permission" && permissionPlanDetails(current.request.details) !== undefined;
-  const expandedPlan = !!isPlan && !compactPlans.has(current.id);
-  const stackedPlan =
-    stacked &&
-    current?.kind === "permission" &&
-    permissionPlanDetails(current.request.details) !== undefined;
   function jump(kind: "permission" | "question" | "reply" | "working") {
-    const permission =
-      kind === "permission" &&
-      document.querySelector<HTMLElement>("[data-permission-panel] [data-permission-primary]");
     const target = requests.find((request) => request.kind === kind);
-    if (permission) {
-      permission.scrollIntoView?.({ block: "nearest" });
-      permission.focus({ preventScroll: true });
-    } else if (target) setSelected(target.id);
+    if (target) select(target.id);
     else if (kind === "reply" || kind === "working") {
       const rows = document.querySelectorAll<HTMLElement>(
         kind === "reply" ? ".stint-event-developer_message" : ".stint-event-message",
@@ -330,10 +375,25 @@ export function RequestArea({
       }
     }
   }
-  const pager =
-    requests.length > 1 ? (
-      <span className="flex shrink-0 items-center justify-end">
-        <span className="flex items-center gap-1">
+  const recovery = requests.find((request) => request.kind === "recovery");
+  const ship = requests.find((request) => request.kind === "ship");
+  const starting = item.nextStart?.state === "ready" || item.nextStart?.state === "starting";
+  const sequenceReply = current?.kind === "reply" && item.sequence?.state === "waiting";
+  const inlineRequest =
+    current &&
+    (current.kind === "permission" ||
+      current.kind === "question" ||
+      current.kind === "memory-proposal" ||
+      current.kind === "handoff-unresolved" ||
+      current.kind === "resend");
+  const count = t.conversation.requestCount(index + 1, requests.length);
+  const context = active
+    ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
+    : undefined;
+  const pager = requests.length ? (
+    <span className="flex shrink-0 items-center justify-end">
+      <span className="flex items-center gap-1">
+        {requests.length > 1 && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -343,7 +403,7 @@ export function RequestArea({
                   variant="ghost"
                   aria-label={t.conversation.previousRequest}
                   disabled={index === 0}
-                  onClick={() => setSelected(requests[index - 1].id)}
+                  onClick={() => select(requests[index - 1].id)}
                 >
                   <ChevronLeft aria-hidden="true" />
                 </Button>
@@ -351,13 +411,11 @@ export function RequestArea({
               <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-          <span
-            role="status"
-            aria-live="polite"
-            aria-label={t.conversation.requestCount(index + 1, requests.length)}
-          >
-            {t.conversation.requestCount(index + 1, requests.length)}
-          </span>
+        )}
+        <span role="status" aria-live="polite" aria-label={count} aria-atomic="true">
+          {count}
+        </span>
+        {requests.length > 1 && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -367,7 +425,7 @@ export function RequestArea({
                   variant="ghost"
                   aria-label={t.conversation.nextRequest}
                   disabled={index === requests.length - 1}
-                  onClick={() => setSelected(requests[index + 1].id)}
+                  onClick={() => select(requests[index + 1].id)}
                 >
                   <ChevronRight aria-hidden="true" />
                 </Button>
@@ -375,60 +433,159 @@ export function RequestArea({
               <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-        </span>
+        )}
       </span>
-    ) : null;
+    </span>
+  ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <section
         ref={area}
+        tabIndex={-1}
+        data-request-id={currentId}
         data-request-section
         aria-label={t.conversation.requests}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&:has(>div:first-child>*)]:min-h-16 [&:has(>[data-slot=composer-banner-attachment])]:min-h-16 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
-          <SequenceBanner state={state} />
-          {state.stage?.gate === "merge" && !item.merged && (
-            <ShipActions item={item} workflows={workflows} onPausePolling={state.setShipPaused} />
+          {!item.recoveryCleanupBlocked && item.reviewRound?.phase !== "waiting" && (
+            <ReviewRound state={state} />
           )}
-          {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
-          {(item.sequence?.state !== "paused" || item.sequence.reason === "start-failed") &&
-            item.reviewRound?.reason !== "checkpoint-moved" &&
-            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-              <NextStartBanner key={item.nextStart?.startId} state={state} />
-            )}
-          {closeRequest &&
-            current?.kind !== "reply" &&
-            (!item.reviewRound || item.reviewRound.phase === "waiting") && (
-              <CloseStageCard
-                key={closeRequest.id}
+          {starting && !recovery && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
+            <NextStartBanner key={item.nextStart?.startId} state={state} />
+          )}
+        </div>
+        {/* Keep pending operations and refusals scoped to their request across switches. */}
+        {recovery && (
+          <div
+            key={recovery.id}
+            hidden={current !== recovery}
+            className="shrink-0"
+            data-request-body
+          >
+            {current === recovery && pager}
+            {recovery.mode === "retry" ? (
+              <NextStartBanner
+                key={JSON.stringify([
+                  item.nextStart?.attempts.at(-1)?.id,
+                  item.nextStart?.state,
+                  item.nextStart?.lastFailure?.code,
+                ])}
                 state={state}
-                onJump={jump}
-                onSelect={() => setSelected(closeRequest.id)}
-                openRequest={selected === closeRequest.id}
-                pager={current?.kind === "close-stage" ? pager : undefined}
+              />
+            ) : (
+              <SequenceBanner state={state} />
+            )}
+          </div>
+        )}
+        {current?.kind === "restart" && (
+          <div className="shrink-0 [overflow-wrap:anywhere]" data-request-body>
+            {pager}
+            {current.stint.status === "preparation-failed" ? (
+              <p role="alert" className="whitespace-pre-wrap text-attention-foreground">
+                {t.conversation.nextStart.preparationFailed} ·{" "}
+                {agentName(current.stint.agent, state.agents)}
+                {current.stint.error &&
+                  `
+${eventError(current.stint.errorMessage, current.stint.error, t)}`}
+              </p>
+            ) : (
+              <StintRecovery stint={current.stint} variant="inline" />
+            )}
+            {state.nextTicket ? (
+              <TicketBriefPreview
+                conversational
+                item={item}
+                ticket={state.nextTicket}
+                workflows={workflows}
+                githubReadOnly={state.githubReadOnly}
+              />
+            ) : (
+              <StageBriefPreview
+                conversational
+                item={item}
+                agents={state.agents}
+                workflows={workflows}
+                githubReadOnly={state.githubReadOnly}
               />
             )}
-        </div>
-        {current && current.kind !== "close-stage" && current.kind !== "reply" && (
+          </div>
+        )}
+        {ship && (
+          <div hidden={current !== ship} className="shrink-0" data-request-body>
+            {current === ship && pager}
+            <ShipActions
+              key={JSON.stringify([
+                ship.id,
+                state.mainBranch,
+                item.pullRequest?.url,
+                item.pullRequest?.headCommit,
+                item.pullRequest?.base,
+              ])}
+              item={item}
+              mainBranch={state.mainBranch}
+              workflows={workflows}
+              onPausePolling={state.setShipPaused}
+              visible={current === ship && !state.reviewOpen}
+            />
+          </div>
+        )}
+        {/* Keep in-progress gate choices when switching to a blocker. */}
+        {closeRequest && (
+          <div
+            hidden={current !== closeRequest}
+            className="shrink-0 [&>[data-slot=composer-banner-attachment]]:mb-0"
+          >
+            <CloseStageCard
+              key={closeRequest.id}
+              visible={current === closeRequest}
+              state={state}
+              onJump={jump}
+              onSelect={() => setSelected(closeRequest.id)}
+              openRequest={selected === closeRequest.id}
+              pager={current?.kind === "close-stage" ? pager : undefined}
+            />
+          </div>
+        )}
+        {sequenceReply && <SequenceBanner state={state} pager={pager} />}
+        {current?.kind === "permission" && active && !isPlan && (
+          <section
+            ref={panel}
+            tabIndex={-1}
+            aria-label={t.needsYou.yourAttention}
+            data-request-body
+            className="mb-2 flex min-h-0 w-full shrink flex-col rounded-xl border border-border bg-card p-3"
+          >
+            <PermissionPanel
+              key={current.id}
+              stintId={active.id}
+              request={current.request}
+              agent={agentName(active.agent, state.agents)}
+              pager={pager}
+              worktree={item.worktreePath ?? undefined}
+              events={active.events}
+            />
+          </section>
+        )}
+        {inlineRequest && !sequenceReply && !(current?.kind === "permission" && !isPlan) && (
           <RequestAttachment
             {...(active
               ? {
                   className:
-                    current.kind === "question" || isPlan
-                      ? "min-h-0 max-h-full shrink-0 mb-0"
-                      : "min-h-min shrink-0 mb-0",
+                    isPlan && !compactPlans.has(current.id)
+                      ? "min-h-0 max-h-full flex-1 mb-0"
+                      : current.kind === "question" || isPlan
+                        ? "min-h-0 max-h-full shrink-0 mb-0"
+                        : "min-h-min shrink-0 mb-0",
                 }
               : {})}
           >
             <ComposerBanner.Root
               detached
               className={
-                expandedPlan
+                isPlan && !compactPlans.has(current.id)
                   ? "min-h-0 max-h-full flex-1"
-                  : stackedPlan
-                    ? "min-h-0 max-h-[max(38dvh,9rem)]"
-                    : "min-h-0 max-h-[max(40dvh,9rem)]"
+                  : "min-h-0 max-h-[max(40dvh,9rem)] [&:has([data-plan-revising])]:max-h-none"
               }
               density="spacious"
               variant={
@@ -445,6 +602,8 @@ export function RequestArea({
                 className="flex min-h-0 flex-1 flex-col"
                 onKeyDown={(event) => {
                   if (
+                    event.repeat ||
+                    !event.currentTarget.contains(event.target as Node) ||
                     !event.altKey ||
                     event.ctrlKey ||
                     event.metaKey ||
@@ -470,11 +629,50 @@ export function RequestArea({
                   }
                 }}
               >
+                {current.kind === "resend" && active && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <strong>{t.conversation.deliveryUncertain}</strong>
+                      {pager}
+                    </div>
+                    <p
+                      data-request-scroll
+                      className="min-h-0 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]"
+                    >
+                      {current.text}
+                    </p>
+                    <SendAgain
+                      key={current.id}
+                      stintId={active.id}
+                      replyId={current.replyId}
+                      text={current.text}
+                      onSuccess={advance}
+                    />
+                  </>
+                )}
+                {current.kind === "handoff-unresolved" && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="[overflow-wrap:anywhere]">
+                        {t.needsYou.unresolvedHandoff} ·{" "}
+                        {current.handoff.ticket === null
+                          ? t.conversation.closeStage.stintLabel(current.handoff.stintId)
+                          : t.needsYou.ticket(current.handoff.ticket, !!item.github)}
+                      </strong>
+                      {pager}
+                    </div>
+                    <HandoffRequest
+                      key={current.id}
+                      handoff={current.handoff}
+                      active={!!active}
+                      onSuccess={advance}
+                    />
+                  </>
+                )}
                 {(current.kind === "permission" || current.kind === "question") && active && (
                   <div className="flex shrink-0 items-center justify-between gap-2 text-muted-foreground">
-                    <p>
-                      {agentName(active.agent, state.agents)} · {t.review.visualRefresh07.stint}:{" "}
-                      {active.id}
+                    <p className="min-w-0 truncate" data-truncate title={context}>
+                      {context}
                     </p>
                     {current.kind === "question" && pager}
                   </div>
@@ -493,10 +691,11 @@ export function RequestArea({
                   active &&
                   permissionPlanDetails(current.request.details) !== undefined && (
                     <PlanCard
-                      key={current.id}
+                      key={responseKey(current)}
                       stintId={active.id}
                       request={current.request}
-                      expanded={expandedPlan}
+                      onAnswered={advance}
+                      expanded={!compactPlans.has(current.id)}
                       onToggleSize={() =>
                         setCompactPlans((previous) => {
                           const next = new Set(previous);
@@ -505,7 +704,6 @@ export function RequestArea({
                           return next;
                         })
                       }
-                      onAnswered={advance}
                       permissionLevel={(() => {
                         const level = stintSettings(
                           active.events,
@@ -530,6 +728,7 @@ export function RequestArea({
                       key={current.proposal.id}
                       item={current.proposal}
                       onError={setError}
+                      onSuccess={advance}
                       variant="inline"
                       showDetails={false}
                       collapsibleDiff
@@ -543,31 +742,19 @@ export function RequestArea({
             </ComposerBanner.Root>
           </RequestAttachment>
         )}
+        {current?.kind === "reply" && active && !sequenceReply && (
+          <ComposerBanner.Attachment>
+            <ComposerBanner.Root density="spacious" variant="warning">
+              <ReplyPanel
+                state={state}
+                stint={active}
+                pager={pager}
+                onApprove={() => closeRequest && setSelected(closeRequest.id)}
+              />
+            </ComposerBanner.Root>
+          </ComposerBanner.Attachment>
+        )}
       </section>
-      {current?.kind === "reply" && active && (
-        <ComposerBanner.Attachment>
-          <ComposerBanner.Root density="spacious" variant="warning">
-            <ReplyPanel
-              state={state}
-              stint={active}
-              onApprove={() => closeRequest && setSelected(closeRequest.id)}
-            />
-          </ComposerBanner.Root>
-        </ComposerBanner.Attachment>
-      )}
-      {active && permissions[0] && (
-        <div className="mb-2 flex min-h-0 w-full shrink flex-col rounded-xl border border-border bg-card p-3">
-          <PermissionPanel
-            key={permissions[0].requestId}
-            stintId={active.id}
-            request={permissions[0]}
-            agent={agentName(active.agent, state.agents)}
-            count={permissions.length}
-            worktree={item.worktreePath ?? undefined}
-            events={active.events}
-          />
-        </div>
-      )}
       {active ? (
         <div className="shrink-0">
           <Composer

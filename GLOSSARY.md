@@ -49,7 +49,7 @@ The condition that ends a stage: the developer's approval, passing checks, or a 
 _Avoid_: Checkpoint (that is a commit), approval (one kind of gate)
 
 **Gate card**:
-A record in the work item conversation of a gate decision or workflow transition, presented through a stage divider or approval banner.
+Where the developer reviews the current gate's conditions and makes a decision. The conversation keeps the outcome once the decision is made.
 
 **Skill**:
 A packaged set of agent instructions that a stage invokes, such as `/to-spec` or `/implement`.
@@ -70,7 +70,7 @@ One agent session on one stage of a work item, optionally on one ticket. It star
 _Avoid_: Run, session, job, task
 
 **Conversation**:
-A work item's stints shown in order as one exchange between the developer and its agents, with stage dividers and approval banners recording decisions and transitions.
+The chronological record of a work item's stints, grouped by stage. It includes exchanges between the developer and agents, system events and gate decisions.
 _Avoid_: Thread, chat, session
 
 **Brief**:
@@ -87,6 +87,9 @@ _Avoid_: Snapshot, save point, WIP
 
 **Fix stint**:
 A stint in which the implementation agent addresses review findings while the work item stays in Review, started automatically or by the developer.
+
+**Review round**:
+A review and any automatic fix, checks and re-review that follow from it. An independent review or a fix stint requested by the developer starts a new round.
 
 **Permission level**:
 How much a stint may do without asking the developer: Ask, Edit freely, or Autonomous. Stintwork translates it into each agent's own modes.
@@ -142,10 +145,12 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Agent | Agent |
 | Agent source (Installed / Bundled) | Agent 来源（已安装 / 内置） |
 | Stint | Stint |
+| Conversation | 会话 |
 | Brief | 简报 |
 | Handoff | 交接 |
 | Checkpoint | 检查点 |
 | Fix stint | 修复 Stint |
+| Review round | 审查轮次 |
 | Permission level | 权限级别（问询 / 自由编辑 / 自主） |
 | Attention item | 待处理事项 |
 | Needs you | 待你处理 |
