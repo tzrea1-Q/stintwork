@@ -1,6 +1,6 @@
 # 10 — Verify the nine-stint conversation and maintainer walkthrough
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03, 08, 09
 
 ## What to build
@@ -14,7 +14,7 @@ Make the [exit walkthrough](../spec.md#exit-walkthrough) repeatable on one integ
 - [x] At 1440 CSS px viewport width, wait for fonts and conversation layout to settle with default folds untouched. Subtract the conversation content's start from the top edge of the first Review stage heading in the same scroll coordinates, excluding app chrome. Confirm the distance is unchanged by scrolling. Record `en` and `zh-CN` separately; **each must be ≤ 2,500 CSS px**.
 - [x] Run the Playwright conversation and Review round suites in both languages at 1440, 1024, 768 and 390 CSS px, with both colour schemes at 1440 and 390. Retain screenshots. Verify one-line events down to 360 px, visible warnings, reachable details and composer, keyboard navigation and no horizontal page overflow.
 - [x] Switch language with live and old events present. Check all Stintwork text across the conversation, Needs you, Review, checks, recovery and Ship, including dialogs, errors, tooltips, accessible names and announcements. Verify unknown events disclose originals and that messages, project content, instructions, commands and external output are unchanged, with no history writes or instruction resends.
-- [ ] The maintainer expands a passed stage, traces a finding to its fix, distinguishes the failed re-review from the independent review, inspects a failed check and identifies outstanding decisions above the composer. Record acceptance or specific failures separately. Neither screenshots nor passing measurements substitute for explicit maintainer acceptance; exit requires both distances to pass and the maintainer to accept.
+- [x] The maintainer expands a passed stage, traces a finding to its fix, distinguishes the failed re-review from the independent review, inspects a failed check and identifies outstanding decisions above the composer. Record acceptance or specific failures separately. Neither screenshots nor passing measurements substitute for explicit maintainer acceptance; exit requires both distances to pass and the maintainer to accept.
 
 ## Comments
 
@@ -45,3 +45,9 @@ To repeat from the repo root, run `pnpm --filter @stintwork/web... build` and `p
 ### Maintainer verdict
 
 Pending. The read-only walkthrough was offered for maintainer review. No explicit acceptance or specific failures have been received. The exit remains open.
+
+### 2026-12-20 · Maintainer acceptance
+
+The maintainer explicitly accepted the nine-stint walkthrough at `ef89841` (“验收通过”). Both 1440 px measurements passed at 180 CSS px. This completes the exit criteria.
+
+After the status update, all 44 focused core tests for work items and tickets passed, including repository parsing and dependency order. `git diff --check` passed.
