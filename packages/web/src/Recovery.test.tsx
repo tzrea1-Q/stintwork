@@ -622,3 +622,24 @@ test("inline recovery keeps its status and details without a nested card", async
   expect(screen.getByText("Resuming stint…")).toBeInTheDocument();
   expect(screen.getByText("Recovery details")).toBeInTheDocument();
 });
+
+test.each(["history", "inline"] as const)(
+  "localizes a recorded recovery timeout in %s",
+  async (variant) => {
+    const { StintRecovery } = await import("./StintRecovery");
+    localStorage.setItem(languageStorageKey, "zh-CN");
+    const stint = recoveryStint("fallback");
+    stint.status = "interrupted";
+    stint.recovery.reason = "Recovery setup exceeded 0.125 seconds.";
+    render(
+      <LanguageProvider>
+        <StintRecovery stint={stint} variant={variant} />
+      </LanguageProvider>,
+    );
+    await userEvent
+      .setup()
+      .click(variant === "inline" ? screen.getByText("恢复详情") : screen.getByRole("button"));
+    expect(screen.getByText("恢复准备超时，已超过 0.125 秒。")).toBeVisible();
+    expect(screen.queryByText(stint.recovery.reason)).toBeNull();
+  },
+);

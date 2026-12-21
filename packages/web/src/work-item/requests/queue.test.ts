@@ -1,38 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtInWorkflows, permissionPlanDetails } from "@stintwork/core";
 import { expect, test } from "vitest";
+import { claudePlan } from "../../plan-test-fixtures";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
-import { claudePlan } from "../../plan-test-fixtures";
 
-test("offers a reply for a waiting stage with unmet output, but not when ready or blocked by a request", () => {
+test("offers one reply before the gate when unmet and unblocked, otherwise after it", () => {
   const stint = { ...recoveryStint("resumed"), stage: "tickets", waiting: true, events: [] };
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
   item.workflow = "feature";
   item.stage = "tickets";
   item.tickets = [];
-  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toContain(
-    "reply",
-  );
+  const kinds = () => developerRequests(item, snapshot.workflows).map((request) => request.kind);
+  expect(kinds()).toEqual(["reply", "close-stage"]);
   item.activeStint = { ...stint, events: [recoveryPermission("live")] };
-  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).not.toContain(
-    "reply",
-  );
-  item.activeStint = stint;
+  expect(kinds()).toEqual(["permission", "close-stage", "reply"]);
   item.stage = "spec";
   item.activeStint = { ...stint, stage: "spec" };
   expect(item.spec).not.toBeNull();
-  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).not.toContain(
-    "reply",
-  );
+  expect(kinds()).toEqual(["close-stage", "reply"]);
   item.spec = null;
-  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toContain(
-    "reply",
-  );
+  expect(kinds()).toEqual(["reply", "close-stage"]);
 });
 
-test("a waiting implementation stage offers reply only while a ticket is unresolved", () => {
+test("a waiting implementation reply moves after the gate once resolved", () => {
   const stint = { ...recoveryStint("resumed"), stage: "implement", waiting: true, events: [] };
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
@@ -61,12 +53,13 @@ test("a waiting implementation stage offers reply only while a ticket is unresol
     "close-stage",
   ]);
   item.tickets[0].resolved = true;
-  expect(
-    developerRequests(item, snapshot.workflows).some((request) => request.kind === "reply"),
-  ).toBe(false);
+  expect(developerRequests(item, snapshot.workflows).map((request) => request.kind)).toEqual([
+    "close-stage",
+    "reply",
+  ]);
 });
 
-test("open requests retain their arrival order across kinds", () => {
+test("plain permissions precede questions and plans in arrival order", () => {
   const permission = recoveryPermission("live");
   const question = {
     type: "question_request" as const,
@@ -83,7 +76,7 @@ test("open requests retain their arrival order across kinds", () => {
     developerRequests(snapshot.workItems[0], snapshot.workflows)
       .filter((request) => request.kind === "permission" || request.kind === "question")
       .map((request) => request.request.requestId),
-  ).toEqual(["q", claudePlan.requestId]);
+  ).toEqual(["permission", "q", claudePlan.requestId]);
 });
 
 test("plan requests are identified by plan text, not tool kind", () => {
@@ -106,9 +99,13 @@ test("plan requests are identified by plan text, not tool kind", () => {
   const requests = developerRequests(item, snapshot.workflows).filter(
     (entry) => entry.kind === "permission",
   );
-  expect(requests).toHaveLength(1);
-  expect(requests[0].request.requestId).toBe("claude-plan");
-  expect(permissionPlanDetails(requests[0].request.details)).toBeDefined();
+  expect(requests).toHaveLength(2);
+  expect(permissionPlanDetails(requests[0].request.details)).toBeUndefined();
+  const plans = requests.filter(
+    (entry) => permissionPlanDetails(entry.request.details) !== undefined,
+  );
+  expect(plans).toHaveLength(1);
+  expect(plans[0].request.requestId).toBe("claude-plan");
 });
 
 test("a stage without a skill offers its gate without a stint", () => {
@@ -241,7 +238,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
     },
   ];
   const queue = () => developerRequests(item, builtInWorkflows, snapshot.attentionItems);
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -249,7 +246,7 @@ test("orders simultaneous requests and retains reconnecting permissions until re
       { type: "developer_message", id: "reply", text: "answer", delivery: "queued" },
     ],
   };
-  expect(queue().map((entry) => entry.kind)).toEqual(["close-stage"]);
+  expect(queue().map((entry) => entry.kind)).toEqual(["permission", "close-stage"]);
   item.activeStint = {
     ...stint,
     events: [
@@ -303,19 +300,23 @@ test("keeps memory ahead of a pending gate and updates after a decision", () => 
   ];
   const requests = () => developerRequests(item, builtInWorkflows);
   expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
+  item.memoryProposals.push({ ...item.memoryProposals[0], id: "prior", stintId: "previous-stage" });
+  snapshot.attentionItems = item.memoryProposals;
+  expect(requests().map((request) => request.kind)).toEqual(["close-stage", "memory-proposal"]);
+  expect(conversationAttentionItems(snapshot).map((entry) => entry.id)).toEqual(["prior"]);
   item.memoryProposals = [];
   expect(requests().map((request) => request.kind)).toEqual(["close-stage"]);
 });
 
-test("Needs you counts one waiting stint while composer retains reply and finish", () => {
+test("Needs you and the dock share one request each for a reply and a gate", () => {
   const stint = { ...recoveryStint("resumed"), waiting: true, events: [] };
   const snapshot = recoverySnapshot(stint);
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map((request) => request.kind),
-  ).toEqual(["close-stage"]);
+  ).toEqual(["close-stage", "reply"]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
-    "reply",
     "close-stage",
+    "reply",
   ]);
   snapshot.workItems[0].activeStint = { ...stint, finishing: true };
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual(["close-stage"]);
@@ -346,14 +347,16 @@ test("orders permission then questions before replies and removes expired questi
   const snapshot = recoverySnapshot(stint);
   const item = snapshot.workItems[0];
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
+    "permission",
     "question",
     "permission",
     "close-stage",
+    "reply",
   ]);
   expect(additionalRequests(snapshot).map(({ request }) => request.kind)).toEqual([
-    "reply",
     "question",
     "close-stage",
+    "reply",
   ]);
   item.activeStint = {
     ...stint,
@@ -364,7 +367,9 @@ test("orders permission then questions before replies and removes expired questi
   };
   expect(developerRequests(item, snapshot.workflows).map(({ kind }) => kind)).toEqual([
     "permission",
+    "permission",
     "close-stage",
+    "reply",
   ]);
 });
 
@@ -427,4 +432,154 @@ test("stage close retains unresolved ticket handoffs", () => {
     },
   ];
   expect(conversationAttentionItems(snapshot).map(({ id }) => id)).toEqual(["ticket"]);
+});
+
+test("only the current start or paused ticket needs recovery, once in both lists", () => {
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.activeStint = null;
+  item.stints = [];
+  item.stages.tickets = { approved: { commit: "abc" } };
+  item.nextStart = {
+    workItem: item.slug,
+    cause: { stage: "tickets", commit: "abc" },
+    targetStage: "implement",
+    agent: "codex",
+    ticket: 1,
+    settings: { permissionLevel: "ask" },
+    startId: "start",
+    attempts: [{ id: "attempt" }],
+    state: "blocked",
+    lastFailure: { code: "agent-not-prepared" },
+  };
+  const requests = () => developerRequests(item, snapshot.workflows);
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "retry" }]);
+  item.sequence = {
+    state: "paused",
+    reason: "start-failed",
+    ticket: 1,
+    failure: "agent-not-prepared",
+  };
+  expect(additionalRequests(snapshot).map(({ request }) => request)).toEqual(requests());
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "retry" }]);
+  item.sequence = { state: "paused", reason: "tracker-unavailable" };
+  expect(requests()).toMatchObject([{ kind: "recovery", mode: "resume" }]);
+  item.sequence = undefined;
+  item.nextStart.state = "starting";
+  expect(additionalRequests(snapshot)).toEqual([]);
+  item.nextStart.state = "failed";
+  item.stage = "review";
+  expect(requests()).toEqual([]);
+  item.stage = "ship";
+  expect(requests()).toEqual([{ kind: "ship", id: `ship:${item.slug}` }]);
+  item.merged = { at: "2026-12-18T10:00:00Z", commit: "abc" };
+  expect(requests()).toEqual([]);
+  expect(additionalRequests(snapshot)).toEqual([]);
+});
+
+test("recovery fallback expires with the visit or yields to saved cleanup progress", () => {
+  const snapshot = recoverySnapshot({
+    ...recoveryStint("fallback"),
+    status: "interrupted",
+    endedAt: "2026-10-26T10:05:00Z",
+  });
+  const item = snapshot.workItems[0];
+  const kinds = () => developerRequests(item, snapshot.workflows).map(({ kind }) => kind);
+  expect(kinds()).toEqual(["restart"]);
+  item.hasCloseStageProgress = true;
+  item.recoveryCleanupBlocked = true;
+  expect(kinds()).toEqual(["close-stage"]);
+  item.hasCloseStageProgress = false;
+  item.recoveryCleanupBlocked = false;
+  item.stages.do = { reopened: { at: "2026-10-26T11:00:00Z" } };
+  expect(kinds()).toEqual([]);
+});
+
+test("manual preparation failure offers a fresh brief only until superseded", () => {
+  const snapshot = recoverySnapshot({
+    ...recoveryStint(),
+    recovery: undefined,
+    status: "preparation-failed",
+    endedAt: "2026-10-26T10:05:00Z",
+  });
+  const item = snapshot.workItems[0];
+  const kinds = () => developerRequests(item, snapshot.workflows).map(({ kind }) => kind);
+  expect(kinds()).toEqual(["restart"]);
+  item.stints.unshift({
+    ...item.stints[0],
+    id: "later",
+    startedAt: "2026-10-26T11:00:00Z",
+    status: "finished",
+  });
+  expect(kinds()).toEqual(["close-stage"]);
+});
+
+test.each(["reviewing", "fixing", "re-reviewing"] as const)(
+  "cleanup recovery takes precedence while %s",
+  (phase) => {
+    const snapshot = recoverySnapshot({ ...recoveryStint(), stage: "review" });
+    const item = snapshot.workItems[0];
+    item.workflow = "feature";
+    item.stage = "review";
+    item.reviewRound = { phase, automatic: true };
+    expect(developerRequests(item, snapshot.workflows)).toEqual([]);
+    item.hasCloseStageProgress = true;
+    item.recoveryCleanupBlocked = true;
+    expect(developerRequests(item, snapshot.workflows)).toMatchObject([{ kind: "close-stage" }]);
+  },
+);
+
+test("a handoff outside the gate uses the existing attention id and is counted once", () => {
+  const snapshot = recoverySnapshot({ ...recoveryStint("resumed"), stage: "implement", ticket: 2 });
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  const handoff = {
+    kind: "handoff-unresolved" as const,
+    id: "handoff-unresolved:first",
+    workItem: item.slug,
+    ticket: 1,
+    stintId: "first",
+    agent: "codex",
+    title: "Unresolved",
+    details: "Question",
+    raisedAt: "2026-10-26T11:00:00Z",
+  };
+  snapshot.attentionItems = [handoff, { ...handoff, workItem: "other", id: "other" }];
+  expect(developerRequests(item, snapshot.workflows, snapshot.attentionItems)).toEqual([
+    { kind: handoff.kind, id: handoff.id, handoff },
+  ]);
+  expect(additionalRequests(snapshot)).toEqual([]);
+  expect(conversationAttentionItems(snapshot)).toEqual(snapshot.attentionItems);
+});
+
+test("uncertain delivery is actionable only while the same stint can accept another reply", () => {
+  const message = {
+    type: "developer_message" as const,
+    id: "original",
+    text: "Same",
+    delivery: "uncertain" as const,
+  };
+  const active = { ...recoveryStint("resumed"), events: [message] };
+  const snapshot = recoverySnapshot(active);
+  const item = snapshot.workItems[0];
+  const requests = () =>
+    developerRequests(item, snapshot.workflows).filter((r) => r.kind === "resend");
+  const [request] = requests();
+  expect(request.replyId).not.toBe(message.id);
+  for (const change of [
+    { finishing: true },
+    { recovery: recoveryStint("resuming").recovery },
+    { events: [message, { ...message, id: request.replyId, delivery: "queued" as const }] },
+  ]) {
+    item.activeStint = { ...active, ...change };
+    expect(requests()).toEqual([]);
+  }
+  item.activeStint = active;
+  item.recoveryCleanupBlocked = true;
+  expect(requests()).toEqual([]);
+  item.activeStint = null;
+  expect(requests()).toEqual([]);
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, type Page, test, type WebSocketRoute } from "@playwright/test";
 import { summarizeStint } from "@stintwork/core";
 import { codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
@@ -266,7 +266,11 @@ for (const language of ["en", "zh-CN"] as const)
           item.reviewRound = { phase: "checking", automatic: true, findings: 1 };
         });
         for (const window of pages)
-          await expect(window.getByText(t.conversation.reviewRound.checking)).toBeVisible();
+          await expect(
+            window
+              .getByRole("region", { name: t.conversation.requests })
+              .getByText(t.conversation.reviewRound.checking),
+          ).toBeVisible();
         await capture("checking");
         await restart(() => {
           item.reviewRound = undefined;

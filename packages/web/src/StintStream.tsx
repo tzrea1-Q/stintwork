@@ -10,6 +10,7 @@
 
 import {
   type AgentProfile,
+  isCoreTextMessage,
   pendingStintPermissions,
   pendingStintQuestions,
   permissionPlanDetails,
@@ -29,38 +30,38 @@ import {
 } from "lucide-react";
 import { m } from "motion/react";
 import { useRef, useState } from "react";
-import type { Catalog } from "./i18n/en";
 import { agentName } from "./agent-name";
-import { renderCoreText, stintEventKind, useLanguage } from "./i18n/language";
+import type { Catalog } from "./i18n/en";
+import { eventError, renderCoreText, stintEventKind, useLanguage } from "./i18n/language";
 import { newlyArrived } from "./moments";
 import { PermissionAnswer } from "./PermissionAnswer";
 import { PermissionDetails } from "./PermissionDetails";
 import { recoveryStatus, StintRecovery } from "./StintRecovery";
 import { readableToolOutput } from "./tool-output";
-import { Timeline } from "./work-item/timeline/Timeline";
-import { QuestionEntry } from "./work-item/timeline/WorkEntry";
-import { localizeHandoffHeadings } from "./work-item/timeline/rows";
-import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
-import { permissionSubject } from "./work-item/permission-subject";
-import { ApprovalText } from "./work-item/ApprovalText";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Disclosure } from "./ui/Disclosure";
 import { Markdown } from "./ui/Markdown";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
 import { blur, shift, spring, useReducedMotionSafe } from "./ui/motion";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/Tooltip";
+import { ApprovalText } from "./work-item/ApprovalText";
+import { permissionSubject } from "./work-item/permission-subject";
+import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
+import { SystemEvent } from "./work-item/timeline/SystemEvent";
+import { Timeline } from "./work-item/timeline/Timeline";
+import { QuestionEntry } from "./work-item/timeline/WorkEntry";
 
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessageCopyButton.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 function CopyMessage({ text, at }: { text: string; at?: string }) {
   const { t, language } = useLanguage();
-  const [message, setMessage] = useState("");
+  const [copied, setCopied] = useState<boolean>();
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setMessage(t.stints.copied);
+      setCopied(true);
     } catch {
-      setMessage(t.timeline.copyMessageFailed);
+      setCopied(false);
     }
   }
   return (
@@ -81,46 +82,8 @@ function CopyMessage({ text, at }: { text: string; at?: string }) {
         </time>
       )}
       <span role="status" className="sr-only">
-        {message}
+        {copied === undefined ? "" : copied ? t.stints.copied : t.timeline.copyMessageFailed}
       </span>
-    </div>
-  );
-}
-
-function SendAgain({ stintId, text }: { stintId: string; text: string }) {
-  const { t } = useLanguage();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  const [sent, setSent] = useState(false);
-  const id = useRef(crypto.randomUUID());
-  async function send() {
-    setPending(true);
-    setError(false);
-    try {
-      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id.current, text }),
-      });
-      if (!response.ok) throw new Error();
-      setSent(true);
-    } catch {
-      setError(true);
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <div>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={pending || sent}
-        onClick={() => void send()}
-      >
-        {t.conversation.sendAgain}
-      </Button>
-      {error && <p role="alert">{t.conversation.actionFailed}</p>}
     </div>
   );
 }
@@ -131,6 +94,69 @@ function toolOutput(content: StintToolContent, t: Catalog): string {
     return `${content.path}\n${content.oldText !== null ? `${t.stints.previousContent}\n${content.oldText}\n` : ""}${t.stints.newContent}\n${content.newText}`;
   if (content.type === "terminal") return t.stints.terminalOutput(content.terminalId);
   return t.stints.content(String(content.content.type ?? t.stints.unknown));
+}
+
+type Permission = Extract<StintEvent, { type: "permission" }>;
+
+function PermissionEvent({
+  decision,
+  subject,
+  outcome,
+  failed,
+  option,
+  details,
+}: {
+  decision?: Permission;
+  subject: string;
+  outcome: string;
+  failed: boolean;
+  option?: string;
+  details?: string;
+}) {
+  const { t } = useLanguage();
+  const copy = t.conversation.event;
+  const selected = decision?.decision.outcome === "selected" && decision.decision;
+  const labels: Record<string, string> = {
+    allow_once: t.needsYou.allowOnce,
+    allow_always: t.needsYou.allowAlways,
+    reject_once: t.needsYou.deny,
+    reject_always: t.conversation.approvalAlwaysDecline,
+  };
+  const known = selected && Object.hasOwn(labels, selected.kind);
+  let result = outcome;
+  if (failed) result = copy.permissionFailed;
+  else if (selected) {
+    const label = labels[selected.kind];
+    result = !known
+      ? copy.permissionUnknown
+      : decision.automatic
+        ? t.stints.automaticOutcome(label)
+        : `${label} · ${t.conversation.developer}`;
+  }
+  return (
+    <SystemEvent
+      label={
+        <span role="status" aria-description={option}>
+          {failed ? result : `${t.stints.permission} · ${result}`}
+        </span>
+      }
+      context={subject}
+      warning={failed || !known}
+    >
+      <p className="whitespace-pre-wrap font-mono">{subject}</p>
+      {failed && <p>{t.needsYou.permissionFailed}</p>}
+      {selected && !known && <code>{selected.kind}</code>}
+      {selected && <p>{option ?? selected.optionId}</p>}
+      {decision?.decision.outcome === "failed" && (
+        <p className="whitespace-pre-wrap">{eventError(undefined, decision.decision.reason, t)}</p>
+      )}
+      {details && (
+        <Disclosure label={t.needsYou.fullPermissionJson}>
+          <CodeBlock>{details}</CodeBlock>
+        </Disclosure>
+      )}
+    </SystemEvent>
+  );
 }
 
 function PermissionPrompt({
@@ -150,65 +176,28 @@ function PermissionPrompt({
 }) {
   const { t } = useLanguage();
   const decision = stint.events.find(
-    (entry) =>
+    (entry): entry is Permission =>
       entry.type === "permission" &&
       entry.requestId === event.requestId &&
-      (event.attemptId === undefined || entry.attemptId === event.attemptId),
+      entry.attemptId === event.attemptId,
   );
   const pending =
     !replay &&
     pendingStintPermissions(stint).find(
-      (request) =>
-        request.requestId === event.requestId &&
-        (event.attemptId === undefined || request.attemptId === event.attemptId),
+      (request) => request.requestId === event.requestId && request.attemptId === event.attemptId,
     );
 
-  let outcome = event.automatic
-    ? !replay && stint.status === "running"
-      ? t.stints.answeringAutomatically
-      : t.stints.noAutomaticAnswer
-    : replay && stint.status === "running"
-      ? t.stints.noAnswer
-      : t.stints.permissionExpired;
-  if (
-    stint.events.some(
-      (entry) =>
-        entry.type === "permission_delivery" &&
-        entry.requestId === event.requestId &&
-        entry.attemptId === event.attemptId &&
-        entry.outcome === "failed",
-    )
-  )
-    outcome = t.needsYou.permissionFailed;
-  if (decision?.type === "permission") {
-    if (decision.decision.outcome === "selected") {
-      const optionId = decision.decision.optionId;
-      const failed = stint.events.some(
-        (entry) =>
-          entry.type === "permission_delivery" &&
-          entry.requestId === event.requestId &&
-          entry.attemptId === event.attemptId &&
-          entry.outcome === "failed",
-      );
-      const offered = event.options.find((option) => option.optionId === optionId);
-      const labels: Record<string, string> = {
-        allow_once: t.needsYou.allowOnce,
-        allow_always: t.needsYou.allowAlways,
-        reject_once: t.needsYou.deny,
-        reject_always: t.conversation.approvalAlwaysDecline,
-      };
-      outcome = failed
-        ? t.needsYou.permissionFailed
-        : conversation
-          ? (labels[decision.decision.kind] ?? offered?.name ?? optionId)
-          : (offered?.name ?? optionId);
-      if (decision.automatic && !failed) outcome = t.stints.automaticOutcome(outcome);
-    } else
-      outcome =
-        decision.decision.outcome === "failed"
-          ? decision.decision.reason
-          : t.stints.permissionCancelledShort;
-  }
+  const failed = stint.events.some(
+    (entry) =>
+      entry.type === "permission_delivery" &&
+      entry.requestId === event.requestId &&
+      entry.attemptId === event.attemptId &&
+      entry.outcome === "failed",
+  );
+  const selected = decision?.decision.outcome === "selected" && decision.decision;
+  const option = selected
+    ? event.options.find((entry) => entry.optionId === selected.optionId)?.name
+    : undefined;
   if (conversation) {
     const subject = permissionSubject(event, attachedTool, stint.events);
     if (pending)
@@ -222,30 +211,42 @@ function PermissionPrompt({
           <span>{t.conversation.waitingApproval}</span>
         </div>
       );
-    const actor =
-      decision?.type === "permission" &&
-      decision.decision.outcome === "selected" &&
-      !decision.automatic
-        ? ` · ${t.conversation.developer}`
-        : "";
-    const selectedOptionId =
-      decision?.type === "permission" && decision.decision.outcome === "selected"
-        ? decision.decision.optionId
-        : undefined;
     return (
-      <p
-        role="status"
-        className="min-w-0 text-muted-foreground"
-        aria-description={
-          event.options.find((option) => option.optionId === selectedOptionId)?.name
+      <PermissionEvent
+        subject={subject}
+        outcome={
+          decision
+            ? t.stints.permissionCancelledShort
+            : event.automatic && !replay && stint.status === "running"
+              ? t.conversation.event.automaticPending
+              : event.automatic || stint.status === "running"
+                ? t.stints.noAnswer
+                : t.stints.permissionExpired
         }
-      >
-        {subject} · {outcome}
-        {actor}
-      </p>
+        option={option}
+        decision={decision}
+        details={event.details}
+        failed={failed || decision?.decision.outcome === "failed"}
+      />
     );
   }
 
+  let outcome = event.automatic
+    ? !replay && stint.status === "running"
+      ? t.stints.answeringAutomatically
+      : t.stints.noAutomaticAnswer
+    : replay && stint.status === "running"
+      ? t.stints.noAnswer
+      : t.stints.permissionExpired;
+  if (failed) outcome = t.needsYou.permissionFailed;
+  else if (selected) {
+    outcome = option ?? selected.optionId;
+    if (decision.automatic) outcome = t.stints.automaticOutcome(outcome);
+  } else if (decision)
+    outcome =
+      decision.decision.outcome === "failed"
+        ? decision.decision.reason
+        : t.stints.permissionCancelledShort;
   return (
     <section
       className="stint-permission rounded-md border border-attention/30 p-3"
@@ -273,19 +274,11 @@ function PermissionPrompt({
         <>
           <PermissionDetails details={event.details} />
           <p role="status">
-            {decision?.type === "permission" &&
-              decision.decision.outcome === "selected" &&
-              !stint.events.some(
-                (entry) =>
-                  entry.type === "permission_delivery" &&
-                  entry.requestId === event.requestId &&
-                  entry.attemptId === event.attemptId &&
-                  entry.outcome === "failed",
-              ) && (
-                <>
-                  <span className="text-muted-foreground">{t.stints.permissionAnswered}</span>{" "}
-                </>
-              )}
+            {selected && !failed && (
+              <>
+                <span className="text-muted-foreground">{t.stints.permissionAnswered}</span>{" "}
+              </>
+            )}
             {outcome}
           </p>
         </>
@@ -300,14 +293,12 @@ export function StintStream({
   profile,
   conversation = false,
   briefStage,
-  briefIntent,
 }: {
   stint: Stint;
   replay?: boolean;
   profile?: AgentProfile;
   conversation?: boolean;
   briefStage?: string;
-  briefIntent?: string;
 }) {
   const { t } = useLanguage();
   const reduced = useReducedMotionSafe();
@@ -323,28 +314,12 @@ export function StintStream({
     ]
       .filter(Boolean)
       .join("\n");
-  const briefRequest =
-    /^What the developer asked for:\s*\n([\s\S]*?)(?=\n\n(?:Work item folder:|Read first:)|(?![\s\S]))/m
-      .exec(briefText)?.[1]
-      ?.trim() ||
-    briefIntent?.trim() ||
-    briefText
-      .split("\n")
-      .find((line) => line.trim() && !line.trim().startsWith("/"))
-      ?.trim();
   const ids = stint.events.filter((event) => event.type === "message").map((event) => event.id);
   const known = useRef(new Set(ids));
   const arriving = new Set(newlyArrived(known.current, ids));
   for (const id of ids) known.current.add(id);
   const waitingForPermission = pendingStintPermissions(stint).length > 0;
   const waitingForQuestion = pendingStintQuestions(stint).length > 0;
-  const handoffMessages = new Set<StintEvent>();
-  let collectingHandoff = false;
-  for (const entry of stint.events) {
-    if (entry.type === "conversation_state") collectingHandoff = entry.state === "finishing";
-    else if (entry.type === "developer_message") collectingHandoff = false;
-    else if (entry.type === "message" && collectingHandoff) handoffMessages.add(entry);
-  }
   const renderEvent = (
     event: StintEvent,
     index: number,
@@ -477,10 +452,58 @@ export function StintStream({
       event.type === "permission" &&
       event.requestId &&
       stint.events.some(
-        (entry) => entry.type === "permission_request" && entry.requestId === event.requestId,
+        (entry) =>
+          entry.type === "permission_request" &&
+          entry.requestId === event.requestId &&
+          entry.attemptId === event.attemptId,
       )
     )
       return null;
+    if (conversation && event.type === "permission")
+      return (
+        <PermissionEvent
+          key={index}
+          subject={event.title ?? event.toolCallId}
+          decision={event}
+          failed={event.decision.outcome === "failed"}
+          outcome={t.stints.permissionCancelledShort}
+        />
+      );
+    if (conversation && event.type === "other") {
+      const known = Object.hasOwn(t.stints.sessionUpdateKinds, event.kind);
+      return (
+        <SystemEvent
+          key={index}
+          label={
+            known
+              ? stintEventKind(event.kind, t.stints.sessionUpdateKinds)
+              : t.conversation.event.unknown
+          }
+          warning
+        >
+          <CodeBlock>{JSON.stringify(event, null, 2)}</CodeBlock>
+        </SystemEvent>
+      );
+    }
+    if (conversation && event.type === "message" && event.message) {
+      const known = isCoreTextMessage(event.message);
+      return (
+        <SystemEvent
+          key={event.id}
+          label={
+            known
+              ? event.message.code === "agent.settingUnavailable"
+                ? t.conversation.event.settingUnavailable
+                : t.conversation.event.notice
+              : t.conversation.event.unknown
+          }
+          context={known ? renderCoreText(event.message, event.text, t) : undefined}
+          warning
+        >
+          <p className="whitespace-pre-wrap">{renderCoreText(event.message, event.text, t)}</p>
+        </SystemEvent>
+      );
+    }
     if (event.type === "permission_delivery") return null;
     if (event.type === "conversation_state") return null;
     if (
@@ -497,6 +520,7 @@ export function StintStream({
           (entry) =>
             entry.type === "permission" &&
             entry.requestId === event.requestId &&
+            entry.attemptId === event.attemptId &&
             entry.decision.outcome === "selected" &&
             ["allow_once", "allow_always"].includes(entry.decision.kind),
         ) &&
@@ -504,9 +528,10 @@ export function StintStream({
           (entry) =>
             entry.type === "permission_delivery" &&
             entry.requestId === event.requestId &&
+            entry.attemptId === event.attemptId &&
             entry.outcome === "failed",
         );
-      if (previous?.type === "message" && accepted) return null;
+      if (previous?.type === "message" && !previous.message && accepted) return null;
     }
     const messagePosition = event.type === "message" ? stint.events.indexOf(event) : -1;
     if (conversation && event.type === "message") {
@@ -520,6 +545,7 @@ export function StintStream({
           (entry) =>
             entry.type === "permission" &&
             entry.requestId === next.requestId &&
+            entry.attemptId === next.attemptId &&
             entry.decision.outcome === "selected" &&
             ["allow_once", "allow_always"].includes(entry.decision.kind),
         ) &&
@@ -527,11 +553,12 @@ export function StintStream({
           (entry) =>
             entry.type === "permission_delivery" &&
             entry.requestId === next.requestId &&
+            entry.attemptId === next.attemptId &&
             entry.outcome === "failed",
         );
       if (accepted) {
         return (
-          <AnimatedDisclosure
+          <SystemEvent
             key={`accepted-plan:${event.id}`}
             label={
               stint.stage === "implement"
@@ -550,7 +577,7 @@ export function StintStream({
                 ))}
               </Disclosure>
             )}
-          </AnimatedDisclosure>
+          </SystemEvent>
         );
       }
     }
@@ -606,24 +633,7 @@ export function StintStream({
                     : undefined
               }
             >
-              {event.type === "message"
-                ? (() => {
-                    const recorded =
-                      stint.handoff &&
-                      [
-                        ["Where I stopped", stint.handoff.stoppedAt],
-                        ["Unresolved", stint.handoff.unresolved],
-                        ["Suggested next", stint.handoff.nextStep],
-                      ].some(
-                        ([heading, section]) =>
-                          event.text.includes(`## ${heading}`) && event.text.includes(section),
-                      );
-                    const text = renderCoreText(event.message, event.text, t);
-                    return handoffMessages.has(event) || recorded
-                      ? localizeHandoffHeadings(text, t.stints)
-                      : text;
-                  })()
-                : event.text}
+              {event.type === "message" ? renderCoreText(event.message, event.text, t) : event.text}
             </Markdown>
             {conversation && event.type === "message" && showMessageMeta && (
               <CopyMessage text={renderCoreText(event.message, event.text, t)} at={event.at} />
@@ -637,7 +647,7 @@ export function StintStream({
             <span className="sr-only">{t.conversation.developer}</span>
             <p className="m-0 whitespace-pre-wrap">{event.text}</p>
             {event.delivery && (
-              <small className="text-muted-foreground">
+              <small role="status" className="text-muted-foreground">
                 {event.delivery === "queued"
                   ? t.conversation.queued(
                       stint.events
@@ -657,9 +667,6 @@ export function StintStream({
                         ? t.conversation.withdrawn
                         : t.conversation.undelivered}
               </small>
-            )}
-            {event.delivery === "uncertain" && stint.status === "running" && !stint.finishing && (
-              <SendAgain stintId={stint.id} text={event.text} />
             )}
           </div>
         )}
@@ -778,14 +785,7 @@ export function StintStream({
           {t.conversation.agentLanguage}: {stint.brief.language === "en" ? "English" : "简体中文"}
         </p>
       )}
-      <StintRecovery
-        stint={stint}
-        variant={
-          conversation && (stint.status !== "running" || stint.recovery?.state === "resumed")
-            ? "history"
-            : "card"
-        }
-      />
+      <StintRecovery stint={stint} variant={conversation ? "history" : "card"} />
       <div
         className={`stint-messages stint-event-log ${conversation ? "" : "max-h-[440px] overflow-y-auto"}`}
         role="log"
@@ -795,37 +795,25 @@ export function StintStream({
         {conversation ? (
           <>
             {briefText && (
-              <details className="group/brief ml-auto mb-4 w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-3 text-base">
-                <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                  <span className="sr-only">{t.conversation.developer}: </span>
-                  <span className="block font-medium">
-                    {stint.kind === "fix"
-                      ? t.conversation.fixBrief
-                      : t.conversation.stageBrief(briefStage ?? stint.stage)}
-                  </span>
-                  {briefRequest && (
-                    <span className="line-clamp-3 whitespace-pre-wrap group-open/brief:hidden">
-                      {briefRequest}
-                    </span>
-                  )}
-                  <span className="text-muted-foreground group-open/brief:hidden">
-                    {t.conversation.showBrief}
-                  </span>
-                  <span className="hidden text-muted-foreground group-open/brief:inline">
-                    {t.conversation.hideBrief}
-                  </span>
-                </summary>
-                <Markdown className="text-base leading-relaxed [&_:not(pre)>code]:text-sm">
+              <AnimatedDisclosure
+                className="mb-2 text-muted-foreground"
+                label={
+                  stint.kind === "fix"
+                    ? t.conversation.fixBrief
+                    : t.conversation.stageBrief(briefStage ?? stint.stage)
+                }
+              >
+                <CodeBlock className="whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
                   {briefText}
-                </Markdown>
-              </details>
+                </CodeBlock>
+              </AnimatedDisclosure>
             )}
             <Timeline stint={stint} profile={profile} renderEvent={renderEvent} replay={replay} />
           </>
         ) : (
           stint.events.map((event, index) => renderEvent(event, index))
         )}
-        {stint.error && stint.recovery?.state !== "fallback" && (
+        {!conversation && stint.error && stint.recovery?.state !== "fallback" && (
           <p role="alert" className="warning text-attention-foreground">
             {renderCoreText(stint.errorMessage, stint.error, t)}
           </p>

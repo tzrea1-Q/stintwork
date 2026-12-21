@@ -1,22 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { readSnapshot } from "./useProjectSnapshot";
-import {
-  additionalRequests,
-  conversationAttentionItems,
-  developerRequests,
-} from "./work-item/requests/queue";
-import { recoveryPermission } from "./recovery-test-fixtures";
-import { attentionSnapshot } from "./attention-test-fixtures";
 import { prepareDrawerFixture } from "../e2e/drawer.fixture";
-import {
-  badgeSnapshot,
-  emptyOverviewFixture,
-  overviewFixture,
-  overviewStatesFixture,
-  richSnapshot,
-  richSnapshotWithEveryKind,
-} from "../e2e/rich.fixture";
 import {
   decideFixtureProposal,
   finishRequestPanel,
@@ -26,6 +10,22 @@ import {
   recoveryBrowserFixture,
   requestPanelFixture,
 } from "../e2e/requests.fixture";
+import {
+  badgeSnapshot,
+  emptyOverviewFixture,
+  overviewFixture,
+  overviewStatesFixture,
+  richSnapshot,
+  richSnapshotWithEveryKind,
+} from "../e2e/rich.fixture";
+import { attentionSnapshot } from "./attention-test-fixtures";
+import { recoveryPermission } from "./recovery-test-fixtures";
+import { readSnapshot } from "./useProjectSnapshot";
+import {
+  additionalRequests,
+  conversationAttentionItems,
+  developerRequests,
+} from "./work-item/requests/queue";
 
 function valid(snapshot: unknown) {
   expect(() => readSnapshot(JSON.parse(JSON.stringify(snapshot)))).not.toThrow();
@@ -51,7 +51,7 @@ test("request browser snapshots are accepted in live and completed states", () =
   snapshot.workItems[0].hasCloseStageProgress = false;
   expect(
     developerRequests(snapshot.workItems[0], snapshot.workflows).map(({ kind }) => kind),
-  ).toEqual(liveQueue.filter((kind) => kind !== "permission"));
+  ).toEqual(liveQueue);
   finishRequestPanel(snapshot, pending);
   valid(snapshot);
   expect(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type WebSocketRoute } from "@playwright/test";
-import { summarizeStint, type StartIntent } from "@stintwork/core";
+import { type StartIntent, summarizeStint } from "@stintwork/core";
 import { codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -184,6 +184,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(
           page.getByText(t.conversation.nextStart.cause(language === "en" ? "Clarify" : "澄清")),
         ).toBeVisible();
+        await page.getByText(t.conversation.event.fallback, { exact: true }).click();
         await expect(
           page.getByText(t.conversation.nextStart.fallback("retired", "default")),
         ).toBeVisible();

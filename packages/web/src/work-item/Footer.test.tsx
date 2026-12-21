@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen } from "@testing-library/react";
+
 import { builtInWorkflows, type StartIntent } from "@stintwork/core";
+import { render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { en } from "../i18n/en";
 import { Footer, showStartCard } from "./Footer";
@@ -117,7 +118,7 @@ test.each([
   "automatic",
   "gate",
 ] as const)("footer preserves the correct surface for %s", (scenario) => {
-  requests.pending = scenario === "request";
+  requests.pending = scenario === "request" || scenario === "paused";
   const item = {
     ...state.item,
     nextStart: scenario === "automatic" ? intent : undefined,

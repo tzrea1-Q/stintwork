@@ -258,6 +258,7 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
   const finding = screen.getByRole("article", { name: "Kept finding" });
   expect(finding).toHaveTextContent("Finding explanation");
   expect(finding).toHaveTextContent("History verified");
+  await user.click(screen.getByRole("button", { name: "Command and output: Test" }));
   expect(screen.getByRole("list", { name: "Latest checks" })).toHaveTextContent("passed output");
   expect(screen.queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Run checks" })).not.toBeInTheDocument();
@@ -279,4 +280,14 @@ test("a finished Review stint predating reopen asks for a new Review stint, not 
   expect(
     within(conditions).queryByText("The stage stint must finish before approving."),
   ).not.toBeInTheDocument();
+});
+
+test("a successful response without a recorded merge cannot announce Shipped", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ merged: {} }))));
+  render(<ShipActions item={project().workItems[0]} />);
+  const local = screen.getByRole("button", { name: "Merge locally" });
+  await userEvent.click(local);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText(/Shipped/)).toBeNull();
+  expect(local).toBeEnabled();
 });

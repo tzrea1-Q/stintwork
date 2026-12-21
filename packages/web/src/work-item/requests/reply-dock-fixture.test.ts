@@ -10,7 +10,10 @@ test.each([false, true])(
     const { snapshot } = replyDockFixture(met);
     const validated = readSnapshot(JSON.parse(JSON.stringify(snapshot)));
     const requests = developerRequests(validated.workItems[0], validated.workflows);
-    expect(requests.some((request) => request.kind === "reply")).toBe(!met);
+    const reply = requests.findIndex((request) => request.kind === "reply");
+    const gate = requests.findIndex((request) => request.kind === "close-stage");
+    expect(reply).toBeGreaterThanOrEqual(0);
+    expect(met ? reply > gate : reply < gate).toBe(true);
     expect(requests.some((request) => request.kind === "close-stage")).toBe(true);
   },
 );

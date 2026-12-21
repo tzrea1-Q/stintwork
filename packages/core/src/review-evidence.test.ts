@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { gateReadiness } from "./gates.js";
 import { deriveAttentionItems } from "./attention.js";
-import { indexProject } from "./project.js";
-import { evidenceStale, latestReviewStint, failedChecksApproval } from "./review-evidence.js";
-import { createMemoryRepoFiles } from "./work-items.js";
-import type { StintSummary } from "./stints.js";
 import type { CheckResult } from "./checks.js";
+import { gateReadiness } from "./gates.js";
+import { indexProject } from "./project.js";
 import type { ReviewDecision } from "./review-decisions.js";
+import { evidenceStale, failedChecksApproval, latestReviewStint } from "./review-evidence.js";
+import type { StintSummary } from "./stints.js";
+import { createMemoryRepoFiles } from "./work-items.js";
 
 const commit = "a".repeat(40);
 const head = "b".repeat(40);
@@ -241,6 +241,10 @@ test("failed check approval requires a reason and no other unmet conditions", ()
   expect(failedChecksApproval(workItem, gateReadiness(workItem), "Known failure")).toEqual({
     checks: [{ name: "Test", commit }],
     reason: "Known failure",
+  });
+  const blocked = { ...workItem, riskyPaths: undefined };
+  expect(failedChecksApproval(blocked, gateReadiness(blocked), "Known failure")).toEqual({
+    code: "failed-checks-not-eligible",
   });
   const running = {
     ...workItem,

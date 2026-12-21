@@ -1,144 +1,142 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  selectNextTicket,
-  stageAgent,
-  coreTextWire,
-  errorText,
-  CoreTextError,
-  coreText,
-  foldStintLog,
-  reconstructReplies,
-  indexStints,
-  pendingStintPermissions,
-  pendingStintQuestions,
-  gateReadiness,
-  gateStints,
-  latestReviewStint,
-  hasUnresolvedHandoff,
-  questionsFromSchema,
-  agentUnavailable,
-  type BriefHandoff,
-  type ReviewFindings,
-  type StintLiveMessage,
-  type StintLogEntry,
-  type CheckpointWarning,
-  coreTextFields,
-  type CoreText,
-  isPermissionLevel,
-  stintSettings,
-  stintConfigOptions,
-  settingOption,
-  defaultPermissionLevel,
-  approvalReopenState,
-  parseReviewDeveloperNotes,
-  parseReviewDecisions,
-  type PermissionLevel,
-  type AgentPreparationProgress,
-  type AgentSelection,
-  isStintLogEntry,
-  type StintRecoveryData,
-  type StintProcessAttempt,
-  type StintProgress,
-  type Stint,
-  type Warning,
-  type WorkflowStage,
-} from "@stintwork/core";
+
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import { execFile, execFileSync } from "node:child_process";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { promisify } from "node:util";
-import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
+import { promisify } from "node:util";
 import {
-  agentCacheDirectory,
-  readSourceConfirmations,
-  recordSourceConfirmation,
-  isSourceConfirmed,
+  AgentAuthenticationError,
   type AgentLauncher,
+  type AgentPreparationEvent,
+  type AgentPreparationOptions,
   type AgentRegistry,
   type AgentStint,
-  createAgentRegistry,
-  AgentAuthenticationError,
-  refreshAgentAvailability,
-  handoffRequest,
-  findingsRequest,
-  readExecutableIdentity,
-  type PreparedAgent,
-  type AgentPreparationOptions,
-  type AgentPreparationEvent,
   type AgentStintResult,
-  type RegisteredAgent,
   adapterHost,
-  stopStintProcesses,
+  agentCacheDirectory,
+  createAgentRegistry,
+  findingsRequest,
+  handoffRequest,
+  isSourceConfirmed,
+  type PreparedAgent,
   ProcessOwnershipError,
+  type RegisteredAgent,
+  readExecutableIdentity,
+  readSourceConfirmations,
+  recordSourceConfirmation,
+  refreshAgentAvailability,
+  stopStintProcesses,
   systemProcesses,
 } from "@stintwork/agents";
-
+import {
+  type AgentPreparationProgress,
+  type AgentSelection,
+  agentUnavailable,
+  approvalReopenState,
+  type BriefHandoff,
+  type CheckpointWarning,
+  type CoreText,
+  CoreTextError,
+  coreText,
+  coreTextFields,
+  coreTextWire,
+  defaultPermissionLevel,
+  errorText,
+  foldStintLog,
+  gateReadiness,
+  gateStints,
+  hasUnresolvedHandoff,
+  indexStints,
+  isPermissionLevel,
+  isStintLogEntry,
+  languageInstruction,
+  latestReviewStint,
+  type PermissionLevel,
+  parseReviewDecisions,
+  parseReviewDeveloperNotes,
+  pendingStintPermissions,
+  pendingStintQuestions,
+  questionsFromSchema,
+  type ReviewFindings,
+  reconstructReplies,
+  type Stint,
+  type StintLiveMessage,
+  type StintLogEntry,
+  type StintProcessAttempt,
+  type StintProgress,
+  type StintRecoveryData,
+  selectNextTicket,
+  settingOption,
+  stageAgent,
+  stintConfigOptions,
+  stintSettings,
+  type Warning,
+  type WorkflowStage,
+} from "@stintwork/core";
 import {
   commitStintworkSetup,
-  createCheckpoint,
   committedRiskyPaths,
+  createCheckpoint,
   ensureWorktree,
   installWorktreeDependencies,
   worktreeGitDirectories,
 } from "@stintwork/git";
 import { Context, type Hono } from "hono";
 import { stream } from "hono/streaming";
-import { prepareStintBrief, type GithubBriefSource } from "./brief-preview.js";
-import { saveGithubWorkflow } from "./workflow-writes.js";
-
-import { addStintPermissionRoute } from "./stint-permissions.js";
-import { questionContent } from "./question-answers.js";
-import type { ProjectFilesReader } from "./work-item-files.js";
+import { projectLocalApprovals } from "./approval-head.js";
+import { type GithubBriefSource, prepareStintBrief } from "./brief-preview.js";
+import type { createChecks } from "./checks.js";
 import {
-  activeStintIds,
-  appendStintLog,
-  readStint,
-  verifyStintWorktree,
-  reserveStintWorkItem,
-} from "./stint-history.js";
-import { createNodeRepoFiles } from "./repo-files.js";
-import { languageInstruction } from "@stintwork/core";
-import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
-import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
-import { assertWorkflowUnchanged } from "./workflow-writes.js";
+  type CloseProgress,
+  type CloseStepId,
+  discardCloseProgress,
+  readCloseProgress,
+  writeCloseProgress,
+} from "./close-stage-progress.js";
+import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
+import { InvalidCreationStart } from "./create-work-item.js";
+import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { addGateRoutes } from "./gates.js";
+import { addMarkShippedRoute } from "./mark-shipped.js";
 import {
   addMemoryProposalRoutes,
   createMemoryProposalReader,
   decideMemoryProposals,
 } from "./memory-proposals.js";
-import { addFindingDecisionRoutes } from "./finding-decisions.js";
-import { addShipRoutes } from "./ship.js";
-import { addMarkShippedRoute } from "./mark-shipped.js";
-import { resolveProjectSnapshot } from "./project-snapshot.js";
-import type { ReviewEvidenceReader } from "./review-evidence.js";
+import { createModelCatalog } from "./model-catalog.js";
+import { nextStageChoice } from "./next-stage-choice.js";
 import {
   readStartIntent,
   readWorkItemPermission,
-  writeWorkItemPermission,
-  writeStartIntent,
   removeStartIntent,
-  transitionStartIntent,
   type StartIntent,
+  transitionStartIntent,
+  writeStartIntent,
+  writeWorkItemPermission,
 } from "./next-start.js";
 import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
-import type { createChecks } from "./checks.js";
-import { InvalidCreationStart } from "./create-work-item.js";
-import { nextStageChoice } from "./next-stage-choice.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
+import { questionContent } from "./question-answers.js";
+import { createNodeRepoFiles } from "./repo-files.js";
+import type { ReviewEvidenceReader } from "./review-evidence.js";
 import { itemSequence, trackerUnavailable } from "./sequence-status.js";
-import { projectLocalApprovals } from "./approval-head.js";
-import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
+import { addShipRoutes } from "./ship.js";
+import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
 import {
-  discardCloseProgress,
-  readCloseProgress,
-  writeCloseProgress,
-  type CloseProgress,
-  type CloseStepId,
-} from "./close-stage-progress.js";
-import { createModelCatalog } from "./model-catalog.js";
+  activeStintIds,
+  appendStintLog,
+  readStint,
+  reserveStintWorkItem,
+  verifyStintWorktree,
+} from "./stint-history.js";
+import { addStintPermissionRoute } from "./stint-permissions.js";
+import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
+import { assertWorkflowUnchanged, saveGithubWorkflow } from "./workflow-writes.js";
 
 function preparationIdentity(event: AgentPreparationEvent) {
   return JSON.stringify([
@@ -862,6 +860,12 @@ export function addStintRoutes(
       return context.json({ code: "invalid-retry" }, 400);
     const intent = readStartIntent(root, context.req.param("slug"));
     if (!intent) return context.json({ code: "intent-not-found" }, 404);
+    const expected = context.req.header("x-stintwork-start");
+    if (
+      expected &&
+      expected !== encodeURIComponent(JSON.stringify([intent.startId, intent.attempts.at(-1)?.id]))
+    )
+      return context.json({ code: "intent-changed-or-owned" }, 409);
     if (
       !["blocked", "failed", "uncertain"].includes(intent.state) ||
       startingIntents.has(intent.workItem) ||
@@ -1019,13 +1023,20 @@ export function addStintRoutes(
         return context.json({ code: "sequence-not-paused" }, 409);
       if (!project.worktreePaths.has(slug))
         return context.json({ state: "paused", reason: "tracker-unavailable" }, 409);
+      const expected = context.req.header("x-stintwork-start");
+      if (expected && status.reason !== "start-failed")
+        return context.json({ code: "intent-changed-or-owned" }, 409);
       if (status.reason === "start-failed") {
         return await app.request(
           new URL(`/api/work-items/${encodeURIComponent(slug)}/next-start/retry`, context.req.url),
           {
             method: "POST",
-            headers: { "content-type": "application/json", "x-stintwork-sequence-resume": "1" },
-            body: "{}",
+            headers: {
+              "content-type": "application/json",
+              "x-stintwork-sequence-resume": "1",
+              ...(expected ? { "x-stintwork-start": expected } : {}),
+            },
+            body: await context.req.text(),
           },
         );
       }
@@ -1098,6 +1109,7 @@ export function addStintRoutes(
         checks.start(intent.workItem, worktree, {
           id: intent.startId,
           commit: intent.cause.commit,
+          fixStintId: intent.cause.reReview?.fixStintId,
         });
         refresh();
         await checks.wait(intent.workItem);

@@ -526,13 +526,7 @@ test("declines before sending and shares the pending state with the row", async 
   const stint = { ...recoveryStint("resumed"), events: [request], waiting: true };
   const view = render(
     <>
-      <PermissionPanel
-        stintId={stint.id}
-        request={request}
-        agent="Codex"
-        count={1}
-        events={stint.events}
-      />
+      <PermissionPanel stintId={stint.id} request={request} agent="Codex" events={stint.events} />
       <Composer stint={stint} agent="Codex" />
     </>,
   );

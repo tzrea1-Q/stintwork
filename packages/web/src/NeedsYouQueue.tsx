@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  stageAgent,
-  permissionPlanDetails,
   type AttentionItem,
   type ProjectSnapshot,
+  permissionPlanDetails,
+  stageAgent,
 } from "@stintwork/core";
-import { PermissionAnswer } from "./PermissionAnswer";
 import { Bell, BellOff, ChevronRight, CircleHelp, Inbox, X } from "lucide-react";
 import { m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { agentName } from "./agent-name";
 import { kinds, requestKinds } from "./attention-kinds";
 import { CheckpointWarnings } from "./CheckpointWarnings";
 import { formatDuration } from "./duration";
@@ -25,6 +25,7 @@ import {
 } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { MemoryProposal } from "./MemoryProposal";
+import { PermissionAnswer } from "./PermissionAnswer";
 import { StintRecovery } from "./StintRecovery";
 import { Button } from "./ui/Button";
 import { Eyebrow } from "./ui/Card";
@@ -36,7 +37,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/T
 import { WarningCallout } from "./ui/WarningCallout";
 import { attentionTitle, type useAttentionAlerts } from "./useAttentionAlerts";
 import { additionalRequests, conversationAttentionItems } from "./work-item/requests/queue";
-import { agentName } from "./agent-name";
 
 const kindOrder: AttentionItem["kind"][] = [
   "permission",
@@ -201,7 +201,14 @@ export function NeedsYouQueue({
               [...document.querySelectorAll<HTMLElement>("[data-permission-id]")].find(
                 (row) => row.dataset.permissionKey === request,
               );
-            if (reply) reply.focus();
+            const dock = document.querySelector<HTMLElement>("[data-request-id]");
+            if (
+              request &&
+              /^(recovery|restart|ship):/.test(request) &&
+              dock?.dataset.requestId === request
+            )
+              dock.focus();
+            else if (reply) reply.focus();
             else if (permission) {
               permission.scrollIntoView?.({ block: "nearest" });
               permission
@@ -320,10 +327,47 @@ export function NeedsYouQueue({
                 if ("request" in entry) {
                   const { workItem, request } = entry.request;
                   const workflow = snapshot.workflows[workItem.workflow];
-                  const next =
-                    request.kind === "close-stage"
-                      ? workflow.stages.find((stage) => stage.id === request.gate.nextStage)
-                      : undefined;
+                  const stage = workflow.stages.find((stage) => stage.id === workItem.stage);
+                  const currentName = stage
+                    ? stageName(workflow, stage, t)
+                    : (workItem.stage ?? "");
+                  function title() {
+                    switch (request.kind) {
+                      case "ship":
+                        return t.review.ship.ship;
+                      case "restart":
+                        return request.stint.status === "preparation-failed"
+                          ? t.conversation.nextStart.preparationFailed
+                          : t.stints.startNewStint;
+                      case "recovery":
+                        return workItem.sequence?.state === "paused"
+                          ? t.conversation.sequence.pausedTitle
+                          : t.conversation.nextStart.failed(
+                              currentName,
+                              agentName(workItem.nextStart?.agent ?? "", snapshot.agents),
+                            );
+                      case "question":
+                        return t.conversation.inputRequested;
+                      case "start-stage":
+                        return t.conversation.startStage(currentName);
+                      case "close-stage": {
+                        if (workItem.recoveryCleanupBlocked)
+                          return t.conversation.closeStage.recoveryTitle;
+                        const next = workflow.stages.find(
+                          (stage) => stage.id === request.gate.nextStage,
+                        );
+                        return t.conversation.closeStage.title(
+                          next ? stageName(workflow, next, t) : "",
+                        );
+                      }
+                      case "resend":
+                        return t.conversation.deliveryUncertain;
+                      case "reply":
+                        return t.conversation.agentWaiting(
+                          agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                        );
+                    }
+                  }
                   return (
                     <article
                       key={request.id}
@@ -333,7 +377,7 @@ export function NeedsYouQueue({
                         else itemRefs.current.delete(request.id);
                       }}
                       tabIndex={-1}
-                      className="attention-item border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
+                      className="attention-item min-w-0 [overflow-wrap:anywhere] border-b border-border py-3 focus:outline focus:outline-2 focus:outline-ring"
                     >
                       {(request.kind === "question" || request.kind === "close-stage") &&
                         (() => {
@@ -346,37 +390,17 @@ export function NeedsYouQueue({
                             </p>
                           );
                         })()}
-                      <h3>
-                        {request.kind === "question"
-                          ? t.conversation.inputRequested
-                          : request.kind === "start-stage"
-                            ? t.conversation.startStage(
-                                ((stage) =>
-                                  stage ? stageName(workflow, stage, t) : request.stage)(
-                                  workflow.stages.find((stage) => stage.id === request.stage),
-                                ),
-                              )
-                            : request.kind === "close-stage"
-                              ? t.conversation.closeStage.title(
-                                  next ? stageName(workflow, next, t) : "",
-                                )
-                              : t.conversation.agentWaiting(
-                                  agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
-                                )}
-                      </h3>
-                      {request.kind === "start-stage" &&
-                        (() => {
-                          const stage = workflow.stages.find((entry) => entry.id === request.stage);
-                          return stage ? (
-                            <p>
-                              {agentName(
-                                stageAgent(workItem, stage.id, snapshot.agents, snapshot.workflows),
-                                snapshot.agents,
-                              )}{" "}
-                              · {t.conversation.stageOutput[stage.column]}
-                            </p>
-                          ) : null;
-                        })()}
+                      <h3>{title()}</h3>
+                      {request.kind === "ship" && <p>{t.conversation.stageOutput.ship}</p>}
+                      {request.kind === "start-stage" && stage && (
+                        <p>
+                          {agentName(
+                            stageAgent(workItem, stage.id, snapshot.agents, snapshot.workflows),
+                            snapshot.agents,
+                          )}{" "}
+                          · {t.conversation.stageOutput[stage.column]}
+                        </p>
+                      )}
                       <Button
                         variant="ghost"
                         className="h-auto min-h-8 whitespace-normal text-left"

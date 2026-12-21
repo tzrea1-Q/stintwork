@@ -19,7 +19,9 @@ for (const language of ["en", "zh-CN"] as const) {
       const composer = page.getByRole("textbox", { name: t.conversation.reply });
       await expect(panel).toBeVisible();
       await expect(panel.getByText(t.conversation.permissionPanelTitle("Codex"))).toBeVisible();
-      await expect(panel.getByText(t.conversation.permissionWaitingCount(2))).toBeVisible();
+      await expect(
+        panel.getByRole("status", { name: t.conversation.requestCount(1, 2) }),
+      ).toBeVisible();
       await expect(
         panel.getByText(t.conversation.permissionOutside("/private/tmp/ct04-e2e.log")),
       ).toBeVisible();

@@ -29,9 +29,17 @@ test("shows the command, waiting count and always allow option", async () => {
       { optionId: "no", name: "Decline", kind: "reject_once" as const },
     ],
   };
-  render(<PermissionPanel stintId="s" request={request} agent="Codex" count={2} events={[]} />);
+  render(
+    <PermissionPanel
+      stintId="s"
+      request={request}
+      agent="Codex"
+      pager={<span role="status">Request 1 of 2</span>}
+      events={[]}
+    />,
+  );
   expect(screen.getByText("echo long command")).toBeVisible();
-  expect(screen.getByText("2 permissions waiting")).toBeVisible();
+  expect(screen.getByText("Request 1 of 2")).toBeVisible();
   expect(screen.getByText("Network access")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Always allow echo" }));
   expect(fetcher).toHaveBeenCalledWith(
@@ -62,7 +70,7 @@ test("shows a localized always-allow label and the prefix separately", () => {
     ...recoveryPermission("live"),
     options: [{ optionId: "always", name, kind: "allow_always" as const }],
   };
-  render(<PermissionPanel stintId="s" request={request} agent="Codex" count={1} events={[]} />);
+  render(<PermissionPanel stintId="s" request={request} agent="Codex" events={[]} />);
   expect(
     screen.getByRole("button", { name: "Always allow commands starting with this" }),
   ).toHaveAttribute("title", name);
@@ -74,15 +82,7 @@ test("reconnecting options remain focusable but cannot answer", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const request = recoveryPermission("reconnecting");
-  render(
-    <PermissionPanel
-      stintId="reconnecting"
-      request={request}
-      agent="Codex"
-      count={1}
-      events={[]}
-    />,
-  );
+  render(<PermissionPanel stintId="reconnecting" request={request} agent="Codex" events={[]} />);
   for (const name of ["Approve", "Decline"]) {
     const button = screen.getByRole("button", { name });
     expect(button).toHaveAttribute("aria-disabled", "true");

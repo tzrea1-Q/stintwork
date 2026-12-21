@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AgentSelection } from "@stintwork/core";
-import { PreparationDetails } from "../../BriefPreview";
-import { useEffect, useRef, useState } from "react";
 import { CircleAlert, LoaderCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
+import { PreparationDetails } from "../../BriefPreview";
+import { eventError } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
-import { ticketNumber } from "./TicketScopeChoice";
 
 export function NextStartBanner({ state }: { state: DrawerState }) {
   const { item, workflow, t } = state;
@@ -16,34 +16,44 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
   const [retrying, setRetrying] = useState(false);
   const [preparation, setPreparation] = useState<AgentSelection | null>(null);
   const action = useRef<HTMLButtonElement>(null);
-  const [refusal, setRefusal] = useState("");
+  const labels = t.conversation.nextStart;
+  const [refusal, setRefusal] = useState<keyof typeof labels & (`retry${string}` | "copyFailed")>();
+  const [detail, setDetail] = useState("");
   const [copied, setCopied] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Clear retry feedback when the server records a new state or attempt.
   useEffect(() => {
     setRetrying(false);
-    setRefusal("");
+    setRefusal(undefined);
+    setDetail("");
     setPreparation(null);
   }, [intent?.state, intent?.attempts.length, intent?.lastFailure?.code]);
   useEffect(() => {
-    if (preparation && !retrying) action.current?.focus();
-  }, [preparation, retrying]);
+    if (!retrying && (preparation || refusal)) action.current?.focus({ preventScroll: true });
+  }, [preparation, refusal, retrying]);
   if (!intent || !["starting", "ready", "blocked", "failed", "uncertain"].includes(intent.state))
     return null;
   const attempt = intent.attempts.at(-1)?.id;
+  const recorded = item.stints?.find((stint) => stint.id === attempt);
   if (
     (intent.state === "starting" || intent.state === "ready") &&
     attempt &&
-    (item.activeStint?.id === attempt ||
-      item.stints?.some((stint) => stint.id === attempt && stint.status !== "preparation-failed"))
+    (item.activeStint?.id === attempt || recorded)
   )
     return null;
-  const labels = t.conversation.nextStart;
+  const paused =
+    item.sequence?.state === "paused" && item.sequence.reason === "start-failed"
+      ? item.sequence
+      : undefined;
   const stage = workflow.stages.find((entry) => entry.id === intent.targetStage);
   const name = stage ? stageName(workflow, stage, t) : intent.targetStage;
   const agent = agentName(intent.agent, state.agents);
   const profile = state.agents.find((entry) => entry.id === intent.agent);
   const code = intent.lastFailure?.code;
   const working = intent.state === "starting" || intent.state === "ready" || retrying;
+  const diagnostic =
+    recorded?.status === "preparation-failed" && recorded.error
+      ? eventError(recorded.errorMessage, recorded.error, t)
+      : null;
   const reason =
     intent.state === "uncertain"
       ? labels.uncertain
@@ -66,13 +76,17 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
       : undefined;
   async function retry() {
     setRetrying(true);
-    setRefusal("");
+    setRefusal(undefined);
+    setDetail("");
     try {
       const response = await fetch(
-        `/api/work-items/${encodeURIComponent(item.slug)}/next-start/retry`,
+        `/api/work-items/${encodeURIComponent(item.slug)}/${paused ? "sequence/resume" : "next-start/retry"}`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Stintwork-Start": encodeURIComponent(JSON.stringify([intent?.startId, attempt])),
+          },
           body: JSON.stringify(preparation ? { confirm: true, preparation } : {}),
         },
       );
@@ -88,25 +102,26 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
           setRetrying(false);
           return;
         }
+        if (typeof body.reason === "string") setDetail(body.reason);
         setRefusal(
           body.code === "approval-stale"
-            ? labels.retryStale
+            ? "retryStale"
             : body.code === "attempt-active-or-unknown"
-              ? labels.retryActive
+              ? "retryActive"
               : body.code === "intent-not-retryable"
-                ? labels.retryNotRetryable
+                ? "retryNotRetryable"
                 : body.code === "intent-not-found"
-                  ? labels.retryMissing
+                  ? "retryMissing"
                   : body.code === "intent-changed-or-owned"
-                    ? labels.retryChanged
+                    ? "retryChanged"
                     : body.code === "invalid-retry" || body.code === "origin-mismatch"
-                      ? labels.retryInvalid
-                      : labels.retryFailed,
+                      ? "retryInvalid"
+                      : "retryFailed",
         );
         setRetrying(false);
       }
     } catch {
-      setRefusal(labels.retryFailed);
+      setRefusal("retryFailed");
       setRetrying(false);
     }
   }
@@ -116,7 +131,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
       await navigator.clipboard.writeText(command);
       setCopied(true);
     } catch {
-      setRefusal(labels.copyFailed);
+      setRefusal("copyFailed");
     }
   }
   const banner = (
@@ -133,10 +148,8 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-1">
           <span className="text-base font-medium text-foreground">
-            {item.sequence?.state === "paused" &&
-            item.sequence.reason === "start-failed" &&
-            !working
-              ? t.conversation.sequence.startFailed(ticketNumber(item.sequence.ticket))
+            {paused && !working
+              ? `${t.conversation.sequence.pausedTitle} · ${agent}`
               : intent.kind === "fix"
                 ? working
                   ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
@@ -144,6 +157,15 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
                 : working
                   ? labels.starting(name, agent)
                   : labels.failed(name, agent)}
+          </span>
+          {paused && !working && (
+            <span>
+              {t.conversation.sequence.startFailed(String(paused.ticket).padStart(2, "0"))}
+            </span>
+          )}
+          <span className="break-all">
+            {intent.settings.model && `${intent.settings.model} · `}
+            {t.stints.permissionLevels[intent.settings.permissionLevel]}
           </span>
           {!working && <span className="whitespace-pre-wrap break-words">{reason}</span>}
           {!working && command && (
@@ -156,14 +178,18 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
           )}
           {refusal && (
             <span role="alert" className="whitespace-pre-wrap break-words">
-              {refusal}
+              {labels[refusal]}
+              {detail && ` ${eventError(undefined, detail, t)}`}
             </span>
           )}
         </ComposerBanner.Content>
         {!working &&
           code !== "approval-stale" &&
           code !== "checkpoint-moved" &&
-          refusal !== labels.retryStale && (
+          refusal !== "retryStale" &&
+          refusal !== "retryMissing" &&
+          refusal !== "retryNotRetryable" &&
+          refusal !== "retryChanged" && (
             <ComposerBanner.Actions>
               <Button ref={action} size="sm" variant="primary" onClick={() => void retry()}>
                 {code === "agent-not-prepared" ? t.stints.preparation.confirm : labels.retry}
@@ -171,6 +197,9 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
             </ComposerBanner.Actions>
           )}
       </ComposerBanner.Row>
+      {!working && diagnostic && diagnostic !== reason && (
+        <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{diagnostic}</p>
+      )}
       {!working && preparation && (
         <div className="mt-3 space-y-2">
           <PreparationDetails

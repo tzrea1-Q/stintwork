@@ -7,23 +7,36 @@ import { dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
-  createAgentLauncher,
-  createAgentRegistry,
   type AgentLauncher,
   type AgentStintOptions,
+  createAgentLauncher,
+  createAgentRegistry,
 } from "@stintwork/agents";
 import {
   createFakeAgentLauncher,
-  fakeAgentProfiles,
   type FakeAgentStep,
+  fakeAgentProfiles,
   sourceNodeArgs,
 } from "@stintwork/agents/testing";
-import type { Stint, StintLiveMessage, StintLogEntry, ProjectSnapshot } from "@stintwork/core";
+import type { ProjectSnapshot, Stint, StintLiveMessage, StintLogEntry } from "@stintwork/core";
 import { Hono } from "hono";
 import { afterEach, expect, test } from "vitest";
 import { WebSocket } from "ws";
 import { createProjectServer } from "./index.js";
+import { projectStintPermissions } from "./stint-history.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
+
+test("a legacy permission without a callback is read-only after reconnect", () => {
+  const stint = {
+    id: "stint",
+    status: "running",
+    events: [{ type: "permission_request", requestId: "request", automatic: false }],
+  } as Stint;
+  expect(projectStintPermissions(stint, () => false).events[0]).toMatchObject({
+    binding: "reconnecting",
+  });
+  expect(projectStintPermissions(stint, () => true)).toEqual(stint);
+});
 
 const fixtures: {
   parent: string;

@@ -48,7 +48,13 @@ export function CheckpointWarnings({
               </span>
             ))}
             {warning.commits.length > 0 && (
-              <span> · {warning.commits.map((commit) => commit.slice(0, 7)).join(", ")}</span>
+              <span>
+                {" "}
+                ·{" "}
+                {warning.commits
+                  .map((commit) => (variant === "inline" ? commit : commit.slice(0, 7)))
+                  .join(", ")}
+              </span>
             )}
           </li>
         ))}

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError, coreText, type CoreText } from "./core-text.js";
+
 import { parseDocument } from "yaml";
 import type { GateAttentionItem, StaleApprovalAttentionItem } from "./attention.js";
+import { type CoreText, CoreTextError, coreText } from "./core-text.js";
+import { hasUnresolvedHandoff } from "./developer-notes.js";
+import { type GateCondition, outputGateConditions } from "./gate-output.js";
 import type { ProjectSnapshot } from "./project.js";
+import { reviewGateConditions } from "./review-evidence.js";
 import type { StagedWorkItem } from "./stages.js";
 import {
   builtInWorkflows,
@@ -10,14 +14,12 @@ import {
   type WorkflowDefinitions,
   type WorkflowStage,
 } from "./workflows.js";
-import { reviewGateConditions } from "./review-evidence.js";
-import { outputGateConditions, type GateCondition } from "./gate-output.js";
-import { hasUnresolvedHandoff } from "./developer-notes.js";
 
 export type GateRecord = {
   by: string;
   at: string;
   commit: string;
+  ticketCounts?: { total: number; resolved: number };
   unresolvedConfirmed?: true;
   failedChecks?: { reason: string; checks: { name: string; commit: string }[] };
   remote?: { version: 1 | 2 | 3; parentId: string; digest: string };
@@ -53,7 +55,13 @@ export function gateUnresolvedItems(
   stints = gateStints(item, workflows),
 ) {
   return stints.flatMap((stint) =>
-    stint.handoff?.unresolved && hasUnresolvedHandoff(stint.handoff.unresolved)
+    stint.handoff?.unresolved &&
+    !stint.handoffAnswer &&
+    !item.reviewDecisions?.some(
+      (entry) =>
+        entry.kind === "handoff-unresolved" && entry.id === stint.id && entry.status === "resolved",
+    ) &&
+    hasUnresolvedHandoff(stint.handoff.unresolved)
       ? [{ stintId: stint.id, unresolved: stint.handoff.unresolved }]
       : [],
   );
@@ -267,7 +275,9 @@ export function deriveStaleApprovalAttentionItems(
 
 export function workflowGate(
   text: string | undefined,
-  item: Pick<StagedWorkItem, "workflow" | "stage">,
+  item: Pick<StagedWorkItem, "workflow" | "stage"> & {
+    tickets?: Pick<StagedWorkItem["tickets"][number], "number" | "resolved">[];
+  },
   stage: StageId,
   action: "approve" | "reopen",
   record: GateRecord,
@@ -283,6 +293,29 @@ export function workflowGate(
     throw new CoreTextError({ code: "gate.noCurrentApproval" });
   if (document.get("workflow") !== item.workflow) document.set("workflow", item.workflow);
   document.set("stage", action === "approve" ? nextStage : stage);
-  document.setIn(["stages", stage, action === "approve" ? "approved" : "reopened"], record);
+  const field = action === "approve" ? "approved" : "reopened";
+  const path = ["stages", stage, field];
+  const previous = document.getIn(path, true);
+  if (previous) {
+    const prior = ["stages", stage, "superseded"];
+    if (!document.hasIn(prior)) document.setIn(prior, document.createNode([]));
+    document.addIn(prior, { [field]: previous });
+  }
+  const current = stages[position];
+  if (
+    action === "approve" &&
+    item.tickets?.length &&
+    (current.gate === "tickets" || current.column === "implement")
+  ) {
+    const tickets = new Map(item.tickets.map(({ number, resolved }) => [number, resolved]));
+    record = {
+      ...record,
+      ticketCounts: {
+        total: tickets.size,
+        resolved: [...tickets.values()].filter(Boolean).length,
+      },
+    };
+  }
+  document.setIn(path, record);
   return document.toString();
 }

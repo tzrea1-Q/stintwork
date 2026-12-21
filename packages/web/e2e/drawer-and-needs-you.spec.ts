@@ -6,8 +6,8 @@ import { claudeProfile, codexProfile } from "../../agents/src/profiles";
 import { en } from "../src/i18n/en";
 import { stageName } from "../src/i18n/workflow-names";
 import { zhCN } from "../src/i18n/zh-CN";
-import { assertLayout } from "./layout-check";
 import { longPath, prepareDrawerFixture, wideCode } from "./drawer.fixture";
+import { assertLayout } from "./layout-check";
 import { richClock, richSnapshotWithEveryKind } from "./rich.fixture";
 import { expectNoFocusRing } from "./support/focus-ring";
 
@@ -326,7 +326,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.locator("#needs-you-trigger").click();
         const sheet = page.locator(".needs-you-queue");
         const workflow = builtInWorkflows.feature;
-        const stage = stageName(workflow, workflow.stages.find((entry) => entry.id === "spec")!, t);
+        const spec = workflow.stages.find((entry) => entry.id === "spec");
+        if (!spec) throw new Error("Missing spec stage");
+        const stage = stageName(workflow, spec, t);
         await expect(
           sheet.getByRole("heading", { name: t.needsYou.staleApprovalTitle(stage) }),
         ).toBeVisible();
@@ -341,6 +343,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme });
         const { snapshot, item, publish } = await openFixture(page, language);
+        // Paused ticket sequences are requests too; count only the attention items below.
+        for (const entry of snapshot.workItems) entry.sequence = undefined;
         snapshot.agents = [
           {
             id: "fixture-agent",
@@ -597,10 +601,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.locator("#needs-you-trigger").click();
       const sheet = page.locator(".needs-you-queue");
       const items = sheet.locator("[data-attention-kind]");
-      await expect(items).toHaveCount(9);
+      await expect(items).toHaveCount(10);
       const priority = [
         "permission",
         "reply",
+        "ship",
         "close-stage",
         "memory-proposal",
         "gate-ready",
@@ -616,6 +621,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(new Set(kinds)).toEqual(
         new Set([
           "permission",
+          "ship",
           "close-stage",
           "gate-ready",
           "login-required",

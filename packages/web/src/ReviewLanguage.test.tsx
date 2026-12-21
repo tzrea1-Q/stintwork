@@ -290,7 +290,12 @@ test.each(["merge", "squash", "rebase"])(
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.click(
       confirmation.getByRole("button", {
-        name: mergeMethod === "merge" ? "确认合并" : `确认以 ${mergeMethod} 方式合并`,
+        name:
+          mergeMethod === "merge"
+            ? "确认合并"
+            : mergeMethod === "squash"
+              ? "确认压缩合并"
+              : "确认变基合并",
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
@@ -354,6 +359,9 @@ test("Chinese checks translate stale evidence and keep command names, commands a
       <ChecksPanel item={workItem} />
     </LanguageProvider>,
   );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "命令及输出：Test name 原文" }));
   const output = await screen.findByRole("log", { name: "输出：Test name 原文" });
   expect(output).toHaveTextContent(result.outputExcerpt);
   expect(screen.getByText(command.command)).toBeInTheDocument();
