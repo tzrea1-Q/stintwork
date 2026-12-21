@@ -242,17 +242,10 @@ for (const language of ["en", "zh-CN"] as const) {
           const area = page.getByRole("region", { name: t.conversation.requests });
           if (status === "waiting") {
             await expect(
-              area.getByRole("status", { name: t.conversation.requestCount(1, 2) }),
-            ).toBeVisible();
-            const next = area.getByRole("button", { name: t.conversation.nextRequest });
-            await next.focus();
-            await page.keyboard.press("Enter");
+              area.getByRole("button", { name: t.conversation.nextRequest }),
+            ).toHaveCount(0);
             const reply = page.locator("[data-composer-reply]");
-            await expect(reply).toBeFocused();
             await reply.fill("Change request 原文");
-            const previous = area.getByRole("button", { name: t.conversation.previousRequest });
-            await previous.focus();
-            await page.keyboard.press("Enter");
             await expect(reply).toHaveValue("Change request 原文");
           }
           if (status === "stopped") {
@@ -276,6 +269,10 @@ for (const language of ["en", "zh-CN"] as const) {
             name: t.conversation.closeStage.title(language === "en" ? "Spec" : "规格"),
           });
           await expect(card).toBeVisible();
+          if (status === "waiting")
+            await card
+              .getByRole("button", { name: t.conversation.closeStage.decisions(2, 1), exact: true })
+              .click();
           const choice = card.getByRole("checkbox", { name: /GLOSSARY/ });
           await choice.focus();
           await page.keyboard.press("Space");
@@ -352,7 +349,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const request = page.getByRole("region", { name: t.conversation.requests });
       await expect(request.getByRole("radio", { name: "A" })).toBeVisible();
       await expect(
-        request.getByRole("status", { name: t.conversation.requestCount(1, 3) }),
+        request.getByRole("status", { name: t.conversation.requestCount(1, 2) }),
       ).toBeVisible();
       await request.getByRole("button", { name: t.conversation.nextRequest }).click();
       await expect(request.getByText(t.conversation.closeStage.question)).toBeVisible();

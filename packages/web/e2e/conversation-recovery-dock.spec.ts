@@ -107,7 +107,7 @@ for (const language of ["en", "zh-CN"] as const)
           return route.fulfill({ json: {} });
         });
         await page.reload();
-        await expect(dock.getByText(t.conversation.requestCount(1, 1))).toBeVisible();
+        await expect(dock.getByText(t.conversation.requestCount(1, 1))).toHaveCount(0);
         await expect(dock.getByText("Which format? 原文")).toBeVisible();
         await expect(dock.getByRole("button", { name: t.needsYou.markResolved })).toBeDisabled();
         await dock.getByLabel(t.needsYou.developerNote).fill("Markdown");

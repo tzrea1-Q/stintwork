@@ -990,6 +990,12 @@ export const zhCN: Catalog = {
       ticketCause: (ticket) => `工单 ${String(ticket).padStart(2, "0")} 完成后自动开始`,
       fallback: (remembered, selected) => `记住的模型 ${remembered} 不可用；已改用 ${selected}。`,
     },
+    gateOutput: {
+      blockedBy: (ids: string) => `受阻于 ${ids}`,
+      canStart: "现在可以开始",
+      summary: (total, ready) => `${total} 个工单 · ${ready} 个现在可以开始`,
+      viewSpec: "查看完整规格",
+    },
     closeStage: {
       individualDecisions: "也可以在审查中逐条处理。",
       approveAll: (stage: string) => `全部批准并进入${stage}`,

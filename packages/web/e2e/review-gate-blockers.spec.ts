@@ -400,7 +400,7 @@ for (const language of ["en", "zh-CN"] as const)
             await expect.poll(() => conversation.evaluate((el) => el.scrollTop)).toBe(0);
             await expect(
               requests.getByRole("status", { name: t.conversation.requestCount(1, 1) }),
-            ).toBeInViewport();
+            ).toHaveCount(0);
             await expect(page.locator("[data-composer-footer]")).toBeInViewport();
           }
           const approve = requests.getByRole("button", {
