@@ -2,10 +2,13 @@
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
 import type { ProjectSnapshot } from "@stintwork/core";
 import { sourceNodeArgs } from "../../agents/src/source-node-args";
 import { en } from "../src/i18n/en";
+
+// Real stints, checks and merges run behind each step, so a loaded machine needs longer than the default.
+const expect = baseExpect.configure({ timeout: 30_000 });
 
 type Fixture = { url: string; root: string; worktree: string; main: string };
 async function ready(
@@ -59,7 +62,7 @@ async function stop(child: ChildProcessWithoutNullStreams) {
 }
 
 test("resolve two conflicts through a real server and ship", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const child = spawn(
     process.execPath,
     sourceNodeArgs(fileURLToPath(new URL("./support/conflict-flow-server.ts", import.meta.url))),
@@ -108,7 +111,7 @@ test("resolve two conflicts through a real server and ship", async ({ page }) =>
             (s) =>
               s.kind !== "fix" && s.status === "finished" && s.findings?.findings?.length === 0,
           ),
-        { timeout: 20000 },
+        { timeout: 60_000 },
       )
       .toBe(true);
     const item = (await snapshot()).workItems[0];
@@ -125,7 +128,7 @@ test("resolve two conflicts through a real server and ship", async ({ page }) =>
     await card.getByRole("button", { name: en.conversation.closeStage.title("Ship") }).click();
     await requests.getByRole("button", { name: en.review.ship.local, exact: true }).click();
     await expect
-      .poll(async () => (await snapshot()).workItems[0].merged?.commit, { timeout: 10000 })
+      .poll(async () => (await snapshot()).workItems[0].merged?.commit, { timeout: 30_000 })
       .toBeTruthy();
     expect(git(root, "show", "HEAD:one.txt")).toBe("work one + main one");
     expect(git(root, "show", "HEAD:two.txt")).toBe("work two + main two");

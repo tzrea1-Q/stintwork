@@ -1353,7 +1353,7 @@ test("running review banner sits in an auto-pushed container without a minimum-h
   const region = screen.getByRole("region", { name: "Requests" });
   expect(region.firstElementChild).toHaveClass("mt-auto");
   expect(region.className).not.toContain("min-h-16");
-  expect(within(region).getByText("Resolving 1 conflicts with main · Codex")).toBeVisible();
+  expect(within(region).getByText("Resolving 1 conflict with main · Codex")).toBeVisible();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
