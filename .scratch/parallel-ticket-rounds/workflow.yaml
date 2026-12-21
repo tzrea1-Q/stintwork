@@ -8,3 +8,6 @@ intent: "Implement a round of independent tickets in parallel. Each ticket runs
   conversation-timeline graph runs with at most 5 stints at once and merges
   cleanly or stops clearly on a conflict, and the maintainer accepts the
   walkthrough."
+stages:
+  clarify:
+    agent: codex
