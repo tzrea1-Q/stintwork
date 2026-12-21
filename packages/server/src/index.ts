@@ -2,11 +2,12 @@
 
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { accessSync, lstatSync, readdirSync } from "node:fs";
+import { accessSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { readConflictMergeSync } from "@stintwork/git";
 import { createAgentRegistry, describeAgents } from "@stintwork/agents";
 import {
   applyStintLogEntry,
@@ -482,6 +483,37 @@ export function createProjectServer(
           ).permissionLevel;
       } catch {
         /* Keep the snapshot available if the intent is damaged. */
+      }
+    }
+    for (const item of snapshot.workItems) {
+      if (!item.worktreePath) continue;
+      try {
+        const dotGit = join(item.worktreePath, ".git");
+        let gitDir = dotGit;
+        try {
+          const link = readFileSync(dotGit, "utf8").trim();
+          if (!link.startsWith("gitdir: ")) continue;
+          gitDir = resolve(item.worktreePath, link.slice(8));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+        }
+        if (!lstatSync(join(gitDir, "MERGE_HEAD"), { throwIfNoEntry: false })) continue;
+        const merge = readConflictMergeSync(item.worktreePath);
+        const recorded =
+          (item.nextStart?.cause.mergeConflicts?.mainCommit === merge?.mainCommit
+            ? item.nextStart?.cause.mergeConflicts
+            : undefined) ??
+          [...sequenceStints]
+            .reverse()
+            .find(
+              (stint) =>
+                stint.workItem === item.slug &&
+                stint.cause?.mergeConflicts?.mainCommit === merge?.mainCommit,
+            )?.cause?.mergeConflicts;
+        if (merge && (recorded?.mainBranch || snapshot.branch))
+          item.conflictMerge = { mainBranch: recorded?.mainBranch ?? snapshot.branch!, ...merge };
+      } catch {
+        /* Keep the rest of the snapshot available. */
       }
     }
     readReviewEvidence(project, snapshot);

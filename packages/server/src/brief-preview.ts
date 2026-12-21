@@ -21,6 +21,8 @@ import {
   type ProjectSnapshot,
 } from "@stintwork/core";
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { type AgentRegistry, refreshAgentAvailability, findingsFormat } from "@stintwork/agents";
 import type { Hono } from "hono";
 import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
@@ -127,7 +129,12 @@ export async function prepareStintBrief(
   chosenAgent?: string,
   chosenLevel?: PermissionLevel,
   githubSource?: GithubBriefSource,
-  fix?: { noteId: string } | { reviewStintId: string; findingIds: string[] },
+  fix?:
+    | {
+        noteId: string;
+        mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
+      }
+    | { reviewStintId: string; findingIds: string[] },
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -423,6 +430,26 @@ export async function prepareStintBrief(
         }
       : {}),
   });
+  let mergeBrief = "";
+  if (fix && "noteId" in fix && fix.mergeConflicts) {
+    const worktree = project.worktreePaths.get(slug);
+    if (!worktree)
+      return { reason: coreText({ code: "server.worktreeUnavailable" }), status: 409 as const };
+    const git = async (args: string[]) =>
+      (
+        await promisify(execFile)("git", args, { cwd: worktree, maxBuffer: 16 * 1024 * 1024 })
+      ).stdout.trim();
+    try {
+      const base = await git(["merge-base", "HEAD", fix.mergeConflicts.mainCommit]);
+      const [ours, theirs] = await Promise.all([
+        git(["log", "--format=%h %s", `${base}..HEAD`]),
+        git(["log", "--format=%h %s", `${base}..${fix.mergeConflicts.mainCommit}`]),
+      ]);
+      mergeBrief = `\n\n## Resolve merge conflicts\nMerge ${fix.mergeConflicts.mainBranch} at ${fix.mergeConflicts.mainCommit}.\nConflicted files:\n${fix.mergeConflicts.paths.map((path) => `- ${path}`).join("\n")}\n\nWork item commits since merge base:\n${ours || "(none)"}\n\nMain commits since merge base:\n${theirs || "(none)"}\n\nKeep the intent of both sides. Read each side's tickets, ADRs or commit messages when unsure. Leave no conflict markers. Do not commit, abort, restart or stash the merge. Run focused checks. Put anything you cannot decide under Unresolved in the handoff.`;
+    } catch (error) {
+      return { reason: errorText(error, true), status: 409 as const };
+    }
+  }
   const policy = registered ? permissionPolicy(registered, permissionLevel) : undefined;
   return {
     workItem,
@@ -431,12 +458,13 @@ export async function prepareStintBrief(
     workflows: snapshot.workflows,
     brief: {
       ...brief,
+      ...(mergeBrief ? { prompt: `${brief.prompt}${mergeBrief}` } : {}),
       agent,
       permissionLevel,
       warnings: policy?.warnings ?? [],
       ...(stage.gate === "evidence" && !fix
         ? {
-            prompt: `${brief.prompt}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
+            prompt: `${brief.prompt}${previous?.cause?.mergeConflicts ? `\n\nThis range contains a merge of ${previous.cause.mergeConflicts.mainBranch} at ${previous.cause.mergeConflicts.mainCommit}. Judge the resolution and the work item's own changes, not everything main changed.` : ""}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
           }
         : {}),
       ...(fix && "reviewStintId" in fix

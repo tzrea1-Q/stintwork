@@ -464,6 +464,12 @@ export const coreTextEnglish = {
   "agent.permissionForwardingEnded": "The stint ended before the permission was forwarded.",
   "agent.stintCancelled": "Stint cancelled.",
   "git.invalidCommit": "Invalid commit.",
+  "git.mergePending": "Another Git operation is in progress.",
+  "git.mergeDirty": "Commit or remove worktree changes before starting the merge.",
+  "git.mergeUnresolved": template(
+    { paths: "string" },
+    ({ paths }) => `Resolve merge conflicts: ${paths}`,
+  ),
   "git.invalidSlug": "Invalid work item slug.",
   "git.invalidBase": "Invalid base commit.",
   "git.worktreeMissing": "The work item's worktree is missing or is on a different branch.",

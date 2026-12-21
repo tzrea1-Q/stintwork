@@ -123,6 +123,7 @@ export type ProjectSnapshot = {
     hasCloseStageProgress?: boolean;
     recoveryCleanupBlocked?: boolean;
     worktreePath?: string;
+    conflictMerge?: { mainBranch: string; mainCommit: string; unresolved: string[] };
     reviewDecisions?: ReviewDecision[];
     memoryProposals?: MemoryProposalAttentionItem[];
     memoryProposalError?: string;

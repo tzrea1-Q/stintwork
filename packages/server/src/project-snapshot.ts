@@ -46,6 +46,7 @@ function buildProjectSnapshot(
     if (cached)
       Object.assign(item, {
         worktreePath: cached.worktreePath,
+        conflictMerge: cached.conflictMerge,
         memoryProposals: cached.memoryProposals,
         memoryProposalError: cached.memoryProposalError,
         headCommit: cached.headCommit,

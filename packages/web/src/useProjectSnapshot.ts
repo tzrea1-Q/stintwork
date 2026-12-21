@@ -261,6 +261,16 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
           typeof item.hasCloseStageProgress === "boolean") &&
         (item.recoveryCleanupBlocked === undefined ||
           typeof item.recoveryCleanupBlocked === "boolean") &&
+        (item.conflictMerge === undefined ||
+          (isRecord(item.conflictMerge) &&
+            typeof item.conflictMerge.mainBranch === "string" &&
+            item.conflictMerge.mainBranch.length > 0 &&
+            typeof item.conflictMerge.mainCommit === "string" &&
+            /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(item.conflictMerge.mainCommit) &&
+            Array.isArray(item.conflictMerge.unresolved) &&
+            item.conflictMerge.unresolved.every(
+              (path: unknown) => typeof path === "string" && path.length > 0,
+            ))) &&
         (item.headCommit === undefined || typeof item.headCommit === "string") &&
         (item.reviewEvidenceError === undefined || typeof item.reviewEvidenceError === "string") &&
         (item.riskyPaths === undefined || isRiskyPaths(item.riskyPaths)) &&

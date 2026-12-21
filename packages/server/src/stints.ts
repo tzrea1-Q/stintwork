@@ -80,6 +80,7 @@ import {
   type WorkflowStage,
 } from "@stintwork/core";
 import {
+  beginConflictMerge,
   commitStintworkSetup,
   committedRiskyPaths,
   createCheckpoint,
@@ -2228,6 +2229,73 @@ export function addStintRoutes(
     readReviewEvidence,
     githubSource?.getSnapshot,
   );
+  const prepareFix = ({
+    slug,
+    stage,
+    implementation,
+    commit,
+    noteId,
+    findingIds,
+    mergeConflicts,
+  }: {
+    slug: string;
+    stage: string;
+    implementation: string;
+    commit: string;
+    noteId: string;
+    findingIds: string[];
+    mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
+  }) => {
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    if (!item || (!mergeConflicts && item.stage !== stage)) throw new Error("Review stage changed");
+    const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+    try {
+      const prior = readStartIntent(root, slug);
+      if (
+        prior &&
+        (["ready", "starting", "uncertain"].includes(prior.state) ||
+          (prior.state === "close-pending" && approvalCurrent(prior)))
+      )
+        throw new Error("Start already pending");
+      const indexed = indexStints(project.files);
+      if (indexed.warnings.length) throw new Error("Stint history unavailable");
+      const history = indexed.stints;
+      const agent =
+        chosenModelAgent(history.filter((entry) => entry.workItem === slug)) ??
+        stageAgent(item, implementation, [...registry.values()], snapshot.workflows);
+      const intent: StartIntent = {
+        workItem: slug,
+        cause: { stage, commit, reviewNote: noteId, ...(mergeConflicts ? { mergeConflicts } : {}) },
+        targetStage: stage,
+        kind: "fix",
+        findingIds,
+        agent,
+        settings: workItemSettings(
+          slug,
+          history.filter((stint) => stint.workItem === slug),
+          history,
+          agent,
+          snapshot.permissionLevel ?? defaultPermissionLevel,
+          catalog.entries[agent]?.options,
+        ),
+        startId: randomUUID(),
+        state: "close-pending",
+        attempts: [],
+      };
+      writeStartIntent(root, intent);
+      return (committed: boolean) => {
+        release();
+        if (!committed) return;
+        const ready = transitionStartIntent(intent, { type: "approved" });
+        reserveAndDispatch(ready, "close-pending");
+      };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
   addFindingDecisionRoutes(
     app,
     readProjectFiles,
@@ -2238,58 +2306,9 @@ export function addStintRoutes(
     readReviewEvidence,
     githubSource?.getSnapshot,
     githubSource?.getGithub,
-    ({ slug, stage, implementation, commit, noteId, findingIds }) => {
-      const project = readProjectFiles();
-      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
-      const item = snapshot.workItems.find((entry) => entry.slug === slug);
-      if (!item || item.stage !== stage) throw new Error("Review stage changed");
-      const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
-      try {
-        const prior = readStartIntent(root, slug);
-        if (
-          prior &&
-          (["ready", "starting", "uncertain"].includes(prior.state) ||
-            (prior.state === "close-pending" && approvalCurrent(prior)))
-        )
-          throw new Error("Start already pending");
-        const indexed = indexStints(project.files);
-        if (indexed.warnings.length) throw new Error("Stint history unavailable");
-        const history = indexed.stints;
-        const agent =
-          chosenModelAgent(history.filter((entry) => entry.workItem === slug)) ??
-          stageAgent(item, implementation, [...registry.values()], snapshot.workflows);
-        const intent: StartIntent = {
-          workItem: slug,
-          cause: { stage, commit, reviewNote: noteId },
-          targetStage: stage,
-          kind: "fix",
-          findingIds,
-          agent,
-          settings: workItemSettings(
-            slug,
-            history.filter((stint) => stint.workItem === slug),
-            history,
-            agent,
-            snapshot.permissionLevel ?? defaultPermissionLevel,
-            catalog.entries[agent]?.options,
-          ),
-          startId: randomUUID(),
-          state: "close-pending",
-          attempts: [],
-        };
-        writeStartIntent(root, intent);
-        return (committed) => {
-          release();
-          if (!committed) return;
-          const ready = transitionStartIntent(intent, { type: "approved" });
-          reserveAndDispatch(ready, "close-pending");
-        };
-      } catch (error) {
-        release();
-        throw error;
-      }
-    },
+    prepareFix,
   );
+
   addMemoryProposalRoutes(
     app,
     root,
@@ -2408,6 +2427,7 @@ export function addStintRoutes(
     isChecking,
     readReviewEvidence,
     githubSource,
+    prepareFix,
   );
   let closing = false;
   async function runStint(
@@ -2646,6 +2666,11 @@ export function addStintRoutes(
         if (
           !preparationFailed &&
           !(
+            started.stint.cause?.mergeConflicts &&
+            details.handoff &&
+            hasUnresolvedHandoff(details.handoff.unresolved)
+          ) &&
+          !(
             setupError instanceof CoreTextError &&
             setupError.coreText.code === "workflow.dirtyFile" &&
             !attempt
@@ -2664,15 +2689,22 @@ export function addStintRoutes(
             },
           );
       } catch (error) {
-        if (!fallback) status = "failed";
-        details.error = {
-          text: [
-            details.error?.text,
-            `Checkpoint failed: ${error instanceof Error ? error.message : String(error)}`,
-          ]
-            .filter(Boolean)
-            .join("\n"),
-        };
+        if (
+          !fallback ||
+          (error instanceof CoreTextError && error.coreText.code === "git.mergeUnresolved")
+        )
+          status = "failed";
+        details.error =
+          error instanceof CoreTextError && error.coreText.code === "git.mergeUnresolved"
+            ? errorText(error)
+            : {
+                text: [
+                  details.error?.text,
+                  `Checkpoint failed: ${error instanceof Error ? error.message : String(error)}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+              };
       }
       try {
         if (verifiedWorktree && !preparationFailed)
@@ -2797,6 +2829,9 @@ export function addStintRoutes(
           const item = snapshot.workItems.find((entry) => entry.slug === workItem);
           if (
             item?.stage === started.stint.stage &&
+            (!started.stint.cause?.mergeConflicts ||
+              snapshot.workflows[item.workflow].stages.find((stage) => stage.id === item.stage)
+                ?.gate === "evidence") &&
             gateStints(item, snapshot.workflows).at(-1)?.id === id
           ) {
             const agent =
@@ -4012,7 +4047,10 @@ export function addStintRoutes(
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
     const fixBrief = cause?.reviewNote
-      ? { noteId: cause.reviewNote }
+      ? {
+          noteId: cause.reviewNote,
+          ...(cause.mergeConflicts ? { mergeConflicts: cause.mergeConflicts } : {}),
+        }
       : cause?.automaticFix
         ? {
             reviewStintId: cause.automaticFix.reviewStintId,
@@ -4596,6 +4634,8 @@ export function addStintRoutes(
             )
               throw new Error("approval-stale");
           }
+          if (cause?.mergeConflicts && !setupFailed)
+            await beginConflictMerge(worktree.path, cause.mergeConflicts.mainCommit);
           const path = join(logs.directory, `${id}.jsonl`);
           const started: StintLogEntry = {
             type: "started",

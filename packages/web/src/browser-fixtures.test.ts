@@ -136,3 +136,16 @@ test.each([false, true])(
     valid(snapshot);
   },
 );
+
+test("snapshot accepts and validates an in-progress conflict merge", () => {
+  const snapshot = attentionSnapshot();
+  snapshot.workItems[0].conflictMerge = {
+    mainBranch: "main",
+    mainCommit: "a".repeat(40),
+    unresolved: ["file"],
+  };
+  valid(snapshot);
+  const invalid = structuredClone(snapshot);
+  invalid.workItems[0].conflictMerge!.mainCommit = "bad";
+  expect(() => readSnapshot(invalid)).toThrow();
+});

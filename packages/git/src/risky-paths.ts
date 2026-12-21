@@ -109,10 +109,43 @@ export function committedRiskyPaths(root: string, base: string, head = "HEAD") {
     `${commitRef(base)}..${target}`,
     "--",
   ]).trim();
-  for (const entry of commits ? commits.split("\n") : []) {
+  const entries = commits ? commits.split("\n") : [];
+  const mergeCheckpoints = new Set<string>();
+  const mergedMainCommits = new Set<string>();
+  for (const entry of entries) {
     const [commit, ...parents] = entry.split(" ");
-    for (const parent of parents.length ? parents : [null]) {
-      for (const { path, reasons } of scanRiskyPaths(root, parent, commit)) {
+    if (
+      parents.length !== 2 ||
+      !git(root, ["show", "-s", "--format=%s", commit]).startsWith("Checkpoint: stint ")
+    )
+      continue;
+    mergeCheckpoints.add(commit);
+    for (const merged of git(root, ["rev-list", parents[1], `^${parents[0]}`])
+      .trim()
+      .split("\n"))
+      if (merged) mergedMainCommits.add(merged);
+  }
+  for (const entry of entries) {
+    const [commit, ...parents] = entry.split(" ");
+    if (mergedMainCommits.has(commit)) continue;
+    const actualParents = parents;
+    for (const parent of parents.length
+      ? mergeCheckpoints.has(commit)
+        ? [parents[0]]
+        : parents
+      : [null]) {
+      for (const { path, reasons, blob } of scanRiskyPaths(root, parent, commit)) {
+        if (
+          mergeCheckpoints.has(commit) &&
+          actualParents.slice(1).some((merged) => {
+            try {
+              return git(root, ["rev-parse", `${merged}:${path}`]).trim() === blob;
+            } catch {
+              return false;
+            }
+          })
+        )
+          continue;
         const warning = warnings.get(path) ?? {
           path,
           reasons: [],

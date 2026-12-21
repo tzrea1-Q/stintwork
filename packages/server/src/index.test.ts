@@ -341,3 +341,38 @@ test("stop closes active clients, watchers and HTTP and is safe to repeat", asyn
   expect(server.listening).toBe(false);
   await expect(project.start()).rejects.toThrow("stopped");
 });
+
+test("snapshot reports an in-progress conflict merge in a worktree", async () => {
+  const { root, project } = await fixture();
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const commit = (cwd: string, message: string) =>
+    git(
+      cwd,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-am",
+      message,
+    );
+  await write(root, "conflict.txt", "base\n");
+  git(root, "add", "conflict.txt", ".scratch");
+  commit(root, "base");
+  const { ensureWorktree, beginConflictMerge } = await import("@stintwork/git");
+  const worktree = (await ensureWorktree(root, "board")).path;
+  await write(worktree, "conflict.txt", "work\n");
+  commit(worktree, "work");
+  await write(root, "conflict.txt", "main\n");
+  commit(root, "main");
+  const mainCommit = git(root, "rev-parse", "HEAD");
+  await beginConflictMerge(worktree, mainCommit);
+  const response = await project.app.request("/api/project");
+  const snapshot = (await response.json()) as ProjectSnapshot;
+  expect(snapshot.workItems[0].conflictMerge).toEqual({
+    mainBranch: "main",
+    mainCommit,
+    unresolved: ["conflict.txt"],
+  });
+});

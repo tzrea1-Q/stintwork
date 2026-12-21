@@ -242,3 +242,5 @@ export {
   type WorkflowIndex,
   type WorkflowStage,
 } from "./workflows.js";
+
+export { isMergeConflicts } from "./stints.js";
