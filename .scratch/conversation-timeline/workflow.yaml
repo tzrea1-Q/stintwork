@@ -1,6 +1,6 @@
 title: Conversation timeline
 workflow: feature
-stage: review
+stage: ship
 intent: "Make the work item conversation a timeline of stages: finished stages
   fold into one outcome row, stints show what the agent said once, system facts
   become one-line event rows, a Review round is one card, checks are readable,
@@ -30,3 +30,8 @@ stages:
       by: tzrea1-Q
       at: 2026-12-21T01:31:35.327Z
       commit: a3a4ee4eb9cd44894609a246ba26691c0fd77c1c
+  review:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T03:00:07.959Z
+      commit: ccca509ccb1fbb981148ecbfc2d8c8a2ef42da36
