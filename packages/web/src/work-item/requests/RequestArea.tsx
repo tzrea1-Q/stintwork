@@ -31,6 +31,7 @@ import { ComposerBanner } from "../ComposerBanner";
 import { PermissionMenu } from "../ModelPickerFooter";
 import type { DrawerState } from "../useDrawerState";
 import { CloseStageCard } from "./CloseStageCard";
+import { ConflictMergeRequest } from "./ConflictMergeRequest";
 import { NextStartBanner } from "./NextStartBanner";
 import { PermissionPanel } from "./PermissionPanel";
 import { PlanCard } from "./PlanCard";
@@ -445,9 +446,9 @@ export function RequestArea({
         data-request-id={currentId}
         data-request-section
         aria-label={t.conversation.requests}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&:has(>div:first-child>*)]:min-h-16 [&:has(>[data-slot=composer-banner-attachment])]:min-h-16 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
-        <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
+        <div className="mt-auto shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
           {!item.recoveryCleanupBlocked && item.reviewRound?.phase !== "waiting" && (
             <ReviewRound state={state} />
           )}
@@ -511,6 +512,11 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
             )}
           </div>
         )}
+        {current?.kind === "conflict-merge" && (
+          <div data-request-body>
+            <ConflictMergeRequest state={state} pager={pager} />
+          </div>
+        )}
         {ship && (
           <div hidden={current !== ship} className="shrink-0" data-request-body>
             <ShipActions
@@ -522,8 +528,10 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                 item.pullRequest?.base,
               ])}
               item={item}
+              agents={state.agents}
               pager={current === ship ? pager : undefined}
               mainBranch={state.mainBranch}
+              mainHead={state.mainHead}
               hasGithubRemote={state.hasGithubRemote}
               workflows={workflows}
               onPausePolling={state.setShipPaused}

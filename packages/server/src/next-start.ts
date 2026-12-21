@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isPermissionLevel, type PermissionLevel } from "@stintwork/core";
+import { isMergeConflicts, isPermissionLevel, type PermissionLevel } from "@stintwork/core";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -146,13 +146,22 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
         !string(value.cause.automaticFix.reportCommit) ||
         typeof value.cause.automaticFix.reportDigest !== "string" ||
         !/^[a-f0-9]{64}$/.test(value.cause.automaticFix.reportDigest))) ||
+    (value.cause.mergeConflicts !== undefined &&
+      (!isMergeConflicts(value.cause.mergeConflicts) ||
+        value.kind !== "fix" ||
+        value.cause.automaticFix !== undefined ||
+        (value.findingIds !== undefined &&
+          (!Array.isArray(value.findingIds) || value.findingIds.length !== 0)))) ||
     (value.kind !== undefined && value.kind !== "fix") ||
     (value.kind === "fix" &&
-      ((!string(value.cause.reviewNote) && !record(value.cause.automaticFix)) ||
+      ((!string(value.cause.reviewNote) &&
+        !record(value.cause.automaticFix) &&
+        !record(value.cause.mergeConflicts)) ||
         (value.cause.reviewNote !== undefined && value.cause.automaticFix !== undefined) ||
-        !Array.isArray(value.findingIds) ||
-        value.findingIds.length === 0 ||
-        value.findingIds.some((id) => !string(id)))) ||
+        (value.cause.mergeConflicts === undefined &&
+          (!Array.isArray(value.findingIds) || value.findingIds.length === 0)) ||
+        (value.findingIds !== undefined &&
+          (!Array.isArray(value.findingIds) || value.findingIds.some((id) => !string(id)))))) ||
     (value.kind !== "fix" &&
       (value.findingIds !== undefined ||
         value.cause.reviewNote !== undefined ||

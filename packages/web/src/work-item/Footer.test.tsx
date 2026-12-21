@@ -145,3 +145,19 @@ test.each([
   expect(!!screen.queryByText("Request area")).toBe(scenario !== "stage" && scenario !== "ticket");
   requests.pending = false;
 });
+
+test("merge in progress hides starts and approval while keeping Open review secondary", () => {
+  const item = {
+    ...state.item,
+    nextStart: undefined,
+    worktreePath: "/worktree",
+    conflictMerge: { mainBranch: "main", mainCommit: "a".repeat(40), unresolved: [] },
+  };
+  render(<Footer state={{ ...state, item, reviewPrimary: true, approvePrimary: true }} />);
+  expect(screen.queryByRole("button", { name: "Manual stage start" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  const review = screen.getByRole("button", { name: "Open review" });
+  expect(review).toBeVisible();
+  expect(review).toHaveClass("bg-card");
+  expect(review).not.toHaveClass("bg-primary");
+});

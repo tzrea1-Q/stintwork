@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { indexProject, type indexStints, type ProjectSnapshot } from "@stintwork/core";
-import { measureSnapshot } from "./snapshot-metrics.js";
-import type { ProjectFilesReader } from "./work-item-files.js";
 import type { GithubDiscovery } from "./github-discovery.js";
 import {
   bindGithubIdentities,
   githubSnapshotFiles,
   projectGithubGates,
 } from "./github-snapshot.js";
+import { measureSnapshot } from "./snapshot-metrics.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function resolveProjectSnapshot(
   project: ReturnType<ProjectFilesReader>,
@@ -46,6 +46,8 @@ function buildProjectSnapshot(
     if (cached)
       Object.assign(item, {
         worktreePath: cached.worktreePath,
+        conflictMerge: cached.conflictMerge,
+        conflictResolutionAgent: cached.conflictResolutionAgent,
         memoryProposals: cached.memoryProposals,
         memoryProposalError: cached.memoryProposalError,
         headCommit: cached.headCommit,

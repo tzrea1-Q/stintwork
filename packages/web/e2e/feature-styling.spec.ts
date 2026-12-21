@@ -560,7 +560,10 @@ for (const language of ["en", "zh-CN"] as const) {
           await capture(page, confirmation, info, "ship-publishing-pending");
           publishing.release();
           await expect(confirmation).toBeHidden();
-          await expect(publish).toBeFocused();
+          await expect(publish).toBeHidden();
+          await expect(
+            ship.getByRole("button", { name: t.review.ship.resolveConflicts("Codex") }),
+          ).toBeFocused();
           await expect(ship.getByRole("alert")).toContainText("Fixture publishing refusal.");
           await expect(
             ship
@@ -570,6 +573,15 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(ship.getByRole("button", { name: t.review.ship.sendBack })).toBeEnabled();
           await ship.getByRole("alert").scrollIntoViewIfNeeded();
           await capture(page, drawer, info, "ship-conflicts-paths-error");
+          // Opening the work item afresh forgets the reported conflict.
+          await page.goto("/?view=pipeline");
+          await page
+            .getByRole("button", {
+              name: t.card.open(dialogItem.slug, dialogItem.title),
+              exact: true,
+            })
+            .click();
+          await drawer.getByRole("button", { name: t.conversation.details }).click();
           await publish.click();
           await expect(confirmation).toHaveAttribute("data-state", "open");
           await confirmPush.click();

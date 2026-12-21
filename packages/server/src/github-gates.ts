@@ -25,6 +25,7 @@ import { checkpointChangedPaths } from "@stintwork/git";
 import type { Hono } from "hono";
 import { parseDocument } from "yaml";
 import { gateClosingSet } from "./close-stage-proposals.js";
+import { conflictState } from "./conflict-state.js";
 import {
   type GithubDiscovery,
   GithubReadError,
@@ -242,6 +243,11 @@ export function addGithubGateRoutes(
         if (discoveryFailure)
           return context.json(coreTextWire({ reason: discoveryFailure.message }), 503);
         const worktree = project.worktreePaths.get(slug);
+        if (action === "approve" && conflictState(worktree))
+          return context.json(
+            coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+            409,
+          );
         const directory = worktree ?? root;
         const relative = `.stintwork/github/${github.repository.toLowerCase()}/${number}/workflow.yaml`;
         const text = resolveGithubWorkflow(project, relative, worktree);

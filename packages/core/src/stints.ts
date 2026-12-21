@@ -228,6 +228,7 @@ export type Stint = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
     reReview?: { fixStintId: string };
     modelFallback?: string;
@@ -834,6 +835,22 @@ export function isStintEvent(value: unknown): value is StintEvent {
               event.collection === "findings")));
 }
 
+export function isMergeConflicts(
+  value: unknown,
+): value is { mainBranch: string; mainCommit: string; paths: string[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.mainBranch === "string" &&
+    v.mainBranch.trim().length > 0 &&
+    typeof v.mainCommit === "string" &&
+    /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(v.mainCommit) &&
+    Array.isArray(v.paths) &&
+    v.paths.length > 0 &&
+    v.paths.every((p) => typeof p === "string" && p.trim().length > 0)
+  );
+}
+
 export function isStintLogEntry(value: unknown): value is StintLogEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
@@ -903,6 +920,12 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
               .fixStintId === "string" &&
             !!((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
               .fixStintId)) &&
+        ((stint.cause as Record<string, unknown>).mergeConflicts === undefined ||
+          (stint.kind === "fix" &&
+            (stint.findingIds === undefined ||
+              (Array.isArray(stint.findingIds) && stint.findingIds.length === 0)) &&
+            (stint.cause as Record<string, unknown>).automaticFix === undefined &&
+            isMergeConflicts((stint.cause as Record<string, unknown>).mergeConflicts))) &&
         ((stint.cause as Record<string, unknown>).automaticFix === undefined ||
           (typeof (stint.cause as Record<string, unknown>).automaticFix === "object" &&
             (stint.cause as Record<string, unknown>).automaticFix !== null &&

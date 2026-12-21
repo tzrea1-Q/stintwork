@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { CoreTextError, githubWorkflowPath, isProjectMemoryPath } from "@stintwork/core";
+
 import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { CoreTextError, githubWorkflowPath, isProjectMemoryPath } from "@stintwork/core";
+import { clearConflictMergeMetadata, readConflictMerge } from "./conflict-merge.js";
 import { riskyPathReasons } from "./risky-paths.js";
 
 const execute = promisify(execFile);
@@ -73,6 +75,12 @@ export async function createCheckpoint(
     const { stdout } = await execution;
     return args.includes("-z") ? stdout : stdout.trim();
   };
+  const merge = await readConflictMerge(worktree);
+  if (merge?.unresolved.length)
+    throw new CoreTextError({
+      code: "git.mergeUnresolved",
+      params: { paths: merge.unresolved.join(", ") },
+    });
   const stagedPaths = new Set(
     (await git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--"]))
       .split("\0")
@@ -105,12 +113,31 @@ export async function createCheckpoint(
           })
       : undefined;
     if (!stat && stagedSize === undefined) continue;
-    const reasons = riskyPathReasons(path, Math.max(stat?.size ?? 0, stagedSize ?? 0));
+    let reasons = riskyPathReasons(path, Math.max(stat?.size ?? 0, stagedSize ?? 0));
+    if (reasons.length && merge && stat?.isFile()) {
+      const [actual, main] = await Promise.all([
+        git(["hash-object", "--", path]),
+        git(["rev-parse", `${merge.mainCommit}:${path}`]).catch(() => ""),
+      ]);
+      if (actual === main) reasons = [];
+    }
     if (reasons.length) warnings.push({ path, reasons, excluded: true });
   }
   onWarnings?.(warnings);
   const excluded = new Set(warnings.map(({ path }) => path));
-  const safe = paths.filter((path) => pending.has(path) && !excluded.has(path));
+  if (merge && excluded.size)
+    await git(
+      [
+        "--literal-pathspecs",
+        "reset",
+        "-q",
+        "HEAD",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+      ],
+      `${[...excluded].join("\0")}\0`,
+    );
+  const safe = paths.filter((path) => (merge || pending.has(path)) && !excluded.has(path));
   if (safe.length)
     await git(
       ["--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
@@ -121,7 +148,16 @@ export async function createCheckpoint(
   )
     .split("\0")
     .filter((path) => path && !excluded.has(path));
-  if (changed.length) {
+  if (merge) {
+    await commitWithIdentity(
+      (args) => git(args),
+      [
+        "-m",
+        `Checkpoint: stint ${stint.id}; work item ${stint.workItem}; ticket ${stint.ticket ?? "none"}; ${stint.status}`,
+      ],
+    );
+    await clearConflictMergeMetadata(worktree).catch(() => {});
+  } else if (changed.length) {
     await commitWithIdentity(
       (args) =>
         git(

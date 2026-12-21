@@ -4,15 +4,19 @@ import {
   builtInWorkflows,
   evidenceStale,
   type MergeMethod,
+  type ProjectSnapshot,
   type PullRequestPreview,
+  stageAgent,
   type WorkflowDefinitions,
 } from "@stintwork/core";
 import { GitMerge } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { agentName } from "./agent-name";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { PullRequestChecksPanel } from "./PullRequestChecksPanel";
 import { shortHash } from "./short-id";
+import { AgentIcon } from "./ui/AgentIcon";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
@@ -22,16 +26,20 @@ import { ComposerBanner } from "./work-item/ComposerBanner";
 
 export function ShipActions({
   item,
+  agents = [],
   workflows = builtInWorkflows,
   mainBranch,
+  mainHead,
   hasGithubRemote,
   visible = true,
   onPausePolling,
   pager,
 }: {
   item: BoardWorkItem;
+  agents?: ProjectSnapshot["agents"];
   workflows?: WorkflowDefinitions;
   mainBranch?: string;
+  mainHead?: string;
   hasGithubRemote?: boolean;
   visible?: boolean;
   onPausePolling?: (paused: boolean) => void;
@@ -46,8 +54,10 @@ export function ShipActions({
   const [error, setError] = useErrorText({ invalid: t.connection.errors.invalidResponse });
   const [paths, setPaths] = useState<string[]>([]);
   const [conflicts, setConflicts] = useState<string[]>([]);
+  const [conflictRefusal, setConflictRefusal] = useState(false);
+  const conflictRefusalRef = useRef(false);
   const [result, setResult] = useState<
-    { commit: string; pr?: number } | { stage: string; name: string }
+    { commit: string; pr?: number } | { stage: string; name: string; resolving?: boolean }
   >();
   const workflow = workflows[item.workflow];
   const sentBack =
@@ -56,7 +66,9 @@ export function ShipActions({
     ? ""
     : "commit" in result
       ? t.review.ship.shippedAt(result.pr, result.commit)
-      : t.review.ship.sentBack(sentBack ? stageName(workflow, sentBack, t) : result.name);
+      : result.resolving
+        ? t.review.ship.conflictStarted
+        : t.review.ship.sentBack(sentBack ? stageName(workflow, sentBack, t) : result.name);
   const [preview, setPreview] = useState<PullRequestPreview | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -80,6 +92,25 @@ export function ShipActions({
     typeof approval.commit === "string"
       ? approval.commit
       : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the conflict report when either observed commit changes.
+  useEffect(() => {
+    setConflicts([]);
+    if (conflictRefusalRef.current) setError("");
+    conflictRefusalRef.current = false;
+    setConflictRefusal(false);
+  }, [reviewed, mainHead, setError]);
+  // The conflict section replaces the button that was pressed; keep keyboard focus on its successor.
+  useEffect(() => {
+    if (conflicts.length > 0 && document.activeElement === document.body)
+      publishingTrigger.current?.focus({ preventScroll: true });
+  }, [conflicts]);
+  const fixStage =
+    stages.find((stage) => stage.gate === "evidence") ??
+    [...stages].reverse().find((stage) => stage.skill);
+  const agent =
+    item.conflictResolutionAgent ??
+    (fixStage ? stageAgent(item, fixStage.id, agents, workflows) : "");
+  const name = agentName(agent, agents);
   const destination = pullRequest?.base ?? (mainBranch === "HEAD" ? undefined : mainBranch);
   const mergeReady =
     !!reviewed &&
@@ -108,7 +139,14 @@ export function ShipActions({
       : []),
   ];
   async function action(
-    name: "merge-local" | "send-back" | "preview-pr" | "open-pr" | "preview-merge-pr" | "merge-pr",
+    name:
+      | "merge-local"
+      | "send-back"
+      | "resolve-conflicts"
+      | "preview-pr"
+      | "open-pr"
+      | "preview-merge-pr"
+      | "merge-pr",
   ) {
     setBusy(true);
     setProgress(
@@ -121,8 +159,10 @@ export function ShipActions({
             : "verifying",
     );
     setError("");
+    setConflictRefusal(false);
+    conflictRefusalRef.current = false;
     setPaths([]);
-    setConflicts([]);
+    if (name !== "resolve-conflicts") setConflicts([]);
     try {
       const response = await fetch(
         `/api/work-items/${encodeURIComponent(item.slug)}/ship/${name}`,
@@ -140,6 +180,8 @@ export function ShipActions({
       );
       const result = await readResponseJson(response);
       if (!response.ok) {
+        conflictRefusalRef.current = result.reasonMessage?.code === "ship.conflicts";
+        setConflictRefusal(conflictRefusalRef.current);
         setConflicts(result.conflicts ?? []);
         setPaths(result.paths ?? []);
         throw new CoreTextError(result, t.review.ship.error);
@@ -165,6 +207,7 @@ export function ShipActions({
       }
       if (
         name !== "send-back" &&
+        name !== "resolve-conflicts" &&
         (typeof result.merged?.commit !== "string" || !result.merged.commit.trim())
       ) {
         setMergeOpen(false);
@@ -172,8 +215,12 @@ export function ShipActions({
         return;
       }
       setResult(
-        name === "send-back"
-          ? { stage: result.stage, name: result.stageName }
+        name === "send-back" || name === "resolve-conflicts"
+          ? {
+              stage: result.stage,
+              name: result.stageName,
+              ...(name === "resolve-conflicts" ? { resolving: true } : {}),
+            }
           : {
               commit: result.merged.commit,
               pr: name === "merge-pr" ? pullRequest?.number : undefined,
@@ -229,6 +276,7 @@ export function ShipActions({
         <ComposerBanner.Actions data-request-actions>
           {pager}
           {!item.merged &&
+            !(conflicts.length > 0 && !pullRequest) &&
             (pullRequest ? (
               <Button
                 ref={mergeTrigger}
@@ -443,20 +491,40 @@ export function ShipActions({
             {conflicts.length > 0 && (
               <section aria-label={t.review.ship.conflicts}>
                 <h4>{t.review.ship.conflicts}</h4>
-                <ul>
+                <p>
+                  {t.review.ship.conflictExplanation(
+                    destination ?? t.conversation.event.unavailable,
+                  )}
+                </p>
+                <ul className="max-h-40 overflow-y-auto">
                   {conflicts.map((path) => (
                     <li key={path}>
                       <code>{path}</code>
                     </li>
                   ))}
                 </ul>
-                <Button
-                  type="button"
-                  disabled={busy || !!message}
-                  onClick={() => void action("send-back")}
-                >
-                  {t.review.ship.sendBack}
-                </Button>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !!message}
+                    onClick={() => void action("send-back")}
+                  >
+                    {t.review.ship.sendBack}
+                  </Button>
+                  {!pullRequest && (
+                    <Button
+                      ref={publishingTrigger}
+                      type="button"
+                      variant="primary"
+                      disabled={busy || !!message}
+                      onClick={() => void action("resolve-conflicts")}
+                    >
+                      <AgentIcon agent={agent} name={name} />
+                      {t.review.ship.resolveConflicts(name)}
+                    </Button>
+                  )}
+                </div>
               </section>
             )}
           </>
@@ -470,7 +538,7 @@ export function ShipActions({
             ))}
           </ul>
         )}
-        {error && (
+        {error && !(conflicts.length > 0 && conflictRefusal) && (
           <p role="alert" className="warning text-attention-foreground">
             {error}
           </p>

@@ -51,25 +51,35 @@ export function reviewRound(
             ? "fixing"
             : "waiting";
   const reason =
-    reReviewPending &&
-    item.nextStart?.state === "failed" &&
-    item.nextStart.lastFailure?.code === "checkpoint-moved"
-      ? "checkpoint-moved"
-      : latest?.kind === "fix" &&
-          latest?.handoff?.unresolved &&
-          hasUnresolvedHandoff(latest.handoff.unresolved)
-        ? "fix-unresolved"
-        : latest?.error?.startsWith("automatic-fix-unrecorded:")
-          ? "automatic-fix-unrecorded"
-          : latest?.kind !== "fix" && latest?.status === "finished" && !report?.findings
-            ? "report-invalid"
-            : findings && item.sendBackReason
-              ? "no-implementation-stage"
-              : undefined;
+    item.conflictMerge && item.conflictMerge.unresolved.length > 0 && latest?.status !== "running"
+      ? "merge-unresolved"
+      : reReviewPending &&
+          item.nextStart?.state === "failed" &&
+          item.nextStart.lastFailure?.code === "checkpoint-moved"
+        ? "checkpoint-moved"
+        : latest?.kind === "fix" &&
+            latest?.handoff?.unresolved &&
+            hasUnresolvedHandoff(latest.handoff.unresolved)
+          ? "fix-unresolved"
+          : latest?.error?.startsWith("automatic-fix-unrecorded:")
+            ? "automatic-fix-unrecorded"
+            : latest?.kind !== "fix" && latest?.status === "finished" && !report?.findings
+              ? "report-invalid"
+              : findings && item.sendBackReason
+                ? "no-implementation-stage"
+                : undefined;
   return {
     phase,
     automatic,
     ...(reason ? { reason } : {}),
+    ...(fix?.cause?.mergeConflicts && phase === "fixing"
+      ? {
+          mergeConflicts: {
+            mainBranch: fix.cause.mergeConflicts.mainBranch,
+            files: fix.cause.mergeConflicts.paths,
+          },
+        }
+      : {}),
     ...(reason === "fix-unresolved" ? { unresolved: latest?.handoff?.unresolved } : {}),
     ...(findings === undefined ? {} : { findings }),
   };

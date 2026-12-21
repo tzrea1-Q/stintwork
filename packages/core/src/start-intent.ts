@@ -15,6 +15,7 @@ export type StartIntent = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
     reReview?: { fixStintId: string };
   };

@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+export {
+  readConflictMerge,
+  readConflictMergeSync,
+  beginConflictMerge,
+  discardConflictMerge,
+} from "./conflict-merge.js";
 import { CoreTextError } from "@stintwork/core";
 export {
   scanRiskyPaths,

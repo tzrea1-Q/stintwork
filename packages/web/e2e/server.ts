@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 process.env.STINTWORK_SKIP_AGENT_DETECTION = "1";
 const { createProjectServer } = await import("../../server/src/index.js");
 const root = await mkdtemp(join(tmpdir(), "stintwork-e2e-"));
+const cacheRoot = await mkdtemp(join(tmpdir(), "stintwork-e2e-cache-"));
+process.env.STINTWORK_AGENT_CACHE = join(cacheRoot, "agents");
 let project: ReturnType<typeof createProjectServer> | undefined;
 let stopping: Promise<void> | undefined;
 
@@ -18,6 +20,7 @@ function stop() {
       await project?.stop();
     } finally {
       await rm(root, { recursive: true, force: true });
+      await rm(cacheRoot, { recursive: true, force: true });
     }
   })();
   return stopping;

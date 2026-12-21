@@ -2,7 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { accessSync, lstatSync, readdirSync } from "node:fs";
+import { accessSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/node-server";
@@ -20,9 +20,11 @@ import {
   planSetup,
   type Stint,
   type StintLogEntry,
+  stageAgent,
   summarizeStint,
   type Warning,
 } from "@stintwork/core";
+import { readConflictMergeSync } from "@stintwork/git";
 import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
@@ -59,7 +61,7 @@ import {
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import { readStartIntent, readWorkItemPermission } from "./next-start.js";
-import { nextStartSettings } from "./next-start-settings.js";
+import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
 import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
 import { createNodeRepoFiles } from "./repo-files.js";
@@ -484,9 +486,60 @@ export function createProjectServer(
         /* Keep the snapshot available if the intent is damaged. */
       }
     }
+    for (const item of snapshot.workItems) {
+      if (!item.worktreePath) continue;
+      try {
+        const dotGit = join(item.worktreePath, ".git");
+        let gitDir = dotGit;
+        try {
+          const link = readFileSync(dotGit, "utf8").trim();
+          if (!link.startsWith("gitdir: ")) continue;
+          gitDir = resolve(item.worktreePath, link.slice(8));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+        }
+        if (!lstatSync(join(gitDir, "MERGE_HEAD"), { throwIfNoEntry: false })) continue;
+        const merge = readConflictMergeSync(item.worktreePath);
+        const recorded =
+          (item.nextStart?.cause.mergeConflicts?.mainCommit === merge?.mainCommit
+            ? item.nextStart?.cause.mergeConflicts
+            : undefined) ??
+          [...sequenceStints]
+            .reverse()
+            .find(
+              (stint) =>
+                stint.workItem === item.slug &&
+                stint.cause?.mergeConflicts?.mainCommit === merge?.mainCommit,
+            )?.cause?.mergeConflicts;
+        if (merge && (recorded?.mainBranch || snapshot.branch))
+          item.conflictMerge = { mainBranch: recorded?.mainBranch ?? snapshot.branch!, ...merge };
+      } catch {
+        /* Keep the rest of the snapshot available. */
+      }
+    }
     readReviewEvidence(project, snapshot);
     snapshot.warnings.push(...project.warnings);
     for (const item of snapshot.workItems) {
+      const stages = snapshot.workflows[item.workflow].stages;
+      const shipIndex = stages.findIndex(
+        (stage) => stage.id === item.stage && stage.gate === "merge",
+      );
+      if (shipIndex >= 0) {
+        const target =
+          stages.slice(0, shipIndex).find((stage) => stage.gate === "evidence") ??
+          stages
+            .slice(0, shipIndex)
+            .reverse()
+            .find((stage) => stage.skill);
+        if (target)
+          item.conflictResolutionAgent =
+            chosenModelAgent(sequenceStints.filter((stint) => stint.workItem === item.slug)) ??
+            stageAgent(item, target.id, [...agentRegistry.values()], snapshot.workflows);
+      }
+      if (item.conflictMerge && item.stage)
+        item.conflictResolutionAgent =
+          chosenModelAgent(sequenceStints.filter((stint) => stint.workItem === item.slug)) ??
+          stageAgent(item, item.stage, [...agentRegistry.values()], snapshot.workflows);
       item.nextStageStart = nextStageChoice(
         item,
         snapshot.workflows,

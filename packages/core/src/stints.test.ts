@@ -1116,3 +1116,30 @@ test("tool timestamps survive replay and live projection", () => {
   expect(live?.events).toMatchObject([{ type: "tool_call", at: entries[1].at }]);
   expect(foldStintLog([started, ...entries])?.events).toEqual(live?.events);
 });
+
+test("merge conflict causes are valid only for fix stints", () => {
+  const cause = {
+    stage: "review",
+    commit: "base",
+    reviewNote: "note",
+    mergeConflicts: { mainBranch: "main", mainCommit: "a".repeat(40), paths: ["file"] },
+  };
+  const entry = { ...started, stint: { ...started.stint, kind: "fix", cause } };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(isStintLogEntry({ ...entry, stint: { ...entry.stint, findingIds: [] } })).toBe(true);
+  expect(isStintLogEntry({ ...entry, stint: { ...entry.stint, findingIds: ["finding"] } })).toBe(
+    false,
+  );
+  for (const mergeConflicts of [
+    { ...cause.mergeConflicts, mainCommit: "bad" },
+    { ...cause.mergeConflicts, paths: [] },
+    { ...cause.mergeConflicts, paths: [""] },
+  ])
+    expect(
+      isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { ...cause, mergeConflicts } } }),
+    ).toBe(false);
+  expect(isStintLogEntry({ ...entry, stint: { ...entry.stint, kind: "review" } })).toBe(false);
+  expect(
+    isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { ...cause, automaticFix: {} } } }),
+  ).toBe(false);
+});
