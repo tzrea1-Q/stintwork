@@ -1,0 +1,10 @@
+title: Parallel ticket rounds
+workflow: feature
+stage: clarify
+intent: "Implement a round of independent tickets in parallel. Each ticket runs
+  in its own stint, worktree and branch, based on the work item branch. A
+  finished ticket merges back into the work item branch, and the next round
+  starts as soon as its tickets' blockers are resolved. Exit: the 10-ticket
+  conversation-timeline graph runs with at most 5 stints at once and merges
+  cleanly or stops clearly on a conflict, and the maintainer accepts the
+  walkthrough."
