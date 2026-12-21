@@ -5,3 +5,5 @@ When a stint ends, whether it finished, was stopped or failed, Stintwork commits
 ## Consequences
 
 Work item branches contain checkpoint commits, which may be squashed when merging. Stintwork needs write access to the worktree's git metadata, and must grant it explicitly to agents whose sandboxes block it (Codex needs the git dir added as a writable root).
+
+[ADR 0040](0040-the-agent-resolves-merge-conflicts-in-review.md) specifies the merge checkpoint and unfinished-merge exception for conflict resolution.

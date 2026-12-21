@@ -332,3 +332,119 @@ test("shipping refusals disable both remote actions", () => {
     "running stint",
   );
 });
+
+test.each(["merge-local", "preview-pr"] as const)(
+  "%s offers conflict resolution with the selected agent",
+  async (action) => {
+    const user = userEvent.setup();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ reason: "Conflicts", conflicts: ["code.txt"] }), {
+          status: 409,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ stage: "review", stageName: "Review", state: "starting" })),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const snapshot = project();
+    snapshot.workItems[0].conflictResolutionAgent = "codex";
+    render(
+      <ShipActions
+        item={snapshot.workItems[0]}
+        mainBranch="main"
+        hasGithubRemote={action !== "merge-local"}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: action === "merge-local" ? "Merge locally" : "Create pull request",
+      }),
+    );
+    const report = await screen.findByRole("region", { name: "Merge conflicts" });
+    expect(within(report).getByText(/agent merges main/)).toBeVisible();
+    await user.click(within(report).getByRole("button", { name: "Resolve with Codex" }));
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/work-items/first/ship/resolve-conflicts",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Conflict resolution started.");
+  },
+);
+
+test("Chinese conflict report names the selected agent", async () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ reason: "冲突", conflicts: ["code.txt"] }), { status: 409 }),
+      ),
+  );
+  const item = project().workItems[0];
+  item.conflictResolutionAgent = "codex";
+  render(
+    <LanguageProvider>
+      <ShipActions item={item} mainBranch="main" hasGithubRemote={false} />
+    </LanguageProvider>,
+  );
+  await userEvent.setup().click(screen.getByRole("button", { name: "本地合并" }));
+  const report = await screen.findByRole("region", { name: "合并冲突" });
+  expect(
+    within(report).getByText(
+      "Agent 会将 main 合入此工作项并解决冲突，随后自动运行检查并复审一次。",
+    ),
+  ).toBeVisible();
+  expect(within(report).getByRole("button", { name: "让 Codex 解决冲突" })).toBeVisible();
+});
+
+test("conflict refusal hides the redundant alert and merge action until reviewed or main commit changes", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            reason: "There are merge conflicts with the main branch.",
+            reasonMessage: { code: "ship.conflicts" },
+            conflicts: ["file"],
+          }),
+          { status: 409 },
+        ),
+    ),
+  );
+  const item = project().workItems[0];
+  const view = render(
+    <ShipActions item={item} mainHead={"a".repeat(40)} mainBranch="main" hasGithubRemote={false} />,
+  );
+  await user.click(screen.getByRole("button", { name: "Merge locally" }));
+  expect(await screen.findByRole("region", { name: "Merge conflicts" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Merge locally" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(
+    <ShipActions item={item} mainHead={"b".repeat(40)} mainBranch="main" hasGithubRemote={false} />,
+  );
+  expect(screen.queryByRole("region", { name: "Merge conflicts" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Merge locally" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Merge locally" }));
+  expect(await screen.findByRole("region", { name: "Merge conflicts" })).toBeVisible();
+  const updated = {
+    ...item,
+    stages: {
+      ...item.stages,
+      review: { approved: { by: "Developer", at: "2026-01-01T00:00:00Z", commit: "c".repeat(40) } },
+    },
+  };
+  view.rerender(
+    <ShipActions
+      item={updated}
+      mainHead={"b".repeat(40)}
+      mainBranch="main"
+      hasGithubRemote={false}
+    />,
+  );
+  expect(screen.queryByRole("region", { name: "Merge conflicts" })).toBeNull();
+});

@@ -1262,3 +1262,30 @@ test("a zero-height timeline remains mounted and inert until space returns", asy
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
+
+test("merge start appears once with expandable files", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const active = {
+    ...recoveryStint("resumed"),
+    kind: "fix" as const,
+    cause: {
+      stage: "do",
+      commit: "base",
+      reviewNote: "review:one",
+      mergeConflicts: { mainBranch: "main", mainCommit: "a".repeat(40), paths: ["code.txt"] },
+    },
+  };
+  const snapshot = recoverySnapshot(active);
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  const button = within(conversation).getByText(/Merging main at aaaaaaa/);
+  expect(within(conversation).getAllByText(/Merging main at aaaaaaa/)).toHaveLength(1);
+  await userEvent.setup().click(button);
+  expect(within(conversation).getByText("code.txt")).toBeVisible();
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});

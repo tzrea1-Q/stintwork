@@ -763,6 +763,20 @@ export const en = {
       confirmPush: "Confirm push and open pull request",
       conflicts: "Merge conflicts",
       sendBack: "Send back",
+      resolveConflicts: (agent: string) => `Resolve with ${agent}`,
+      conflictExplanation: (branch: string) =>
+        `The agent merges ${branch} into this work item, resolves the files, then checks and one review run again.`,
+      conflictContinue: (agent: string) => `Continue with ${agent}`,
+      conflictDiscard: "Discard this merge",
+      conflictDiscardWarning:
+        "The agent's work on the conflicts is lost and the work item returns to its commit from before.",
+      conflictStarted: "Conflict resolution started.",
+      conflictResolved: "All files are resolved, but the stint did not finish.",
+      conflictRemainingCount: (count: number) =>
+        count === 1 ? "1 file still needs resolving" : `${count} files still need resolving`,
+      conflictRemaining: "Files still needing resolution",
+      conflictTimeline: (branch: string, commit: string, count: number) =>
+        `Merging ${branch} at ${commit} · ${count} ${count === 1 ? "conflict" : "conflicts"}`,
       paths: "Uncommitted merge paths",
       shippedAt: (number: number | undefined, commit: string) =>
         `Shipped ${number === undefined ? "locally" : `through pull request #${number}`} at ${commit}.`,
@@ -925,6 +939,8 @@ export const en = {
       reviewing: (agent: string) => `Reviewing · ${agent}`,
       fixing: (count: number, agent: string) =>
         `Fixing ${count} ${count === 1 ? "finding" : "findings"} automatically · ${agent}`,
+      resolvingConflicts: (count: number, branch: string, agent: string) =>
+        `Resolving ${count} ${count === 1 ? "conflict" : "conflicts"} with ${branch} · ${agent}`,
       fixingManual: (count: number, agent: string) =>
         `Fixing ${count} ${count === 1 ? "finding" : "findings"} · ${agent}`,
       checking: "Running checks on the fix",

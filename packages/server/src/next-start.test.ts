@@ -161,3 +161,39 @@ test("manual start supersedes a blocked or failed intent but never an active one
     transitionStartIntent(starting, { type: "superseded", stintId: "manual" }),
   ).toThrow();
 });
+
+test("merge conflict start intent validates its cause and permits no findings", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { readStartIntent, writeStartIntent } = await import("./next-start.js");
+  const root = mkdtempSync(join(tmpdir(), "merge-intent-"));
+  try {
+    const conflict = { mainBranch: "main", mainCommit: "a".repeat(64), paths: ["file"] };
+    const value = {
+      ...intent,
+      kind: "fix" as const,
+      cause: { ...intent.cause, reviewNote: "note", mergeConflicts: conflict },
+    };
+    writeStartIntent(root, value);
+    expect(readStartIntent(root, "first")).toEqual(value);
+    for (const invalid of [
+      { ...value, findingIds: ["finding"] },
+      { ...value, kind: undefined },
+      { ...value, cause: { ...value.cause, mergeConflicts: { ...conflict, paths: [] } } },
+      { ...value, cause: { ...value.cause, mergeConflicts: { ...conflict, mainCommit: "bad" } } },
+      {
+        ...value,
+        cause: {
+          ...value.cause,
+          automaticFix: { reviewStintId: "x", reportCommit: "x", reportDigest: "a".repeat(64) },
+        },
+      },
+    ]) {
+      writeStartIntent(root, invalid);
+      expect(() => readStartIntent(root, "first")).toThrow();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

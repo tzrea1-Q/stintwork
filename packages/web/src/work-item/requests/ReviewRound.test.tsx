@@ -2,8 +2,8 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { en } from "../../i18n/en";
-import { ReviewRound } from "./ReviewRound";
 import type { DrawerState } from "../useDrawerState";
+import { ReviewRound } from "./ReviewRound";
 
 test.each([
   ["reviewing", "Reviewing · Codex"],
@@ -54,4 +54,21 @@ test("a developer-requested fix is not described as automatic", () => {
   } as unknown as DrawerState;
   render(<ReviewRound state={state} />);
   expect(screen.getByText("Fixing 1 finding · Codex")).toBeVisible();
+});
+
+test("shows merge conflict progress with its branch and agent", () => {
+  const state = {
+    t: en,
+    agents: [],
+    item: {
+      reviewRound: {
+        phase: "fixing",
+        automatic: false,
+        mergeConflicts: { mainBranch: "main", files: ["a", "b"] },
+      },
+      activeStint: { agent: "codex" },
+    },
+  } as unknown as DrawerState;
+  render(<ReviewRound state={state} />);
+  expect(screen.getByText("Resolving 2 conflicts with main · Codex")).toBeVisible();
 });

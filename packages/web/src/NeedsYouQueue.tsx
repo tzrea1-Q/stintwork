@@ -335,6 +335,8 @@ export function NeedsYouQueue({
                     switch (request.kind) {
                       case "ship":
                         return t.review.ship.ship;
+                      case "conflict-merge":
+                        return t.review.ship.conflicts;
                       case "restart":
                         return request.stint.status === "preparation-failed"
                           ? t.conversation.nextStart.preparationFailed

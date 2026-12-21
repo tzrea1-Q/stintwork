@@ -14,6 +14,12 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "review.ship.conflictRemainingCount": [[2]],
+  "review.ship.resolveConflicts": [["Codex"]],
+  "review.ship.conflictExplanation": [["main"]],
+  "review.ship.conflictContinue": [["Codex"]],
+  "review.ship.conflictTimeline": [["main", "abc123", 2]],
+  "conversation.reviewRound.resolvingConflicts": [[2, "main", "Codex"]],
   "conversation.permissionPanelTitle": [["Codex"]],
   "conversation.permissionOutside": [["/tmp"]],
   "conversation.visit.created": [[1], [2]],
@@ -45,6 +51,7 @@ const samples: Record<string, unknown[][]> = {
   ],
   "coreText.gate.memoryPending": [[{ count: "1" }], [{ count: "2" }]],
   "coreText.gate.riskyPathsPending": [[{ count: "1" }], [{ count: "2" }]],
+  "coreText.git.mergeUnresolved": [[{ paths: "src/first.ts, src/second.ts" }]],
   "conversation.nextStart.findingCount": [[1], [3]],
   "conversation.replyWaiting": [["Codex"]],
   "conversation.reviewRound.title": [[1], [2]],

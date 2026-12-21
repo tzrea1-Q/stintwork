@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreTextWire,
-  errorText,
-  coreText,
-  gateReadiness,
-  failedChecksApproval,
-  workflowGate,
-  type GateRecord,
-} from "@stintwork/core";
 
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-
-import type { Hono } from "hono";
-import type { ProjectFilesReader } from "./work-item-files.js";
-import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ProjectSnapshot } from "@stintwork/core";
-import { saveWorkItemWorkflow } from "./workflow-writes.js";
-import type { ReviewEvidenceReader } from "./review-evidence.js";
-import { createMemoryProposalReader } from "./memory-proposals.js";
+import {
+  coreText,
+  coreTextWire,
+  errorText,
+  failedChecksApproval,
+  type GateRecord,
+  gateReadiness,
+  workflowGate,
+} from "@stintwork/core";
+import type { Hono } from "hono";
 import { gateClosingSet } from "./close-stage-proposals.js";
+import { conflictState } from "./conflict-state.js";
+import { createMemoryProposalReader } from "./memory-proposals.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
+import type { ReviewEvidenceReader } from "./review-evidence.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
+import { saveWorkItemWorkflow } from "./workflow-writes.js";
 
 const execute = promisify(execFile);
 
@@ -77,6 +77,11 @@ export function addGateRoutes(
         return context.json(
           coreTextWire({ reason: coreText({ code: "server.workItemNotFound" }) }),
           404,
+        );
+      if (action === "approve" && conflictState(project.worktreePaths.get(slug)))
+        return context.json(
+          coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+          409,
         );
       if (item.merged)
         return context.json(coreTextWire({ reason: coreText({ code: "workItem.shipped" }) }), 409);

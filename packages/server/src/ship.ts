@@ -1,62 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreTextWire,
-  createMemoryRepoFiles,
-  errorText,
-  coreText,
-  workflowGate,
-  workflowMerge,
-  workflowPullRequest,
-  pullRequestText,
-  evidenceStale,
-  riskyPathAccepted,
-  readWorkflow,
-  loadWorkflows,
-  type PullRequestPreview,
-  type MergeRecord,
-} from "@stintwork/core";
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import {
+  coreText,
+  coreTextWire,
+  createMemoryRepoFiles,
+  errorText,
+  evidenceStale,
+  loadWorkflows,
+  type MergeRecord,
+  type PullRequestPreview,
+  pullRequestText,
+  readWorkflow,
+  riskyPathAccepted,
+  workflowGate,
+  workflowMerge,
+  workflowPullRequest,
+} from "@stintwork/core";
 
 import {
-  dryRunLocalMerge,
-  mergeLocalWorkItem,
-  LocalMergeRefusal,
-  withRepoLock,
   cleanupMergedWorkItem,
+  dryRunLocalMerge,
+  LocalMergeRefusal,
+  mergeLocalWorkItem,
   updateMainAfterPullRequest,
+  withRepoLock,
 } from "@stintwork/git";
 import type { Hono } from "hono";
-import type { ProjectFilesReader } from "./work-item-files.js";
+import type { GithubBriefSource } from "./brief-preview.js";
+import { conflictState } from "./conflict-state.js";
+import { validateGithubIdentities } from "./github-discovery.js";
+import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
+import { requireCurrentGithubApproval } from "./github-gates.js";
+import { resolveGithubWorkflow } from "./github-snapshot.js";
+import { githubRateLimitCoolingDown, readGithubTickets } from "./github-tickets.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
+import {
+  createPullRequest,
+  fetchPullRequestChecks,
+  fetchPullRequestChecksWithView,
+  findPullRequest,
+  githubRepository,
+  mergePullRequest,
+  pullRequestMergeMethod,
+  readPullRequestChecks,
+  shipGit,
+  viewPullRequest,
+} from "./pull-requests.js";
+import { createNodeRepoFiles } from "./repo-files.js";
 import { type ReviewEvidenceReader, readEvidenceChangedPaths } from "./review-evidence.js";
+import { saveWorkItemReview } from "./review-writes.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 import {
   assertWorkflowUnchanged,
   saveGithubWorkflow,
   saveWorkItemWorkflow,
 } from "./workflow-writes.js";
-import { saveWorkItemReview } from "./review-writes.js";
-import { createNodeRepoFiles } from "./repo-files.js";
-import { resolveProjectSnapshot } from "./project-snapshot.js";
-import { resolveGithubWorkflow } from "./github-snapshot.js";
-import { validateGithubIdentities } from "./github-discovery.js";
-import { requireCurrentGithubApproval } from "./github-gates.js";
-import { githubRateLimitCoolingDown, readGithubTickets } from "./github-tickets.js";
-import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
-import type { GithubBriefSource } from "./brief-preview.js";
-
-import {
-  githubRepository,
-  shipGit,
-  createPullRequest,
-  findPullRequest,
-  fetchPullRequestChecks,
-  fetchPullRequestChecksWithView,
-  readPullRequestChecks,
-  viewPullRequest,
-  mergePullRequest,
-  pullRequestMergeMethod,
-} from "./pull-requests.js";
 
 export function addShipRoutes(
   app: Hono,
@@ -68,11 +68,21 @@ export function addShipRoutes(
   isChecking: (slug: string) => boolean,
   readReviewEvidence?: ReviewEvidenceReader,
   githubSource?: GithubBriefSource,
+  prepareFix?: (details: {
+    slug: string;
+    stage: string;
+    implementation: string;
+    commit: string;
+    noteId: string;
+    findingIds: string[];
+    mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
+  }) => (committed: boolean) => void,
 ) {
   const previews = new Map<string, { preview: PullRequestPreview; expires: number }>();
   for (const action of [
     "merge-local",
     "send-back",
+    "resolve-conflicts",
     "preview-pr",
     "open-pr",
     "pr-checks",
@@ -127,6 +137,8 @@ export function addShipRoutes(
         readReviewEvidence?.(project, snapshot);
         const item = snapshot.workItems.find((item) => item.slug === slug);
         if (!item) throw new LocalMergeRefusal({ code: "server.workItemNotFound" });
+        if (conflictState(project.worktreePaths.get(slug)))
+          throw new LocalMergeRefusal({ code: "ship.mergeInProgress" });
         if (
           snapshot.workflows[item.workflow].stages.find(({ id }) => id === item.stage)?.gate !==
             "merge" &&
@@ -156,6 +168,7 @@ export function addShipRoutes(
           throw new LocalMergeRefusal({ code: "ship.memoryUndecided" });
         if (
           action !== "send-back" &&
+          action !== "resolve-conflicts" &&
           (item.riskyPaths === undefined ||
             item.riskyPaths.some((risk) => !riskyPathAccepted(risk, item.reviewDecisions)))
         )
@@ -200,6 +213,7 @@ export function addShipRoutes(
               !remote ||
               !initial.item.github.bound ||
               (action !== "send-back" &&
+                action !== "resolve-conflicts" &&
                 (!initial.item.github.complete ||
                   initial.item.github.ticketsStale ||
                   remote.detail?.stale ||
@@ -224,7 +238,7 @@ export function addShipRoutes(
               await assertWorkflowUnchanged(root, initial.workflowPath);
             const stages = initial.workflows[initial.item.workflow].stages;
             const priorStages =
-              action === "send-back"
+              action === "send-back" || action === "resolve-conflicts"
                 ? []
                 : stages.slice(
                     0,
@@ -249,6 +263,7 @@ export function addShipRoutes(
             if (
               !valid ||
               (action !== "send-back" &&
+                action !== "resolve-conflicts" &&
                 (githubSource.discoveryFailed() || githubRateLimitCoolingDown(github)))
             )
               throw new LocalMergeRefusal({ code: "gate.identityAmbiguous" });
@@ -634,11 +649,29 @@ export function addShipRoutes(
         return await withRepoLock(root, async () => {
           const { project, item, workflows } = locate();
           if (item.merged) throw new LocalMergeRefusal({ code: "workItem.shipped" });
+          if (action === "resolve-conflicts" && merged)
+            throw new LocalMergeRefusal({ code: "workItem.shipped" });
+          if (action === "resolve-conflicts" && item.pullRequest)
+            throw new LocalMergeRefusal({ code: "ship.prExists" });
+          const worktreePath = project.worktreePaths.get(slug);
+          if (
+            action === "resolve-conflicts" &&
+            worktreePath &&
+            (await shipGit(worktreePath, ["status", "--porcelain", "--untracked-files=all"]))
+          )
+            throw new LocalMergeRefusal({ code: "ship.commitLocal" });
           const report = await dryRunLocalMerge(root, slug);
           if (!report.conflicts.length) throw new LocalMergeRefusal({ code: "ship.noConflicts" });
-          const implementation = workflows[item.workflow].stages.find(
-            (stage) => stage.column === "implement",
-          );
+          const stages = workflows[item.workflow].stages;
+          const shipIndex = stages.findIndex((stage) => stage.id === item.stage);
+          const implementation =
+            action === "resolve-conflicts"
+              ? (stages.slice(0, shipIndex).find((stage) => stage.gate === "evidence") ??
+                stages
+                  .slice(0, shipIndex)
+                  .reverse()
+                  .find((stage) => !!stage.skill))
+              : stages.find((stage) => stage.column === "implement");
           const worktree = project.worktreePaths.get(slug);
           if (!worktree || !implementation)
             throw new LocalMergeRefusal({ code: "ship.implementationUnavailable" });
@@ -655,28 +688,57 @@ export function addShipRoutes(
           const at = new Date().toISOString();
           const record = { by, at, commit: report.headCommit };
           await verifyGithubWrite();
-          const commit = await saveWorkItemReview(worktree, slug, [], undefined, {
-            workflow: workflowGate(
-              item.github
-                ? resolveGithubWorkflow(project, initial.workflowPath, worktree)
-                : project.files.read(initial.workflowPath),
-              item,
-              implementation.id,
-              "reopen",
-              record,
-              workflows,
-            ),
-            workflowPath: initial.workflowPath,
-            note: {
-              id: `review:${randomUUID()}`,
-              at,
-              source: "review",
-              text: `## Merge conflicts\n\nResolve conflicts with ${report.mainBranch} before shipping:\n${report.conflicts.map((path) => `- ${path}`).join("\n")}`,
-            },
-          });
+          const noteId = `review:${randomUUID()}`;
+          const dispatch =
+            action === "resolve-conflicts"
+              ? prepareFix?.({
+                  slug,
+                  stage: implementation.id,
+                  implementation: implementation.id,
+                  commit: report.headCommit,
+                  noteId,
+                  findingIds: [],
+                  mergeConflicts: {
+                    mainBranch: report.mainBranch,
+                    mainCommit: report.mainCommit,
+                    paths: report.conflicts,
+                  },
+                })
+              : undefined;
+          if (action === "resolve-conflicts" && !dispatch) throw new Error("Fix start unavailable");
+          let commit: string;
+          try {
+            commit = await saveWorkItemReview(worktree, slug, [], undefined, {
+              workflow: workflowGate(
+                item.github
+                  ? resolveGithubWorkflow(project, initial.workflowPath, worktree)
+                  : project.files.read(initial.workflowPath),
+                item,
+                implementation.id,
+                "reopen",
+                record,
+                workflows,
+              ),
+              workflowPath: initial.workflowPath,
+              note: {
+                id: noteId,
+                at,
+                source: "review",
+                text: `## Merge conflicts\n\nResolve conflicts with ${report.mainBranch}${action === "resolve-conflicts" ? ` at ${report.mainCommit}` : ""} before shipping:\n${report.conflicts.map((path) => `- ${path}`).join("\n")}`,
+              },
+            });
+          } catch (error) {
+            dispatch?.(false);
+            throw error;
+          }
+          dispatch?.(true);
           refresh();
           return context.json(
-            coreTextWire({ stage: implementation.id, stageName: implementation.name, commit }),
+            coreTextWire(
+              action === "resolve-conflicts"
+                ? { stage: implementation.id, stageName: implementation.name, state: "ready" }
+                : { stage: implementation.id, stageName: implementation.name, commit },
+            ),
           );
         });
       } catch (error) {

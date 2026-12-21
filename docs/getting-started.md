@@ -162,7 +162,9 @@ When the gate is ready, approve Review to advance to Ship. Earlier approved stag
 
 For a first work item, choose **Merge locally** in Ship. No remote or `gh` is needed. Stintwork checks for conflicts and refuses uncommitted worktree changes or overlapping uncommitted changes in the main checkout. Keep the main checkout on its main branch.
 
-If there are conflicts, inspect the listed paths and choose **Send back**. Resolve them through further implementation, then obtain fresh Review evidence and approval before trying again.
+If conflicts are reported before a pull request is open, inspect the listed paths and choose **Resolve with <agent>**. Stintwork starts a merge against the displayed main commit and opens a fix stint in Review. The agent resolves the files; when the handoff has no Unresolved items, its checkpoint completes the merge, checks run and one re-review follows. Approve Review and try **Merge locally** again. **Send back** remains available if you prefer to return to implementation.
+
+If the stint stops or leaves conflict markers or Unresolved items, the merge stays in the worktree. Use **Continue with <agent>** to resume, or **Discard this merge** to return to the pre-merge commit and lose the conflict-resolution work. Ignored files and nested repositories are preserved. Gate approvals and shipping wait until the merge is complete or discarded. If main moves again, Ship checks for new conflicts. Pull requests that are already open keep **Send back**.
 
 On success, Stintwork merges the work item's branch, records the merge and removes its worktree and branch. The board shows **Shipped** with the merge commit. Stint history and recorded evidence remain available. If recording or cleanup fails, read the error; a merge may already have happened, so do not assume the change is unmerged.
 

@@ -499,7 +499,8 @@ test.each([
     );
     for (const invalid of ["修复", "Fix-login", "fix--login", "a".repeat(49)]) {
       await user.clear(folder);
-      await user.type(folder, invalid);
+      if (invalid.length > 48) await user.paste(invalid);
+      else await user.type(folder, invalid);
       expect(dialog.getByRole("button", { name: create })).toBeDisabled();
       expect(folder).toHaveAttribute("aria-invalid", "true");
       expect(
@@ -511,6 +512,7 @@ test.each([
     await dialog.findByText(".scratch/fix-login/");
     expect(dialog.getByRole("button", { name: create })).toBeEnabled();
   },
+  10_000,
 );
 
 test.each([

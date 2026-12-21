@@ -72,6 +72,7 @@ export function Footer({
   const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
     showStageAction &&
+    !item.conflictMerge &&
     !restart &&
     !(conversation && stage?.gate === "merge") &&
     !(conversation && item.reviewRound?.reason === "report-invalid") &&
@@ -82,7 +83,7 @@ export function Footer({
   const startCard = showStartCard({
     conversation,
     active: !!item.activeStint,
-    start: !!(stageAction || nextTicket),
+    start: !item.conflictMerge && !!(stageAction || nextTicket),
     requests: !!requestsPending,
     starting,
     message: !!(gateAction.message || gateAction.error),
@@ -114,7 +115,7 @@ export function Footer({
           />
         </section>
       )}
-      {nextTicket && !restart && item.sequence?.state !== "paused" && (
+      {nextTicket && !item.conflictMerge && !restart && item.sequence?.state !== "paused" && (
         <div
           className={
             startPrimary && !requestsPending
@@ -138,7 +139,7 @@ export function Footer({
           />
         </div>
       )}
-      {!conversation && approvePrimary && stage && (
+      {!conversation && !item.conflictMerge && approvePrimary && stage && (
         <Button
           variant="primary"
           size="sm"
@@ -156,7 +157,7 @@ export function Footer({
       )}
       {item.worktreePath && (
         <Button
-          variant={reviewPrimary ? "primary" : "secondary"}
+          variant={reviewPrimary && !item.conflictMerge ? "primary" : "secondary"}
           size="sm"
           onClick={() => setReviewOpen(true)}
         >
