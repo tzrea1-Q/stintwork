@@ -1,22 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { ProjectSnapshot } from "@stintwork/core";
-import { createCheckpoint, ensureWorktree } from "@stintwork/git";
-import { createAgentRegistry } from "../../agents/src/index.js";
-import { createFakeAgentLauncher, fakeAgentProfiles } from "../../agents/src/testing.js";
-import { createProjectServer } from "../../server/src/index.js";
+import { sourceNodeArgs } from "../../agents/src/source-node-args";
 import { en } from "../src/i18n/en";
+
+type Fixture = { url: string; root: string; worktree: string; main: string };
+async function ready(
+  child: ChildProcessWithoutNullStreams,
+  errors: () => string,
+): Promise<Fixture> {
+  return new Promise((resolve, reject) => {
+    let pending = "";
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      reject(new Error(`Conflict server exited before ready (${code ?? signal}): ${errors()}`));
+    child.once("close", onExit);
+    child.once("error", reject);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      pending += chunk;
+      let newline = pending.indexOf("\n");
+      while (newline >= 0) {
+        const line = pending.slice(0, newline);
+        pending = pending.slice(newline + 1);
+        try {
+          const value: unknown = JSON.parse(line);
+          if (
+            value &&
+            typeof value === "object" &&
+            ["url", "root", "worktree", "main"].every(
+              (key) => typeof (value as Record<string, unknown>)[key] === "string",
+            )
+          ) {
+            child.removeListener("close", onExit);
+            resolve(value as Fixture);
+            return;
+          }
+        } catch {
+          /* Ignore non-JSON diagnostic lines. */
+        }
+        newline = pending.indexOf("\n");
+      }
+    });
+  });
+}
+async function stop(child: ChildProcessWithoutNullStreams) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  try {
+    await exited;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 test("resolve two conflicts through a real server and ship", async ({ page }) => {
   test.setTimeout(60_000);
-  const parent = await mkdtemp(join(tmpdir(), "stintwork-conflict-flow-"));
-  const root = join(parent, "project");
-  let project: ReturnType<typeof createProjectServer> | undefined;
+  const child = spawn(
+    process.execPath,
+    sourceNodeArgs(fileURLToPath(new URL("./support/conflict-flow-server.ts", import.meta.url))),
+    { stdio: "pipe" },
+  );
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, {
       cwd,
@@ -24,89 +77,8 @@ test("resolve two conflicts through a real server and ship", async ({ page }) =>
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     }).trim();
-  const write = async (base: string, path: string, value: string) => {
-    await mkdir(dirname(join(base, path)), { recursive: true });
-    await writeFile(join(base, path), value);
-  };
   try {
-    git(parent, "init", "-q", "--initial-branch=main", root);
-    git(root, "config", "user.name", "Browser fixture");
-    git(root, "config", "user.email", "e2e@example.invalid");
-    for (const [path, text] of Object.entries({
-      "AGENTS.md": "Conventions\n",
-      "GLOSSARY.md": "Glossary\n",
-      ".gitignore": ".stintwork/local/\n",
-      ".stintwork/config": "checks:\n  - name: Test\n    command: node check.cjs\n",
-      "check.cjs": "console.log('passed')\n",
-      ".scratch/first/spec.md": "# First\nResolve both sides.",
-      ".scratch/first/issues/01-first.md": "# Ticket\nStatus: resolved\nBlocked by: none\n",
-      ".scratch/first/workflow.yaml": "workflow: feature\nstage: ship\n",
-      "one.txt": "base one\n",
-      "two.txt": "base two\n",
-    }))
-      await write(root, path, text);
-    git(root, "add", ".");
-    git(root, "commit", "-qm", "base");
-    const worktree = await ensureWorktree(root, "first");
-    await write(worktree.path, "one.txt", "work one\n");
-    await write(worktree.path, "two.txt", "work two\n");
-    git(worktree.path, "add", "one.txt", "two.txt");
-    git(worktree.path, "commit", "-qm", "work");
-    const workCommit = git(worktree.path, "rev-parse", "HEAD");
-    await write(
-      worktree.path,
-      ".scratch/first/workflow.yaml",
-      `workflow: feature\nstage: ship\nstages:\n  implement:\n    approved: {by: Developer, at: '2020-01-01T00:00:00Z', commit: ${workCommit}}\n`,
-    );
-    await createCheckpoint(worktree.path, {
-      id: "fixture",
-      workItem: "first",
-      ticket: null,
-      status: "finished",
-    });
-    await write(root, "one.txt", "main one\n");
-    await write(root, "two.txt", "main two\n");
-    git(root, "add", "one.txt", "two.txt");
-    git(root, "commit", "-qm", "main");
-    const main = git(root, "rev-parse", "HEAD");
-    const handoff =
-      "## Where I stopped\nFinished.\n## Unresolved\nNone\n## Suggested next\nReview.";
-    const first = createFakeAgentLauncher(
-      [{ type: "write", path: "one.txt", content: "work one + main one\n" }],
-      [],
-      { afterTurnRequests: [[{ type: "message", text: handoff }]] },
-    );
-    const second = createFakeAgentLauncher(
-      [
-        { type: "expect-prompt", includes: "two.txt" },
-        { type: "write", path: "two.txt", content: "work two + main two\n" },
-      ],
-      [],
-      { afterTurnRequests: [[{ type: "message", text: handoff }]] },
-    );
-    const review = createFakeAgentLauncher([], [], {
-      afterTurnRequests: [
-        [{ type: "message", text: handoff }],
-        [{ type: "message", text: "No findings" }],
-      ],
-    });
-    let launches = 0;
-    project = createProjectServer(root, undefined, {
-      agentRegistry: createAgentRegistry([
-        { ...fakeAgentProfiles.codex, launch: createFakeAgentLauncher([]) },
-      ]),
-      launchAgent: (options) =>
-        ++launches === 1 ? first(options) : launches === 2 ? second(options) : review(options),
-      handoffTimeoutMs: 3000,
-      modelCatalogPath: join(parent, "model-catalog.json"),
-      sourceConfirmationDirectory: join(parent, "confirmations"),
-    });
-    const server = await project.start();
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Expected local server port");
-    const url = `http://127.0.0.1:${address.port}`;
+    const { url, root, worktree, main } = await ready(child, () => stderr);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
       localStorage.setItem("stintwork.language", "en");
@@ -142,9 +114,7 @@ test("resolve two conflicts through a real server and ship", async ({ page }) =>
     const item = (await snapshot()).workItems[0];
     const fix = item.stints.find((s) => s.kind === "fix" && s.status === "finished");
     if (!fix?.checkpointCommit) throw new Error("Expected a merge checkpoint");
-    const parents = git(worktree.path, "show", "-s", "--format=%P", fix.checkpointCommit).split(
-      " ",
-    );
+    const parents = git(worktree, "show", "-s", "--format=%P", fix.checkpointCommit).split(" ");
     expect(parents).toHaveLength(2);
     expect(parents[1]).toBe(main);
     expect(item.checks?.some((check) => check.status === "passed")).toBe(true);
@@ -160,7 +130,6 @@ test("resolve two conflicts through a real server and ship", async ({ page }) =>
     expect(git(root, "show", "HEAD:one.txt")).toBe("work one + main one");
     expect(git(root, "show", "HEAD:two.txt")).toBe("work two + main two");
   } finally {
-    await project?.stop();
-    await rm(parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await stop(child);
   }
 });
