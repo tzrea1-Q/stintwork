@@ -1,0 +1,13 @@
+decisions:
+  - id: memory-proposal:["4c408e54-3d49-4b33-a8f5-37104a745782","GLOSSARY.md"]
+    status: accepted
+    reason: ""
+    kind: memory-proposal
+    by: tzrea1-Q
+    at: 2026-12-21T09:21:14.351Z
+  - id: memory-proposal:["4c408e54-3d49-4b33-a8f5-37104a745782","docs/adr/0041-parallel-ticket-rounds.md"]
+    status: accepted
+    reason: ""
+    kind: memory-proposal
+    by: tzrea1-Q
+    at: 2026-12-21T09:21:14.351Z
