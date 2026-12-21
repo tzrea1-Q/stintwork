@@ -7,8 +7,8 @@ import {
   compileBrief,
   createMemoryRepoFiles,
   indexProject,
-  stageCloseInstruction,
   stageAgent,
+  stageCloseInstruction,
 } from "./index.js";
 
 test("brief availability keeps English and typed blockers in one message", () => {
@@ -196,6 +196,16 @@ test("GitHub review and planning briefs respect stage ownership", () => {
   expect(review).toContain(
     "- Do not change GitHub issues; findings are requested after the handoff.",
   );
+
+  for (const stage of builtInWorkflows.feature.stages.filter(
+    (entry) => entry.gate === "spec" || entry.gate === "tickets",
+  )) {
+    const prompt = compileBrief({ ...base, stage }).prompt;
+    expect(prompt).not.toContain("This approval gate replaces any confirmation in the skill");
+    if (stage.gate === "tickets")
+      expect(prompt).toContain("Ask the developer before creating issues");
+    else expect(prompt).toContain("Ask the developer before publishing the spec");
+  }
 
   const ticketReview = compileBrief({
     ...base,
@@ -583,4 +593,17 @@ test("question stages request structured choices without preselecting", () => {
     expect(brief.prompt).toContain("mark one as recommended; do not preselect an answer");
   }
   expect(compileBrief(input()).questions).toBeUndefined();
+});
+
+test("local spec and tickets briefs replace skill confirmation", () => {
+  for (const gate of ["spec", "tickets"] as const) {
+    const stage = builtInWorkflows.feature.stages.find((entry) => entry.gate === gate);
+    if (!stage) throw new Error(`Missing ${gate} stage`);
+    const prompt = compileBrief({ ...input(), stage, ticket: null }).prompt;
+    expect(prompt).toContain("This approval gate replaces any confirmation in the skill");
+    expect(prompt).toContain("include what they need to decide in your message");
+  }
+  expect(compileBrief(input()).prompt).not.toContain(
+    "This approval gate replaces any confirmation in the skill",
+  );
 });

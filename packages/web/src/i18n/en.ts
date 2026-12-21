@@ -1007,6 +1007,13 @@ export const en = {
       fallback: (remembered: string, selected: string) =>
         `Remembered model ${remembered} is unavailable; using ${selected}.`,
     },
+    gateOutput: {
+      blockedBy: (ids: string) => `Blocked by ${ids}`,
+      canStart: "Can start now",
+      summary: (total: number, ready: number) =>
+        `${total} ${total === 1 ? "ticket" : "tickets"} · ${ready} can start now`,
+      viewSpec: "View full spec",
+    },
     closeStage: {
       individualDecisions: "You can also decide them one by one in Review.",
       approveAll: (stage: string) => `Approve all and enter ${stage}`,

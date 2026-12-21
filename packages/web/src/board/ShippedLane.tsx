@@ -3,7 +3,6 @@ import type { ProjectSnapshot } from "@stintwork/core";
 import { CheckCheck } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useLanguage } from "../i18n/language";
-import { Button } from "../ui/Button";
 import { Disclosure } from "../ui/Disclosure";
 import { WorkItemCard } from "../WorkItemCard";
 export function ShippedLane({
@@ -66,28 +65,23 @@ export function ShippedLane({
               <h3 className="mt-3 text-xs">{t.board.milestoneShipped}</h3>
               <div className="auxiliary-items mt-3 grid gap-3">
                 {filteredMilestoneShipped.map((item, index) => (
-                  <div key={item.slug}>
-                    <WorkItemCard
-                      showWorkflow={showWorkflow}
-                      workflow={snapshot.workflows[item.workflow]}
-                      item={item}
-                      index={index}
-                      agents={snapshot.agents}
-                      selected={openSlug === item.slug}
-                      attentionItems={snapshot.attentionItems.filter(
-                        (entry) => entry.workItem === item.slug,
-                      )}
-                      attentionCount={
-                        snapshot.attentionItems.filter((entry) => entry.workItem === item.slug)
-                          .length
-                      }
-                      milestone={snapshot.milestones.find((entry) => entry.id === item.milestone)}
-                      onOpen={openWorkItem}
-                    />
-                    <Button variant="link" type="button" onClick={() => openWorkItem(item.slug)}>
-                      {t.markShipped.mark}
-                    </Button>
-                  </div>
+                  <WorkItemCard
+                    key={item.slug}
+                    showWorkflow={showWorkflow}
+                    workflow={snapshot.workflows[item.workflow]}
+                    item={item}
+                    index={index}
+                    agents={snapshot.agents}
+                    selected={openSlug === item.slug}
+                    attentionItems={snapshot.attentionItems.filter(
+                      (entry) => entry.workItem === item.slug,
+                    )}
+                    attentionCount={
+                      snapshot.attentionItems.filter((entry) => entry.workItem === item.slug).length
+                    }
+                    milestone={snapshot.milestones.find((entry) => entry.id === item.milestone)}
+                    onOpen={openWorkItem}
+                  />
                 ))}
               </div>
             </section>

@@ -391,53 +391,54 @@ export function RequestArea({
   const context = active
     ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
     : undefined;
-  const pager = requests.length ? (
-    <span className="flex shrink-0 items-center justify-end">
-      <span className="flex items-center gap-1">
-        {requests.length > 1 && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="xs"
-                  className="w-6 px-0"
-                  variant="ghost"
-                  aria-label={t.conversation.previousRequest}
-                  disabled={index === 0}
-                  onClick={() => select(requests[index - 1].id)}
-                >
-                  <ChevronLeft aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
-        <span role="status" aria-live="polite" aria-label={count} aria-atomic="true">
-          {count}
+  const pager =
+    requests.length > 1 ? (
+      <span className="flex shrink-0 items-center justify-end">
+        <span className="flex items-center gap-1">
+          {requests.length > 1 && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="xs"
+                    className="w-6 px-0"
+                    variant="ghost"
+                    aria-label={t.conversation.previousRequest}
+                    disabled={index === 0}
+                    onClick={() => select(requests[index - 1].id)}
+                  >
+                    <ChevronLeft aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t.conversation.previousRequest}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+          <span role="status" aria-live="polite" aria-label={count} aria-atomic="true">
+            {count}
+          </span>
+          {requests.length > 1 && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="xs"
+                    className="w-6 px-0"
+                    variant="ghost"
+                    aria-label={t.conversation.nextRequest}
+                    disabled={index === requests.length - 1}
+                    onClick={() => select(requests[index + 1].id)}
+                  >
+                    <ChevronRight aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
         </span>
-        {requests.length > 1 && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="xs"
-                  className="w-6 px-0"
-                  variant="ghost"
-                  aria-label={t.conversation.nextRequest}
-                  disabled={index === requests.length - 1}
-                  onClick={() => select(requests[index + 1].id)}
-                >
-                  <ChevronRight aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t.conversation.nextRequest}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
       </span>
-    </span>
-  ) : null;
+    ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <section
@@ -758,7 +759,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                 state={state}
                 stint={active}
                 pager={pager}
-                onApprove={() => closeRequest && setSelected(closeRequest.id)}
+                onApprove={closeRequest ? () => setSelected(closeRequest.id) : undefined}
               />
             </ComposerBanner.Root>
           </ComposerBanner.Attachment>
@@ -772,7 +773,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
             recoveryBlocked={item.recoveryCleanupBlocked}
             agent={agentName(active.agent, state.agents)}
             agents={state.agents}
-            attention={replyVisible}
+            attention={replyVisible || (current?.kind === "close-stage" && !!active.waiting)}
             onOptimisticReply={(reply, rejected) => {
               if (current?.kind === "reply") {
                 const id = current.id;

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { StagedWorkItem } from "./stages.js";
-import type { RepoFiles, Ticket, WorkItem } from "./work-items.js";
-import { builtInWorkflows, type WorkflowStage, type WorkflowDefinitions } from "./workflows.js";
+
+import { type CoreText, coreText } from "./core-text.js";
 import type { DeveloperNote } from "./developer-notes.js";
 import type { PermissionLevel } from "./permission-levels.js";
-import { coreText, type CoreText } from "./core-text.js";
+import type { StagedWorkItem } from "./stages.js";
+import type { RepoFiles, Ticket, WorkItem } from "./work-items.js";
+import { builtInWorkflows, type WorkflowDefinitions, type WorkflowStage } from "./workflows.js";
 
 export type BriefPointer = { path: string; reason: CoreText };
 export type BriefHandoff = {
@@ -18,8 +19,11 @@ export type Language = "en" | "zh-CN";
 export function languageInstruction(language: Language = "en") {
   return `Write to the developer in ${language === "zh-CN" ? "Simplified Chinese" : "English"}. Code, identifiers, commit messages and repository documents follow project conventions.`;
 }
-export const stageCloseInstruction =
-  "For a stage with a developer approval gate, the developer closes the stage using Stintwork's approval card. Never tell the developer to click buttons or name Stintwork controls. During a work or reply turn, when you believe the stage's work is done, say so in one sentence and stop. When asked for a handoff, follow the handoff format. Unresolved means questions the developer must answer before the next stage; leave it empty if there are none. Progress notes such as awaiting approval do not belong there.";
+export const gateOutputInstruction =
+  "This approval gate replaces any confirmation in the skill. Write the output now; the developer reads it at the gate and replies with changes.";
+export const waitingMessageInstruction =
+  "When you wait for the developer, include what they need to decide in your message, such as the full proposed list, not just a count or summary.";
+export const stageCloseInstruction = `${waitingMessageInstruction} For a stage with a developer approval gate, the developer closes the stage using Stintwork's approval card. Never tell the developer to click buttons or name Stintwork controls. During a work or reply turn, when you believe the stage's work is done, say so in one sentence and stop. When asked for a handoff, follow the handoff format. Unresolved means questions the developer must answer before the next stage; leave it empty if there are none. Progress notes such as awaiting approval do not belong there.`;
 export type Brief = {
   language?: Language;
   questions?: boolean;
@@ -187,11 +191,13 @@ export function compileBrief({
           : `- Work in the work item worktree on branch stintwork/${workItem.slug}.`,
         ...(stage.gate === "spec"
           ? [
+              "- Ask the developer before publishing the spec to the parent issue.",
               "- Publish the spec to the parent issue body through the configured tracker skill and gh.",
             ]
           : []),
         ...(stage.gate === "tickets"
           ? [
+              "- Ask the developer before creating issues.",
               "- Publish tickets as direct sub-issues through the configured tracker skill and gh.",
               "- Native blocked-by relationships are authoritative. Any text must be `Blocked by: #N, #N`, a `## Blocked by` section containing only `#N` lines (or a bare `- #N` list), or exactly `None`, with nothing else in the section.",
             ]
@@ -332,6 +338,7 @@ export function compileBrief({
           "When asking the developer a question, use your structured question tool. Give options and mark one as recommended; do not preselect an answer.",
         ]
       : []),
+    ...(["spec", "tickets"].includes(stage.gate ?? "") ? [gateOutputInstruction] : []),
     stageCloseInstruction,
     languageInstruction(language),
   ].join("\n\n");

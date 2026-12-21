@@ -31,10 +31,11 @@ function setup() {
 }
 test("shows the waiting message without another reply field", () => {
   const { state, stint } = setup();
-  render(<ReplyPanel state={state} stint={stint} onApprove={() => {}} />);
+  render(<ReplyPanel state={state} stint={stint} />);
   expect(screen.getByText(/No tickets yet/)).toBeVisible();
   expect(screen.getByText("“Is this right?”")).toBeVisible();
   expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
 });
 
 test("More exposes approval and preserves focus in another text field", async () => {

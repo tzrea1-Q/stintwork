@@ -111,7 +111,9 @@ export function developerRequests(
     active?.stage === item.stage &&
     requests.length === 0 &&
     unmetStageConditions(gate).length > 0;
-  if (earlyReply && reply) requests.push(reply);
+  const exclusive = !!reply && stage?.gate !== "evidence";
+  const blocking = unmetStageConditions(gate).filter((condition) => condition.id !== "memory");
+  if (earlyReply && reply && !exclusive) requests.push(reply);
   const stageStints = gateStints(item, workflows);
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
@@ -180,14 +182,18 @@ export function developerRequests(
     !!item.stage &&
     (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
     (item.hasCloseStageProgress ||
-      (requests.some((request) => request.kind === "reply") &&
+      (((exclusive && !!reply) || requests.some((request) => request.kind === "reply")) &&
         stage?.gate !== "merge" &&
         gate.nextStage) ||
       (stage &&
         stage.gate !== "merge" &&
         gate.nextStage &&
         (finishedTickets || closableStageStint || (!active && stage.skill === null))));
-  if (close)
+  // A sequence waits because its ticket is not done, whatever the gate's own conditions say.
+  const sequenceWaits = item.sequence?.state === "waiting";
+  const showClose = close && !(exclusive && (blocking.length > 0 || sequenceWaits));
+  if (exclusive && reply && !showClose) requests.push(reply);
+  if (showClose)
     requests.push({
       kind: "close-stage",
       id: `gate-ready:${JSON.stringify([item.slug, item.stage])}`,
@@ -216,8 +222,8 @@ export function developerRequests(
         });
     }
   }
-  if (reply && !earlyReply) requests.push(reply);
-  const covered = (stintId: string) => close && stageStints.some(({ id }) => id === stintId);
+  if (reply && !exclusive && !earlyReply) requests.push(reply);
+  const covered = (stintId: string) => showClose && stageStints.some(({ id }) => id === stintId);
   for (const handoff of attentionItems) {
     if (
       handoff.kind === "handoff-unresolved" &&

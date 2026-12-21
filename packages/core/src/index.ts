@@ -62,9 +62,11 @@ export {
   briefAvailability,
   compileBrief,
   formatBlockers,
+  gateOutputInstruction,
   type Language,
   languageInstruction,
   stageCloseInstruction,
+  waitingMessageInstruction,
 } from "./brief.js";
 export { bundledWorkflowYaml as builtInWorkflowYaml } from "./bundled-workflows.js";
 export {
@@ -103,6 +105,7 @@ export {
   workflowGate,
 } from "./gates.js";
 export { unifiedLineDiff } from "./line-diff.js";
+export { markdownBody, markdownSection, plainParagraph } from "./markdown-sections.js";
 export {
   deriveMemoryProposals,
   isProjectMemoryPath,
@@ -195,6 +198,7 @@ export {
   indexStints,
   isBriefHandoff,
   isCheckpointWarnings,
+  isMergeConflicts,
   isStintEvent,
   isStintLogEntry,
   mergeStintEvent,
@@ -242,5 +246,3 @@ export {
   type WorkflowIndex,
   type WorkflowStage,
 } from "./workflows.js";
-
-export { isMergeConflicts } from "./stints.js";

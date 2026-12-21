@@ -561,10 +561,10 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   const row = document.querySelector<HTMLElement>("[data-permission-id]");
   if (!row) throw new Error("Missing permission row");
   expect(within(area).getByRole("button", { name: "Next request" })).toBeEnabled();
-  expect(within(area).getByRole("status", { name: /1.*3/ })).toBeVisible();
+  expect(within(area).getByRole("status", { name: /1.*2/ })).toBeVisible();
   expect(within(area).getByRole("button", { name: "Previous request" })).toBeDisabled();
   await user.click(within(area).getByRole("button", { name: "Next request" }));
-  expect(within(area).getByRole("status", { name: /2.*3/ })).toBeVisible();
+  expect(within(area).getByRole("status", { name: /2.*2/ })).toBeVisible();
   expect(await within(area).findByText("Could not load stage requirements.")).toBeVisible();
   await user.click(within(area).getByRole("button", { name: "Previous request" }));
   const panel = document.querySelector<HTMLElement>("[data-permission-panel]");
@@ -579,7 +579,7 @@ test("navigates requests and keeps a failed permission actionable", async () => 
   window.history.replaceState(null, "", "/");
 });
 
-test("Needs you opens the selected reply with a permission ahead of it", async () => {
+test("Needs you opens the selected gate with a permission ahead of it", async () => {
   const request = recoveryPermission("live");
   const stint = {
     ...recoveryStint("resumed"),
@@ -592,18 +592,18 @@ test("Needs you opens the selected reply with a permission ahead of it", async (
   const view = render(<Board snapshot={snapshot} />);
   await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const queue = screen.getByRole("dialog", { name: /Needs you/ });
-  expect(within(queue).getAllByRole("article")).toHaveLength(snapshot.attentionItems.length + 2);
-  const waiting = within(queue).getByRole("heading", { name: "Codex is waiting for you" });
+  expect(within(queue).getAllByRole("article")).toHaveLength(snapshot.attentionItems.length + 1);
+  const waiting = within(queue).getByRole("heading", { name: "Approve and move to Review" });
   expect(waiting).toBeVisible();
   expect(within(queue).queryByText("Finish stint")).toBeNull();
   const waitingItem = waiting.closest("article");
   if (!waitingItem) throw new Error("Missing waiting item");
   await user.click(within(waitingItem).getByRole("button", { name: /Recovery/ }));
   const area = await screen.findByRole("region", { name: "Requests" });
-  expect(screen.getByText(/Codex is waiting for your reply/)).toBeVisible();
-  expect(screen.getByText("Request 3 of 3")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Approve and move to Review" })).toBeVisible();
+  expect(screen.getByText("Request 2 of 2")).toBeVisible();
   expect(within(area).queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toBeVisible();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -659,12 +659,12 @@ test("opening a request returns an already open work item to its conversation", 
   await user.click(screen.getByRole("button", { name: /^Needs you/ }));
   const queue = screen.getByRole("dialog", { name: /^Needs you/ });
   const waiting = within(queue)
-    .getByRole("heading", { name: "Codex is waiting for you" })
+    .getByRole("heading", { name: "Approve and move to Review" })
     .closest("article");
   if (!waiting) throw new Error("Missing waiting request");
   await user.click(within(waiting).getByRole("button", { name: /Recovery/ }));
   expect(await screen.findByRole("region", { name: "Conversation" })).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "Reply to the agent" })).not.toHaveFocus();
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
@@ -1055,7 +1055,7 @@ test("a question takes priority and switches to the gate without submitting", as
   expect(actions).toContainElement(
     await screen.findByRole("button", { name: "Approve and move to Spec" }),
   );
-  expect(actions).toHaveTextContent("Request 2 of 3");
+  expect(actions).toHaveTextContent("Request 2 of 2");
   expect(question).not.toBeInTheDocument();
   view.unmount();
   window.history.replaceState(null, "", "/");
@@ -1232,7 +1232,7 @@ test("non-plan permissions are in the request dock", () => {
   );
   const area = screen.getByRole("region", { name: "Requests" });
   expect(within(area).getByRole("button", { name: "Approve" })).toBeVisible();
-  expect(within(area).getByRole("status", { name: "Request 1 of 1" })).toBeVisible();
+  expect(within(area).queryByRole("status", { name: "Request 1 of 1" })).toBeNull();
   expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
   view.unmount();
   window.history.replaceState(null, "", "/");

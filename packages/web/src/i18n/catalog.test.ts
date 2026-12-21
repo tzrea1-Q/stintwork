@@ -31,6 +31,8 @@ const samples: Record<string, unknown[][]> = {
   "review.findings.sendBack": [["Finding"]],
   "review.checks.exited": [["7"]],
   "review.checks.fullOutput": [["Test"]],
+  "conversation.gateOutput.blockedBy": [["01"], ["01, 02"]],
+  "conversation.gateOutput.summary": [[12, 3]],
   "conversation.closeStage.decisions": [
     [1, 1],
     [2, 0],
