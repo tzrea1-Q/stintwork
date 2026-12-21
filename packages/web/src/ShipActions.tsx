@@ -201,9 +201,9 @@ export function ShipActions({
           <GitMerge />
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-1">
-          <span className="text-base font-semibold">
+          <h3 className="text-base font-semibold">
             {item.merged ? t.review.ship.shipped : t.review.ship.ship}
-          </span>
+          </h3>
           {!item.merged && (
             <span>
               {t.review.findings.reviewedCommit}
