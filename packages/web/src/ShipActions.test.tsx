@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Board } from "./Board";
 import { GateView } from "./GateView";
+import { en } from "./i18n/en";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
 import { ShipActions } from "./ShipActions";
 import { TopBar } from "./TopBar";
@@ -64,7 +65,7 @@ test.each(["ship.running", "ship.future"])(
     render(
       <LanguageProvider>
         <TopBar snapshot={project()} onOpenPalette={() => {}} onOpenNeedsYou={() => {}} />
-        <ShipActions item={project().workItems[0]} />
+        <ShipActions hasGithubRemote={false} item={project().workItems[0]} />
       </LanguageProvider>,
     );
     const user = userEvent.setup();
@@ -88,7 +89,7 @@ test("Merge locally sends a Ship action and reports the recorded commit", async 
       ),
     );
   vi.stubGlobal("fetch", fetch);
-  render(<ShipActions item={project().workItems[0]} />);
+  render(<ShipActions hasGithubRemote={false} item={project().workItems[0]} />);
   await user.click(screen.getByRole("button", { name: "Merge locally" }));
   expect(fetch).toHaveBeenCalledWith(
     "/api/work-items/first/ship/merge-local",
@@ -102,7 +103,6 @@ test("Merge locally sends a Ship action and reports the recorded commit", async 
     `Shipped locally at ${"a".repeat(40)}`,
   );
   expect(screen.getByRole("button", { name: "Merge locally" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Open pull request" })).toBeDisabled();
 });
 
 test("the dry-run conflict report lists paths and Send back reopens implementation", async () => {
@@ -122,7 +122,7 @@ test("the dry-run conflict report lists paths and Send back reopens implementati
       new Response(JSON.stringify({ stage: "implement", stageName: "Implement" })),
     );
   vi.stubGlobal("fetch", fetch);
-  render(<ShipActions item={project().workItems[0]} />);
+  render(<ShipActions hasGithubRemote={false} item={project().workItems[0]} />);
   await user.click(screen.getByRole("button", { name: "Merge locally" }));
   const report = await screen.findByRole("region", { name: "Merge conflicts" });
   expect(
@@ -153,7 +153,7 @@ test.each([
         new Response(JSON.stringify({ reason, paths: ["code.txt"] }), { status: 409 }),
       ),
   );
-  render(<ShipActions item={project().workItems[0]} />);
+  render(<ShipActions hasGithubRemote={false} item={project().workItems[0]} />);
   await user.click(screen.getByRole("button", { name: "Merge locally" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(reason);
   expect(screen.getByRole("list", { name: "Uncommitted merge paths" })).toHaveTextContent(
@@ -182,7 +182,7 @@ test("known blockers disable merging with actionable reasons", () => {
       checkpointCommit: "head",
     },
   ];
-  render(<ShipActions item={item} />);
+  render(<ShipActions hasGithubRemote={false} item={item} />);
   expect(screen.getByRole("button", { name: "Merge locally" })).toBeDisabled();
   const reasons = screen.getByRole("list", { name: "Shipping refusals" });
   expect(reasons).toHaveTextContent("Finish or stop the running stint");
@@ -252,7 +252,10 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
   shippedBoard.unmount();
   render(<WorkItemDrawer item={item} onClose={() => {}} />);
   expect(screen.getByRole("region", { name: "Ship actions" })).toHaveTextContent("Shipped");
-  expect(screen.getByText(item.merged.commit)).toBeInTheDocument();
+  expect(screen.getByText(item.merged.commit.slice(0, 7))).toHaveAttribute(
+    "title",
+    item.merged.commit,
+  );
   await user.click(screen.getByRole("tab", { name: "Stints" }));
   expect(screen.getByRole("list", { name: "Stint history" })).toHaveTextContent("Review finished");
   const finding = screen.getByRole("article", { name: "Kept finding" });
@@ -284,10 +287,48 @@ test("a finished Review stint predating reopen asks for a new Review stint, not 
 
 test("a successful response without a recorded merge cannot announce Shipped", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ merged: {} }))));
-  render(<ShipActions item={project().workItems[0]} />);
+  render(<ShipActions hasGithubRemote={false} item={project().workItems[0]} />);
   const local = screen.getByRole("button", { name: "Merge locally" });
   await userEvent.click(local);
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByText(/Shipped/)).toBeNull();
   expect(local).toBeEnabled();
+});
+
+test("remote Ship menu supports keyboard and returns focus on Escape", async () => {
+  const user = userEvent.setup();
+  render(<ShipActions item={project().workItems[0]} />);
+  expect(
+    screen.getByText("Pushes the branch and opens a pull request. You confirm the details first."),
+  ).toBeVisible();
+  const trigger = screen.getByRole("button", { name: "More ways to ship" });
+  trigger.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(await screen.findByRole("menuitem", { name: "Merge locally only" })).toBeVisible();
+  expect(screen.getByText(en.review.ship.localExplanation)).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(trigger).toHaveFocus();
+});
+
+test("local menu starts the merge and disables both controls while busy", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ShipActions item={project().workItems[0]} />);
+  await user.click(screen.getByRole("button", { name: "More ways to ship" }));
+  await user.click(screen.getByRole("menuitem", { name: "Merge locally only" }));
+  expect(fetcher).toHaveBeenCalledWith("/api/work-items/first/ship/merge-local", expect.anything());
+  expect(screen.getByRole("button", { name: "More ways to ship" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Working/ })).toBeDisabled();
+});
+
+test("shipping refusals disable both remote actions", () => {
+  const item = project().workItems[0];
+  item.stints = [{ ...stint, status: "running" }];
+  render(<ShipActions item={item} />);
+  expect(screen.getByRole("button", { name: "Create pull request" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "More ways to ship" })).toBeDisabled();
+  expect(screen.getByRole("list", { name: "Shipping refusals" })).toHaveTextContent(
+    "running stint",
+  );
 });

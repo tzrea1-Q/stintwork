@@ -78,7 +78,7 @@ test.each(["publish", "merge"])(
     );
     const user = userEvent.setup();
     const opener = screen.getByRole("button", {
-      name: kind === "publish" ? "Open pull request" : "Merge pull request",
+      name: kind === "publish" ? "Create pull request" : "Merge pull request",
     });
     await user.click(opener);
     expect(opener).toBeDisabled();
@@ -99,7 +99,7 @@ test.each(["publish", "merge"])(
   },
 );
 
-test("Open pull request previews publishing; cancel does not publish, and confirmation carries the token", async () => {
+test("Create pull request previews publishing; cancel does not publish, and confirmation carries the token", async () => {
   const user = userEvent.setup();
   const fetch = vi
     .fn()
@@ -111,7 +111,7 @@ test("Open pull request previews publishing; cancel does not publish, and confir
     );
   vi.stubGlobal("fetch", fetch);
   render(<ShipActions item={item()} />);
-  await user.click(screen.getByRole("button", { name: "Open pull request" }));
+  await user.click(screen.getByRole("button", { name: "Create pull request" }));
   const dialog = await screen.findByRole("dialog", { name: "Confirm publishing pull request" });
   expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
   for (const text of [
@@ -127,8 +127,8 @@ test("Open pull request previews publishing; cancel does not publish, and confir
   await user.keyboard("{Escape}");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open pull request" })).toHaveFocus();
-  await user.click(screen.getByRole("button", { name: "Open pull request" }));
+  expect(screen.getByRole("button", { name: "Create pull request" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Create pull request" }));
   await user.click(
     await screen.findByRole("button", { name: "Confirm push and open pull request" }),
   );
@@ -167,7 +167,7 @@ test.each([false, true])(
       ),
     );
     render(<ShipActions item={item()} />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Open pull request" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Create pull request" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirm publishing pull request" });
     for (const text of [
       "Existing title",
@@ -648,7 +648,7 @@ test("Ship preview shows progress while GitHub evidence is checked", async () =>
     ),
   );
   render(<ShipActions item={item()} />);
-  await user.click(screen.getByRole("button", { name: "Open pull request" }));
+  await user.click(screen.getByRole("button", { name: "Create pull request" }));
   expect(screen.getByRole("status")).toHaveTextContent("Verifying GitHub evidence");
   await act(async () => {
     finish(new Response(JSON.stringify({ preview })));

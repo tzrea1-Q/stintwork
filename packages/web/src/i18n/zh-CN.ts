@@ -728,6 +728,7 @@ export const zhCN: Catalog = {
       checks: "交付前请取消或完成检查。",
       error: "无法交付工作项。",
       label: "交付操作",
+      publishExplanation: "推送分支并创建拉取请求，提交前可先确认内容。",
       shipped: "已交付",
       ship: "交付",
       destination: "合并目标",
@@ -744,6 +745,8 @@ export const zhCN: Catalog = {
       publishing: "正在验证证据、推送并创建拉取请求…",
       merging: "正在验证证据、检查 CI 并合并…",
       working: "处理中…",
+      localOnly: "仅合入本地",
+      moreWays: "其他交付方式",
       local: "本地合并",
       openPr: "创建拉取请求",
       confirmPublishing: "确认发布拉取请求",
@@ -974,6 +977,11 @@ export const zhCN: Catalog = {
       fallback: (remembered, selected) => `记住的模型 ${remembered} 不可用；已改用 ${selected}。`,
     },
     closeStage: {
+      individualDecisions: "也可以在审查中逐条处理。",
+      approveAll: (stage: string) => `全部批准并进入${stage}`,
+      acceptsRemaining: (findings: number, risks: number) =>
+        `将接受 ${[findings ? `${findings} 条未处理的审查发现` : "", risks ? `${risks} 个风险路径` : ""].filter(Boolean).join("和 ")}`,
+      reviewChanged: "审查内容已更改。请查看更新后的列表并再次批准。",
       checksRunning: "检查正在进行，请等待结果。",
       staleChecks: "检查结果已过期，请在当前提交上重新运行检查。",
       staleReview: "审查结果已过期，请在当前提交上重新开始审查。",

@@ -6,11 +6,12 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { recoverySnapshot } from "../src/recovery-test-fixtures";
 import { assertLayout } from "./layout-check";
+import { assertShipLayout } from "./ship-layout";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
   for (const width of [1440, 1024, 768, 390])
-    for (const theme of width === 1440 || width === 390 ? ["light", "dark"] : ["light"])
+    for (const theme of ["light", "dark"])
       test(`recovery and GitHub Ship requests ${language} ${width} ${theme}`, async ({
         page,
       }, info) => {
@@ -193,14 +194,18 @@ for (const language of ["en", "zh-CN"] as const)
         socket?.send(JSON.stringify(snapshot));
         await expect(count(1, 2)).toBeVisible();
         await button(t.conversation.nextRequest).click();
-        await expect(button(labels.local)).toBeDisabled();
-        await expect(dock).toContainText(reviewed);
+        await expect(button(labels.openPr)).toBeDisabled();
+        await expect(button(labels.moreWays)).toBeDisabled();
+        await expect(dock).toContainText(reviewed.slice(0, 7));
         await expect(dock).toContainText(pr.base);
         item.memoryProposals = [];
         snapshot.attentionItems = deriveAttentionItems(snapshot);
         socket?.send(JSON.stringify(snapshot));
         await expect(count(1, 1)).toBeVisible();
         expect(calls).toEqual(["retry", "retry"]);
+        const ship = dock.getByRole("region", { name: labels.label });
+        await assertShipLayout(page, ship, labels.openPr, labels.moreWays, info);
+        await page.keyboard.press("Escape");
         await button(labels.openPr).click();
         const publishing = page.getByRole("dialog", { name: labels.confirmPublishing });
         await expect(publishing).toContainText("Project body 原文");

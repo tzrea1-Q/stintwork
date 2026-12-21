@@ -513,7 +513,6 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
         )}
         {ship && (
           <div hidden={current !== ship} className="shrink-0" data-request-body>
-            {current === ship && pager}
             <ShipActions
               key={JSON.stringify([
                 ship.id,
@@ -523,7 +522,9 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                 item.pullRequest?.base,
               ])}
               item={item}
+              pager={current === ship ? pager : undefined}
               mainBranch={state.mainBranch}
+              hasGithubRemote={state.hasGithubRemote}
               workflows={workflows}
               onPausePolling={state.setShipPaused}
               visible={current === ship && !state.reviewOpen}

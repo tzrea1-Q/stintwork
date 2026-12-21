@@ -71,7 +71,7 @@ test("custom implementation gates and renamed Ship stages stay usable", () => {
   rendered.rerender(<Board snapshot={project("team", "build", true)} />);
   expect(screen.getByRole("button", { name: "Approve Build" })).toBeEnabled();
   rendered.rerender(<Board snapshot={project("team", "deliver")} />);
-  expect(screen.getByRole("button", { name: "Merge locally" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create pull request" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Approve Deliver" })).not.toBeInTheDocument();
 });
 

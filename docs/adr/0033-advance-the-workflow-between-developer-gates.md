@@ -17,6 +17,8 @@ Between Implement tickets, after a fix, and after a Review or re-review turn, th
 
 Failed checks may be approved with a reason under [decision 0034](0034-approve-review-over-failed-checks-with-a-reason.md); the remaining Review gate conditions still apply.
 
+[ADR 0039](0039-approving-review-accepts-what-is-left.md) supersedes the matching Review gate wording for undecided findings.
+
 **Ship.** Approving Review shows a Ship card with the reviewed commit and merge destination. For a local merge, **Merge locally** is the developer's single Ship decision. On the GitHub path, publishing the branch and opening the pull request require explicit approval. The existing pull request checks and merge confirmation apply. [Ship flow](../getting-started.md#10-merge-and-confirm-shipped)
 
 **Measuring the M23 exit.** Take one Feature from creation through a local merge. Use M20's units for each click, keypress, typed submission or dialog choice. Record all actions, including creation, permissions, memory proposal decisions and recovery. Report the subtotal through the first resolved ticket alongside M20's measured 55 actions through ticket 01 of six. Report the full total through merge separately and identify any actions beyond one per gate plus Clarify answers. [M20 measurement](../research/2026-11-29-v03-interaction-baseline.md)

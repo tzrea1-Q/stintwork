@@ -24,6 +24,212 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test.each([en, zhCN])(
+  "accepts remaining review items in one click ($conversation.closeStage.reviewChanged)",
+  async (t) => {
+    const finding = {
+      id: "f1",
+      axis: "Spec",
+      severity: "major",
+      path: "src/a",
+      line: 1,
+      title: "First finding",
+      body: "Details",
+    };
+    const item = {
+      ...state.item,
+      stage: "review",
+      activeStint: null,
+      headCommit: "abc",
+      reviewDecisions: [
+        {
+          kind: "finding",
+          id: "f2",
+          status: "sent-back",
+          reason: "",
+          by: "Developer",
+          at: "2026-01-01",
+        },
+      ],
+      riskyPaths: [{ path: ".env", blob: "a".repeat(40) }],
+      stints: [
+        {
+          id: "review",
+          stage: "review",
+          status: "finished",
+          findings: {
+            commit: "abc",
+            findings: [finding, { ...finding, id: "f2", title: "Second" }],
+          },
+        },
+      ],
+    };
+    const data = {
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "findings",
+          ready: false,
+          label: { text: "Open findings" },
+          action: { text: "Review" },
+        },
+        {
+          id: "risky-paths",
+          ready: false,
+          label: { text: "Risky paths" },
+          action: { text: "Review" },
+        },
+      ],
+    };
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_url, options) =>
+        options?.method === "POST" ? response({}) : response(data),
+      );
+    render(
+      <CloseStageCard state={{ ...state, item, t } as unknown as DrawerState} onJump={() => {}} />,
+    );
+    const label = t.conversation.closeStage.approveAll(t === en ? "Ship" : "交付");
+    const button = await screen.findByRole("button", { name: label });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByText(t.conversation.closeStage.acceptsRemaining(2, 1))).toBeVisible();
+    await userEvent.click(button);
+    const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
+    expect(JSON.parse(String(call?.[1]?.body)).acceptRemaining).toEqual({
+      findings: ["f1", "f2"],
+      riskyPaths: [{ id: ".env", blob: "a".repeat(40) }],
+    });
+  },
+);
+
+test("a changed review refreshes the list and requires another click", async () => {
+  const finding = (id: string) => ({
+    id,
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: id,
+    body: "Details",
+  });
+  const makeItem = (ids: string[]) => ({
+    ...state.item,
+    stage: "review",
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    riskyPaths: [],
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: ids.map(finding) },
+      },
+    ],
+  });
+  const data = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "findings",
+        ready: false,
+        label: { text: "Open findings" },
+        action: { text: "Review" },
+      },
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (url === "/api/project") return response({ workItems: [makeItem(["first", "second"])] });
+    if (options?.method === "POST") return response({ code: "review-changed", preview: data }, 409);
+    return response(data);
+  });
+  render(
+    <CloseStageCard
+      state={{ ...state, item: makeItem(["first"]) } as unknown as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "Approve all and enter Ship" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  expect(await screen.findByText(en.conversation.closeStage.reviewChanged)).toBeVisible();
+  expect(await screen.findByText("second")).toBeVisible();
+  expect(fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+});
+
+test("bulk approval with failed checks asks for a reason and names the acceptance", async () => {
+  const finding = {
+    id: "f1",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: "First",
+    body: "Details",
+  };
+  const item = {
+    ...state.item,
+    stage: "review",
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    riskyPaths: [],
+    checkCommands: [{ name: "Test", command: "test" }],
+    checks: [{ name: "Test", command: "test", commit: "abc", status: "failed" }],
+    checkExecution: null,
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: [finding] },
+      },
+    ],
+  };
+  const data = {
+    blockers: [],
+    proposals: [],
+    unresolved: null,
+    requirements: [
+      {
+        id: "findings",
+        ready: false,
+        label: { text: "Open findings" },
+        action: { text: "Review" },
+      },
+      { id: "checks", ready: false, label: { text: "Failed checks" }, action: { text: "Run" } },
+    ],
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, options) =>
+      options?.method === "POST" ? response({}) : response(data),
+    );
+  render(<CloseStageCard state={{ ...state, item } as unknown as DrawerState} onJump={() => {}} />);
+  const button = await screen.findByRole("button", { name: "Approve all and enter Ship" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Accepts 1 open finding")).toBeVisible();
+  await userEvent.type(
+    within(dialog).getByLabelText(en.conversation.closeStage.failedReason),
+    "Known failure",
+  );
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: en.conversation.closeStage.approveFailedConfirm }),
+  );
+  const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+    failedChecksReason: "Known failure",
+    acceptRemaining: { findings: ["f1"], riskyPaths: [] },
+  });
+});
+
 test("Review shows every unmet condition before collapsed met evidence", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     response({

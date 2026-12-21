@@ -525,7 +525,8 @@ for (const language of ["en", "zh-CN"] as const) {
           await ship.scrollIntoViewIfNeeded();
           await capture(page, drawer, info, "ship-no-pr");
           await publish.click();
-          await expect(publish).toBeDisabled();
+          const working = ship.getByRole("button", { name: t.review.ship.verifying, exact: true });
+          await expect(working).toBeDisabled();
           await capture(page, drawer, info, "ship-preview-loading");
           previewReady.release();
           await expect(ship.getByRole("alert")).toHaveText("Fixture publishing preview refusal.");
@@ -627,7 +628,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const merge = drawer.getByRole("button", { name: t.review.ship.mergePr });
           await expect(merge).toBeEnabled();
           await merge.click();
-          await expect(merge).toBeDisabled();
+          await expect(working).toBeDisabled();
           await capture(page, drawer, info, "ship-merge-preview-loading");
           mergeReady.release();
           await expect(ship.getByRole("alert")).toHaveText("Fixture merge preview refusal.");

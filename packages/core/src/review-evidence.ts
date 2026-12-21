@@ -35,6 +35,27 @@ export function latestReviewStint(stints: readonly StintSummary[], stageId = "re
   );
 }
 
+export function remainingReview(item: {
+  stints?: readonly StintSummary[];
+  stage?: string;
+  reviewDecisions?: readonly ReviewDecision[];
+  riskyPaths?: readonly RiskyPath[];
+}) {
+  const decisions = item.reviewDecisions ?? [];
+  return {
+    findings: (latestReviewStint(item.stints ?? [], item.stage)?.findings?.findings ?? []).filter(
+      ({ id }) =>
+        !decisions.some(
+          (decision) =>
+            decision.kind === "finding" &&
+            decision.id === id &&
+            (decision.status === "resolved" || decision.status === "accepted"),
+        ),
+    ),
+    risks: (item.riskyPaths ?? []).filter((risk) => !riskyPathAccepted(risk, decisions)),
+  };
+}
+
 /** Unknown comparisons fail closed. Only this work item's bookkeeping is exempt. */
 export function evidenceStale(item: EvidenceContext, commit: string): boolean {
   if (!item.headCommit) return true;

@@ -27,7 +27,7 @@ export {
   githubEvidenceJsonV3,
 } from "./github-evidence.js";
 export { githubWorkflowPath } from "./github-workflow-path.js";
-export { riskyPathAccepted } from "./review-evidence.js";
+export { remainingReview, riskyPathAccepted } from "./review-evidence.js";
 export { isRiskyPaths, type RiskyPath } from "./stints.js";
 export type Health = {
   ok: true;
@@ -120,7 +120,7 @@ export {
   projectPermissionLevel,
   updateProjectPermissionLevel,
 } from "./permission-levels.js";
-export { indexProject, type ProjectSnapshot } from "./project.js";
+export { indexProject, isOptionalGithubRemote, type ProjectSnapshot } from "./project.js";
 export {
   type CheckCommand,
   defaultCheckCommands,

@@ -27,6 +27,7 @@ export function useDrawerState({
   item,
   initialUrlOpen = false,
   mainBranch,
+  hasGithubRemote,
   mainHead,
   localTracker = true,
   milestone,
@@ -52,6 +53,7 @@ export function useDrawerState({
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
   mainBranch?: string;
+  hasGithubRemote?: boolean;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
@@ -356,6 +358,7 @@ export function useDrawerState({
     item,
     initialUrlOpen,
     mainBranch,
+    hasGithubRemote,
     mainHead,
     localTracker,
     milestone,
