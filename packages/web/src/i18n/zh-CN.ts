@@ -663,6 +663,7 @@ export const zhCN: Catalog = {
       notConfigured: "未配置检查。",
       noEvidence: "尚无检查证据。",
       latest: "最新检查",
+      whenShipped: "交付时的检查",
       stale: "已过期",
       current: "未过期",
       excluded: "不在当前配置中",

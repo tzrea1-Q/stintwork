@@ -229,6 +229,7 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
       at: item.merged.at,
     },
   ];
+  item.checkCommands = [{ name: "Test", command: "node check.cjs" }];
   item.checks = [
     {
       name: "Test",
@@ -261,6 +262,9 @@ test("Ship is not Shipped until merged; the drawer then retains history, finding
   const finding = screen.getByRole("article", { name: "Kept finding" });
   expect(finding).toHaveTextContent("Finding explanation");
   expect(finding).toHaveTextContent("History verified");
+  const checks = screen.getByRole("button", { name: "Checks when shipped · 1 of 1 passing" });
+  expect(checks).toHaveAttribute("aria-expanded", "false");
+  await user.click(checks);
   await user.click(screen.getByRole("button", { name: "Command and output: Test" }));
   expect(screen.getByRole("list", { name: "Latest checks" })).toHaveTextContent("passed output");
   expect(screen.queryByRole("button", { name: "Merge locally" })).not.toBeInTheDocument();
