@@ -441,6 +441,31 @@ test("a passed Quick visit folds before Review's first stint and expands by keyb
   window.history.replaceState(null, "", "/");
 });
 
+test("an approval without ticket counts shows its stints, and unreadable counts say so", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { summarizeStint } = await import("@stintwork/core");
+  const { recoverySnapshot, recoveryStint } = await import("../recovery-test-fixtures");
+  const { WorkItemDrawer } = await import("../WorkItemDrawer");
+  const [item] = recoverySnapshot().workItems;
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.activeStint = null;
+  item.stints = ["one", "two"].map((id) =>
+    summarizeStint({ ...recoveryStint("resumed"), id, stage: "implement", status: "finished" }),
+  );
+  const approved = { by: "Dev", at: "2030-01-01T00:00:00Z", commit: "third" };
+  item.stages = { implement: { approved } };
+  const row = (name: RegExp) =>
+    within(screen.getByRole("region", { name: "Conversation" })).getByRole("button", { name });
+  const view = render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  expect(row(/^Implement.*2 stints.*Passed/)).toBeVisible();
+  view.unmount();
+  item.stages = { implement: { approved: { ...approved, ticketCounts: { total: "two" } } } };
+  render(<WorkItemDrawer item={item} onClose={() => {}} conversation />);
+  expect(row(/^Implement.*Ticket count unavailable.*Passed/)).toBeVisible();
+});
+
 test("a reopen invalidates downstream gates without borrowing today's ticket counts", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { default: userEvent } = await import("@testing-library/user-event");
@@ -471,7 +496,7 @@ stages:
   expect(history.getByRole("button", { name: /Spec.*Spec produced.*Passed/ })).toBeVisible();
   expect(history.getByRole("button", { name: /Tickets.*2 tickets created.*Passed/ })).toBeVisible();
   const old = history.getByRole("button", {
-    name: /Implement.*Ticket count unavailable.*Stale approval/,
+    name: /Implement.*Stint history unavailable.*Stale approval/,
   });
   expect(history.getByRole("button", { name: /Review.*Stale approval/ })).toBeVisible();
   expect(history.getByRole("heading", { name: "Implement" })).toBeVisible();

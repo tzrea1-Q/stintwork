@@ -491,11 +491,7 @@ function StageVisit({
   const counts = approval.ticketCounts;
   let outcome = stints.length ? copy.stints(stints.length) : copy.noHistory;
   if (stage.gate === "spec" && result !== "unknown") outcome = copy.spec;
-  else if (
-    stage.gate === "tickets" ||
-    (stage.column === "implement" &&
-      (counts || workflow.stages.some((entry) => entry.gate === "tickets")))
-  ) {
+  else if (counts !== undefined && (stage.gate === "tickets" || stage.column === "implement")) {
     outcome = copy.noCount;
     if (
       counts &&

@@ -37,7 +37,7 @@ test.each(["pending", "running", "passed", "failed", "cancelled"] as const)(
     render(<ChecksPanel item={{ slug: "first" }} />);
     const list = await screen.findByRole("list", { name: "Latest checks" });
     await waitFor(() => expect(list).toHaveTextContent(status));
-    expect(list).toHaveTextContent(commit);
+    expect(within(list).getByTitle(commit)).toHaveTextContent(commit.slice(0, 7));
     expect(list).toHaveTextContent("32 ms");
     const trigger = within(list).getByRole("button", { name: "Command and output: Test" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -136,7 +136,7 @@ test("checks use core freshness: bookkeeping stays fresh, code changes show the 
   const list = screen.getByRole("list", { name: "Latest checks" });
   expect(list).toHaveTextContent("Stale");
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
-  expect(list).toHaveTextContent(commit);
+  expect(within(list).getByTitle(commit)).toHaveTextContent(commit.slice(0, 7));
 });
 
 test("a comparison fetched for an older head cannot keep new-head check evidence fresh", async () => {
@@ -148,7 +148,9 @@ test("a comparison fetched for an older head cannot keep new-head check evidence
   await screen.findByText("passed");
   expect(screen.queryByText(/Stale/)).not.toBeInTheDocument();
   view.rerender(<ChecksPanel item={{ slug: "first", headCommit: "new head" }} />);
-  expect(screen.getByRole("list", { name: "Latest checks" })).toHaveTextContent(`Stale${commit}`);
+  expect(screen.getByRole("list", { name: "Latest checks" })).toHaveTextContent(
+    `Stale${commit.slice(0, 7)}`,
+  );
 });
 
 test("empty configuration and server errors do not present passing checks", async () => {
@@ -289,3 +291,24 @@ test.each([
     expect(screen.queryByText("Full output: Test")).toBeNull();
   },
 );
+
+test("shipped checks fold fresh evidence and warn for missing results", async () => {
+  const item = {
+    slug: "first",
+    merged: { at: "2026-12-20T00:00:00Z", commit: "merge" },
+    headCommit: "merge",
+    checkCommands: [...commands, { name: "Lint", command: "lint" }],
+    checks: [{ ...result, durationMs: 1426939 }],
+  };
+  const view = render(<ChecksPanel item={item} />);
+  const disclosure = screen.getByRole("button", { name: /Checks when shipped.*1 of 2 passing/ });
+  expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  expect(within(disclosure).getByRole("img", { name: "Warning" })).toBeInTheDocument();
+  await userEvent.setup().click(disclosure);
+  expect(screen.getByText("Not yet run")).toBeVisible();
+  expect(screen.getByText("23 min 47 s")).toBeVisible();
+  expect(screen.queryByText("Stale")).toBeNull();
+  expect(screen.queryByText("Current")).toBeNull();
+  view.rerender(<ChecksPanel item={{ ...item, checkCommands: commands }} />);
+  expect(screen.queryByRole("img", { name: "Warning" })).toBeNull();
+});

@@ -20,6 +20,7 @@ export function riskyPathAccepted(risk: RiskyPath, decisions: readonly ReviewDec
 
 export type EvidenceContext = {
   slug: string;
+  merged?: ProjectSnapshot["workItems"][number]["merged"];
   github?: { repository: string; number: number };
   headCommit?: string;
   evidenceChangedPaths?: Record<string, string[] | null>;
@@ -58,6 +59,7 @@ export function remainingReview(item: {
 
 /** Unknown comparisons fail closed. Only this work item's bookkeeping is exempt. */
 export function evidenceStale(item: EvidenceContext, commit: string): boolean {
+  if (item.merged) return false;
   if (!item.headCommit) return true;
   if (item.headCommit === commit) return false;
   const paths = item.evidenceChangedPaths?.[commit];
