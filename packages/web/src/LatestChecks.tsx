@@ -8,13 +8,17 @@ import {
 import { useEffect, useState } from "react";
 import { type Catalog, en } from "./i18n/en";
 import { useLanguage } from "./i18n/language";
+import { shortHash } from "./short-id";
 import { Badge } from "./ui/Badge";
 import { CodeBlock } from "./ui/CodeBlock";
 import { SegmentedProgress } from "./ui/SegmentedProgress";
 import { AnimatedDisclosure } from "./work-item/timeline/AnimatedDisclosure";
+import { formatDuration } from "./work-item/timeline/duration";
+import { SystemEvent } from "./work-item/timeline/SystemEvent";
 
 type Item = Pick<
   ProjectSnapshot["workItems"][number],
+  | "merged"
   | "slug"
   | "github"
   | "headCommit"
@@ -106,11 +110,13 @@ export function LatestChecks({ item }: { item: Item }) {
   const progress = `${passedCount} ${t.review.visualRefresh07.of} ${total} ${t.review.visualRefresh07.passing}`;
   for (const check of remaining.values())
     rows.push({ command: check, result: check, configured: false });
-  return (
+  const content = (
     <div className="my-3 w-full min-w-0 space-y-2 text-left text-sm wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{copy.latest}</h3>
-        {total > 0 && <span className="text-xs text-muted-foreground">{progress}</span>}
+        {!item.merged && <h3 className="font-medium">{copy.latest}</h3>}
+        {!item.merged && total > 0 && (
+          <span className="text-xs text-muted-foreground">{progress}</span>
+        )}
       </div>
       {total > 0 && (
         <SegmentedProgress value={passedCount} total={total} label={progress} tone="success" />
@@ -123,6 +129,16 @@ export function LatestChecks({ item }: { item: Item }) {
       {total > 0 && !checks.length && <p>{copy.noEvidence}</p>}
       <CheckRows item={item} rows={rows} />
     </div>
+  );
+  return item.merged ? (
+    <SystemEvent
+      label={total > 0 ? `${copy.whenShipped} · ${progress}` : copy.whenShipped}
+      warning={passedCount !== total}
+    >
+      {content}
+    </SystemEvent>
+  ) : (
+    content
   );
 }
 
@@ -172,7 +188,7 @@ export function CheckRows({
               </Badge>
               {result && (
                 <>
-                  {!history && (
+                  {!history && !item.merged && (
                     <span className={stale ? "text-attention-foreground" : "text-muted-foreground"}>
                       {stale ? copy.stale : copy.current}
                     </span>
@@ -182,9 +198,13 @@ export function CheckRows({
                       {item.checkCommands ? copy.excluded : copy.configurationUnknown}
                     </span>
                   )}
-                  <code className="text-xs text-muted-foreground">{result.commit}</code>
+                  <code title={result.commit} className="text-xs text-muted-foreground">
+                    {shortHash(result.commit)}
+                  </code>
                   {(result.durationMs > 0 || failed || status === "passed") && (
-                    <span className="text-xs tabular-nums">{copy.duration(result.durationMs)}</span>
+                    <span className="text-xs tabular-nums">
+                      {formatDuration(result.durationMs, t)}
+                    </span>
                   )}
                 </>
               )}

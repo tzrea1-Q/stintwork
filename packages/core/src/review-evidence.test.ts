@@ -351,3 +351,16 @@ test("unavailable evidence never enables approval", () => {
   expect(gateReadiness({ ...workItem, memoryProposals: undefined }).ready).toBe(false);
   expect(gateReadiness({ ...workItem, stints: [] }).ready).toBe(false);
 });
+
+test("merged evidence remains fresh even when comparison paths are unknown", () => {
+  expect(
+    evidenceStale(
+      {
+        slug: "first",
+        merged: { at: "2026-12-20T00:00:00Z", commit: "merge" },
+        headCommit: "merge",
+      },
+      "old",
+    ),
+  ).toBe(false);
+});

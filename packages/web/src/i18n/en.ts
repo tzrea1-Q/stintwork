@@ -663,6 +663,7 @@ export const en = {
       notConfigured: "No checks configured.",
       noEvidence: "No check evidence yet.",
       latest: "Latest checks",
+      whenShipped: "Checks when shipped",
       stale: "Stale",
       current: "Current",
       excluded: "Not in the current configuration",

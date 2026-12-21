@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
+
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  approvalReopenState,
+  evidenceStale,
+  type GithubEvidenceInput,
   githubEvidenceJson,
   githubEvidenceJsonV2,
   githubEvidenceJsonV3,
-  evidenceStale,
-  approvalReopenState,
-  type GithubEvidenceInput,
   type ProjectSnapshot,
 } from "@stintwork/core";
 import { checkpointChangedPaths } from "@stintwork/git";
 import { approvalHeadChanged } from "./approval-head.js";
-import { createNodeRepoFiles } from "./repo-files.js";
-import type { ProjectFilesReader } from "./work-item-files.js";
 import {
+  type GithubDiscovery,
   GithubReadError,
   validateGithubIdentities,
-  type GithubDiscovery,
 } from "./github-discovery.js";
 import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
 import { dependencyOnlyIncomplete } from "./github-tickets.js";
+import { createNodeRepoFiles } from "./repo-files.js";
+import type { ProjectFilesReader } from "./work-item-files.js";
 
 export function projectGithubGates(
   snapshot: ProjectSnapshot,
@@ -202,6 +203,7 @@ export function projectGithubGates(
               evidenceStale(
                 {
                   slug: item.slug,
+                  merged: item.merged,
                   github: item.github,
                   headCommit,
                   evidenceChangedPaths: { [approval.commit]: paths },
