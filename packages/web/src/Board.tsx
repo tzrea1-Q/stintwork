@@ -533,9 +533,9 @@ export function Board({
             mainHead={snapshot.mainHead}
             localTracker={snapshot.setup.tracker === "local-markdown"}
             workflows={snapshot.workflows}
-            attentionCount={
-              snapshot.attentionItems.filter((entry) => entry.workItem === openItem.slug).length
-            }
+            attentionItems={snapshot.attentionItems.filter(
+              (entry) => entry.workItem === openItem.slug,
+            )}
             pendingPermissions={snapshot.attentionItems.some((item) => item.kind === "permission")}
             onOpenNeedsYou={() => {
               setFocusAttentionId(null);

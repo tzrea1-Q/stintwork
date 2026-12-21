@@ -4,11 +4,12 @@ import {
   hasUnresolvedHandoff,
   latestReviewStint,
   type StintSummary,
+  type ReviewFindings,
 } from "@stintwork/core";
 import type { ReactNode } from "react";
 import { CheckRows } from "../../LatestChecks";
 import { eventError } from "../../i18n/language";
-import { findingDecision, ReportDetails } from "../../ReviewFindings";
+import { findingDecision, findingTone, ReportDetails } from "../../ReviewFindings";
 import { shortHash } from "../../short-id";
 import { Badge } from "../../ui/Badge";
 import { reviewProgress } from "../requests/ReviewRound";
@@ -106,6 +107,32 @@ export function ReviewCard({
   );
 }
 
+// An interrupted correction can leave the first attempt in both saved fields.
+// Only remove complete collection messages matching the saved first attempt.
+// A resumed stream may contain just the correction, even with a similar prefix.
+function reportReply(report: ReviewFindings, messages: readonly string[]) {
+  const { firstRawReply, rawReply } = report;
+  if (
+    firstRawReply !== undefined &&
+    report.findings === null &&
+    (rawReply === undefined || rawReply === firstRawReply) &&
+    (messages.length || report.errorDetail)
+  ) {
+    let length = 0;
+    for (const [index, message] of messages.entries()) {
+      length += message.length;
+      if (length > firstRawReply.length) break;
+      if (
+        length === firstRawReply.length &&
+        messages.slice(0, index + 1).join("") === firstRawReply
+      )
+        return messages.slice(index + 1).join("") || undefined;
+    }
+    return messages.join("") || undefined;
+  }
+  return rawReply ?? (messages.join("") || undefined);
+}
+
 export function ReviewReport({
   stint,
   state,
@@ -115,10 +142,10 @@ export function ReviewReport({
   baseCommit,
 }: {
   stint: StintSummary;
-  state: DrawerState;
+  state: Pick<DrawerState, "item" | "t">;
   current: boolean;
   references: Map<string, Reference>;
-  raw: string;
+  raw: readonly string[];
   baseCommit?: string;
 }) {
   const { t, item } = state;
@@ -164,10 +191,7 @@ export function ReviewReport({
         <p className="whitespace-pre-wrap">{eventError(stint.errorMessage, stint.error, t)}</p>
       )}
       {report && (
-        <ReportDetails
-          timeline
-          report={{ ...report, rawReply: report.rawReply ?? (raw || undefined) }}
-        />
+        <ReportDetails timeline report={{ ...report, rawReply: reportReply(report, raw) }} />
       )}
       {findings?.map((finding) => {
         const decision = findingDecision(item.reviewDecisions, finding.id);
@@ -183,13 +207,7 @@ export function ReviewReport({
             <div className="flex flex-wrap items-center gap-2">
               <strong>#{ref?.number}</strong>
               <strong>{finding.title}</strong>
-              <Badge
-                variant={
-                  finding.severity === "blocker" || finding.severity === "major"
-                    ? "danger"
-                    : "warning"
-                }
-              >
+              <Badge variant={findingTone[finding.severity].badge}>
                 {labels.severities[finding.severity]}
               </Badge>
               <span>{labels.statuses[decision?.status ?? "open"]}</span>

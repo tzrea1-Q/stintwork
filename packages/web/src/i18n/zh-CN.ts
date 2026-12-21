@@ -1389,6 +1389,7 @@ export const zhCN: Catalog = {
     noCheckpoint: "尚无检查点记录。",
     noStints: "尚无 Stint。",
     recovery: {
+      setupTimeout: (seconds) => `恢复准备超时，已超过 ${seconds} 秒。`,
       states: {
         resuming: "正在恢复 Stint…",
         resumed: "服务器重启后已恢复 Stint",

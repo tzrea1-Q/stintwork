@@ -2,6 +2,7 @@
 
 import {
   type AgentProfile,
+  type AttentionItem,
   briefAvailability,
   builtInWorkflows,
   gateReadiness,
@@ -37,7 +38,7 @@ export function useDrawerState({
   githubReadOnly = false,
   githubRetryAt,
   pendingPermissions = false,
-  attentionCount = 0,
+  attentionItems = [],
   onOpenNeedsYou,
   full = false,
   onFullChange,
@@ -54,7 +55,7 @@ export function useDrawerState({
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
-  attentionCount?: number;
+  attentionItems?: AttentionItem[];
   onOpenNeedsYou?: () => void;
   githubReadOnly?: boolean;
   githubRetryAt?: string;
@@ -366,7 +367,8 @@ export function useDrawerState({
     githubReadOnly,
     githubRetryAt,
     pendingPermissions,
-    attentionCount,
+    attentionItems,
+    attentionCount: attentionItems.length,
     onOpenNeedsYou,
     full,
     onFullChange,

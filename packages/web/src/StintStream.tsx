@@ -88,44 +88,6 @@ function CopyMessage({ text, at }: { text: string; at?: string }) {
   );
 }
 
-function SendAgain({ stintId, text }: { stintId: string; text: string }) {
-  const { t } = useLanguage();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  const [sent, setSent] = useState(false);
-  const id = useRef(crypto.randomUUID());
-  async function send() {
-    setPending(true);
-    setError(false);
-    try {
-      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id.current, text }),
-      });
-      if (!response.ok) throw new Error();
-      setSent(true);
-    } catch {
-      setError(true);
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <div>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={pending || sent}
-        onClick={() => void send()}
-      >
-        {t.conversation.sendAgain}
-      </Button>
-      {error && <p role="alert">{t.conversation.actionFailed}</p>}
-    </div>
-  );
-}
-
 function toolOutput(content: StintToolContent, t: Catalog): string {
   if (content.type === "text") return readableToolOutput(content.text);
   if (content.type === "diff")
@@ -705,10 +667,6 @@ export function StintStream({
                         : t.conversation.undelivered}
               </small>
             )}
-            {event.delivery === "uncertain" &&
-              !replay &&
-              stint.status === "running" &&
-              !stint.finishing && <SendAgain stintId={stint.id} text={event.text} />}
           </div>
         )}
         {event.type === "tool_call" && (

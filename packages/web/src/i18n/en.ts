@@ -1406,6 +1406,7 @@ export const en = {
     noCheckpoint: "No checkpoint recorded.",
     noStints: "No stints yet.",
     recovery: {
+      setupTimeout: (seconds: string) => `Recovery setup exceeded ${seconds} seconds.`,
       states: {
         resuming: "Resuming stint…",
         resumed: "Stint resumed after server restart",

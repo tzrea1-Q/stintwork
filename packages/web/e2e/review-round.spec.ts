@@ -82,7 +82,7 @@ for (const language of ["en", "zh-CN"] as const)
           startedAt: "2026-10-26T13:00:00Z",
           checkpointCommit: commit,
           findings: {
-            findings: [{ ...review.findings.findings[0], id: "r2:1" }],
+            findings: [{ ...review.findings.findings[0], id: "r2:1", severity: "nit" as const }],
             commit,
           },
           cause: { stage: "review", commit, reReview: { fixStintId: "fix" } },
@@ -165,6 +165,9 @@ for (const language of ["en", "zh-CN"] as const)
         ).toBeVisible();
         await expect(first.getByText("Validate input")).toHaveCount(2);
         await expect(first.getByText("Check input")).toHaveCount(2);
+        await expect(
+          first.getByText(t.review.findings.severities.nit, { exact: true }),
+        ).toHaveClass(/bg-stopped-soft/);
         await expect(second).toHaveCount(0);
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("waiting-findings.png") });
@@ -235,8 +238,18 @@ for (const language of ["en", "zh-CN"] as const)
             findings: null,
             error: "stint.findingsRepairFailed",
             rawReply,
+            firstRawReply: rawReply,
+            errorDetail: "Connection lost",
           },
-          events: [{ type: "message", collection: "findings", id: "raw", text: rawReply }],
+          events: [
+            { type: "message", collection: "findings", id: "raw", text: rawReply },
+            {
+              type: "message",
+              collection: "findings",
+              id: "repair",
+              text: "Partial correction 原文",
+            },
+          ],
         };
         const independent: Stint = {
           ...review,
@@ -286,6 +299,8 @@ for (const language of ["en", "zh-CN"] as const)
           await original.focus();
           await page.keyboard.press("Enter");
           await expect(first.getByText(rawReply)).toBeVisible();
+          await expect(first.getByText("Partial correction 原文")).toBeVisible();
+          await expect(first.getByText("Connection lost")).toBeVisible();
           await first
             .getByText(copy.failed)
             .evaluate((element) => element.scrollIntoView({ block: "center" }));

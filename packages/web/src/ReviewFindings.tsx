@@ -21,6 +21,13 @@ import { SelectField } from "./ui/SelectField";
 import { shortHash } from "./short-id";
 import { StatusChip } from "./ui/StatusChip";
 
+export const findingTone = {
+  blocker: { badge: "danger", status: "blocked" },
+  major: { badge: "danger", status: "blocked" },
+  minor: { badge: "warning", status: "attention" },
+  nit: { badge: "secondary", status: "stopped" },
+} as const;
+
 export type DisplayFinding = ReviewFinding & {
   commit: string;
   status: ReviewDecision["status"];
@@ -99,13 +106,7 @@ export function FindingCard({
           <h4>{finding.title}</h4>
           <StatusChip
             className="finding-severity self-start"
-            status={
-              finding.severity === "blocker" || finding.severity === "major"
-                ? "blocked"
-                : finding.severity === "minor"
-                  ? "attention"
-                  : "stopped"
-            }
+            status={findingTone[finding.severity].status}
           >
             {t.review.findings.severities[finding.severity]}
           </StatusChip>
@@ -267,7 +268,7 @@ export function ReportDetails({
             <>
               <p>{t.review.findings.firstReply}</p>
               <CodeBlock>{report.firstRawReply}</CodeBlock>
-              <p>{t.review.findings.correctedReply}</p>
+              {report.rawReply !== undefined && <p>{t.review.findings.correctedReply}</p>}
             </>
           )}
           {report.rawReply !== undefined && <CodeBlock>{report.rawReply}</CodeBlock>}
@@ -379,13 +380,7 @@ export function FindingsRail({
               <ItemContent className="min-w-0">
                 <StatusChip
                   className="finding-severity self-start"
-                  status={
-                    finding.severity === "blocker" || finding.severity === "major"
-                      ? "blocked"
-                      : finding.severity === "minor"
-                        ? "attention"
-                        : "stopped"
-                  }
+                  status={findingTone[finding.severity].status}
                 >
                   {t.review.findings.severities[finding.severity]}
                 </StatusChip>

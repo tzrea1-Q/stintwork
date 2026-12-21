@@ -39,7 +39,7 @@ export function Footer({
   } = state;
   const starting = useBriefPreviewStarting();
   if (conversation && item.merged) return null;
-  const requests = conversation ? developerRequests(item, workflows) : [];
+  const requests = conversation ? developerRequests(item, workflows, state.attentionItems) : [];
   const restart = requests.some(({ kind }) => kind === "restart");
   const nextPending =
     !!item.nextStart &&

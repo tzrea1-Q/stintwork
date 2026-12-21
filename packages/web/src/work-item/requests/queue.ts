@@ -6,6 +6,7 @@ import {
   pendingStintPermissions,
   pendingStintQuestions,
   type AttentionItem,
+  type HandoffUnresolvedAttentionItem,
   type ProjectSnapshot,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -20,6 +21,8 @@ export type DeveloperRequest =
   | { kind: "ship"; id: string }
   | { kind: "recovery"; id: string; mode: "retry" | "resume" }
   | { kind: "restart"; id: string; stint: BoardWorkItem["stints"][number] }
+  | { kind: "handoff-unresolved"; id: string; handoff: HandoffUnresolvedAttentionItem }
+  | { kind: "resend"; id: string; replyId: string; text: string }
   | { kind: "reply"; id: string }
   | { kind: "start-stage"; id: string; stage: string }
   | { kind: "close-stage"; id: string; gate: Gate }
@@ -137,11 +140,10 @@ export function developerRequests(
       stageStint.status === "stopped" ||
       (stage?.gate === "evidence" && stageStint.status === "failed"));
   const close =
-    (!item.reviewRound || item.reviewRound.phase === "waiting") &&
     !!item.stage &&
+    (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
     (item.hasCloseStageProgress ||
-      (!item.merged &&
-        stage &&
+      (stage &&
         stage.gate !== "merge" &&
         gate.nextStage &&
         (finishedTickets || closableStageStint || (!active && stage.skill === null))));
@@ -153,19 +155,41 @@ export function developerRequests(
     });
   if (
     active?.status === "running" &&
-    active.waiting &&
     !active.finishing &&
     (!active.recovery?.state || active.recovery.state === "resumed") &&
     !item.hasCloseStageProgress &&
-    !item.recoveryCleanupBlocked &&
-    !active.events.some(
-      (event) => event.type === "developer_message" && event.delivery === "queued",
+    !item.recoveryCleanupBlocked
+  ) {
+    const messages = active.events.filter((event) => event.type === "developer_message");
+    const sent = new Set(messages.map(({ id }) => id));
+    for (const [index, message] of messages.entries()) {
+      if (message.delivery !== "uncertain") continue;
+      // The replies endpoint deduplicates by id. Keep retries stable across reloads,
+      // even for original ids near the 200-character limit.
+      const replyId = `resend:${index}:${message.id}`.slice(0, 200);
+      if (!sent.has(replyId))
+        requests.push({
+          kind: "resend",
+          id: `resend:${JSON.stringify([active.id, message.id])}`,
+          replyId,
+          text: message.text,
+        });
+    }
+    if (active.waiting && !messages.some((message) => message.delivery === "queued"))
+      requests.push({ kind: "reply", id: `reply:${active.id}` });
+  }
+  const covered = (stintId: string) => close && stageStints.some(({ id }) => id === stintId);
+  for (const handoff of attentionItems) {
+    if (
+      handoff.kind === "handoff-unresolved" &&
+      handoff.workItem === item.slug &&
+      !covered(handoff.stintId)
     )
-  )
-    requests.push({ kind: "reply", id: `reply:${active.id}` });
+      requests.push({ kind: handoff.kind, id: handoff.id, handoff });
+  }
   requests.push(
     ...proposals
-      .filter((proposal) => !close || !stageStints.some(({ id }) => id === proposal.stintId))
+      .filter((proposal) => !covered(proposal.stintId))
       .map((proposal) => ({
         kind: "memory-proposal" as const,
         id: proposal.id,
@@ -201,8 +225,13 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
         : [];
     return (
       [...requests, ...start]
-        // These two already have attention items from the project snapshot.
-        .filter((request) => request.kind !== "permission" && request.kind !== "memory-proposal")
+        // These already have attention items from the project snapshot.
+        .filter(
+          (request) =>
+            request.kind !== "permission" &&
+            request.kind !== "memory-proposal" &&
+            request.kind !== "handoff-unresolved",
+        )
         .map((request) => ({ workItem, request }))
     );
   });

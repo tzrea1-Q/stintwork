@@ -231,7 +231,7 @@ test("decides and sends back individual findings from the Review gate card", asy
   const finding = (id: string) => ({
     id,
     axis: "Spec",
-    severity: "major",
+    severity: id === "first" ? "major" : "nit",
     path: "src/a.ts",
     line: 1,
     title: id,
@@ -288,6 +288,7 @@ test("decides and sends back individual findings from the Review gate card", asy
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const second = screen.getByRole("article", { name: "second" });
+  expect(within(second).getByText("nit")).toHaveClass("bg-stopped-soft");
   await user.click(within(second).getByRole("button", { name: /Send back/ }));
   await waitFor(() =>
     expect(
@@ -1259,6 +1260,14 @@ test.each([en, zhCN])("startup cleanup exposes its reason before retry", async (
         ...preview,
         unresolved: null,
         blockers: ["gate-requirements-unmet"],
+        requirements: [
+          {
+            id: "spec",
+            ready: false,
+            label: { text: "Missing spec" },
+            action: { text: "Write spec" },
+          },
+        ],
         recoveryCleanupReason: "PID 123",
         progress,
       }),
@@ -2098,6 +2107,49 @@ test.each([en, zhCN])(
     );
     expect(await screen.findByText(labels.checksRunning)).toBeVisible();
     expect(screen.queryByRole("button", { name: t.review.checks.run })).toBeNull();
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  },
+);
+
+test.each(["memory-file-conflict", "proposals-changed", "other"])(
+  "a failed memory save follows the current language without another submission (%s)",
+  async (code) => {
+    const proposal = { ...preview.proposals[0], stintId: "review" };
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) =>
+      init?.method === "POST"
+        ? response({ code }, 409)
+        : response({
+            ...preview,
+            proposals: [proposal],
+            requirements: [
+              { id: "checks", ready: false, label: { text: "Checks" }, action: { text: "Run" } },
+            ],
+          }),
+    );
+    const card = (t: DrawerState["t"]) => (
+      <CloseStageCard
+        state={{ ...state, t, item: { ...state.item, stage: "review", activeStint: null } }}
+        openRequest
+        onJump={() => {}}
+      />
+    );
+    const copy = (t: DrawerState["t"]) => {
+      const labels = t.conversation.closeStage;
+      return code === "memory-file-conflict"
+        ? labels.memoryConflict(proposal.path)
+        : code === "proposals-changed"
+          ? labels.changed
+          : labels.memoryFailed;
+    };
+    const view = render(card(en));
+    const save = await screen.findByRole("button", {
+      name: `${en.conversation.closeStage.saveMemory} · ${proposal.path}`,
+    });
+    await userEvent.setup().click(save);
+    expect(await screen.findByText(copy(en))).toBeVisible();
+    view.rerender(card(zhCN));
+    expect(screen.getByText(copy(zhCN))).toBeVisible();
+    expect(screen.queryByText(copy(en))).toBeNull();
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   },
 );

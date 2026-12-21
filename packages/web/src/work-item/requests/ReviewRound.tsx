@@ -7,7 +7,7 @@ import type { DrawerState } from "../useDrawerState";
 export function reviewProgress(state: DrawerState) {
   const { item, t } = state;
   const round = item.reviewRound;
-  if (!round || round.phase === "waiting") return null;
+  if (!round || round.phase === "waiting" || item.recoveryCleanupBlocked) return null;
   const agent = agentName(item.activeStint?.agent ?? item.nextStart?.agent ?? "", state.agents);
   const labels = t.conversation.reviewRound;
   return round.phase === "checking"

@@ -136,6 +136,7 @@ const samples: Record<string, unknown[][]> = {
   "coreText.github.relationshipCap": [[{ issue: "12" }]],
   "coreText.github.relationshipIncomplete": [[{ issue: "12" }]],
   "stints.recovery.checkpointFailedUnknown": [["disk full 原文"]],
+  "stints.recovery.setupTimeout": [["60"], ["0.125"]],
   "stints.recovery.saved": [["abc123"]],
   "stints.recovery.checkpointFailed": [["/worktrees/工程", "disk full 原文"]],
   "coreText.recovery.blocked": [[{ detail: "Possible writer 123 原文" }]],

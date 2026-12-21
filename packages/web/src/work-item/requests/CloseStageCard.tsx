@@ -37,7 +37,7 @@ import {
 } from "@stintwork/core";
 import { eventError, readResponseJson, renderCoreText, useErrorText } from "../../i18n/language";
 import { reviewRounds } from "../timeline/ReviewRounds";
-import { reviewFindings } from "../../ReviewFindings";
+import { findingTone, reviewFindings } from "../../ReviewFindings";
 import { ReviewDiff } from "../../ReviewOverlay";
 import { StageBriefPreview } from "../../BriefPreview";
 import type { WorkItemDiff } from "@stintwork/git";
@@ -299,7 +299,9 @@ export function CloseStageCard({
   useEffect(() => setFindingDecisions(item.reviewDecisions ?? []), [item.reviewDecisions]);
   const confirmedItemsRef = useRef<string>();
   const [changed, setChanged] = useState<string[]>([]);
+  const [conflictPath, setConflictPath] = useState("");
   const [error, setError] = useErrorText({
+    memoryConflict: labels.memoryConflict(conflictPath),
     loadFailed: labels.loadFailed,
     recoveryFailed: labels.recoveryFailed,
     checksFailed: t.review.checks.updateError,
@@ -510,13 +512,12 @@ export function CloseStageCard({
       await load();
       if (!response.ok) {
         const result = await readResponseJson(response);
-        setError(
-          result.code === "memory-file-conflict"
-            ? labels.memoryConflict(group.path)
-            : result.code === "proposals-changed"
-              ? labels.changed
-              : labels.memoryFailed,
-        );
+        if (result.code === "memory-file-conflict") {
+          setConflictPath(group.path);
+          setError({ key: "memoryConflict" });
+        } else {
+          setError({ key: result.code === "proposals-changed" ? "changed" : "memoryFailed" });
+        }
       }
     } catch {
       setError({ key: "memoryFailed" });
@@ -677,7 +678,8 @@ export function CloseStageCard({
       if (result.code === "approval-failed")
         setRefusal({ reason: result.reason, conditions: result.conditions });
       if (result.code === "memory-file-conflict") {
-        setError(labels.memoryConflict(String(result.path ?? "")));
+        setConflictPath(String(result.path ?? ""));
+        setError({ key: "memoryConflict" });
         return;
       }
       setError({ key: result.code === "no-checkpoint" ? "noCheckpoint" : "failedClose" });
@@ -1109,10 +1111,12 @@ export function CloseStageCard({
               disabled={
                 busy ||
                 !preview ||
-                (isReview && (refreshing || checking || reportMissing)) ||
-                (!recovery && blockers.length > 0) ||
-                unmet ||
-                state.githubReadOnly
+                state.githubReadOnly ||
+                (recovery
+                  ? !item.activeStint
+                  : (isReview && (refreshing || checking || reportMissing)) ||
+                    blockers.length > 0 ||
+                    unmet)
               }
               onClick={() => {
                 if (recovery) void retryRecovery();
@@ -1286,7 +1290,8 @@ export function CloseStageCard({
           ))}
       {recovery && (
         <pre hidden={!recoveryDetails} className="whitespace-pre-wrap break-words">
-          {preview?.recoveryCleanupReason}
+          {preview?.recoveryCleanupReason &&
+            eventError(undefined, preview.recoveryCleanupReason, t)}
         </pre>
       )}
       {recovery && error && <p role="alert">{error}</p>}
@@ -1375,15 +1380,7 @@ export function CloseStageCard({
                     aria-label={title}
                     className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border py-2"
                   >
-                    <Badge
-                      variant={
-                        finding.severity === "blocker" || finding.severity === "major"
-                          ? "danger"
-                          : finding.severity === "minor"
-                            ? "warning"
-                            : "secondary"
-                      }
-                    >
+                    <Badge variant={findingTone[finding.severity].badge}>
                       {t.review.findings.severities[finding.severity]}
                     </Badge>
                     <strong className="min-w-0 break-words">{title}</strong>

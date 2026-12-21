@@ -120,11 +120,11 @@ function Segment({
   }, [active, stint.id, stint.status, setError]);
   const recorded = active ?? replay;
   let handoff = "";
-  let findings = "";
+  const findings: string[] = [];
   for (const event of recorded?.events ?? []) {
     if (event.type !== "message") continue;
     if (event.collection === "handoff") handoff += event.text;
-    if (event.collection === "findings") findings += event.text;
+    if (event.collection === "findings") findings.push(event.text);
   }
   const cause = stint.cause ?? recorded?.cause;
   const label = segmentLabel({ ...stint, cause }, state);
@@ -269,9 +269,9 @@ function Segment({
       {!failed && (!active || handoff || stint.handoff || stint.error) && (
         <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
       )}
-      {findings && (!review || !stint.findings || stint.kind === "fix") && (
+      {findings.length > 0 && (!review || !stint.findings || stint.kind === "fix") && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
-          <CodeBlock>{findings}</CodeBlock>
+          <CodeBlock>{findings.join("")}</CodeBlock>
         </AnimatedDisclosure>
       )}
       {review &&
@@ -287,6 +287,16 @@ function Segment({
             baseCommit={recorded?.baseCommit}
           />
         ))}
+      {stint.handoffAnswer && (
+        <SystemEvent label={t.needsYou.handoffAnswered}>
+          <time dateTime={stint.handoffAnswer.at}>
+            {fullTime(stint.handoffAnswer.at, language)}
+          </time>
+          {stint.handoffAnswer.note && (
+            <p className="whitespace-pre-wrap">{stint.handoffAnswer.note}</p>
+          )}
+        </SystemEvent>
+      )}
       {state.item.reviewDecisions
         ?.filter(
           (decision) =>

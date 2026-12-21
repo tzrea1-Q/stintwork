@@ -12,11 +12,13 @@ import {
   isPermissionLevel,
   stageAgent,
   type PermissionLevel,
+  type HandoffUnresolvedAttentionItem,
 } from "@stintwork/core";
 import { permissionSubject } from "../permission-subject";
 import { ComposerBanner } from "../ComposerBanner";
 import { agentName } from "../../agent-name";
-import { eventError, useErrorText } from "../../i18n/language";
+import { HandoffAnswer } from "../../HandoffAnswer";
+import { eventError, useErrorText, useLanguage } from "../../i18n/language";
 import { MemoryProposal } from "../../MemoryProposal";
 import { Button } from "../../ui/Button";
 import { AgentIcon } from "../../ui/AgentIcon";
@@ -37,6 +39,65 @@ import { StageBriefPreview, TicketBriefPreview } from "../../BriefPreview";
 import { ShipActions } from "../../ShipActions";
 import { PermissionAnswer } from "../../PermissionAnswer";
 import { ApprovalText } from "../ApprovalText";
+
+function HandoffRequest({
+  handoff,
+  active,
+  onSuccess,
+}: {
+  handoff: HandoffUnresolvedAttentionItem;
+  active: boolean;
+  onSuccess: () => void;
+}) {
+  const [error, setError] = useErrorText();
+  return (
+    <div data-request-scroll className="min-h-0 overflow-y-auto p-1 [overflow-wrap:anywhere]">
+      <HandoffAnswer item={handoff} onSuccess={onSuccess} onError={setError} canResolve={!active} />
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SendAgain({
+  stintId,
+  replyId,
+  text,
+  onSuccess,
+}: {
+  stintId: string;
+  replyId: string;
+  text: string;
+  onSuccess: () => void;
+}) {
+  const { t } = useLanguage();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  async function send() {
+    setPending(true);
+    setError(false);
+    try {
+      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: replyId, text }),
+      });
+      if (!response.ok) throw new Error();
+      onSuccess();
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div>
+      <Button type="button" variant="outline" disabled={pending} onClick={() => void send()}>
+        {t.conversation.sendAgain}
+      </Button>
+      {error && <p role="alert">{t.conversation.actionFailed}</p>}
+    </div>
+  );
+}
 
 function IdleComposer({ state }: { state: DrawerState }) {
   const { item, t } = state;
@@ -129,7 +190,7 @@ export function RequestArea({
 }) {
   const { item, workflows, t } = state;
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
-  const allRequests = developerRequests(item, workflows);
+  const allRequests = developerRequests(item, workflows, state.attentionItems);
   const requests = allRequests.filter((request) => !answered.has(responseKey(request)));
   useEffect(() => {
     setAnswered((previous) => {
@@ -231,6 +292,8 @@ export function RequestArea({
     (current.kind === "permission" ||
       current.kind === "question" ||
       current.kind === "memory-proposal" ||
+      current.kind === "handoff-unresolved" ||
+      current.kind === "resend" ||
       current.kind === "reply");
   const count = t.conversation.requestCount(index + 1, requests.length);
   const context = active
@@ -294,7 +357,9 @@ export function RequestArea({
         className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [&>[data-slot=composer-banner-attachment]:last-child]:mb-0"
       >
         <div className="shrink-0 [&>[data-slot=composer-banner-attachment]:last-child]:mb-0">
-          {item.reviewRound?.phase !== "waiting" && <ReviewRound state={state} />}
+          {!item.recoveryCleanupBlocked && item.reviewRound?.phase !== "waiting" && (
+            <ReviewRound state={state} />
+          )}
           {starting && (!item.reviewRound || item.reviewRound.phase === "waiting") && (
             <NextStartBanner key={item.nextStart?.startId} state={state} />
           )}
@@ -454,6 +519,46 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                   }
                 }}
               >
+                {current.kind === "resend" && active && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <strong>{t.conversation.deliveryUncertain}</strong>
+                      {pager}
+                    </div>
+                    <p
+                      data-request-scroll
+                      className="min-h-0 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]"
+                    >
+                      {current.text}
+                    </p>
+                    <SendAgain
+                      key={current.id}
+                      stintId={active.id}
+                      replyId={current.replyId}
+                      text={current.text}
+                      onSuccess={advance}
+                    />
+                  </>
+                )}
+                {current.kind === "handoff-unresolved" && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="[overflow-wrap:anywhere]">
+                        {t.needsYou.unresolvedHandoff} ·{" "}
+                        {current.handoff.ticket === null
+                          ? t.conversation.closeStage.stintLabel(current.handoff.stintId)
+                          : t.needsYou.ticket(current.handoff.ticket, !!item.github)}
+                      </strong>
+                      {pager}
+                    </div>
+                    <HandoffRequest
+                      key={current.id}
+                      handoff={current.handoff}
+                      active={!!active}
+                      onSuccess={advance}
+                    />
+                  </>
+                )}
                 {current.kind === "reply" && active && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-foreground">

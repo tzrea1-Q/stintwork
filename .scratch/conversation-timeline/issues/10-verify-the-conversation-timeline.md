@@ -51,3 +51,12 @@ Pending. The read-only walkthrough was offered for maintainer review. No explici
 The maintainer explicitly accepted the nine-stint walkthrough at `ef89841` (“验收通过”). Both 1440 px measurements passed at 180 CSS px. This completes the exit criteria.
 
 After the status update, all 44 focused core tests for work items and tickets passed, including repository parsing and dependency order. `git diff --check` passed.
+
+### 2026-12-20 · Review fixes on top of `bd4e081`
+
+Addressed findings 1–8 from review `3924bec3-f651-4053-af75-8569107a330a`. Cleanup retry stays available during Review and fixes, including when required stage output is missing. A handoff outside the gate and a reply with uncertain delivery appear above the composer. History stays read-only. Interrupted report corrections retain the received fragments. Recovery timeouts and memory save errors follow the current language. The timeline and gate use the same finding severity mapping.
+
+- 846 focused web Vitest tests passed across 35 files. The two final edited test files passed again (126 tests). 34 focused server tests passed for handoffs, findings, cleanup retries and recovered replies.
+- 182 Chrome Playwright tests passed in eight focused suites using fixture snapshots and replay. The nine-stint walkthrough passed in English and Simplified Chinese at 1440, 1024, 768, 390 and 360 CSS px. At 1440 px, the distance to Review before and after scrolling was **180 / 180 CSS px in en** and **180 / 180 CSS px in zh-CN**, in both light and dark themes. Screenshots and measurements are under `packages/web/coverage/e2e/ct-review-fixes/`. Inspected recovery and handoff screenshots at 1440 and 390 in both languages.
+- Web and dependency builds passed with Vite warnings about directives, source maps and chunk size. Workspace typecheck and lint passed (14 warnings, 8 infos). Changed web files passed Biome formatting and lint. The full suite was not run. The maintainer verdict above applies to the recorded walkthrough at `ef89841`.
+- After this comment was added, all 44 core work item and ticket tests passed, including repository parsing and dependency order. `git diff --check` passed. Changed-file lint reported one existing redundant fragment in `StintStream.tsx`.

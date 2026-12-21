@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { builtInWorkflows, summarizeStint } from "@stintwork/core";
+import { builtInWorkflows, deriveAttentionItems, summarizeStint } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { missingEvidence } from "../HandoffCard";
 import { en } from "../i18n/en";
 import { recoveryStint } from "../recovery-test-fixtures";
 import { conversationSegments, segmentLabel } from "./Conversation";
-import { FixProgress, reviewRounds } from "./timeline/ReviewRounds";
+import { FixProgress, ReviewReport, reviewRounds } from "./timeline/ReviewRounds";
 import type { DrawerState } from "./useDrawerState";
 
 test("segments sort oldest first and merge the live stint by id", () => {
@@ -408,11 +408,13 @@ test("a passed Quick visit folds before Review's first stint and expands by keyb
   snapshot.workItems[0].stages.do = {
     approved: { by: "Developer", at: "2026-10-26T12:00:00Z", commit: "abc" },
   };
+  snapshot.attentionItems = deriveAttentionItems(snapshot);
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValue(new Response(JSON.stringify({ stint })));
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
+  expect(screen.queryByText(en.needsYou.developerNote)).toBeNull();
   const row = screen.getByRole("button", { name: /Do.*1 stint.*Passed/, expanded: false });
   expect(screen.queryByText(/Approved Do → Review/)).toBeNull();
   row.focus();
@@ -1039,6 +1041,43 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
+});
+
+test.each([
+  ["Bad ", "format", "Partial ", "correction"],
+  ["Partial correction"],
+  ["Bad format with a longer correction"],
+])("an interrupted repair retains the original and the correction from %j", async (...raw) => {
+  const { render, screen } = await import("@testing-library/react");
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const firstRawReply = "Bad format";
+  const stint = {
+    ...summarizeStint(recoveryStint()),
+    status: "finished" as const,
+    findings: {
+      commit: "abc",
+      findings: null,
+      error: "stint.findingsRepairFailed",
+      errorDetail: "Connection lost",
+      firstRawReply,
+      rawReply: firstRawReply,
+    },
+  };
+  render(
+    <ReviewReport
+      stint={stint}
+      state={{ t: en, item: recoverySnapshot().workItems[0] }}
+      current
+      references={new Map()}
+      raw={raw}
+    />,
+  );
+  expect(screen.getByText(en.conversation.reviewRound.unknown)).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: en.review.findings.rawReply }));
+  expect(screen.getByText(firstRawReply)).toBeVisible();
+  expect(screen.getByText(raw.length === 1 ? raw[0] : "Partial correction")).toBeVisible();
+  expect(screen.getByText("Connection lost")).toBeVisible();
 });
 
 test("the conversation records approval over failed checks", async () => {

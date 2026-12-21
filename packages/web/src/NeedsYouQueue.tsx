@@ -351,6 +351,8 @@ export function NeedsYouQueue({
                       case "start-stage":
                         return t.conversation.startStage(currentName);
                       case "close-stage": {
+                        if (workItem.recoveryCleanupBlocked)
+                          return t.conversation.closeStage.recoveryTitle;
                         const next = workflow.stages.find(
                           (stage) => stage.id === request.gate.nextStage,
                         );
@@ -358,6 +360,8 @@ export function NeedsYouQueue({
                           next ? stageName(workflow, next, t) : "",
                         );
                       }
+                      case "resend":
+                        return t.conversation.deliveryUncertain;
                       case "reply":
                         return t.conversation.agentWaiting(
                           agentName(workItem.activeStint?.agent ?? "", snapshot.agents),

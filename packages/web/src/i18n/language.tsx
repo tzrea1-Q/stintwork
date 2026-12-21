@@ -130,6 +130,14 @@ export function renderCoreText(message: unknown, english: string, t: Catalog): s
 // Only system diagnostics may use the exact English copy from older logs.
 export function eventError(message: unknown, original: string, t: Catalog): string {
   if (isCoreTextMessage(message)) return renderCoreText(message, original, t);
+  const timeout =
+    /^(Could not resume stint: )?Recovery setup exceeded (\d+(?:\.\d+)?) seconds\.$/.exec(original);
+  if (timeout) {
+    const detail = t.stints.recovery.setupTimeout(timeout[2]);
+    return timeout[1] && t !== en
+      ? t.coreText["server.recoveryFailed"]({ detail })
+      : (timeout[1] ?? "") + detail;
+  }
   const code = Object.entries(coreTextEnglish).find(([, text]) => text === original)?.[0];
   return code ? renderCoreText({ code }, original, t) : original;
 }

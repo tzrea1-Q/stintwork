@@ -828,11 +828,7 @@ test.each(["en", "zh-CN"] as const)(
   },
 );
 
-test("uncertain replies can be sent again with a new id and undelivered replies remain visible", async () => {
-  const user = userEvent.setup();
-  const fetchMock = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValue(new Response(null, { status: 202 }));
+test("uncertain and undelivered replies remain read-only in active history", () => {
   render(
     <StintStream
       conversation
@@ -844,12 +840,7 @@ test("uncertain replies can be sent again with a new id and undelivered replies 
   );
   expect(screen.getByText("Delivery uncertain")).toBeInTheDocument();
   expect(screen.getByText("Undelivered")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Send again" }));
-  expect(fetchMock).toHaveBeenCalledOnce();
-  const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-  expect(body.text).toBe("Retry me");
-  expect(body.id).not.toBe("old");
-  fetchMock.mockRestore();
+  expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
 });
 
 test.each(["en", "zh-CN"] as const)(

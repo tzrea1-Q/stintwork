@@ -4,6 +4,7 @@ import { stageAgent } from "@stintwork/core";
 import { agentName } from "./agent-name";
 import {
   type AgentProfile,
+  type AttentionItem,
   type PermissionLevel,
   builtInWorkflows,
   type Milestone,
@@ -39,7 +40,7 @@ export function WorkItemDrawer({
   githubReadOnly = false,
   githubRetryAt,
   pendingPermissions = false,
-  attentionCount = 0,
+  attentionItems = [],
   onOpenNeedsYou,
   full = false,
   onFullChange,
@@ -56,7 +57,7 @@ export function WorkItemDrawer({
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
-  attentionCount?: number;
+  attentionItems?: AttentionItem[];
   onOpenNeedsYou?: () => void;
   githubReadOnly?: boolean;
   githubRetryAt?: string;
@@ -115,7 +116,7 @@ export function WorkItemDrawer({
     githubReadOnly,
     githubRetryAt,
     pendingPermissions,
-    attentionCount,
+    attentionItems,
     onOpenNeedsYou,
     full,
     onFullChange,
