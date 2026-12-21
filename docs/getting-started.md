@@ -97,6 +97,8 @@ At the end of a stint, Stintwork records a checkpoint commit when there are chan
 
 When you are satisfied, choose **Approve Clarify**. This is your judgement, not a file-output check. It still needs a finished stage stint with a handoff and no open memory proposals. A stopped or failed stint does not satisfy that condition.
 
+At local Spec and Tickets gates, the agent writes the output first. Review it on the gate card and reply with changes before approving. For GitHub Issues, the agent asks before creating issues.
+
 ## 6. Write and approve the spec
 
 In Spec, preview and start a stint. Its brief invokes `/to-spec` and names the exact output: `.scratch/add-a-greeting-command/spec.md` in the worktree.

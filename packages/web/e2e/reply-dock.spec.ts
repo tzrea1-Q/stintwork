@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
-import { replyDockFixture } from "./reply-dock.fixture";
 import { assertLayout } from "./layout-check";
+import { replyDockFixture } from "./reply-dock.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 async function setup(page: Page, language: "en" | "zh-CN", met: boolean) {
@@ -50,6 +50,9 @@ for (const language of ["en", "zh-CN"] as const) {
             await expect(
               page.getByText(t.conversation.closeStage.ready(language === "en" ? "Spec" : "规格")),
             ).toBeVisible();
+            await expect(
+              page.getByRole("button", { name: t.conversation.viewFullMessage }),
+            ).toBeVisible();
           } else {
             await expect(panel).toBeVisible();
             await expect(
@@ -69,10 +72,9 @@ for (const language of ["en", "zh-CN"] as const) {
                 .toBe(true);
             await assertLayout(page);
             await page.screenshot({ path: info.outputPath("reply-panel.png") });
-            await panel.getByRole("button", { name: t.conversation.replyMore }).focus();
-            await page.keyboard.press("Enter");
-            await expect(page.getByRole("menuitem", { name: /Approve|批准/ })).toBeVisible();
-            await page.keyboard.press("Escape");
+            await expect(panel.getByRole("button", { name: t.conversation.replyMore })).toHaveCount(
+              0,
+            );
             await input.fill("Looks good");
             await input.press("Control+Enter");
             await expect.poll(() => replies.length).toBe(1);

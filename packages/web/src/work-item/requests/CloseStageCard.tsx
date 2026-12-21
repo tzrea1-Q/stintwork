@@ -43,7 +43,9 @@ import { Markdown } from "../../ui/Markdown";
 import { ComposerBanner } from "../ComposerBanner";
 import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
+import { MessageExcerpt } from "./MessageExcerpt";
 import { ReviewRound } from "./ReviewRound";
+import { StageOutput } from "./StageOutput";
 import { TicketScopeChoice } from "./TicketScopeChoice";
 import { ticketOrder } from "./ticket-order";
 
@@ -906,7 +908,9 @@ export function CloseStageCard({
           ? labels.readOnly
           : !preview && (expanded || busy)
             ? labels.loading
-            : nextStep);
+            : active && active.stage === item.stage && active.waiting
+              ? undefined
+              : nextStep);
   const pendingDecisions = files.length > 0 || showConfirmationReason;
   const detailsVisible = expanded && detailsOpen;
   function showDetails() {
@@ -974,7 +978,15 @@ export function CloseStageCard({
       data-gate-card
       aria-label={title}
     >
-      <ComposerBanner.Row layout="approval">
+      <ComposerBanner.Row
+        layout="approval"
+        className={
+          stage?.gate === "tickets" || stage?.gate === "spec"
+            ? // The output below scrolls with the dock; the decision stays in reach.
+              "sticky top-0 z-10 -mx-3 -mt-3 w-auto rounded-t-2xl bg-card bg-linear-to-b from-(--chat-composer-attached-tint) to-(--chat-composer-attached-tint) px-3 pt-3 pb-2"
+            : undefined
+        }
+      >
         <ComposerBanner.Icon className={failed || recovery ? "text-destructive" : undefined}>
           {busy || (!preview && expanded && !error) ? (
             <LoaderCircle className="animate-spin" />
@@ -1016,6 +1028,9 @@ export function CloseStageCard({
               setScope={setScope}
               t={t}
             />
+          )}
+          {active && active.stage === item.stage && active.waiting && (
+            <MessageExcerpt stint={active} label={t.conversation.viewFullMessage} />
           )}
           {!!remaining && (
             <span className="text-muted-foreground">
@@ -1213,6 +1228,7 @@ export function CloseStageCard({
           )}
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
+      <StageOutput state={state} />
       <Dialog
         open={exceptionFor === refreshKey && canApproveFailed}
         onOpenChange={(open) => {
