@@ -131,7 +131,7 @@ Choose **Approve Implement** to enter Review.
 
 Choose the Review agent, then start a Review stint. Its brief invokes `/code-review` for both Standards and Spec against the work item's merge-base-to-head diff. It tells the agent not to implement fixes. The handoff and findings are recorded against the reviewed commit.
 
-Choose **Open review** in the drawer to inspect the diff, findings and checks. For every finding, either resolve it after fixing the change or accept it with a reason. Use **Send back** for changes that need more implementation. After a fix, start a new Review stint; older findings remain history, not current gate evidence.
+Choose **Open review** in the drawer to inspect the diff, findings and checks. Resolve a finding after fixing the change, accept it with a specific reason, or use **Send back** for changes that need more implementation. After a fix, start a new Review stint; older findings remain history, not current gate evidence.
 
 Start the local checks from the checks panel. Results include the command, output and checked commit. By default, Stintwork selects existing `test`, `lint`, `typecheck`, `build` and `format:check` scripts from your main checkout's `package.json`. Projects with other checks can configure named commands in `.stintwork/config` in the main checkout, for example if `npm test` is your project's test command:
 
@@ -147,14 +147,16 @@ Use commands appropriate to your project. An explicit `checks` list replaces the
 The Review gate lists every condition:
 
 - The latest Review stint finished and produced findings, or explicitly no findings.
-- Every current finding is resolved or accepted.
-- Every configured check passed.
+- Current findings and risky paths are decided, or accepted by approving Review.
+- Every configured check passed, or failed checks are approved with a reason.
 - The evidence is current, not stale.
 - No memory proposals remain open.
 
 After code changes, start another Review stint and repeat the checks on the new head commit. Gate and review-decision bookkeeping alone does not make evidence stale. Accept or reject any remaining memory proposals before continuing.
 
-Choose **Approve Review** when every condition is ready. The work item advances to Ship. Earlier approved stages also have **Reopen** actions if you need to revisit them.
+When only findings or risky paths remain, **Approve all and enter Ship** shows how many it will accept. Approving records each remaining finding and current risky path as accepted with your name and the reason “Accepted when approving Review”; it does not mark findings resolved. If the list has changed, review the updated list and click again. If checks failed, give a non-empty reason in the dialog. Missing or stale evidence and the other gate conditions still block approval.
+
+When the gate is ready, approve Review to advance to Ship. Earlier approved stages also have **Reopen** actions if you need to revisit them.
 
 ## 10. Merge and confirm Shipped
 

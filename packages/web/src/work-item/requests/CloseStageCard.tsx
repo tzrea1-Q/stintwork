@@ -8,6 +8,7 @@ import {
   gateStints,
   latestReviewStint,
   type ReviewDecision,
+  remainingReview,
   unifiedLineDiff,
 } from "@stintwork/core";
 import type { WorkItemDiff } from "@stintwork/git";
@@ -247,7 +248,13 @@ export function CloseStageCard({
   onJump: (kind: "permission" | "question" | "reply" | "working") => void;
   onSelect?: () => void;
 }) {
-  const { item, workflow, t } = state;
+  const { workflow, t } = state;
+  const [refreshedItem, setRefreshedItem] = useState<typeof state.item>();
+  const [reviewChanged, setReviewChanged] = useState(false);
+  useEffect(() => {
+    if (state.item) setRefreshedItem(undefined);
+  }, [state.item]);
+  const item = refreshedItem ?? state.item;
   const multipleStints =
     (item.stints?.filter(
       (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
@@ -285,7 +292,7 @@ export function CloseStageCard({
   const number = (n: number) => String(n).padStart(2, "0");
   const numbers = round.map((ticket) => number(ticket.number)).join(", ");
   const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
-  const title = nextAgent
+  const defaultTitle = nextAgent
     ? nextChoice?.ticket === undefined
       ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
       : scope === "all"
@@ -571,6 +578,7 @@ export function CloseStageCard({
   }
   async function close(current = preview, confirmation = confirmed, failedChecksReason?: string) {
     if (!current || busy) return;
+    setReviewChanged(false);
     loadVersion.current++;
     closingRef.current = true;
     setClosing(true);
@@ -607,6 +615,14 @@ export function CloseStageCard({
             (current.groups ?? current.proposals).map(({ path, hash }) => [path, hash]),
           ),
           unresolvedConfirmed: confirmation,
+          ...(isReview && (findings.length || risks.length)
+            ? {
+                acceptRemaining: {
+                  findings: findings.map(({ id }) => id),
+                  riskyPaths: risks.map(({ path, blob }) => ({ id: path, blob })),
+                },
+              }
+            : {}),
           ...(failedChecksReason ? { failedChecksReason } : {}),
           ...(confirmation &&
           current.unresolvedItems?.length &&
@@ -624,6 +640,22 @@ export function CloseStageCard({
       const result = await response.json();
       if (response.ok) {
         setComplete(true);
+        return;
+      }
+      if (result.code === "review-changed" && result.preview) {
+        const snapshotResponse = await fetch("/api/project", { cache: "no-store" });
+        if (!snapshotResponse.ok) throw new Error("refresh failed");
+        const snapshot = await snapshotResponse.json();
+        const updated = snapshot.workItems?.find(
+          (entry: { slug: string }) => entry.slug === item.slug,
+        );
+        if (!updated) throw new Error("work item missing");
+        setRefreshedItem(updated);
+        setFindingDecisions(updated.reviewDecisions ?? []);
+        setPreview(result.preview);
+        setExpanded(true);
+        setDetailsOpen(true);
+        setReviewChanged(true);
         return;
       }
       if (result.code === "stints-changed" && result.preview) {
@@ -749,9 +781,6 @@ export function CloseStageCard({
   );
   const pending = requirements.filter((condition) => !condition.ready);
   // Closing can decide the proposals in this preview, but cannot clear other memory blockers.
-  const unmet = pending.some(
-    ({ id }) => id !== "memory" || (!preview?.proposals.length && !preview?.groups?.length),
-  );
   const metConditions = requirements.filter((condition) => condition.ready);
   const report =
     isReview && item.stints ? latestReviewStint(item.stints, item.stage)?.findings : undefined;
@@ -790,12 +819,23 @@ export function CloseStageCard({
   });
   const refreshing = lastRefreshKey.current !== refreshKey;
   const locked = busy || !!active || checking || !!state.githubReadOnly || !!item.gateWriteActive;
+  const openReview = remainingReview({ ...item, reviewDecisions: findingDecisions });
+  const openIds = new Set(openReview.findings.map(({ id }) => id));
   const findings =
     isReview && !reportMissing && !staleReport && item.stints
       ? reviewFindings(item.stints, findingDecisions, item, item.stage).findings.filter(
-          (finding) => !finding.historical && finding.status === "open",
+          (finding) => !finding.historical && openIds.has(finding.id),
         )
       : [];
+  const risks = isReview ? openReview.risks : [];
+  const remaining = findings.length + risks.length;
+  const actionable = (id: string) =>
+    (id === "findings" && findings.length > 0) || (id === "risky-paths" && risks.length > 0);
+  const unmet = pending.some(
+    ({ id }) =>
+      !actionable(id) &&
+      (id !== "memory" || (!preview?.proposals.length && !preview?.groups?.length)),
+  );
   const references =
     findings.length && item.stages
       ? reviewRounds(gateStints(item, state.workflows), true).references
@@ -803,8 +843,8 @@ export function CloseStageCard({
   const failedChecks = failedChecksForApproval(item);
   const canApproveFailed =
     isReview &&
-    pending.length === 1 &&
-    pending[0].id === "checks" &&
+    pending.some(({ id }) => id === "checks") &&
+    pending.every(({ id }) => id === "checks" || actionable(id)) &&
     failedChecks.length > 0 &&
     !refreshing &&
     !checking &&
@@ -813,7 +853,6 @@ export function CloseStageCard({
     !reportMissing &&
     !item.reviewEvidenceError &&
     !item.gateWriteActive &&
-    !findings.length &&
     !preview?.proposals.length &&
     preview?.canClose !== false &&
     (confirmed || (!preview?.unresolved && !preview?.unresolvedItems?.length)) &&
@@ -822,6 +861,11 @@ export function CloseStageCard({
     !preview?.blockers.length &&
     !preview?.cleanupReason &&
     !preview?.recoveryCleanupReason;
+  const title = remaining
+    ? labels.approveAll(nextName)
+    : canApproveFailed
+      ? labels.approveFailed
+      : defaultTitle;
   const readyTitle =
     stage?.column === "implement" &&
     item.stints?.some((stint) => stint.stage === item.stage && stint.ticket !== null)
@@ -857,7 +901,7 @@ export function CloseStageCard({
     ? labels.recoveryCleanupBlocked
     : failed
       ? stepMessage
-      : error ||
+      : (reviewChanged ? labels.reviewChanged : error) ||
         (state.githubReadOnly
           ? labels.readOnly
           : !preview && (expanded || busy)
@@ -972,6 +1016,11 @@ export function CloseStageCard({
               setScope={setScope}
               t={t}
             />
+          )}
+          {!!remaining && (
+            <span className="text-muted-foreground">
+              {labels.acceptsRemaining(findings.length, risks.length)}
+            </span>
           )}
           {((!blockers.length && !unmet) ||
             recovery ||
@@ -1095,18 +1144,6 @@ export function CloseStageCard({
         </ComposerBanner.Content>
         <ComposerBanner.Actions data-request-actions>
           {pager}
-          {canApproveFailed && (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setExceptionReason("");
-                setExceptionFor(refreshKey);
-              }}
-            >
-              {labels.approveFailed}
-            </Button>
-          )}
           {expanded && hasDetails && (
             <Button
               variant="ghost"
@@ -1144,12 +1181,15 @@ export function CloseStageCard({
                   ? !item.activeStint
                   : (isReview && (refreshing || checking || reportMissing)) ||
                     blockers.length > 0 ||
-                    unmet)
+                    (unmet && !canApproveFailed))
               }
               onClick={() => {
                 if (recovery) void retryRecovery();
                 else if (pendingDecisions && !detailsVisible) showDetails();
-                else {
+                else if (canApproveFailed) {
+                  setExceptionReason("");
+                  setExceptionFor(refreshKey);
+                } else {
                   if (showConfirmationReason) setConfirmed(true);
                   void close(preview, confirmed || showConfirmationReason);
                 }
@@ -1184,6 +1224,7 @@ export function CloseStageCard({
           <DialogDescription id={`${id}-failed-description`}>
             {labels.approveFailedDescription}
           </DialogDescription>
+          {!!remaining && <p>{labels.acceptsRemaining(findings.length, risks.length)}</p>}
           <ul
             aria-label={t.conversation.event.failedChecks}
             className="max-h-40 overflow-y-auto text-sm wrap-anywhere"
@@ -1368,7 +1409,9 @@ export function CloseStageCard({
                           : "text-muted-foreground"
                       }
                     >
-                      {message || renderCoreText(condition.action, condition.action.text, t)}
+                      {actionable(condition.id)
+                        ? labels.individualDecisions
+                        : message || renderCoreText(condition.action, condition.action.text, t)}
                     </span>
                   )}
                   {conditionAction(condition)}
@@ -1392,6 +1435,15 @@ export function CloseStageCard({
       )}
       {!recovery && detailsVisible && preview && hasDetails && (
         <ComposerBanner.Scroll className="ps-9 pt-2 sm:ps-8">
+          {risks.length > 0 && (
+            <ul className="break-all">
+              {risks.map((risk) => (
+                <li key={`${risk.path}:${risk.blob}`}>
+                  <code>{risk.path}</code>
+                </li>
+              ))}
+            </ul>
+          )}
           {findings.length > 0 && (
             <section
               aria-label={t.stints.reviewFindings}

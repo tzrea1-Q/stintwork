@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -687,4 +687,11 @@ test("stale GitHub detail blocks only its own tickets", () => {
     ["unknown", false, true],
     ["resolved", true, false],
   ]);
+});
+
+test("optional GitHub remote field accepts booleans or absence", async () => {
+  const { isOptionalGithubRemote } = await import("./index.js");
+  expect([undefined, true, false].every(isOptionalGithubRemote)).toBe(true);
+  expect(isOptionalGithubRemote("true")).toBe(false);
+  expect(isOptionalGithubRemote(null)).toBe(false);
 });

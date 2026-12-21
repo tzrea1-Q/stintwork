@@ -530,6 +530,7 @@ export function Board({
             conversation
             projectPermissionLevel={snapshot.permissionLevel}
             mainBranch={snapshot.branch}
+            hasGithubRemote={snapshot.hasGithubRemote}
             mainHead={snapshot.mainHead}
             localTracker={snapshot.setup.tracker === "local-markdown"}
             workflows={snapshot.workflows}

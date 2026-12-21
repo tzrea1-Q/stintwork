@@ -6,11 +6,12 @@ import {
   isBriefHandoff,
   isCheckExecution,
   isCheckpointWarnings,
+  isOptionalGithubRemote,
+  isPermissionLevel,
   isReviewFindings,
   isRiskyPaths,
   isStintEvent,
   isStintLogEntry,
-  isPermissionLevel,
   type ProjectSnapshot,
   parseWorkflowDefinition,
   readCoreTextWire,
@@ -158,7 +159,12 @@ function isAttentionItem(value: unknown, stages: readonly WorkflowStage[]) {
 }
 
 export function readSnapshot(value: unknown): ProjectSnapshot {
-  if (!isRecord(value) || !isRecord(value.workflows) || Array.isArray(value.workflows))
+  if (
+    !isRecord(value) ||
+    !isOptionalGithubRemote(value.hasGithubRemote) ||
+    !isRecord(value.workflows) ||
+    Array.isArray(value.workflows)
+  )
     throw new Error(en.connection.errors.invalidWorkflows);
   const workflows = Object.fromEntries(
     Object.entries(value.workflows).map(([id, definition]) => {

@@ -29,6 +29,7 @@ export function WorkItemDrawer({
   item,
   initialUrlOpen = false,
   mainBranch,
+  hasGithubRemote,
   mainHead,
   localTracker = true,
   milestone,
@@ -54,6 +55,7 @@ export function WorkItemDrawer({
   item: BoardWorkItem;
   initialUrlOpen?: boolean;
   mainBranch?: string;
+  hasGithubRemote?: boolean;
   mainHead?: string;
   localTracker?: boolean;
   pendingPermissions?: boolean;
@@ -105,6 +107,7 @@ export function WorkItemDrawer({
     projectPermissionLevel,
     initialUrlOpen,
     mainBranch,
+    hasGithubRemote,
     mainHead,
     localTracker,
     milestone,

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   CoreTextError,
-  recordReviewDecision,
-  recordReviewDeveloperNote,
   type DeveloperNote,
   type ReviewDecision,
+  recordReviewDecision,
+  recordReviewDeveloperNote,
 } from "@stintwork/core";
 
 import { commitWorkItemReview } from "@stintwork/git";
 import { createNodeRepoFiles } from "./repo-files.js";
+
+export const APPROVE_REVIEW_REASON = "Accepted when approving Review";
 
 export async function saveWorkItemReview(
   worktree: string,
@@ -25,15 +27,28 @@ export async function saveWorkItemReview(
   let text = existing ?? "decisions: []\n";
   for (const entry of decisions) text = recordReviewDecision(text, entry);
   if (sendBack) text = recordReviewDeveloperNote(text, sendBack.note);
+  const bulkAcceptance =
+    decisions.length > 1 &&
+    decisions.every(
+      (entry) =>
+        (entry.kind === "finding" || entry.kind === "risky-path") &&
+        entry.status === "accepted" &&
+        entry.reason === APPROVE_REVIEW_REASON,
+    );
+  const findings = decisions.filter((entry) => entry.kind === "finding").length;
+  const risks = decisions.filter((entry) => entry.kind === "risky-path").length;
+  const subject = `Accept ${findings} review findings${risks ? ` and ${risks} risky paths` : ""} for ${slug}`;
   return commitWorkItemReview(
     worktree,
     slug,
     text,
-    decisions.length
-      ? decisions
-          .map((entry) => `Record ${entry.kind} ${entry.id} as ${entry.status} for ${slug}`)
-          .join("\n\n")
-      : `Send back ${slug} from Ship`,
+    bulkAcceptance
+      ? `${subject}\n\n${decisions.map((entry) => `${entry.kind}: ${entry.id}`).join("\n")}`
+      : decisions.length
+        ? decisions
+            .map((entry) => `Record ${entry.kind} ${entry.id} as ${entry.status} for ${slug}`)
+            .join("\n\n")
+        : `Send back ${slug} from Ship`,
     rejection,
     sendBack?.workflow,
     sendBack?.workflowPath,

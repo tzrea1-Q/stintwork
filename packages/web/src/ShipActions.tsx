@@ -7,27 +7,35 @@ import {
   type PullRequestPreview,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { useEffect, useRef, useState } from "react";
+import { GitMerge } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CoreTextError, readResponseJson, useErrorText, useLanguage } from "./i18n/language";
 import { stageName } from "./i18n/workflow-names";
 import { PullRequestChecksPanel } from "./PullRequestChecksPanel";
+import { shortHash } from "./short-id";
 import { Button } from "./ui/Button";
 import { CodeBlock } from "./ui/CodeBlock";
 import { Dialog, DialogContent, DialogTitle } from "./ui/Dialog";
+import { SplitButton } from "./ui/SplitButton";
 import type { BoardWorkItem } from "./WorkItemCard";
+import { ComposerBanner } from "./work-item/ComposerBanner";
 
 export function ShipActions({
   item,
   workflows = builtInWorkflows,
   mainBranch,
+  hasGithubRemote,
   visible = true,
   onPausePolling,
+  pager,
 }: {
   item: BoardWorkItem;
   workflows?: WorkflowDefinitions;
   mainBranch?: string;
+  hasGithubRemote?: boolean;
   visible?: boolean;
   onPausePolling?: (paused: boolean) => void;
+  pager?: ReactNode;
 }) {
   const { t } = useLanguage();
   const [busy, setBusy] = useState(false);
@@ -181,259 +189,295 @@ export function ShipActions({
     }
   }
   return (
-    <section
+    <ComposerBanner.Root
+      detached
+      density="spacious"
+      role="region"
       aria-label={t.review.ship.label}
-      className="handoff-card my-2 rounded-2xl border border-border bg-card p-3 [overflow-wrap:anywhere] [&_h4]:font-semibold [&_dt]:font-semibold [&_dl>div]:mt-2 [&>p]:mt-2"
+      className="handoff-card my-2 [overflow-wrap:anywhere] [&_h4]:font-semibold [&_dt]:font-semibold [&_dl>div]:mt-2"
     >
-      <h3 className="drawer-section-heading mb-2 flex items-center gap-2 text-base font-semibold text-foreground">
-        {item.merged ? t.review.ship.shipped : t.review.ship.ship}
-      </h3>
-      {item.merged ? (
-        <p>
-          {t.review.ship.mergedAt}
-          <time dateTime={item.merged.at}>{item.merged.at}</time> ·{" "}
-          <code>{item.merged.commit}</code>
-          {item.merged.pr && (
-            <>
-              {" "}
-              · {t.review.ship.pullRequest(item.merged.pr)}
-              {item.merged.method && <> ({t.review.ship.methods[item.merged.method]})</>}
-            </>
-          )}
-        </p>
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-foreground">
+      <ComposerBanner.Row layout="approval">
+        <ComposerBanner.Icon>
+          <GitMerge />
+        </ComposerBanner.Icon>
+        <ComposerBanner.Content className="flex-col items-start gap-1">
+          <span className="text-base font-semibold">
+            {item.merged ? t.review.ship.shipped : t.review.ship.ship}
+          </span>
+          {!item.merged && (
             <span>
               {t.review.findings.reviewedCommit}
-              <code>{reviewed || t.conversation.event.unavailable}</code>
-            </span>
-            <span>
-              {t.review.ship.destination} ·{" "}
+              <code title={reviewed || undefined}>
+                {reviewed ? shortHash(reviewed) : t.conversation.event.unavailable}
+              </code>{" "}
+              · {t.review.ship.destination}{" "}
               <code>
                 {pullRequest && `${pullRequest.repo} / `}
                 {destination || t.conversation.event.unavailable}
               </code>
             </span>
-          </div>
-          {!pullRequest && <p>{t.review.ship.localExplanation}</p>}
-          {blockers.length > 0 && (
-            <ul aria-label={t.review.ship.refusals}>
-              {blockers.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
           )}
-          {pullRequest ? (
-            <>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <a className="underline" href={pullRequest.url} target="_blank" rel="noreferrer">
-                  {t.review.ship.view}
-                </a>
-                <code>{pullRequest.branch}</code>
-                <Button
-                  type="button"
-                  ref={mergeTrigger}
-                  variant="primary"
-                  disabled={busy || blockers.length > 0 || !!message || !mergeReady}
-                  onClick={() => void action("preview-merge-pr")}
-                >
-                  {t.review.ship.mergePr}
-                </Button>
-              </div>
-              <p>{mergeReady ? t.review.ship.rechecks : t.review.ship.notReady}</p>
-              {visible && (
-                <PullRequestChecksPanel
-                  item={{ ...item, pullRequest }}
-                  paused={busy || mergeOpen || !!message}
-                />
-              )}
-              {mergeMethod && (
-                <Dialog
-                  open={visible && mergeOpen}
-                  onOpenChange={(open) => {
-                    if (!open && !busy) setMergeOpen(false);
-                  }}
-                >
-                  <DialogContent
-                    onExitComplete={() => setMergeMethod(null)}
-                    returnFocusRef={mergeTrigger}
-                    aria-describedby={undefined}
-                    className="[overflow-wrap:anywhere] [&_p]:my-3"
-                    onEscapeKeyDown={(event) => {
-                      if (busy) event.preventDefault();
-                    }}
-                    onPointerDownOutside={(event) => {
-                      if (busy) event.preventDefault();
+          {pullRequest && (
+            <span>
+              <a className="underline" href={pullRequest.url} target="_blank" rel="noreferrer">
+                {t.review.ship.view}
+              </a>{" "}
+              <code>{pullRequest.branch}</code>
+            </span>
+          )}
+        </ComposerBanner.Content>
+        <ComposerBanner.Actions data-request-actions>
+          {pager}
+          {!item.merged &&
+            (pullRequest ? (
+              <Button
+                ref={mergeTrigger}
+                size="sm"
+                variant="primary"
+                disabled={busy || blockers.length > 0 || !!message || !mergeReady}
+                onClick={() => void action("preview-merge-pr")}
+              >
+                {busy ? progress : t.review.ship.mergePr}
+              </Button>
+            ) : hasGithubRemote === false ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || blockers.length > 0 || !!message}
+                onClick={() => void action("merge-local")}
+              >
+                {busy ? progress : t.review.ship.local}
+              </Button>
+            ) : (
+              <SplitButton
+                ref={publishingTrigger}
+                label={busy ? progress : t.review.ship.openPr}
+                menuLabel={t.review.ship.moreWays}
+                disabled={blockers.length > 0 || !!message}
+                busy={busy}
+                onClick={() => void action("preview-pr")}
+                items={[
+                  {
+                    label: t.review.ship.localOnly,
+                    description: t.review.ship.localExplanation,
+                    onClick: () => void action("merge-local"),
+                  },
+                ]}
+              />
+            ))}
+        </ComposerBanner.Actions>
+      </ComposerBanner.Row>
+      <div className="min-w-0 ps-8 space-y-2">
+        {item.merged ? (
+          <p>
+            {t.review.ship.mergedAt}
+            <time dateTime={item.merged.at}>{item.merged.at}</time> ·{" "}
+            <code title={item.merged.commit}>{shortHash(item.merged.commit)}</code>
+            {item.merged.pr && (
+              <>
+                {" "}
+                · {t.review.ship.pullRequest(item.merged.pr)}
+                {item.merged.method && <> ({t.review.ship.methods[item.merged.method]})</>}
+              </>
+            )}
+          </p>
+        ) : (
+          <>
+            {!pullRequest && (
+              <p>
+                {hasGithubRemote === false
+                  ? t.review.ship.localExplanation
+                  : t.review.ship.publishExplanation}
+              </p>
+            )}
+            {blockers.length > 0 && (
+              <ul aria-label={t.review.ship.refusals}>
+                {blockers.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
+            {pullRequest ? (
+              <>
+                <p>{mergeReady ? t.review.ship.rechecks : t.review.ship.notReady}</p>
+                {visible && (
+                  <PullRequestChecksPanel
+                    item={{ ...item, pullRequest }}
+                    paused={busy || mergeOpen || !!message}
+                  />
+                )}
+                {mergeMethod && (
+                  <Dialog
+                    open={visible && mergeOpen}
+                    onOpenChange={(open) => {
+                      if (!open && !busy) setMergeOpen(false);
                     }}
                   >
-                    {busy && <p role="status">{progress}</p>}
-                    <DialogTitle className="text-lg font-medium">
-                      {t.review.ship.confirmMerge}
-                    </DialogTitle>
+                    <DialogContent
+                      onExitComplete={() => setMergeMethod(null)}
+                      returnFocusRef={mergeTrigger}
+                      aria-describedby={undefined}
+                      className="[overflow-wrap:anywhere] [&_p]:my-3"
+                      onEscapeKeyDown={(event) => {
+                        if (busy) event.preventDefault();
+                      }}
+                      onPointerDownOutside={(event) => {
+                        if (busy) event.preventDefault();
+                      }}
+                    >
+                      {busy && <p role="status">{progress}</p>}
+                      <DialogTitle className="text-lg font-medium">
+                        {t.review.ship.confirmMerge}
+                      </DialogTitle>
+                      <p>
+                        {t.review.findings.reviewedCommit}
+                        <code>{reviewed}</code>
+                      </p>
+                      <p>
+                        {t.review.ship.pullRequest(pullRequest.number)} →{" "}
+                        <code>{pullRequest.base}</code> · {t.review.ship.mergeMethod}{" "}
+                        <strong>{t.review.ship.methods[mergeMethod]}</strong>
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <Button type="button" disabled={busy} onClick={() => setMergeOpen(false)}>
+                          {t.review.ship.cancel}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          className="h-auto min-h-8 whitespace-normal py-1"
+                          disabled={busy || blockers.length > 0 || !!message || !mergeReady}
+                          onClick={() => void action("merge-pr")}
+                        >
+                          {t.review.ship.confirmMethod(mergeMethod)}
+                        </Button>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                )}
+              </>
+            ) : null}
+            {preview && (
+              <Dialog
+                open={visible && previewOpen}
+                onOpenChange={(open) => {
+                  if (!open && !busy) setPreviewOpen(false);
+                }}
+              >
+                <DialogContent
+                  onExitComplete={() => setPreview(null)}
+                  returnFocusRef={publishingTrigger}
+                  aria-label={t.review.ship.confirmPublishing}
+                  aria-describedby={undefined}
+                  className="[overflow-wrap:anywhere] [&_p]:my-3"
+                  onEscapeKeyDown={(event) => {
+                    if (busy) event.preventDefault();
+                  }}
+                  onPointerDownOutside={(event) => {
+                    if (busy) event.preventDefault();
+                  }}
+                >
+                  {busy && <p role="status">{progress}</p>}
+                  <DialogTitle className="text-lg font-medium">
+                    {t.review.ship.confirmPublishing}
+                  </DialogTitle>
+                  {!preview.existingPrUrl && (
+                    <>
+                      <p>{t.review.ship.confirmPushTitle}</p>
+                      <p>{t.review.ship.pushWarning}</p>
+                    </>
+                  )}
+                  {reviewed && (
                     <p>
                       {t.review.findings.reviewedCommit}
                       <code>{reviewed}</code>
                     </p>
-                    <p>
-                      {t.review.ship.pullRequest(pullRequest.number)} →{" "}
-                      <code>{pullRequest.base}</code> · {t.review.ship.mergeMethod}{" "}
-                      <strong>{t.review.ship.methods[mergeMethod]}</strong>
-                    </p>
+                  )}
+                  <p>
+                    {t.review.ship.remote}
+                    <code>{preview.remote}</code> · <code>{preview.remoteUrl}</code>
+                  </p>
+                  <p>
+                    {t.review.ship.branch}
+                    <code>{preview.branch}</code> → <code>{preview.base}</code>
+                  </p>
+                  <p>
+                    {t.review.ship.commit}
+                    <code>{preview.headCommit}</code>
+                  </p>
+                  <p>
+                    {t.review.ship.title}
+                    {preview.title}
+                  </p>
+                  <CodeBlock className="max-h-60">{preview.body}</CodeBlock>
+                  {preview.existingPrUrl && (
+                    <>
+                      <p>
+                        <a href={preview.existingPrUrl}>{preview.existingPrUrl}</a>
+                      </p>
+                      <p>{t.review.ship.adoptionNotice(preview.parentNumber)}</p>
+                    </>
+                  )}
+                  {preview.parentWillNotClose && (
+                    <p role="alert">{t.review.ship.parentWillNotClose}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" disabled={busy} onClick={() => setPreviewOpen(false)}>
+                      {t.review.ship.cancel}
+                    </Button>
                     <Button
                       type="button"
                       variant="danger"
                       className="h-auto min-h-8 whitespace-normal py-1"
-                      disabled={busy || blockers.length > 0 || !!message || !mergeReady}
-                      onClick={() => void action("merge-pr")}
+                      disabled={busy || blockers.length > 0 || !!pullRequest}
+                      onClick={() => void action("open-pr")}
                     >
-                      {t.review.ship.confirmMethod(mergeMethod)}
+                      {preview.existingPrUrl
+                        ? t.review.ship.confirmAdoption
+                        : t.review.ship.confirmPush}
                     </Button>
-                    <Button type="button" disabled={busy} onClick={() => setMergeOpen(false)}>
-                      {t.review.ship.cancel}
-                    </Button>
-                  </DialogContent>
-                </Dialog>
-              )}
-            </>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy || blockers.length > 0 || !!message}
-                onClick={() => void action("merge-local")}
-              >
-                {busy ? t.review.ship.working : t.review.ship.local}
-              </Button>
-              <Button
-                type="button"
-                ref={publishingTrigger}
-                disabled={busy || blockers.length > 0 || !!message}
-                onClick={() => void action("preview-pr")}
-              >
-                {t.review.ship.openPr}
-              </Button>
-            </>
-          )}
-          {preview && (
-            <Dialog
-              open={visible && previewOpen}
-              onOpenChange={(open) => {
-                if (!open && !busy) setPreviewOpen(false);
-              }}
-            >
-              <DialogContent
-                onExitComplete={() => setPreview(null)}
-                returnFocusRef={publishingTrigger}
-                aria-label={t.review.ship.confirmPublishing}
-                aria-describedby={undefined}
-                className="[overflow-wrap:anywhere] [&_p]:my-3"
-                onEscapeKeyDown={(event) => {
-                  if (busy) event.preventDefault();
-                }}
-                onPointerDownOutside={(event) => {
-                  if (busy) event.preventDefault();
-                }}
-              >
-                {busy && <p role="status">{progress}</p>}
-                <DialogTitle className="text-lg font-medium">
-                  {t.review.ship.confirmPublishing}
-                </DialogTitle>
-                {!preview.existingPrUrl && (
-                  <>
-                    <p>{t.review.ship.confirmPushTitle}</p>
-                    <p>{t.review.ship.pushWarning}</p>
-                  </>
-                )}
-                {reviewed && (
-                  <p>
-                    {t.review.findings.reviewedCommit}
-                    <code>{reviewed}</code>
-                  </p>
-                )}
-                <p>
-                  {t.review.ship.remote}
-                  <code>{preview.remote}</code> · <code>{preview.remoteUrl}</code>
-                </p>
-                <p>
-                  {t.review.ship.branch}
-                  <code>{preview.branch}</code> → <code>{preview.base}</code>
-                </p>
-                <p>
-                  {t.review.ship.commit}
-                  <code>{preview.headCommit}</code>
-                </p>
-                <p>
-                  {t.review.ship.title}
-                  {preview.title}
-                </p>
-                <CodeBlock className="max-h-60">{preview.body}</CodeBlock>
-                {preview.existingPrUrl && (
-                  <>
-                    <p>
-                      <a href={preview.existingPrUrl}>{preview.existingPrUrl}</a>
-                    </p>
-                    <p>{t.review.ship.adoptionNotice(preview.parentNumber)}</p>
-                  </>
-                )}
-                {preview.parentWillNotClose && (
-                  <p role="alert">{t.review.ship.parentWillNotClose}</p>
-                )}
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+            {conflicts.length > 0 && (
+              <section aria-label={t.review.ship.conflicts}>
+                <h4>{t.review.ship.conflicts}</h4>
+                <ul>
+                  {conflicts.map((path) => (
+                    <li key={path}>
+                      <code>{path}</code>
+                    </li>
+                  ))}
+                </ul>
                 <Button
                   type="button"
-                  variant="danger"
-                  className="h-auto min-h-8 whitespace-normal py-1"
-                  disabled={busy || blockers.length > 0 || !!pullRequest}
-                  onClick={() => void action("open-pr")}
+                  disabled={busy || !!message}
+                  onClick={() => void action("send-back")}
                 >
-                  {preview.existingPrUrl
-                    ? t.review.ship.confirmAdoption
-                    : t.review.ship.confirmPush}
+                  {t.review.ship.sendBack}
                 </Button>
-                <Button type="button" disabled={busy} onClick={() => setPreviewOpen(false)}>
-                  {t.review.ship.cancel}
-                </Button>
-              </DialogContent>
-            </Dialog>
-          )}
-          {conflicts.length > 0 && (
-            <section aria-label={t.review.ship.conflicts}>
-              <h4>{t.review.ship.conflicts}</h4>
-              <ul>
-                {conflicts.map((path) => (
-                  <li key={path}>
-                    <code>{path}</code>
-                  </li>
-                ))}
-              </ul>
-              <Button
-                type="button"
-                disabled={busy || !!message}
-                onClick={() => void action("send-back")}
-              >
-                {t.review.ship.sendBack}
-              </Button>
-            </section>
-          )}
-        </>
-      )}
-      {paths.length > 0 && (
-        <ul aria-label={t.review.ship.paths}>
-          {paths.map((path) => (
-            <li key={path}>
-              <code>{path}</code>
-            </li>
-          ))}
-        </ul>
-      )}
-      {error && (
-        <p role="alert" className="warning text-attention-foreground">
-          {error}
-        </p>
-      )}
-      {busy && <p role="status">{progress}</p>}
-      {message && <p role="status">{message}</p>}
-    </section>
+              </section>
+            )}
+          </>
+        )}
+        {paths.length > 0 && (
+          <ul aria-label={t.review.ship.paths}>
+            {paths.map((path) => (
+              <li key={path}>
+                <code>{path}</code>
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && (
+          <p role="alert" className="warning text-attention-foreground">
+            {error}
+          </p>
+        )}
+        {busy && <p role="status">{progress}</p>}
+        {message && <p role="status">{message}</p>}
+      </div>
+    </ComposerBanner.Root>
   );
 }

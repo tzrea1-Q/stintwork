@@ -223,7 +223,7 @@ test("Chinese push preview requires explicit confirmation and cancellation never
       <ShipActions item={item("ship")} />
     </LanguageProvider>,
   );
-  expect(screen.getByRole("button", { name: "本地合并" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "其他交付方式" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "创建拉取请求" }));
   const confirmation = within(await screen.findByRole("dialog", { name: "确认发布拉取请求" }));
   expect(
@@ -319,7 +319,8 @@ test("Chinese local shipping reports the recorded commit", async () => {
       <ShipActions item={item("ship")} />
     </LanguageProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "本地合并" }));
+  await user.click(screen.getByRole("button", { name: "其他交付方式" }));
+  await user.click(screen.getByRole("menuitem", { name: "仅合入本地" }));
   expect(await screen.findByRole("status")).toHaveTextContent("已在本地交付，提交为 merged-sha。");
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/work-items/example/ship/merge-local",

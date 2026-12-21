@@ -35,10 +35,10 @@ test("merge gate offers the existing ship actions in the conversation", async ()
   window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
   const view = render(<Board snapshot={snapshot} />);
   const requests = screen.getByRole("region", { name: en.conversation.requests });
-  const merge = within(requests).getByRole("button", { name: "Merge locally" });
-  expect(within(requests).getByRole("button", { name: "Open pull request" })).toBeVisible();
-  merge.focus();
-  await userEvent.setup().keyboard("{Enter}");
+  expect(within(requests).getByRole("button", { name: "Create pull request" })).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(within(requests).getByRole("button", { name: "More ways to ship" }));
+  await user.click(screen.getByRole("menuitem", { name: "Merge locally only" }));
   expect(fetcher).toHaveBeenCalledWith(
     "/api/work-items/recovery/ship/merge-local",
     expect.objectContaining({ method: "POST" }),

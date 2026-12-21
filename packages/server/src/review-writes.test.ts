@@ -48,3 +48,36 @@ test.each<[ReviewDecision["kind"], ReviewDecision["status"], string]>([
     parseReviewDecisions(readFileSync(join(root, ".scratch/first/review.yaml"), "utf8")),
   ).toEqual([decision]);
 });
+
+test("records a short subject and decision ids for a bulk Review acceptance", async () => {
+  const root = mkdtempSync(join(tmpdir(), "stintwork-review-writes-"));
+  roots.push(root);
+  git(root, "init", "--quiet", "--initial-branch=stintwork/first");
+  git(root, "config", "user.name", "Developer");
+  git(root, "config", "user.email", "developer@example.invalid");
+  mkdirSync(join(root, ".scratch/first"), { recursive: true });
+  writeFileSync(join(root, ".scratch/first/spec.md"), "# First");
+  git(root, "add", ".");
+  git(root, "commit", "--quiet", "-m", "Fixture");
+  const base = {
+    status: "accepted",
+    reason: "Accepted when approving Review",
+    by: "Developer",
+    at: "2026-10-10T10:00:00Z",
+  } as const;
+  const decisions: ReviewDecision[] = [
+    { ...base, kind: "finding", id: "review:1" },
+    { ...base, kind: "finding", id: "review:2" },
+    { ...base, kind: "risky-path", id: "src/a", blob: "a".repeat(40) },
+  ];
+  const commit = await saveWorkItemReview(root, "first", decisions);
+  expect(git(root, "show", "--format=%s", "--no-patch", commit)).toBe(
+    "Accept 2 review findings and 1 risky paths for first",
+  );
+  expect(git(root, "show", "--format=%b", "--no-patch", commit)).toContain(
+    "finding: review:2\nrisky-path: src/a",
+  );
+  expect(
+    parseReviewDecisions(readFileSync(join(root, ".scratch/first/review.yaml"), "utf8")),
+  ).toEqual(decisions);
+});

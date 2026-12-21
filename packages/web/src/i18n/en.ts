@@ -729,6 +729,8 @@ export const en = {
       checks: coreTextEnglish["ship.checksActive"],
       error: "Could not ship the work item.",
       label: "Ship actions",
+      publishExplanation:
+        "Pushes the branch and opens a pull request. You confirm the details first.",
       shipped: "Shipped",
       ship: "Ship",
       destination: "Merge destination",
@@ -746,8 +748,10 @@ export const en = {
       publishing: "Verifying evidence, pushing and creating pull request…",
       merging: "Verifying evidence, checking CI and merging…",
       working: "Working…",
+      localOnly: "Merge locally only",
+      moreWays: "More ways to ship",
       local: "Merge locally",
-      openPr: "Open pull request",
+      openPr: "Create pull request",
       confirmPublishing: "Confirm publishing pull request",
       confirmPushTitle: "Confirm push and pull request",
       pushWarning: "Publishing sends this code to the remote. Nothing is pushed until you confirm.",
@@ -987,6 +991,11 @@ export const en = {
         `Remembered model ${remembered} is unavailable; using ${selected}.`,
     },
     closeStage: {
+      individualDecisions: "You can also decide them one by one in Review.",
+      approveAll: (stage: string) => `Approve all and enter ${stage}`,
+      acceptsRemaining: (findings: number, risks: number) =>
+        `Accepts ${[findings ? `${findings} open ${findings === 1 ? "finding" : "findings"}` : "", risks ? `${risks} risky ${risks === 1 ? "path" : "paths"}` : ""].filter(Boolean).join(" and ")}`,
+      reviewChanged: "Review changed. Check the updated list and approve again.",
       checksRunning: "Checks are in progress. Wait for the results.",
       staleChecks: "Checks are out of date. Run them again on the current commit.",
       staleReview: "The review is out of date. Start a new Review on the current commit.",
