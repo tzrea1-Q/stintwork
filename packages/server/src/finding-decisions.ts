@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  coreTextWire,
-  errorText,
-  coreText,
-  latestReviewStint,
-  type ReviewDecision,
-} from "@stintwork/core";
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-
+import type { ProjectSnapshot } from "@stintwork/core";
+import {
+  coreText,
+  coreTextWire,
+  createMemoryRepoFiles,
+  errorText,
+  latestReviewStint,
+  type ReviewDecision,
+} from "@stintwork/core";
 import type { Hono } from "hono";
+import { type GithubDiscovery, validateGithubIdentities } from "./github-discovery.js";
+import { resolveGithubWorkflow } from "./github-snapshot.js";
+import { resolveProjectSnapshot } from "./project-snapshot.js";
+import type { ReviewEvidenceReader } from "./review-evidence.js";
 import { saveWorkItemReview } from "./review-writes.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
-import { resolveProjectSnapshot } from "./project-snapshot.js";
-import type { ProjectSnapshot } from "@stintwork/core";
-import { resolveGithubWorkflow } from "./github-snapshot.js";
-import { validateGithubIdentities, type GithubDiscovery } from "./github-discovery.js";
-import { createMemoryRepoFiles } from "@stintwork/core";
-import type { ReviewEvidenceReader } from "./review-evidence.js";
+
+export function reviewDecisionAuthor(worktree: string) {
+  try {
+    return (
+      execFileSync("git", ["config", "--get", "user.name"], {
+        cwd: worktree,
+        encoding: "utf8",
+        stdio: "pipe",
+      }).trim() || "Developer"
+    );
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1) throw error;
+    return "Developer";
+  }
+}
+
+export function buildReviewDecision(
+  entry: Pick<ReviewDecision, "id" | "kind" | "status" | "reason"> & { blob?: string },
+  by: string,
+  at: string,
+): ReviewDecision {
+  return { ...entry, by, at };
+}
 
 export function addFindingDecisionRoutes(
   app: Hono,
@@ -151,26 +173,18 @@ export function addFindingDecisionRoutes(
           );
         writing.add(slug);
         try {
-          let by = "Developer";
-          try {
-            by =
-              execFileSync("git", ["config", "--get", "user.name"], {
-                cwd: worktree,
-                encoding: "utf8",
-                stdio: "pipe",
-              }).trim() || by;
-          } catch (error) {
-            if ((error as { status?: number }).status !== 1) throw error;
-          }
-          const decision: ReviewDecision = {
-            id: request.id as string,
-            blob: request.blob as string,
-            kind: "risky-path",
-            status: "accepted",
-            reason: (request.reason as string).trim(),
+          const by = reviewDecisionAuthor(worktree);
+          const decision: ReviewDecision = buildReviewDecision(
+            {
+              id: request.id as string,
+              blob: request.blob as string,
+              kind: "risky-path",
+              status: "accepted",
+              reason: (request.reason as string).trim(),
+            },
             by,
-            at: new Date().toISOString(),
-          };
+            new Date().toISOString(),
+          );
           const commit = await saveWorkItemReview(worktree, slug, decision);
           refresh();
           return context.json(coreTextWire({ decision, commit }));
@@ -306,14 +320,18 @@ export function addFindingDecisionRoutes(
           if ((error as { status?: number }).status !== 1) throw error;
         }
         const at = new Date().toISOString();
-        const decisions: ReviewDecision[] = selected.map((finding) => ({
-          id: finding.id,
-          kind: "finding",
-          status,
-          reason: action === "send-back" ? "" : reason,
-          by,
-          at,
-        }));
+        const decisions: ReviewDecision[] = selected.map((finding) =>
+          buildReviewDecision(
+            {
+              id: finding.id,
+              kind: "finding",
+              status,
+              reason: action === "send-back" ? "" : reason,
+            },
+            by,
+            at,
+          ),
+        );
         const record = {
           by,
           at,

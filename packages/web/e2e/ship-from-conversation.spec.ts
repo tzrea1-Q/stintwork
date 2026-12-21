@@ -4,13 +4,12 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 import { largeRequestFixture } from "./requests.fixture";
+import { assertShipLayout } from "./ship-layout";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
   for (const width of [1440, 1024, 768, 390])
-    for (const scheme of width === 1440 || width === 390
-      ? (["light", "dark"] as const)
-      : (["light"] as const))
+    for (const scheme of ["light", "dark"] as const)
       test(`Ship from conversation ${language} ${width} ${scheme}`, async ({ page }, info) => {
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -52,6 +51,9 @@ for (const language of ["en", "zh-CN"] as const)
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         const requests = page.getByRole("region", { name: t.conversation.requests });
         const open = requests.getByRole("button", { name: t.review.ship.openPr });
+        const card = requests.getByRole("region", { name: t.review.ship.label });
+        await assertShipLayout(page, card, t.review.ship.openPr, t.review.ship.moreWays, info);
+        await page.keyboard.press("Escape");
         await open.focus();
         await page.keyboard.press("Enter");
         const dialog = page.getByRole("dialog", { name: t.review.ship.confirmPublishing });
@@ -62,9 +64,8 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(open).toBeFocused();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("ship-actions.png") });
-        const merge = requests.getByRole("button", { name: t.review.ship.local });
-        await merge.focus();
-        await page.keyboard.press("Enter");
+        await requests.getByRole("button", { name: t.review.ship.moreWays }).click();
+        await page.getByRole("menuitem", { name: t.review.ship.localOnly }).click();
         await expect.poll(() => merged).toBe(1);
         await page.reload();
         const main = page.getByRole("main", { name: item.title });

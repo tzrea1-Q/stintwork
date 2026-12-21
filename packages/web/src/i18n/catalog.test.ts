@@ -29,6 +29,12 @@ const samples: Record<string, unknown[][]> = {
     [1, 1],
     [2, 0],
   ],
+  "conversation.closeStage.approveAll": [["Ship"]],
+  "conversation.closeStage.acceptsRemaining": [
+    [1, 0],
+    [0, 1],
+    [11, 2],
+  ],
   "conversation.closeStage.approvalBlocked": [["Finding"]],
   "conversation.closeStage.metConditions": [[1], [2]],
   "coreText.gate.findingsUndecided": [[{ count: "1" }], [{ count: "2" }]],
@@ -486,4 +492,17 @@ test("pending permission labels are localized", () => {
     zhCN.conversation.permissionMore,
     zhCN.conversation.permissionAnswering,
   ]).toEqual(["等待批准", "拒绝", "批准", "更多", "正在回答…"]);
+});
+
+test("Ship action labels match in both catalogs", () => {
+  expect([en.review.ship.openPr, en.review.ship.localOnly, en.review.ship.moreWays]).toEqual([
+    "Create pull request",
+    "Merge locally only",
+    "More ways to ship",
+  ]);
+  expect([zhCN.review.ship.openPr, zhCN.review.ship.localOnly, zhCN.review.ship.moreWays]).toEqual([
+    "创建拉取请求",
+    "仅合入本地",
+    "其他交付方式",
+  ]);
 });

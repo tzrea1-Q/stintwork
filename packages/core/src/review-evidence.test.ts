@@ -5,7 +5,12 @@ import type { CheckResult } from "./checks.js";
 import { gateReadiness } from "./gates.js";
 import { indexProject } from "./project.js";
 import type { ReviewDecision } from "./review-decisions.js";
-import { evidenceStale, failedChecksApproval, latestReviewStint } from "./review-evidence.js";
+import {
+  evidenceStale,
+  failedChecksApproval,
+  latestReviewStint,
+  remainingReview,
+} from "./review-evidence.js";
 import type { StintSummary } from "./stints.js";
 import { createMemoryRepoFiles } from "./work-items.js";
 
@@ -75,6 +80,21 @@ function item() {
     ] as ReviewDecision[],
   };
 }
+
+test("remaining review includes sent-back and open findings but excludes accepted and resolved", () => {
+  const current = item();
+  current.stints = [
+    {
+      ...review,
+      findings: {
+        commit,
+        findings: [finding, { ...finding, id: "sent" }, { ...finding, id: "open" }],
+      },
+    },
+  ];
+  current.reviewDecisions.push({ ...current.reviewDecisions[0], id: "sent", status: "sent-back" });
+  expect(remainingReview(current).findings.map(({ id }) => id)).toEqual(["sent", "open"]);
+});
 
 test("risky branch paths block Review until each current blob has an explicit acceptance", () => {
   const workItem = item();

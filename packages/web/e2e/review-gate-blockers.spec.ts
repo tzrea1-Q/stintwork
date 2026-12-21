@@ -9,6 +9,131 @@ import { largeRequestFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
+  for (const width of [1440, 390])
+    test(`accept eleven Review findings in one click ${language} ${width}`, async ({
+      page,
+    }, info) => {
+      const t = language === "en" ? en : zhCN;
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await stubLanguagePreference(page, language);
+      const { snapshot, active } = largeRequestFixture();
+      const item = snapshot.workItems[0];
+      const commit = "a".repeat(40);
+      const findings = Array.from({ length: 11 }, (_, index) => ({
+        id: `review:${index + 1}`,
+        axis: "Spec" as const,
+        severity: "major" as const,
+        path: "src/example.ts",
+        line: index + 1,
+        title: `Finding ${index + 1}`,
+        body: "Needs a decision.",
+      }));
+      item.workflow = "feature";
+      item.stage = "review";
+      item.column = "review";
+      item.stages = {};
+      item.activeStint = null;
+      item.headCommit = commit;
+      item.reviewDecisions = [];
+      item.riskyPaths = [];
+      item.memoryProposals = [];
+      item.checkExecution = null;
+      item.checkCommands = [{ name: "Test", command: "test" }];
+      item.checks = [
+        {
+          name: "Test",
+          command: "test",
+          status: "passed",
+          commit,
+          durationMs: 1,
+          outputExcerpt: "",
+        },
+      ];
+      item.stints = [
+        summarizeStint({
+          ...active,
+          id: "review-stint",
+          stage: "review",
+          ticket: null,
+          status: "finished",
+          waiting: false,
+          endedAt: "2026-10-26T11:00:00Z",
+          checkpointCommit: commit,
+          events: [],
+          handoff: {
+            stint: "review-stint",
+            agent: active.agent,
+            stoppedAt: "Done",
+            unresolved: "None",
+            nextStep: "Ship",
+          },
+          findings: { commit, findings },
+        }),
+      ];
+      snapshot.attentionItems = [];
+      let socket: WebSocketRoute | undefined;
+      const posts: unknown[] = [];
+      await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+      await page.routeWebSocket("**/api/live", (connection) => {
+        socket = connection;
+        connection.send(JSON.stringify(snapshot));
+      });
+      await page.route("**/api/stints/review-stint", (route) =>
+        route.fulfill({ json: { stint: { ...active, ...item.stints[0], events: [] } } }),
+      );
+      await page.route("**/api/work-items/*/close-stage", async (route) => {
+        if (route.request().method() === "POST") {
+          posts.push(route.request().postDataJSON());
+          await route.fulfill({ json: { stage: "ship" } });
+          item.stage = "ship";
+          item.column = "ship";
+          socket?.send(JSON.stringify(snapshot));
+          return;
+        }
+        await route.fulfill({
+          json: {
+            stage: "review",
+            nextStage: "ship",
+            blockers: [],
+            canClose: true,
+            proposals: [],
+            unresolved: null,
+            requirements: [
+              {
+                id: "findings",
+                ready: false,
+                label: {
+                  text: "11 findings need your decision",
+                  code: "gate.findingsUndecided",
+                  params: { count: "11" },
+                },
+                action: { text: "Decide findings", code: "gate.decideFindings" },
+              },
+            ],
+          },
+        });
+      });
+      await page.goto(`/?view=pipeline&item=${item.slug}`);
+      const requests = page.getByRole("region", { name: t.conversation.requests });
+      const approve = requests.getByRole("button", {
+        name: t.conversation.closeStage.approveAll(t.workflows.feature.stages.ship),
+      });
+      await expect(approve).toBeEnabled();
+      await expect(approve).toHaveCSS("opacity", "1");
+      await expect(
+        requests.getByText(t.conversation.closeStage.acceptsRemaining(11, 0)),
+      ).toBeVisible();
+      await page.screenshot({ path: info.outputPath("review-eleven-before-approval.png") });
+      await approve.click();
+      await expect.poll(() => posts.length).toBe(1);
+      expect(posts[0]).toMatchObject({
+        acceptRemaining: { findings: findings.map(({ id }) => id), riskyPaths: [] },
+      });
+      await expect(approve).toHaveCount(0);
+      await expect(requests.getByRole("region", { name: t.review.ship.label })).toBeVisible();
+    });
+
+for (const language of ["en", "zh-CN"] as const)
   for (const width of [1440, 1024, 768, 390])
     for (const scheme of width === 1440 || width === 390
       ? (["light", "dark"] as const)
@@ -279,9 +404,15 @@ for (const language of ["en", "zh-CN"] as const)
             await expect(page.locator("[data-composer-footer]")).toBeInViewport();
           }
           const approve = requests.getByRole("button", {
-            name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
+            name:
+              scenario === "findings"
+                ? t.conversation.closeStage.approveAll(t.workflows.feature.stages.ship)
+                : scenario === "failed-checks"
+                  ? t.conversation.closeStage.approveFailed
+                  : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
-          await expect(approve).toBeDisabled();
+          if (scenario === "stale") await expect(approve).toBeDisabled();
+          else await expect(approve).toBeEnabled();
           await expect(
             requests.getByText(
               t.conversation.closeStage.approvalBlocked(
@@ -299,7 +430,12 @@ for (const language of ["en", "zh-CN"] as const)
             })
             .click();
           const card = requests.getByRole("region", {
-            name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
+            name:
+              scenario === "findings"
+                ? t.conversation.closeStage.approveAll(t.workflows.feature.stages.ship)
+                : scenario === "failed-checks"
+                  ? t.conversation.closeStage.approveFailed
+                  : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
           await assertLayout(page);
           if (scenario === "findings" && width === 1440) {

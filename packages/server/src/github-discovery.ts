@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { shipGit } from "./pull-requests.js";
 import { coreTextEnglish, githubWorkflowPath, type RepoFiles } from "@stintwork/core";
 import { parseDocument } from "yaml";
+import { shipGit } from "./pull-requests.js";
 
 const execute = promisify(execFile);
 export type GithubErrorCode =
@@ -87,12 +87,17 @@ export async function githubOrigin(root: string) {
   } catch {
     throw new GithubReadError("identity");
   }
+  const repository = parseGithubOrigin(origin);
+  if (!repository) throw new GithubReadError("identity");
+  return repository;
+}
+
+export function parseGithubOrigin(origin: string): string | undefined {
   const match =
     /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
       origin,
     );
-  if (!match || match[2] === "." || match[2] === "..") throw new GithubReadError("identity");
-  return `${match[1]}/${match[2]}`;
+  return match && match[2] !== "." && match[2] !== ".." ? `${match[1]}/${match[2]}` : undefined;
 }
 
 export async function githubViewer(

@@ -45,6 +45,7 @@ import {
   githubViewer,
 } from "./github-discovery.js";
 import { addGithubGateRoutes, verifyGithubGateIdentity } from "./github-gates.js";
+import { githubRemoteReader } from "./github-remote.js";
 import {
   bindGithubIdentities,
   githubSnapshotFiles,
@@ -123,6 +124,7 @@ export function createProjectServer(
   const files = createNodeRepoFiles(root);
   const readProjectFiles = createProjectFiles(root);
   const name = basename(root);
+  const readGithubRemote = githubRemoteReader(root);
   const agentRegistry = options.agentRegistry ?? createAgentRegistry();
   const checks = createChecks(
     root,
@@ -442,6 +444,7 @@ export function createProjectServer(
       },
       indexedStints,
     );
+    snapshot.hasGithubRemote = readGithubRemote();
     snapshot.setup.checks = planSetup(project.files, github).checks;
     try {
       snapshot.mainHead =

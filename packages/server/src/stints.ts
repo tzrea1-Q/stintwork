@@ -46,6 +46,7 @@ import {
   coreTextWire,
   defaultPermissionLevel,
   errorText,
+  failedChecksForApproval,
   foldStintLog,
   gateReadiness,
   gateStints,
@@ -63,6 +64,7 @@ import {
   questionsFromSchema,
   type ReviewFindings,
   reconstructReplies,
+  remainingReview,
   type Stint,
   type StintLiveMessage,
   type StintLogEntry,
@@ -99,7 +101,11 @@ import {
 } from "./close-stage-progress.js";
 import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 import { InvalidCreationStart } from "./create-work-item.js";
-import { addFindingDecisionRoutes } from "./finding-decisions.js";
+import {
+  addFindingDecisionRoutes,
+  buildReviewDecision,
+  reviewDecisionAuthor,
+} from "./finding-decisions.js";
 import { addGateRoutes } from "./gates.js";
 import { addMarkShippedRoute } from "./mark-shipped.js";
 import {
@@ -123,6 +129,7 @@ import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { questionContent } from "./question-answers.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
+import { APPROVE_REVIEW_REASON, saveWorkItemReview } from "./review-writes.js";
 import { itemSequence, trackerUnavailable } from "./sequence-status.js";
 import { addShipRoutes } from "./ship.js";
 import { addStageAgentRoute, writeStageAgentWorkflow } from "./stage-agent.js";
@@ -1565,6 +1572,26 @@ export function addStintRoutes(
       typeof body.unresolvedConfirmed !== "boolean" ||
       (body.confirmedUnresolved !== undefined && typeof body.confirmedUnresolved !== "string") ||
       (body.failedChecksReason !== undefined && typeof body.failedChecksReason !== "string") ||
+      (body.acceptRemaining !== undefined &&
+        (!record(body.acceptRemaining) ||
+          Object.keys(body.acceptRemaining).some(
+            (key) => !["findings", "riskyPaths"].includes(key),
+          ) ||
+          !Array.isArray(body.acceptRemaining.findings) ||
+          body.acceptRemaining.findings.some((id) => typeof id !== "string" || !id.trim()) ||
+          new Set(body.acceptRemaining.findings).size !== body.acceptRemaining.findings.length ||
+          !Array.isArray(body.acceptRemaining.riskyPaths) ||
+          body.acceptRemaining.riskyPaths.some(
+            (risk) =>
+              !record(risk) ||
+              Object.keys(risk).some((key) => !["id", "blob"].includes(key)) ||
+              typeof risk.id !== "string" ||
+              !risk.id.trim() ||
+              typeof risk.blob !== "string" ||
+              !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(risk.blob),
+          ) ||
+          new Set(body.acceptRemaining.riskyPaths.map((risk) => JSON.stringify(risk))).size !==
+            body.acceptRemaining.riskyPaths.length)) ||
       (body.confirmedUnresolvedItems !== undefined &&
         (!Array.isArray(body.confirmedUnresolvedItems) ||
           body.confirmedUnresolvedItems.some(
@@ -1643,6 +1670,31 @@ export function addStintRoutes(
         nextStage: string;
         blockers: string[];
       };
+      const requested = body.acceptRemaining as
+        | { findings: string[]; riskyPaths: { id: string; blob: string }[] }
+        | undefined;
+      const remaining = remainingReview;
+      const changed = (current: NonNullable<typeof item>) => {
+        const open = remaining(current);
+        return (
+          open.findings.some(({ id }) => !requested?.findings.includes(id)) ||
+          open.risks.some(
+            (risk) =>
+              !requested?.riskyPaths.some(({ id, blob }) => id === risk.path && blob === risk.blob),
+          )
+        );
+      };
+      const evidenceGate =
+        snapshot.workflows[item.workflow].stages.find((stage) => stage.id === item?.stage)?.gate ===
+        "evidence";
+      if (requested && evidenceGate) {
+        readReviewEvidence?.(project, snapshot, indexed.stints);
+        if (changed(item))
+          return context.json(
+            { code: "review-changed", preview, ...(progress ? { progress } : {}) },
+            409,
+          );
+      }
       const stints = indexed.stints;
       const ids = gateClosingSet(item, snapshot.workflows).stints.map(({ id }) => id);
       const approvalWorktree = project.worktreePaths.get(slug);
@@ -1937,6 +1989,61 @@ export function addStintRoutes(
       if (item.stage !== progress.stage || item.stages[progress.stage]?.approved) {
         mark("approval", "done");
         return context.json({ steps: progress.steps, stage: item.stage });
+      }
+      if (requested && evidenceGate) {
+        readReviewEvidence?.(project, snapshot);
+        if (changed(item)) {
+          const fresh = await (
+            await request(`/api/work-items/${encodeURIComponent(slug)}/close-stage`)
+          ).json();
+          return context.json({ code: "review-changed", preview: fresh, progress }, 409);
+        }
+        const open = remaining(item);
+        const failedChecksEligible = failedChecksForApproval(item).length > 0;
+        const otherBlockers = gateReadiness(item, snapshot.workflows).conditions.some(
+          ({ id, ready }) =>
+            !ready &&
+            id !== "findings" &&
+            id !== "risky-paths" &&
+            id !== "memory" &&
+            !(
+              id === "checks" &&
+              typeof body.failedChecksReason === "string" &&
+              body.failedChecksReason.trim() &&
+              failedChecksEligible
+            ),
+        );
+        if (!otherBlockers && (open.findings.length || open.risks.length)) {
+          if (workflowWrites.has(slug)) return fail("approval", "review-decision-failed");
+          const by = reviewDecisionAuthor(worktree);
+          const at = new Date().toISOString();
+          const reason = APPROVE_REVIEW_REASON;
+          const decisions = [
+            ...open.findings.map(({ id }) =>
+              buildReviewDecision({ id, kind: "finding", status: "accepted", reason }, by, at),
+            ),
+            ...open.risks.map(({ path, blob }) =>
+              buildReviewDecision(
+                { id: path, blob, kind: "risky-path", status: "accepted", reason },
+                by,
+                at,
+              ),
+            ),
+          ];
+          workflowWrites.add(slug);
+          try {
+            await saveWorkItemReview(worktree, slug, decisions);
+            refresh();
+          } catch {
+            return fail("approval", "review-decision-failed");
+          } finally {
+            workflowWrites.delete(slug);
+          }
+          project = readProjectFiles();
+          snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+          item = snapshot.workItems.find((entry) => entry.slug === slug);
+          if (!item) return fail("approval", "work-item-not-found");
+        }
       }
       const githubNumber = /^github-(\d+)$/.exec(slug)?.[1];
       const gatePath = githubNumber

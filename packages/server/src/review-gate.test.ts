@@ -25,6 +25,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createProjectServer } from "./index.js";
 import * as nextStart from "./next-start.js";
 import { writeStartIntent } from "./next-start.js";
+import * as reviewWrites from "./review-writes.js";
 import * as stintHistory from "./stint-history.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
@@ -1627,11 +1628,11 @@ async function refused(project: ReturnType<typeof createProjectServer>) {
   return response.json();
 }
 
-test.each(["reason", "findings", "stale", "accepted", "close-stage"] as const)(
+test.each(["reason", "findings", "stale", "accepted", "close-stage", "bulk"] as const)(
   "failed-check approval public action: %s",
   async (scenario) => {
     const { project, root, restart } = await fixture(
-      [scenario === "findings" ? findingReply : "No findings"],
+      [scenario === "findings" || scenario === "bulk" ? findingReply : "No findings"],
       [],
       true,
     );
@@ -1652,17 +1653,25 @@ test.each(["reason", "findings", "stale", "accepted", "close-stage"] as const)(
     }
     const reason = "  Known failure 原文\nFollow up tomorrow.  ";
     const response =
-      scenario === "close-stage"
+      scenario === "close-stage" || scenario === "bulk"
         ? await post(project, `${endpoint}/close-stage`, {
             decisions: {},
             previewHashes: {},
             unresolvedConfirmed: false,
             failedChecksReason: reason,
+            ...(scenario === "bulk"
+              ? {
+                  acceptRemaining: {
+                    findings: review.findings?.findings?.map(({ id }) => id),
+                    riskyPaths: [],
+                  },
+                }
+              : {}),
           })
         : await post(project, `${endpoint}/gates/review/approve`, {
             failedChecksReason: scenario === "reason" ? "  " : reason,
           });
-    if (scenario !== "accepted" && scenario !== "close-stage") {
+    if (scenario !== "accepted" && scenario !== "close-stage" && scenario !== "bulk") {
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({
         code: {
@@ -1727,6 +1736,149 @@ test("close-stage exposes Review evidence and approves only after findings and c
   expect(await approved.json()).toMatchObject({ stage: "ship" });
   expect(approved.status).toBe(200);
 }, 30_000);
+
+test("close-stage accepts the remaining findings together and keeps evidence fresh", async () => {
+  const second = findingReply.replace("Missing limit", "Another limit");
+  const setup = await fixture(["No findings", `${findingReply}\n\n${second}`]);
+  let project = setup.project;
+  await stint(project);
+  const review = await stint(project);
+  await checks(project);
+  const ids = review.findings?.findings?.map(({ id }) => id) ?? [];
+  expect(ids).toHaveLength(2);
+  const path = join(review.worktree.path, ".scratch/first/review.yaml");
+  await writeFile(
+    path,
+    recordReviewDecision(undefined, {
+      id: ids[0],
+      kind: "finding",
+      status: "sent-back",
+      reason: "",
+      by: "Developer Tests",
+      at: "2026-10-10T10:00:00Z",
+    }),
+  );
+  git(review.worktree.path, "add", ".scratch/first/review.yaml");
+  git(review.worktree.path, "commit", "-qm", "Record send back");
+  project = await setup.restart();
+  const body = {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+    acceptRemaining: { findings: ids, riskyPaths: [] },
+  };
+  const invalid = await post(project, `${endpoint}/close-stage`, {
+    ...body,
+    acceptRemaining: { findings: ids, riskyPaths: [], extra: true },
+  });
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toEqual({ code: "invalid-close-request" });
+  const changed = await post(project, `${endpoint}/close-stage`, {
+    ...body,
+    acceptRemaining: { findings: [ids[0]], riskyPaths: [] },
+  });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toMatchObject({
+    code: "review-changed",
+    preview: expect.any(Object),
+  });
+  expect((await item(project)).reviewDecisions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: ids[0], status: "sent-back" })]),
+  );
+  const save = vi
+    .spyOn(reviewWrites, "saveWorkItemReview")
+    .mockRejectedValueOnce(new Error("injected"));
+  const failed = await post(project, `${endpoint}/close-stage`, body);
+  expect(failed.status).toBe(409);
+  expect(await failed.json()).toMatchObject({ code: "review-decision-failed" });
+  expect((await item(project)).reviewDecisions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: ids[0], status: "sent-back" })]),
+  );
+  const approved = await post(project, `${endpoint}/close-stage`, body);
+  save.mockRestore();
+  expect(await approved.json()).toMatchObject({ stage: "ship" });
+  expect(approved.status).toBe(200);
+  expect((await item(project)).reviewDecisions).toEqual(
+    expect.arrayContaining(
+      ids.map((id) =>
+        expect.objectContaining({
+          id,
+          status: "accepted",
+          reason: "Accepted when approving Review",
+          by: "Developer Tests",
+        }),
+      ),
+    ),
+  );
+}, 30_000);
+
+test("close-stage accepts the current risky blob and rejects an outdated one", async () => {
+  const { project } = await fixture(["No findings", "No findings"]);
+  const first = await stint(project);
+  await write(first.worktree.path, ".env", "private configuration\n");
+  git(first.worktree.path, "add", "-f", ".env");
+  git(first.worktree.path, "commit", "-qm", "Add risky path");
+  await stint(project);
+  await checks(project);
+  await project.app.request(`${endpoint}/close-stage`);
+  const risk = (await item(project)).riskyPaths?.find(({ path }) => path === ".env");
+  expect(risk).toBeDefined();
+  if (!risk) throw new Error("Missing risky path");
+  const body = {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+    acceptRemaining: { findings: [], riskyPaths: [{ id: ".env", blob: "a".repeat(40) }] },
+  };
+  const changed = await post(project, `${endpoint}/close-stage`, body);
+  expect(await changed.json()).toMatchObject({ code: "review-changed" });
+  body.acceptRemaining.riskyPaths[0].blob = risk.blob;
+  const result = await post(project, `${endpoint}/close-stage`, body);
+  expect(result.status).toBe(200);
+  expect((await item(project)).reviewDecisions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "risky-path",
+        id: ".env",
+        blob: risk.blob,
+        status: "accepted",
+      }),
+    ]),
+  );
+}, 30_000);
+
+test.each(["stale", "failed"] as const)(
+  "bulk acceptance does not write with %s evidence",
+  async (scenario) => {
+    const { project, root } = await fixture([findingReply], [], true);
+    const review = await stint(project);
+    if (scenario === "failed") {
+      await write(
+        root,
+        ".stintwork/config",
+        "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+      );
+      await post(project, `${endpoint}/checks`);
+      await expect.poll(async () => (await item(project)).checkExecution).toBeNull();
+    } else {
+      await checks(project);
+      await write(review.worktree.path, "src/example.ts", "changed\n");
+      git(review.worktree.path, "add", "src/example.ts");
+      git(review.worktree.path, "commit", "-qm", "Change evidence");
+    }
+    const path = join(review.worktree.path, ".scratch/first/review.yaml");
+    const before = await readFile(path, "utf8").catch(() => null);
+    const response = await post(project, `${endpoint}/close-stage`, {
+      decisions: {},
+      previewHashes: {},
+      unresolvedConfirmed: false,
+      acceptRemaining: { findings: review.findings?.findings?.map(({ id }) => id), riskyPaths: [] },
+    });
+    expect(response.status).toBe(409);
+    expect(await readFile(path, "utf8").catch(() => null)).toBe(before);
+  },
+  30_000,
+);
 
 test.each([
   "missing-check",

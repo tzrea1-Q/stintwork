@@ -77,7 +77,12 @@ export type GithubDiscovery = {
   fetchedAt?: string;
 };
 
+export function isOptionalGithubRemote(value: unknown): value is boolean | undefined {
+  return value === undefined || typeof value === "boolean";
+}
+
 export type ProjectSnapshot = {
+  hasGithubRemote?: boolean;
   github?: GithubDiscovery;
   permissionLevel?: PermissionLevel;
   name: string;
