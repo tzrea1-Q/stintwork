@@ -89,6 +89,36 @@ decisions:
       nothing is lost. Tracked in the-workflow-runs-itself ticket 54.
     by: tzrea1-Q
     at: 2026-12-22T09:53:58.023Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:1
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:59.604Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:2
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:59.604Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:3
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:59.604Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:7
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:59.604Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:9
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:59.604Z
 developerNotes:
   - id: review:11ba5488-b2cc-4fe5-954e-4171a7d3ee30
     at: 2026-12-22T08:20:28.537Z
@@ -165,3 +195,139 @@ developerNotes:
       1. packages/server/src/github-lifecycle.test.ts, "every registered write route has an identity classification": POST /api/stints/:stintId/ticket-merge/retry and POST /api/stints/:stintId/ticket-merge/verify are registered but not classified. First confirm that both routes apply the right GitHub identity check, then classify them accordingly.
       2. packages/web/src/browser-fixtures.test.ts, "drawer fixture built from a server snapshot passes the reader": the test renames the work item to "long-title", but its activeStint.workItem keeps the old slug, so the new validActiveStints check rejects the snapshot. Correct the fixture data; do not loosen the validation.
       Add a regression test for each finding you fix, and run the full unit tests (pnpm test) before the handoff. They take several minutes.
+  - id: review:756e6545-2c2d-4d08-914a-23d59be10e87
+    at: 2026-12-22T09:53:59.604Z
+    source: review
+    text: >-
+      ## Review findings
+
+
+      From review — address these findings in Implement:
+
+
+      ### 最后一个并行 Stint 结束后恢复请求丢失来源
+
+      Finding e27e3092-9846-469a-8d9e-705fcb0fcba1:1 · Standards · minor
+
+      packages/web/src/work-item/requests/queue.ts:196
+
+      只有仍有同伴运行时，普通失败请求才附带 `failedTicket`。最后一个同伴结束后，恢复请求改走这里的通用分支，合并受阻和启动失败也走该分支。
+
+
+      `NeedsYouQueue.tsx:321–326`
+      无法从这些请求读取来源，只显示工单序列已暂停和工作项名称，即使已经记录了工单编号及失败或解决冲突的 Stint ID。
+
+
+      ADR 0041 要求标明每项请求的来源。恢复请求应保留可用的工单编号和 Stint 标识，避免开发者无法判断需要处理哪次尝试。
+
+
+      ### 概览会将分支风险错误归属给其他工单
+
+      Finding e27e3092-9846-469a-8d9e-705fcb0fcba1:2 · Standards · minor
+
+      packages/web/src/overview/AttentionCard.tsx:42
+
+      新增的来源标签直接显示 `item.ticket` 和 `item.stintId`，但
+      `packages/core/src/attention.ts:142–180` 将整个工作项分支的风险汇总给 `latestEnded`。
+
+
+      例如，01 合入风险文件，随后 02 干净结束，概览会把该警告标成 02 的 Stint，误导开发者检查错误的工单。
+
+
+      ADR 0041 要求准确标明请求来源。应依据已知提交和 Stint 归属展示风险，无法确认来源时保留分支级提示。
+
+
+      ### 本地并行授权仍向开发者承诺依次执行
+
+      Finding e27e3092-9846-469a-8d9e-705fcb0fcba1:3 · Standards · minor
+
+      packages/web/src/work-item/requests/SequenceBanner.tsx:280
+
+      这里及 `CloseStageCard.tsx:307` 仍使用“依次实现”和 “in order”
+      文案，展开的执行顺序也通过逐张模拟解决工单生成。
+
+
+      以验收图为例，预览将 05、06 排在 07 之前，实际 07 属于首批启动的五张工单，09 也可能早于 05 启动。
+
+
+      这与 ADR 0041 的并行调度规则不一致。授权说明应区分本地并行执行和 GitHub Issues 顺序执行，明确当前可启动范围及后续依赖条件。
+
+
+      ### 重启会沿用已暂停的授权自动启动新工单
+
+      Finding e27e3092-9846-469a-8d9e-705fcb0fcba1:7 · Spec · major
+
+      packages/server/src/stints.ts:2075
+
+      `recoverNextStarts` 为存在历史记录的工作项无条件调用 `fillTicketPlaces`。该函数接受先前处于
+      `started` 状态的授权，但没有区分仍需补位的运行中序列与已经评估完成并暂停的序列。
+
+
+      临时项目中授权全部工单，01 合并成功，03 为 `deferred`。确认序列已进入 `paused / no-eligible`，没有运行中的
+      Stint 或待处理合并。停服后将 03 改为 `ready-for-agent` 并提交，重启后服务器直接启动了 03，未获得新的授权。
+
+
+      规格第 45 行规定无进一步工作可执行时停止，第 78 行要求重启保留暂停状态。应持久记录已经评估完成的暂停，避免重启把已停止的授权重新激活。
+
+
+      ### 合并受阻时重新打开之前的阶段会导致工作流无法推进
+
+      Finding e27e3092-9846-469a-8d9e-705fcb0fcba1:9 · Spec · major
+
+      packages/server/src/gates.ts:86
+
+      这里仅在 `action === "approve"`
+      时阻止存在待处理工单合并的阶段操作，仍允许重新打开之前已批准的阶段。与此同时，`ticket-conflict.ts`
+      的恢复逻辑要求当前阶段与发生合并的 Implement 阶段一致。
+
+
+      临时项目中，01 因工作项工作树存在未提交修改而进入 `merge-blocked`。重新打开 Tickets 返回 HTTP
+      200。随后保存修改并手动合入 01，即使 Git 合并已完成，验证请求仍返回 `verified: false`，再次批准 Tickets 则返回
+      `409 gate.ticketEvidence`。
+
+
+      此时必须先验证合并才能回到 Implement，而验证合并又要求当前阶段为 Implement。工单 07、09
+      要求保留可执行的恢复路径。应阻止会使未完成合并失去恢复上下文的阶段重新打开操作，或提供能够验证原合并的恢复机制。
+
+
+      Developer note: This is meant to be the last fix round. Fix exactly the
+      findings in this note: the ticket and stint source in recovery requests
+      (queue.ts), the risk source in the overview (AttentionCard.tsx), the
+      parallel wording (SequenceBanner.tsx and CloseStageCard.tsx), a restart
+      that starts tickets after the sequence had paused (stints.ts), and
+      reopening an earlier stage while a ticket merge is blocked (gates.ts).
+
+
+      Keep the change small. Prefer reusing the state and helpers that exist
+      over new mechanisms, and do not refactor around the fixes. For gates.ts,
+      refusing to reopen with a clear localized reason is enough. Add one
+      regression test per finding.
+
+
+      The developer accepted the other five findings of that review
+      (SequenceBanner.tsx:253, stints.ts:3953, stints.ts:1425,
+      implement-gate.ts:52, ticket-merge.ts:168); the reasons are in
+      review.yaml. Do not work on them.
+
+
+      The configured test check failed on one test out of 4870:
+      packages/server/src/ticket-authorization.test.ts, "{ kind: 'all' }
+      authorization from implement stays within the preview" ended with the
+      sequence at "stint-failed" instead of "done" after 25 s. It passed in 3
+      runs alone and in 8 parallel runs, and with 16 in parallel it timed out
+      while still running, so "stint-failed" is unexplained. Look for a real
+      cause of a failed ticket stint there, such as a lock or timing race. If
+      you find none, make the test report the failed stint's status and error
+      when it does not reach the expected state, and give it enough time for a
+      loaded machine. Do not hide a failed stint.
+
+
+      Run pnpm test in full once before the handoff.
+
+
+      In the handoff, write this under the suggested next step, with the commit
+      filled in: "Review only the changes since 46b2a256 and whether the five
+      findings sent back are fixed. Report a new finding only if this fix
+      introduced it, or if it loses data, crashes or blocks the workflow in
+      ordinary use. Findings recorded as accepted in review.yaml are decided; do
+      not report them again."
