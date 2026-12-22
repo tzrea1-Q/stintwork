@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { outstandingMerge } from "./ticket-merge.js";
 import { sequenceStatus, type ProjectSnapshot, type Stint } from "@stintwork/core";
 
 export function itemSequence(
@@ -14,6 +15,19 @@ export function itemSequence(
   const history = stints.filter(
     (stint) => stint.workItem === item.slug && stint.stage === item.stage && stint.ticket !== null,
   );
+  const pending = outstandingMerge(history, item.slug);
+  if (pending?.ticket && pending.ticketMerge?.state === "pending")
+    return { state: "paused", reason: "awaiting-merge", ticket: pending.ticket } as const;
+  if (pending?.ticket && pending.ticketMerge?.state === "blocked")
+    return {
+      state: "paused",
+      reason: "merge-blocked",
+      ticket: pending.ticket,
+      branch: pending.worktree.branch,
+      target: `stintwork/${item.slug}`,
+      paths: pending.ticketMerge.paths,
+      error: pending.ticketMerge.error,
+    } as const;
   const intent = item.nextStart?.targetStage === item.stage ? item.nextStart : undefined;
   const unavailable = trackerUnavailable(item, snapshot, history.length > 0);
   if (!item.tickets.length && !history.length && !intent?.ticket && !unavailable) return;

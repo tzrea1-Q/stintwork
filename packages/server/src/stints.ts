@@ -81,6 +81,8 @@ import {
   type WorkflowStage,
 } from "@stintwork/core";
 import {
+  assertBranch,
+  createTicketWorktree,
   beginConflictMerge,
   commitStintworkSetup,
   committedRiskyPaths,
@@ -147,6 +149,7 @@ import {
 } from "./stint-history.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
+import { mergeFinishedTicket, outstandingMerge, resolvedInWorktree } from "./ticket-merge.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { assertWorkflowUnchanged, saveGithubWorkflow } from "./workflow-writes.js";
 
@@ -539,7 +542,8 @@ export function addStintRoutes(
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
     const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
     const blockers: string[] = [];
-    if (conflictState(project.worktreePaths.get(slug))) blockers.push("merge-in-progress");
+    if (outstandingMerge(indexedStints, slug) || conflictState(project.worktreePaths.get(slug)))
+      blockers.push("merge-in-progress");
     if (!stage || !stages[position + 1] || stage.gate === "merge") blockers.push("not-manual-gate");
     if (!stint) blockers.push("no-stage-stint");
     else if (stint.status === "running") {
@@ -1050,7 +1054,12 @@ export function addStintRoutes(
           },
         );
       }
-      if (status.reason === "tracker-unavailable") return context.json(status, 409);
+      if (
+        status.reason === "tracker-unavailable" ||
+        status.reason === "awaiting-merge" ||
+        status.reason === "merge-blocked"
+      )
+        return context.json(status, 409);
       if (
         !item.github &&
         item.nextStart?.scope &&
@@ -1148,6 +1157,7 @@ export function addStintRoutes(
     return (
       !!item &&
       project.worktreePaths.has(slug) &&
+      !outstandingMerge(item.stints, slug) &&
       !trackerUnavailable(item, snapshot, true) &&
       eligibleTickets(item.tickets, scope).some((ticket) => ticket.number === number)
     );
@@ -1306,6 +1316,7 @@ export function addStintRoutes(
     const history = indexed.stints.filter((entry) => entry.workItem === workItem);
     const previous = history[0];
     if (
+      outstandingMerge(history, workItem) ||
       previous?.status !== "finished" ||
       previous.ticket === null ||
       !previous.checkpointCommit ||
@@ -1324,7 +1335,9 @@ export function addStintRoutes(
     if (
       !worktree ||
       execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() !==
-        previous.checkpointCommit
+        (previous.ticketMerge?.state === "verified"
+          ? previous.ticketMerge.commit
+          : previous.checkpointCommit)
     )
       return;
     const prior = readStartIntent(root, workItem);
@@ -1629,7 +1642,11 @@ export function addStintRoutes(
     )
       return context.json({ code: "invalid-close-request" }, 400);
     const slug = context.req.param("slug");
-    if (conflictState(readProjectFiles().worktreePaths.get(slug)))
+    const closeProject = readProjectFiles();
+    if (
+      outstandingMerge(indexStints(closeProject.files).stints, slug) ||
+      conflictState(closeProject.worktreePaths.get(slug))
+    )
       return context.json(
         coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
         409,
@@ -2576,6 +2593,7 @@ export function addStintRoutes(
     } = {},
   ) {
     const { id, worktree, brief, baseCommit, agent: agentId, workItem, ticket } = started.stint;
+    const isolatedTicket = ticket !== null && worktree.branch.startsWith("stintwork-tickets/");
     const path = logPath ?? join(root, ".stintwork/local/stints", `${id}.jsonl`);
     function append(entry: StintLogEntry) {
       if (entry.type === "recovery" && !isStintLogEntry(entry))
@@ -2781,6 +2799,8 @@ export function addStintRoutes(
           );
           ensureLocalIgnore(worktree.path);
         }
+        if (isolatedTicket && !recovery && !preparationFailed)
+          verifyStintWorktree(root, started.stint);
         verifiedWorktree = true;
         if (
           !preparationFailed &&
@@ -2982,6 +3002,15 @@ export function addStintRoutes(
         }
       }
       const { error, handoffError, ...rest } = details;
+      // Explicit finish can also deliver a resolved ticket, but never authorizes another start.
+      const awaitingMerge =
+        isolatedTicket &&
+        status === "finished" &&
+        checkpointCommit &&
+        details.handoff &&
+        (unattendedFinish ||
+          (details.stopReason === "end_turn" &&
+            resolvedInWorktree(worktree.path, workItem, ticket)));
       try {
         append({
           type: "ended",
@@ -2990,11 +3019,24 @@ export function addStintRoutes(
           ...(preparationFailed ? { dependencySetupStarted: !!state.dependencySetupStarted } : {}),
           handoff: null,
           ...(preparationFailed ? {} : rest),
+          ...(awaitingMerge ? { awaitingMerge: true as const } : {}),
           ...(error ? coreTextFields("error", error) : {}),
           ...(handoffError ? coreTextFields("handoffError", handoffError) : {}),
           ...(checkpointCommit ? { checkpointCommit } : {}),
           ...(checkpointWarnings.length ? { checkpointWarnings } : {}),
         });
+        if (awaitingMerge && checkpointCommit && ticket !== null) {
+          // Keep ownership through verification. The stint itself has already ended.
+          refresh();
+          const result = await mergeFinishedTicket(
+            readProjectFiles().worktreePaths.get(workItem),
+            workItem,
+            ticket,
+            worktree,
+            checkpointCommit,
+          );
+          append({ type: "ticket_merge", at: new Date().toISOString(), result });
+        }
       } finally {
         state.releaseOwnership?.();
         state.releaseOwnership = undefined;
@@ -3068,7 +3110,9 @@ export function addStintRoutes(
           item?.stage === started.stint.stage &&
           (started.stint.kind === "fix" ||
             evidence ||
-            item.tickets.some((entry) => entry.number === ticket && entry.resolved)) &&
+            (isolatedTicket
+              ? resolvedInWorktree(worktree.path, workItem, ticket)
+              : item.tickets.some((entry) => entry.number === ticket && entry.resolved))) &&
           !pendingStintPermissions(current).length &&
           !pendingStintQuestions(current).length &&
           !current.events.some(
@@ -4167,6 +4211,8 @@ export function addStintRoutes(
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
     const mergeProject = readProjectFiles();
+    if (outstandingMerge(indexStints(mergeProject.files).stints, slug))
+      return context.json({ code: "ticket-merge-unverified" }, 409);
     const existingMerge = conflictState(mergeProject.worktreePaths.get(slug));
     if (existingMerge) {
       const recorded =
@@ -4605,7 +4651,7 @@ export function addStintRoutes(
           if (discoveryFailure) throw new Error(discoveryFailure.message);
           const firstWorktree = !project.worktreePaths.has(workItem.slug);
           state.setupCancellation?.signal.throwIfAborted();
-          const worktree = await ensureWorktree(root, workItem.slug);
+          let worktree = await ensureWorktree(root, workItem.slug);
           worktree.path = realpathSync(worktree.path);
           if (closing) throw new CoreTextError({ code: "server.stopping" });
           try {
@@ -4647,6 +4693,7 @@ export function addStintRoutes(
               result.brief.permissionLevel,
               githubSource,
               fixBrief,
+              state.id,
             );
             if (prepared.reason) throw new CoreTextError(prepared.reason);
           } catch (error) {
@@ -4783,6 +4830,37 @@ export function addStintRoutes(
               throw new CoreTextError({ code: "brief.ticketNotReady" });
           }
           checkTicketStart();
+          const itemTree = worktree;
+          if (ticket && !workItem.github && stage.column === "implement") {
+            const target = prepared.ticketWorktree;
+            if (!target) throw new CoreTextError({ code: "server.worktreeUnavailable" });
+            if (!setupFailed) {
+              // A resolved Markdown row can survive a rewrite that dropped its ticket commits.
+              for (const number of prepared.ticket?.blockedBy ?? []) {
+                const blocker = prepared.workItem.stints.find(
+                  (entry) =>
+                    entry.stage === stage.id &&
+                    entry.ticket === number &&
+                    entry.worktree?.branch.startsWith("stintwork-tickets/"),
+                );
+                if (!blocker) continue;
+                if (blocker.ticketMerge?.state !== "verified" || !blocker.checkpointCommit)
+                  throw new CoreTextError({ code: "brief.ticketNotReady" });
+                try {
+                  await promisify(execFile)(
+                    "git",
+                    ["merge-base", "--is-ancestor", blocker.checkpointCommit, baseCommit],
+                    { cwd: itemTree.path },
+                  );
+                } catch {
+                  throw new CoreTextError({ code: "brief.ticketNotReady" });
+                }
+              }
+              await withRepoLock(root, () => createTicketWorktree(itemTree, target, baseCommit));
+              ensureLocalIgnore(target.path);
+            }
+            worktree = target;
+          }
           if (cause?.mergeConflicts && !setupFailed)
             await beginConflictMerge(worktree.path, cause.mergeConflicts.mainCommit);
           const path = join(logs.directory, `${id}.jsonl`);
@@ -4921,6 +4999,10 @@ export function addStintRoutes(
                   state.setupCancellation?.signal,
                 );
                 if (closing) throw new CoreTextError({ code: "server.stopping" });
+                if (worktree !== itemTree) {
+                  await assertBranch(itemTree.path, itemTree.branch, baseCommit);
+                  await assertBranch(worktree.path, worktree.branch, baseCommit);
+                }
                 checkTicketStart();
                 if (cause) {
                   const authorized = readStartIntent(root, workItem.slug);

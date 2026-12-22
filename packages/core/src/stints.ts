@@ -212,6 +212,11 @@ export type StintLogEvent =
   | StintToolUpdate
   | { type: "message_delta" | "thought_delta"; id: string; text: string; at?: string }
   | StintEvent;
+type TicketMerge =
+  | { state: "pending" }
+  | { state: "verified"; before: string; commit: string }
+  | { state: "blocked"; before?: string; error: string; paths: string[] };
+
 export type Stint = {
   id: string;
   workItem: string;
@@ -240,6 +245,7 @@ export type Stint = {
   worktree: { path: string; branch: string };
   baseCommit: string;
   checkpointCommit: string | null;
+  ticketMerge?: TicketMerge;
   checkpointWarnings?: CheckpointWarning[];
   dependencySetupStarted?: boolean;
   brief: Brief;
@@ -273,6 +279,7 @@ export type StintSummary = Pick<
   | "endedAt"
   | "error"
   | "errorMessage"
+  | "ticketMerge"
   | "checkpointCommit"
   | "checkpointWarnings"
   | "dependencySetupStarted"
@@ -306,11 +313,13 @@ export type StintLogEntry =
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
+  | { type: "ticket_merge"; at: string; result: Exclude<TicketMerge, { state: "pending" }> }
   | { type: "handoff_answered"; at: string; note: string | null }
   | {
       type: "ended";
       at: string;
       status: Exclude<StintStatus, "running">;
+      awaitingMerge?: true;
       stopReason?: string;
       error?: string;
       errorMessage?: CoreTextMessage;
@@ -502,6 +511,10 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       }
     );
   }
+  if (entry.type === "ticket_merge")
+    return stint?.ticketMerge?.state === "pending"
+      ? { ...stint, ticketMerge: entry.result }
+      : stint;
   if (entry.type === "handoff_answered")
     return stint && stint.status !== "running" && stint.handoff && !stint.handoffAnswer
       ? { ...stint, handoffAnswer: { at: entry.at, note: entry.note } }
@@ -670,6 +683,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     status: entry.status,
     endedAt: entry.at,
     checkpointCommit: entry.checkpointCommit ?? null,
+    ...(entry.awaitingMerge ? { ticketMerge: { state: "pending" as const } } : {}),
     ...(entry.checkpointWarnings ? { checkpointWarnings: entry.checkpointWarnings } : {}),
     ...(entry.dependencySetupStarted === undefined
       ? {}
@@ -710,13 +724,17 @@ export function summarizeStint(stint: Stint): StintSummary {
     startedAt,
     endedAt,
     checkpointCommit: stint.checkpointCommit,
+    ...(stint.ticketMerge ? { ticketMerge: stint.ticketMerge } : {}),
     ...(stint.checkpointWarnings ? { checkpointWarnings: stint.checkpointWarnings } : {}),
     ...(stint.dependencySetupStarted === undefined
       ? {}
       : { dependencySetupStarted: stint.dependencySetupStarted }),
     handoff: stint.handoff,
     ...(stint.findings ? { findings: stint.findings } : {}),
-    ...(stint.recovery ? { recovery: stint.recovery, worktree: stint.worktree } : {}),
+    ...(stint.recovery ? { recovery: stint.recovery } : {}),
+    ...(stint.recovery || stint.worktree.branch.startsWith("stintwork-tickets/")
+      ? { worktree: stint.worktree }
+      : {}),
     ...(stint.brief.lastHandoff ? { lastHandoffStintId: stint.brief.lastHandoff.stint } : {}),
     ...(stint.handoffAnswer ? { handoffAnswer: stint.handoffAnswer } : {}),
     ...(stint.handoffError ? { handoffError: stint.handoffError } : {}),
@@ -874,8 +892,25 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (event.at === undefined || typeof event.at === "string")
     );
   }
+  if (entry.type === "ticket_merge") {
+    const result = entry.result as Record<string, unknown> | undefined;
+    const sha = (value: unknown) =>
+      typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+    return (
+      (result?.state === "verified" && sha(result.before) && sha(result.commit)) ||
+      (result?.state === "blocked" &&
+        (result.before === undefined || sha(result.before)) &&
+        typeof result.error === "string" &&
+        Array.isArray(result.paths) &&
+        result.paths.every((path) => typeof path === "string"))
+    );
+  }
   if (entry.type === "ended")
     return (
+      (entry.awaitingMerge === undefined ||
+        (entry.awaitingMerge === true &&
+          entry.status === "finished" &&
+          !!entry.checkpointCommit)) &&
       ["finished", "stopped", "failed", "interrupted", "preparation-failed"].includes(
         String(entry.status),
       ) &&

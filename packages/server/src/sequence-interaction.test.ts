@@ -195,7 +195,8 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
         });
         expect(response.status).toBe(201);
         const { stint } = await response.json();
-        worktree = stint.worktree.path;
+        worktree = (await (await project.app.request("/api/project")).json()).workItems[0]
+          .worktreePath;
         if (scenario === "ended" || scenario === "tracker") {
           await expect
             .poll(
@@ -391,7 +392,6 @@ test("an incomplete tracker pauses automatic continuation until it is repaired",
       conversational: true,
     });
     expect(response.status).toBe(201);
-    const { stint } = await response.json();
     await expect
       .poll(
         async () =>
@@ -402,7 +402,7 @@ test("an incomplete tracker pauses automatic continuation until it is repaired",
     expect(launches).toBe(1);
     expect((await post("/api/work-items/first/sequence/resume")).status).toBe(409);
     await writeFile(
-      join(stint.worktree.path, ".scratch/first/issues/02-second.md"),
+      join(`${root}-worktrees/first`, ".scratch/first/issues/02-second.md"),
       "# Second\nStatus: ready-for-agent\nBlocked by: none\n",
     );
     const resumed = await post("/api/work-items/first/sequence/resume");

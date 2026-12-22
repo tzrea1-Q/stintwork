@@ -44,6 +44,8 @@ export type BriefInput = {
   developerNotes?: readonly DeveloperNote[];
   changedPaths?: readonly string[];
   checkpointCommit?: string | null;
+  ticketWorktree?: { path: string; branch: string };
+  ticketEvidence?: string;
   reviewRange?: { mergeBase: string; headCommit: string };
   github?: {
     repository: string;
@@ -105,6 +107,8 @@ export function compileBrief({
   developerNotes = [],
   changedPaths = [],
   checkpointCommit = null,
+  ticketWorktree,
+  ticketEvidence,
   reviewRange,
   github,
 }: BriefInput): Brief {
@@ -291,6 +295,7 @@ export function compileBrief({
       (note) =>
         `${note.source === "review" ? "Review" : "Developer"} note (${note.at}):\n${note.text}`,
     ),
+    ...(ticketEvidence ? [ticketEvidence] : []),
     ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
     [
       "Changed since the last handoff:",
@@ -300,7 +305,11 @@ export function compileBrief({
     [
       "Working instructions:",
       "- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff.",
-      `- Work in the work item worktree on its branch, stintwork/${workItem.slug}.`,
+      ticketWorktree
+        ? `- Work and run checks in the ticket worktree at ${ticketWorktree.path} on branch ${ticketWorktree.branch}. Stintwork will merge the ticket. Do not merge it yourself.`
+        : ticketScoped
+          ? "- Stintwork will assign the ticket branch and working directory at start."
+          : `- Work in the work item worktree on its branch, stintwork/${workItem.slug}.`,
       ...(planningOutput
         ? [
             // Only the stage that owns an output is told to write it; a real Clarify stint

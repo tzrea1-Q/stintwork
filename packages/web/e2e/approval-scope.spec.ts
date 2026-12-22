@@ -235,6 +235,27 @@ for (const language of ["en", "zh-CN"] as const) {
         item.tickets[0].resolved = true;
         item.tickets[0].status = "resolved";
         item.nextStart.scope = { kind: "ticket", ticket: 1 };
+        item.sequence = { state: "paused", reason: "awaiting-merge", ticket: 1 };
+        socket?.send(JSON.stringify(snapshot));
+        await expect(page.getByText(t.conversation.sequence.awaitingMerge("01"))).toBeVisible();
+        await expect(eligible).toHaveCount(0);
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("awaiting-merge.png") });
+        const conflict = `src/${"long-path-".repeat(8)}file.ts`;
+        item.sequence = {
+          state: "paused",
+          reason: "merge-blocked",
+          ticket: 1,
+          branch: "stintwork-tickets/first/01-12345678-1234-1234-1234-123456789abc",
+          target: "stintwork/first",
+          paths: [conflict],
+          error: "conflict",
+        };
+        socket?.send(JSON.stringify(snapshot));
+        await expect(page.getByText(t.conversation.sequence.mergeConflict("01"))).toBeVisible();
+        await expect(page.getByText(conflict, { exact: false })).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("merge-conflict.png") });
         item.sequence = { state: "paused", reason: "ticket-done", ticket: 1 };
         socket?.send(JSON.stringify(snapshot));
         await expect(page.getByText(t.conversation.sequence.ticketDone("01"))).toBeVisible();

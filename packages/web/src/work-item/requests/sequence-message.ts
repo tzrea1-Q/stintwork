@@ -11,6 +11,11 @@ export function sequenceMessage(
   const list = (values: string[]) =>
     values.reduce((result, value) => (result ? labels.join(result, value) : value), "");
   if (sequence.state === "waiting") return labels.waiting(number(sequence.ticket));
+  if (sequence.reason === "awaiting-merge") return labels.awaitingMerge(number(sequence.ticket));
+  if (sequence.reason === "merge-blocked")
+    return (sequence.paths.length ? labels.mergeConflict : labels.mergeBlocked)(
+      number(sequence.ticket),
+    );
   if (sequence.reason === "round-done") return labels.roundDone(sequence.round);
   if (sequence.reason === "ticket-done") return labels.ticketDone(number(sequence.ticket));
   if (sequence.reason === "tracker-unavailable") return labels.unavailable;

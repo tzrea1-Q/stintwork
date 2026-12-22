@@ -563,7 +563,12 @@ test("ticket-scoped Do keeps ticket refusals, checkpoints and its manual gate ru
   const response = await start(project, 1);
   expect(response.status).toBe(201);
   const { stint }: { stint: Stint } = await response.json();
-  expect(stint).toMatchObject({ stage: "do", ticket: 1, brief });
+  expect(stint).toMatchObject({
+    stage: "do",
+    ticket: 1,
+    brief: { ...brief, prompt: expect.stringContaining(stint.worktree.path) },
+  });
+  expect(stint.brief.prompt).toContain(stint.worktree.branch);
   await expect
     .poll(() => readFile(join(stint.worktree.path, "greeting.txt"), "utf8").catch(() => null))
     .toBe("Hello");

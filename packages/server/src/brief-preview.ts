@@ -25,7 +25,7 @@ import {
   stageAgent,
 } from "@stintwork/core";
 import { trackerUnavailable } from "./sequence-status.js";
-import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
+import { changedSince, ticketWorktree, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
 import { classifyGithubError, type GithubDiscovery, GithubReadError } from "./github-discovery.js";
 import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
@@ -136,6 +136,7 @@ export async function prepareStintBrief(
         mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
       }
     | { reviewStintId: string; findingIds: string[] },
+  stintId?: string,
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -349,13 +350,37 @@ export async function prepareStintBrief(
   } catch (error) {
     return { reason: errorText(error, true), status: 409 as const };
   }
-  // Stints are newest first. Resume from this ticket's last stint; a ticket's first stint
-  // starts from the work item's last stint instead (spec: "for that ticket, or the work item").
+  // An unrelated Implement stint is never the source for a new local ticket.
   const ended = workItem.stints.filter(
     (stint) => stint.status !== "running" && stint.status !== "preparation-failed",
   );
-  const previous =
-    number === null ? ended[0] : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
+  const localTicket = !remote && stage.column === "implement" ? ticket : undefined;
+  const itemPath = project.worktreePaths.get(slug);
+  const target =
+    localTicket && stintId && itemPath
+      ? ticketWorktree(itemPath, slug, localTicket.number, stintId)
+      : undefined;
+  const retry = ended.find((stint) => stint.ticket === number && stint.stage === stage.id);
+  const ticketsStage = [...snapshot.workflows[workItem.workflow].stages]
+    .reverse()
+    .find((entry) => entry.column === "tickets");
+  const previous = localTicket
+    ? (retry ??
+      ended.find((stint) =>
+        localTicket.blockedBy.length
+          ? stint.ticket !== null &&
+            localTicket.blockedBy.includes(stint.ticket) &&
+            stint.ticketMerge?.state === "verified"
+          : stint.stage === ticketsStage?.id,
+      ))
+    : number === null
+      ? ended[0]
+      : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
+  const source = retry ? "Previous ticket" : localTicket?.blockedBy.length ? "Blocker" : "Tickets";
+  const missing = [
+    !previous?.handoff && "handoff",
+    !previous?.checkpointCommit && "checkpoint",
+  ].filter(Boolean);
   const checkpointCommit = previous?.checkpointCommit ?? null;
   let changedPaths: string[] = [];
   let reviewRange: { mergeBase: string; headCommit: string } | undefined;
@@ -404,6 +429,10 @@ export async function prepareStintBrief(
       : stage,
     ticket,
     lastHandoff: previous?.handoff,
+    ticketWorktree: target,
+    ...(localTicket && missing.length
+      ? { ticketEvidence: `${source} ${missing.join(" and ")} unavailable.` }
+      : {}),
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
       fix ? reviewNotes.filter((note) => "noteId" in fix && note.id === fix.noteId) : reviewNotes,
@@ -464,6 +493,7 @@ export async function prepareStintBrief(
     ticket,
     stage,
     workflows: snapshot.workflows,
+    ticketWorktree: target,
     brief: {
       ...brief,
       ...(mergeBrief ? { prompt: `${brief.prompt}${mergeBrief}` } : {}),

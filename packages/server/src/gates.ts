@@ -14,6 +14,7 @@ import {
 } from "@stintwork/core";
 import type { Hono } from "hono";
 import { gateClosingSet } from "./close-stage-proposals.js";
+import { outstandingMerge } from "./ticket-merge.js";
 import { conflictState } from "./conflict-state.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
@@ -78,7 +79,10 @@ export function addGateRoutes(
           coreTextWire({ reason: coreText({ code: "server.workItemNotFound" }) }),
           404,
         );
-      if (action === "approve" && conflictState(project.worktreePaths.get(slug)))
+      if (
+        action === "approve" &&
+        (outstandingMerge(item.stints, slug) || conflictState(project.worktreePaths.get(slug)))
+      )
         return context.json(
           coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
           409,

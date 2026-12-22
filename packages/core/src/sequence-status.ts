@@ -8,6 +8,16 @@ export type SequenceStatus =
   | { state: "waiting"; ticket: number }
   | { state: "stopped-turn"; ticket: number }
   | { state: "done" }
+  | { state: "paused"; reason: "awaiting-merge"; ticket: number }
+  | {
+      state: "paused";
+      reason: "merge-blocked";
+      ticket: number;
+      branch: string;
+      target: string;
+      paths: string[];
+      error: string;
+    }
   | { state: "paused"; reason: "stint-ended"; ticket: number }
   | { state: "paused"; reason: "stint-failed"; ticket: number }
   | { state: "paused"; reason: "start-failed"; ticket: number; failure?: string }

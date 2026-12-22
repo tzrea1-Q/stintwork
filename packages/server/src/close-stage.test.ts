@@ -190,7 +190,8 @@ test.each([
       });
       expect(start.status).toBe(201);
       const { stint } = await start.json();
-      worktree = stint.worktree.path;
+      worktree = (await (await project.app.request("/api/project")).json()).workItems[0]
+        .worktreePath;
       ids.push(stint.id);
       await expect
         .poll(
@@ -211,6 +212,14 @@ test.each([
           { timeout: 10000 },
         )
         .toBe("finished");
+      if (scenario !== "unresolved-ticket" || i !== 3)
+        await expect
+          .poll(
+            async () =>
+              (await (await project.app.request(`/api/stints/${stint.id}`)).json()).stint
+                .ticketMerge?.state,
+          )
+          .toBe("verified");
       if (i === 1 && scenario.startsWith("interrupted")) {
         const path = join(root, ".stintwork/local/stints", `${stint.id}.jsonl`);
         const entries = (await readFile(path, "utf8"))
@@ -218,6 +227,11 @@ test.each([
           .split("\n")
           .map((line) => JSON.parse(line));
         entries.find((entry) => entry.type === "ended").status = "interrupted";
+        delete entries.find((entry) => entry.type === "ended").awaitingMerge;
+        entries.splice(
+          entries.findIndex((entry) => entry.type === "ticket_merge"),
+          1,
+        );
         if (scenario === "interrupted-no-checkpoint")
           delete entries.find((entry) => entry.type === "ended").checkpointCommit;
         await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);

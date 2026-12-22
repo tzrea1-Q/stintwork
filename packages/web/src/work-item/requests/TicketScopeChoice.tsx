@@ -45,7 +45,13 @@ export function RecordedTicketScope({ state: { item, t } }: { state: DrawerState
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
   const remaining = item.tickets
-    .filter((entry) => !entry.resolved)
+    .filter(
+      (entry) =>
+        !entry.resolved ||
+        (item.sequence?.state === "paused" &&
+          (item.sequence.reason === "awaiting-merge" || item.sequence.reason === "merge-blocked") &&
+          item.sequence.ticket === entry.number),
+    )
     .map((entry) => entry.number)
     .sort((a, b) => a - b)
     .map(ticketNumber);

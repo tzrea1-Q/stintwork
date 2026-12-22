@@ -142,6 +142,8 @@ for (const stage of ["tickets", "implement"]) {
           expect(started).toEqual([]);
           await writeFile(sixth, content(6));
         }
+        // The agent starts from the work item branch tip.
+        git("-C", worktree.path, "commit", "-am", "Make ticket 06 ready");
         const result = await authorize(scope);
         expect(result.status, await result.clone().text()).toBe(approve ? 200 : 202);
         const expected: TicketScope = scope.kind === "round" ? { ...scope, round: 1 } : scope;

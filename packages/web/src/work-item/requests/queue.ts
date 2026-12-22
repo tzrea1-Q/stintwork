@@ -160,6 +160,8 @@ export function developerRequests(
     }
   }
   const finishedTickets =
+    paused?.reason !== "awaiting-merge" &&
+    paused?.reason !== "merge-blocked" &&
     stage?.column === "implement" &&
     !active &&
     stageStints.length > 0 &&

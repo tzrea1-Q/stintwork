@@ -36,6 +36,8 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
     item.tickets?.length
       ? sequenceStatus(item.tickets, [])
       : undefined;
+  const merging = sequence.state === "paused" && sequence.reason === "awaiting-merge";
+  const blocked = sequence.state === "paused" && sequence.reason === "merge-blocked";
   const message = sequenceMessage(sequence, labels);
   async function resume() {
     setBusy(true);
@@ -62,7 +64,7 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const banner = (
     <ComposerBanner.Root
       detached={!item.activeStint}
-      variant={sequence.state === "paused" ? "warning" : "default"}
+      variant={sequence.state === "paused" && !merging ? "warning" : "default"}
       density="spacious"
       role="status"
     >
@@ -72,7 +74,11 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="flex-col items-start gap-0.5">
           <span className="text-base font-medium text-foreground">
-            {sequence.state === "waiting" ? labels.waitingTitle : labels.pausedTitle}
+            {sequence.state === "waiting"
+              ? labels.waitingTitle
+              : merging
+                ? labels.mergeTitle
+                : labels.pausedTitle}
           </span>
           <span className="text-muted-foreground">
             {sequence.state === "paused" &&
@@ -82,18 +88,23 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
               ? labels.withFix(message)
               : message}
           </span>
+          {blocked && (
+            <span className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {`${sequence.branch} → ${sequence.target}\n${sequence.paths.join("\n") || sequence.error}`}
+            </span>
+          )}
           <RecordedTicketScope state={state} />
           {sequence.state === "paused" &&
             (exhausted || (sequence.reason === "no-eligible" && sequence.selection !== "ready")) &&
             order.length > 0 && <span>{labels.authorizeNext}</span>}
           {next?.state === "paused" && <span>{labels.withFix(sequenceMessage(next, labels))}</span>}
-          {sequence.state === "paused" && order.length > 0 && (
+          {sequence.state === "paused" && !merging && !blocked && order.length > 0 && (
             <TicketScopeChoice choice={choice} local={!item.github} t={t} />
           )}
           {error && <span role="alert">{labels[error]}</span>}
         </ComposerBanner.Content>
         {pager && <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>}
-        {sequence.state === "paused" && next?.state !== "done" && (
+        {sequence.state === "paused" && !merging && !blocked && next?.state !== "done" && (
           <ComposerBanner.Actions>
             <Button
               variant="primary"

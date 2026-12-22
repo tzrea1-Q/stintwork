@@ -129,7 +129,8 @@ test("installs a tiny pnpm dependency offline before Codex opens its work turn a
       (event) =>
         event.type === "message" && event.text.includes("Installing worktree dependencies"),
     ),
-  ).toBe(false);
+  ).toBe(true);
+  expect(subsequent.worktree.path).not.toBe(stint.worktree.path);
 }, 30_000);
 
 test("ACP receives both git roots and the fake Codex commits its edits before the checkpoint", async () => {
@@ -223,7 +224,7 @@ test("the setup commit leaves unrelated staged and untracked work in the worktre
   const { stint }: { stint: Stint } = await response.json();
   expect(started).toMatchObject({
     files: [".scratch/first/workflow.yaml"],
-    status: "A  staged.txt\n?? unrelated.txt",
+    status: "",
   });
   expect(git(worktree.path, "diff", "--cached", "--name-only")).toBe("staged.txt");
   expect(await readFile(join(worktree.path, "unrelated.txt"), "utf8")).toBe("Keep untracked");
@@ -443,5 +444,6 @@ test("Stop during dependency setup refuses the pending start and never launches 
   await writeFile(join(bin, "pnpm"), "#!/bin/sh\nprintf retried > retry-marker\n", { mode: 0o755 });
   const retry = await start(project);
   expect(retry.status).toBe(201);
-  expect(await readFile(join(worktreePath, "retry-marker"), "utf8")).toBe("retried");
+  const retried = (await retry.json()).stint;
+  expect(await readFile(join(retried.worktree.path, "retry-marker"), "utf8")).toBe("retried");
 });

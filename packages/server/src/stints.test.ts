@@ -611,7 +611,7 @@ test("an authored stop-reason diagnostic persists its code and unchanged English
   });
 });
 
-test("starts from the server-compiled preview, records every event and reuses the worktree on a second stint", async () => {
+test("fills the preview with the ticket worktree at launch and preserves it across stints", async () => {
   const { root, project } = await fixture();
   const preview: Brief = await (
     await project.app.request("/api/work-items/first/tickets/1/brief-preview")
@@ -620,7 +620,13 @@ test("starts from the server-compiled preview, records every event and reuses th
   expect(response.status).toBe(201);
   const { stint }: { stint: Stint } = await response.json();
   expect(stint.status).toBe("running");
-  expect(stint.brief).toEqual(preview);
+  expect(stint.brief).toEqual({
+    ...preview,
+    prompt: preview.prompt.replace(
+      "Stintwork will assign the ticket branch and working directory at start.",
+      `Work and run checks in the ticket worktree at ${stint.worktree.path} on branch ${stint.worktree.branch}. Stintwork will merge the ticket. Do not merge it yourself.`,
+    ),
+  });
   const conflict = await start(project);
   expect(conflict.status).toBe(409);
   expect(await conflict.json()).toEqual({
@@ -648,7 +654,8 @@ test("starts from the server-compiled preview, records every event and reuses th
       cwd: stint.worktree.path,
       encoding: "utf8",
     }).trim(),
-  ).toBe("stintwork/first");
+  ).toBe(stint.worktree.branch);
+  expect(stint.worktree.branch).not.toBe("stintwork/first");
   expect(
     execFileSync("git", ["check-ignore", ".stintwork/local/stints/example.jsonl"], {
       cwd: root,
@@ -657,7 +664,7 @@ test("starts from the server-compiled preview, records every event and reuses th
   ).toBe(".stintwork/local/stints/example.jsonl");
   await writeFile(join(stint.worktree.path, "uncommitted.txt"), "Preserve me");
   const next: { stint: Stint } = await (await start(project)).json();
-  expect(next.stint.worktree).toEqual(stint.worktree);
+  expect(next.stint.worktree.path).not.toEqual(stint.worktree.path);
   await finished(project, next.stint.id);
   expect(await readFile(join(stint.worktree.path, "uncommitted.txt"), "utf8")).toBe("Preserve me");
   const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
@@ -1592,6 +1599,20 @@ test("an install failure survives an intervening adapter preparation failure", a
   const { root, project } = await fixture(launch, { prepareAgent, agentRegistry: registry });
   const worktree = await git.ensureWorktree(root, "first");
   await writeFile(join(worktree.path, "package-lock.json"), "{}");
+  execFileSync("git", ["add", "package-lock.json"], { cwd: worktree.path });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "Add lockfile",
+    ],
+    { cwd: worktree.path },
+  );
   const bin = join(root, "fake-bin");
   await mkdir(bin);
   await writeFile(join(bin, "npm"), "#!/bin/sh\nmkdir -p node_modules\nexit 1\n", { mode: 0o755 });
@@ -1607,8 +1628,9 @@ test("an install failure survives an intervening adapter preparation failure", a
   await writeFile(join(bin, "npm"), "#!/bin/sh\nprintf retried > retry-marker\n", { mode: 0o755 });
   const retry = await start(project);
   expect(retry.status).toBe(201);
-  await finished(project, (await retry.json()).stint.id);
-  expect(await readFile(join(worktree.path, "retry-marker"), "utf8")).toBe("retried");
+  const { stint } = await retry.json();
+  await finished(project, stint.id);
+  expect(await readFile(join(stint.worktree.path, "retry-marker"), "utf8")).toBe("retried");
 });
 
 test("package completion is not login readiness; Ready waits for the current launch", async () => {

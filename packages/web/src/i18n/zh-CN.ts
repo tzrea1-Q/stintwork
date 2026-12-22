@@ -898,6 +898,10 @@ export const zhCN: Catalog = {
     settingsCarried: "从下一个 Stint 开始生效",
     settingsApplied: "已生效",
     sequence: {
+      mergeTitle: "正在验证工单合并",
+      awaitingMerge: (ticket: string) => `工单 ${ticket} 的 Stint 已结束，等待合并。`,
+      mergeBlocked: (ticket: string) => `无法验证工单 ${ticket} 的合并，依赖它的工单仍在等待。`,
+      mergeConflict: (ticket: string) => `工单 ${ticket} 合并冲突，已保留双方分支。`,
       pausedTitle: "工单序列已暂停",
       eligible: "当前可启动",
       chooseTicket: "选择可启动的工单",

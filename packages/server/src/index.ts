@@ -68,6 +68,7 @@ import { createNodeRepoFiles } from "./repo-files.js";
 import { createReviewEvidenceReader } from "./review-evidence.js";
 import { reviewRound } from "./review-round.js";
 import { addRoadmapRoute } from "./roadmap.js";
+import { outstandingMerge } from "./ticket-merge.js";
 import { itemSequence } from "./sequence-status.js";
 import { addSetupRoutes } from "./setup.js";
 import { measureSnapshot } from "./snapshot-metrics.js";
@@ -487,7 +488,7 @@ export function createProjectServer(
       }
     }
     for (const item of snapshot.workItems) {
-      if (!item.worktreePath) continue;
+      if (!item.worktreePath || outstandingMerge(item.stints, item.slug)) continue;
       try {
         const dotGit = join(item.worktreePath, ".git");
         let gitDir = dotGit;
@@ -969,6 +970,7 @@ export function createProjectServer(
         before.stage !== stint.stage ||
         before.startedAt !== stint.startedAt ||
         before.status !== stint.status ||
+        before.ticketMerge?.state !== stint.ticketMerge?.state ||
         before.waiting !== stint.waiting ||
         before.turnStopped !== stint.turnStopped ||
         ((!entry ||

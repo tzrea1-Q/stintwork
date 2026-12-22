@@ -901,6 +901,12 @@ export const en = {
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
+      mergeTitle: "Verifying ticket merge",
+      awaitingMerge: (ticket: string) => `Ticket ${ticket} finished and is awaiting merge.`,
+      mergeBlocked: (ticket: string) =>
+        `The merge for ticket ${ticket} could not be verified. Dependent tickets are waiting.`,
+      mergeConflict: (ticket: string) =>
+        `Merge conflict on ticket ${ticket}. Both branches have been kept.`,
       pausedTitle: "Ticket sequence paused",
       eligible: "Eligible now",
       chooseTicket: "Choose an eligible ticket",

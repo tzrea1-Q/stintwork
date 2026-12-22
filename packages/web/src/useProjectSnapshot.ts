@@ -69,6 +69,16 @@ function isSequenceStatus(value: unknown) {
   if (value.state === "running" || value.state === "waiting" || value.state === "stopped-turn")
     return positive(value.ticket);
   if (value.state !== "paused") return false;
+  if (value.reason === "awaiting-merge") return positive(value.ticket);
+  if (value.reason === "merge-blocked")
+    return (
+      positive(value.ticket) &&
+      typeof value.branch === "string" &&
+      typeof value.target === "string" &&
+      typeof value.error === "string" &&
+      Array.isArray(value.paths) &&
+      value.paths.every((path) => typeof path === "string")
+    );
   if (value.reason === "tracker-unavailable") return true;
   if (value.reason === "start-failed")
     return (

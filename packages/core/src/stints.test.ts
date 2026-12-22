@@ -1143,3 +1143,35 @@ test("merge conflict causes are valid only for fix stints", () => {
     isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { ...cause, automaticFix: {} } } }),
   ).toBe(false);
 });
+
+test("only a finished ticket awaiting merge accepts one merge result on replay", () => {
+  const at = "2026-10-09T10:01:00Z";
+  const ended: StintLogEntry = {
+    type: "ended",
+    at,
+    status: "finished",
+    handoff: null,
+    checkpointCommit: "b".repeat(40),
+    awaitingMerge: true,
+  };
+  const verified: StintLogEntry = {
+    type: "ticket_merge",
+    at,
+    result: { state: "verified", before: "a".repeat(40), commit: "c".repeat(40) },
+  };
+  const blocked: StintLogEntry = {
+    type: "ticket_merge",
+    at,
+    result: { state: "blocked", error: "conflict", paths: ["shared.txt"] },
+  };
+  expect(isStintLogEntry(ended)).toBe(true);
+  expect(isStintLogEntry({ ...ended, checkpointCommit: undefined })).toBe(false);
+  expect(isStintLogEntry(verified)).toBe(true);
+  expect(isStintLogEntry({ ...verified, result: { ...verified.result, commit: "HEAD" } })).toBe(
+    false,
+  );
+  expect(foldStintLog([started, verified, ended])?.ticketMerge).toEqual({ state: "pending" });
+  expect(foldStintLog([started, ended, blocked, verified])?.ticketMerge).toEqual(blocked.result);
+  const stint = foldStintLog([started, ended, verified, blocked]);
+  expect(stint && summarizeStint(stint).ticketMerge).toEqual(verified.result);
+});

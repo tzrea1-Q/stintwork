@@ -112,6 +112,9 @@ export function gateReadiness(
   const stageStint = item.stints.find(
     (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
   );
+  const ticketsResolved =
+    item.tickets.every(({ resolved }) => resolved) &&
+    !item.stints.some((stint) => stint.ticketMerge && stint.ticketMerge.state !== "verified");
   let reason: CoreText | null = null;
   if (item.merged) reason = coreText({ code: "workItem.shipped" });
   else if (item.gateWriteActive) reason = coreText({ code: "gate.activeWrite" });
@@ -146,8 +149,7 @@ export function gateReadiness(
     stages[position].gate === "manual" &&
     (item.tickets.length > 0 || !stages[position].skill)
   ) {
-    if (!item.tickets.every(({ resolved }) => resolved))
-      reason = coreText({ code: "gate.ticketsUnresolved" });
+    if (!ticketsResolved) reason = coreText({ code: "gate.ticketsUnresolved" });
   } else {
     const evidenceAfter = [
       item.stages[item.stage ?? ""]?.reopened,
@@ -193,7 +195,7 @@ export function gateReadiness(
     conditions.push({
       id: "ticket-resolution",
       label: coreText({ code: "gate.ticketResolution" }),
-      ready: item.tickets.every(({ resolved }) => resolved),
+      ready: ticketsResolved,
       action: coreText({ code: "gate.ticketsUnresolved" }),
     });
   reason ??= conditions.find((condition) => !condition.ready)?.action ?? null;
