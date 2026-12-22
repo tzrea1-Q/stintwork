@@ -37,7 +37,7 @@ async function write(root: string, path: string, text: string) {
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), text);
 }
-async function fixture(script: readonly FakeAgentStep[] = []) {
+async function fixture(script: readonly FakeAgentStep[] = [], manualReview = false) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-ship-"));
   const root = join(parent, "project");
   git(parent, "init", "--quiet", "--initial-branch=main", root);
@@ -52,8 +52,18 @@ async function fixture(script: readonly FakeAgentStep[] = []) {
     "check.cjs": "console.log('passed');\n",
     ".scratch/first/spec.md": "# First\nShip locally.",
     ".scratch/first/issues/01-first.md": "# First ticket\nStatus: resolved\nBlocked by: none",
-    ".scratch/first/workflow.yaml":
-      "workflow: feature\nstage: review\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: base}\n",
+    // These tests decide findings directly. An Implement stage would dispatch
+    // an automatic fix before that decision and race the Review approval.
+    ...(manualReview
+      ? {
+          ".stintwork/workflows/feature.yaml":
+            "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
+          ".scratch/first/workflow.yaml": "workflow: feature\nstage: review\n",
+        }
+      : {
+          ".scratch/first/workflow.yaml":
+            "workflow: feature\nstage: review\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: base}\n",
+        }),
     "code.txt": "base\n",
     "unrelated.txt": "base\n",
   }))
@@ -108,6 +118,9 @@ async function review(project: ReturnType<typeof createProjectServer>) {
     .toBe("finished");
   return stint as Stint;
 }
+function manualReviewFixture(script: readonly FakeAgentStep[] = []) {
+  return fixture(script, true);
+}
 async function ready(project: ReturnType<typeof createProjectServer>) {
   const stint = await review(project);
   const id = stint.findings?.findings?.[0].id;
@@ -147,7 +160,7 @@ test("Review refuses an agent's committed risks until every path is explicitly a
     { type: "write", path: "dist/bundle.js", content: "dummy fixture\n" },
     { type: "commit", message: "Resolve .scratch/first/issues/01-first.md" },
   ];
-  const { project } = await fixture(script);
+  const { project } = await manualReviewFixture(script);
   const stint = await review(project);
   expect(stint.checkpointWarnings?.every((warning) => !warning.excluded)).toBe(true);
   expect(
@@ -195,7 +208,7 @@ test("Review refuses an agent's committed risks until every path is explicitly a
 test.each(["merge-local", "merge-pr"])(
   "%s reinspects manual commits after Review approval",
   async (action) => {
-    const { root, worktree, project } = await fixture();
+    const { root, worktree, project } = await manualReviewFixture();
     await ready(project);
     const main = git(root, "rev-parse", "HEAD");
     await write(worktree.path, ".env", "API_TOKEN=dummy\n");
@@ -211,7 +224,7 @@ test.each(["merge-local", "merge-pr"])(
 test.each([false, true])(
   "local shipping (%s divergence) records its own main commit and retains history, findings and checks after cleanup and restart",
   async (diverged) => {
-    const { root, worktree, project } = await fixture();
+    const { root, worktree, project } = await manualReviewFixture();
     const stint = await ready(project);
     const branchHead = git(worktree.path, "rev-parse", "HEAD");
     if (diverged) {
@@ -286,7 +299,7 @@ test.each([false, true])(
 );
 
 test("open memory proposals refuse shipping", async () => {
-  const { root, worktree, project } = await fixture([
+  const { root, worktree, project } = await manualReviewFixture([
     { type: "write", path: "GLOSSARY.md", content: "Proposed memory\n" },
   ]);
   await review(project);
