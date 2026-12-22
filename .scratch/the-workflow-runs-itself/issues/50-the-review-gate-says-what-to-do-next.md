@@ -1,4 +1,4 @@
-# 50 — Send every finding back at once
+# 50 — The Review gate says what to do next
 
 Status: needs-triage
 Blocked by: none
@@ -9,6 +9,8 @@ In `parallel-ticket-rounds`, the automatic fix resolved the 9 findings of the fi
 
 Findings can only be sent back one at a time, and the first one sent back starts a fix with that finding alone. The server already accepts several finding IDs, or all open findings, in one `findings/send-back` request; the web app never uses this.
 
+After the next round the card listed 10 findings as "Round 2 · Review finding 17" with a file and line, but without their titles, and three buttons each. The developer asked again what they were supposed to do.
+
 This waits for `parallel-ticket-rounds` to be merged, because that work item also changes `CloseStageCard.tsx`.
 
 ## Acceptance criteria
@@ -16,6 +18,9 @@ This waits for `parallel-ticket-rounds` to be merged, because that work item als
 - [ ] When findings are open and the workflow has an implementation stage, the gate card offers "Send all 7 back to Codex" / "全部退回给 Codex 修复（7 条）" next to approving. It starts one fix stint with every open finding.
 - [ ] While a blocker or major finding is open, sending back is the primary action and approving everything is secondary.
 - [ ] The card says what the round did: how many findings the fix addressed, that the re-review found new ones, and that the developer decides what happens next.
+- [ ] The card leads with one recommended next step in plain words: fix the major findings, run the checks again, or approve.
+- [ ] Each finding shows its title. The number and the file are secondary, and the body can be opened in place.
+- [ ] Findings can be selected, so that the developer can send some back in one fix and accept the others with one reason.
 - [ ] The Review overlay offers the same action. Its per-finding "Send back" says that it starts a fix with only that finding.
 - [ ] The developer can add a note, which reaches the fix stint's brief.
 - [ ] Unit tests and a browser spec in both languages at 1440 and 390 px.
