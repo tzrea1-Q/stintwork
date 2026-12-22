@@ -11,3 +11,121 @@ decisions:
     kind: memory-proposal
     by: tzrea1-Q
     at: 2026-12-21T09:21:14.351Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:1
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:2
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:3
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:4
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:5
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:6
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+  - id: 5775c67c-4b13-46b8-8527-2f96862eb945:7
+    kind: finding
+    status: sent-back
+    reason: ""
+    by: tzrea1-Q
+    at: 2026-12-22T08:20:28.537Z
+developerNotes:
+  - id: review:11ba5488-b2cc-4fe5-954e-4171a7d3ee30
+    at: 2026-12-22T08:20:28.537Z
+    source: review
+    text: |-
+      ## Review findings
+
+      From review — address these findings in Implement:
+
+      ### 重启恢复未验证工单工作树的创建身份
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:1 · Spec · major
+      packages/server/src/ticket-recovery.ts:175
+      `inspectTicketRound` 调用 `verifyStintWorktree` 检查路径、分支、Git 登记和基准提交的祖先关系，却没有核对创建工作树时记录的 `stintwork-ticket` 标记及目录身份。
+
+      在临时 Git 仓库中，移除原工单工作树，再用相同路径和分支创建新工作树并写入其他人的编辑，恢复检查仍然通过。服务器可能在替换后的工作树中恢复写入，甚至将这些编辑纳入检查点。
+
+      工单 09 要求归属不确定时阻止写入。恢复代理或创建检查点前应验证工作树的创建身份，并在无法确认时明确暂停。
+
+      ### 生成启动日志前的失败会阻塞其他独立工单
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:2 · Spec · major
+      packages/server/src/stints.ts:1501
+      `fillTicketPlaces` 仅在失败的启动请求已有 `preparation-failed` 日志时才继续调度。如果工单在预留后变为 `deferred`，`prepareStintBrief` 会提前拒绝启动，此时没有对应日志，调度器直接返回。
+
+      临时项目复现了这一情况。重启时 01 已延期、02 仍符合启动条件，服务器却将 01 标记为 `agent-unavailable`，没有启动任何代理。重试 01 返回 `409 invalid-scope`，重新授权 02 返回 `409 intent-changed-or-owned`。
+
+      这违反工单 01 和 06 对跳过延期工单及隔离启动失败的要求。应保留受影响工单的暂停原因，并允许原授权范围内的其他独立工单继续。
+
+      ### 重新打开 Implement 后旧轮次记录阻止工单启动
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:3 · Spec · major
+      packages/server/src/stints.ts:1528
+      `attempted` 收集同名阶段的全部历史工单，没有使用当前阶段重新打开或上一关卡批准的时间边界。
+
+      例如，重新打开 Implement，将上一次已经合并的独立工单 01、02 恢复为 `ready-for-agent`，再授权全部工单。首次请求可以启动 01，但 02 会因为上一次 Implement 的历史记录被排除，即使仍有空位也无法自动启动。
+
+      重启恢复也在第 1861 行传入全部同名阶段历史，可能将旧授权误判为当前授权缺失。工单 05 和 09 要求当前授权下的符合条件工单能够正常调度和恢复。应统一使用当前阶段的历史边界。
+
+      ### 自动解决合并冲突会重复归属记忆提案并阻止拒绝
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:4 · Spec · major
+      packages/server/src/close-stage-proposals.ts:18
+      `memoryBase` 处理了重试继承的提交，却没有区分冲突解决检查点从工单分支继承的改动。
+
+      临时 Git 仓库复现了这一问题。工单修改 `GLOSSARY.md` 和 `shared.txt`，只有 `shared.txt` 发生冲突。解决冲突并创建双亲合并提交后，`gateClosingSet` 将同一份 `GLOSSARY.md` 修改同时归给原工单和冲突解决 stint，`memoryGroupConflict` 随后返回 `true`，阻止开发者拒绝该提案。
+
+      工单 11 要求将记忆提案准确归属到对应的 stint。需要区分工单已有改动和冲突解决过程中新增的改动，并让正常合并继承的提案能够独立决策。
+
+      ### 重试成功后遗留原失败尝试的工作树和分支
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:5 · Spec · minor
+      packages/server/src/ticket-merge.ts:112
+      重试会创建新的工单工作树，并将先前失败尝试的检查点合入新分支。最终验证成功时，`verifiedTicketMerge` 只对当前成功的 stint 调用 `cleanupMergedTicket`。
+
+      即使原失败尝试的全部提交已经进入工作项分支，原工作树干净且归属明确，它仍然会被保留。由于原尝试没有 `verified` 合并记录，`RetainedTicket` 也不会显示其保留原因。
+
+      工单 10 要求安全清理已合并的工单资源，并说明保留资源的原因。应在重试合并验证成功后重新检查相关历史尝试，安全清理符合条件的资源，并报告其余资源。
+
+      ### 多个失败工单的恢复请求缺少来源标识
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:6 · Standards · minor
+      packages/web/src/NeedsYouQueue.tsx:388
+      此处仅在请求包含 `stint` 属性时显示工单编号和 stint 标识，而 `requests/queue.ts` 为并行失败生成的恢复请求使用 `failedTicket` 属性。
+
+      当 01 和 02 同时失败、03 仍在运行时，两个恢复请求会显示相同的暂停标题及工作项名称，开发者无法从列表判断各自对应哪个工单和尝试。
+
+      ADR 0041 要求标明每项请求的来源。恢复请求也应显示对应的工单编号及 stint 标识。
+
+      ### 新增并行恢复警告未遵循双语本地化约定
+      Finding 5775c67c-4b13-46b8-8527-2f96862eb945:7 · Standards · minor
+      packages/server/src/stints.ts:1878
+      `Ticket recovery blocked for ...` 直接写入英文 `message`，没有提供结构化的本地化消息。第 604 行的合并验证警告和第 1557 行的调度失败警告存在相同问题。
+
+      这些警告会进入项目快照，`WarningCallout` 调用 `renderCoreText` 时因缺少 `messageMessage` 而回退到英文。使用简体中文的开发者在恢复受阻时仍会看到英文操作说明。
+
+      `docs/agents/frontend.md` 的 Copy and accessibility 规则及 ADR 0038 要求系统错误和提示遵循开发者当前语言。应为这些警告提供双语消息，并保留原始技术诊断供排查。
+
+      Developer note: The five configured checks of the previous round never ran: pnpm was missing from PATH (exit 127). pnpm is installed now. A full run of the same commit a25e5d0 outside Stintwork passed lint, typecheck, format:check and build; the unit tests had 2 real failures out of 4860. Fix these too:
+      1. packages/server/src/github-lifecycle.test.ts, "every registered write route has an identity classification": POST /api/stints/:stintId/ticket-merge/retry and POST /api/stints/:stintId/ticket-merge/verify are registered but not classified. First confirm that both routes apply the right GitHub identity check, then classify them accordingly.
+      2. packages/web/src/browser-fixtures.test.ts, "drawer fixture built from a server snapshot passes the reader": the test renames the work item to "long-title", but its activeStint.workItem keeps the old slug, so the new validActiveStints check rejects the snapshot. Correct the fixture data; do not loosen the validation.
+      Add a regression test for each finding you fix, and run the full unit tests (pnpm test) before the handoff. They take several minutes.
