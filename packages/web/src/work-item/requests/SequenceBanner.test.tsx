@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ticketConflictFixture } from "../../ticket-stint-fixture";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -269,4 +270,31 @@ test("when only a failed ticket is eligible, retry keeps the existing authorizat
     retryStintId: "attempt",
     conversational: true,
   });
+});
+
+test("manual verification targets the conflicted stint and never changes scope", async () => {
+  const { item, paths, branch, before, conflict } = ticketConflictFixture();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response("{}", { status: 409 }))
+    .mockResolvedValueOnce(new Response('{"verified":false}'));
+  render(<SequenceBanner state={{ item, t: en } as unknown as DrawerState} />);
+  const labels = en.conversation.sequence;
+  expect(screen.getByText(labels.mergeProblems.missingTicket)).toBeVisible();
+  expect(screen.getByText(new RegExp(paths[0]))).toBeVisible();
+  expect(screen.getByText(new RegExp(branch))).toHaveTextContent(conflict.tip);
+  expect(screen.getByText(new RegExp(before))).toHaveTextContent(conflict.target);
+  expect(screen.queryByRole("radio")).toBeNull();
+  const user = userEvent.setup();
+  const button = screen.getByRole("button", { name: labels.verifyMerge });
+  await user.tab();
+  expect(button).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.verifyFailed);
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.stillPaused);
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints/result-5/ticket-merge/verify",
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
 });

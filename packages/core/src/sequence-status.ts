@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+import type { TicketConflict } from "./stints.js";
 import type { Ticket } from "./work-items.js";
 import type { TicketScope } from "./start-intent.js";
 
@@ -15,6 +16,7 @@ export type SequenceStatus =
       ticket: number;
       branch: string;
       target: string;
+      conflict?: TicketConflict & { before: string; stintId: string };
       paths: string[];
       error: string;
     }

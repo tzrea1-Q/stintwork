@@ -21,7 +21,7 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
   const choice = useTicketScope(unavailable ? [] : (item.tickets ?? []));
-  const [error, setError] = useState<"changed" | "resumeFailed">();
+  const [error, setError] = useState<"changed" | "resumeFailed" | "verifyFailed" | "stillPaused">();
   const sequence = item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
@@ -50,6 +50,26 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const merging = sequence.state === "paused" && sequence.reason === "awaiting-merge";
   const blocked = sequence.state === "paused" && sequence.reason === "merge-blocked";
   const message = sequenceMessage(sequence, labels);
+  async function verify(stintId: string) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await fetch(
+        `/api/stints/${encodeURIComponent(stintId)}/ticket-merge/verify`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!response.ok) setError("verifyFailed");
+      else if (!(await response.json()).verified) setError("stillPaused");
+    } catch {
+      setError("verifyFailed");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function resume() {
     setBusy(true);
     setError(undefined);
@@ -99,7 +119,32 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
               ? labels.withFix(message)
               : message}
           </span>
-          {blocked && (
+          {blocked && sequence.conflict && (
+            <div className="grid min-w-0 max-w-full gap-2 wrap-anywhere">
+              <p>{labels.mergeProblems[sequence.conflict.problem]}</p>
+              <p className="text-muted-foreground">{labels.manualMerge}</p>
+              <div className="grid gap-1 font-mono text-xs">
+                <span>{item.worktreePath}</span>
+                <span>
+                  {sequence.branch} · {sequence.conflict.tip}
+                </span>
+                <span>
+                  → {sequence.target} · {sequence.conflict.before}
+                </span>
+              </div>
+              <span className="whitespace-pre-wrap">{sequence.paths.join("\n")}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="justify-self-start"
+                disabled={busy}
+                onClick={() => sequence.conflict && void verify(sequence.conflict.stintId)}
+              >
+                {labels.verifyMerge}
+              </Button>
+            </div>
+          )}
+          {blocked && !sequence.conflict && (
             <span className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
               {`${sequence.branch} → ${sequence.target}\n${sequence.paths.join("\n") || sequence.error}`}
             </span>

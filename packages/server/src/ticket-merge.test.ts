@@ -15,7 +15,7 @@ const resolved = ready.replace("ready-for-agent", "resolved");
 const run = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
 
-test.each(["clean", "conflict", "unresolved", "missing-tip"] as const)(
+test.each(["clean", "conflict", "conflict-one", "unresolved", "missing-tip"] as const)(
   "only a verified ticket merge releases work (%s)",
   async (scenario) => {
     const parent = await mkdtemp(join(tmpdir(), "ticket-merge-"));
@@ -100,7 +100,10 @@ test.each(["clean", "conflict", "unresolved", "missing-tip"] as const)(
       const snapshot = async () =>
         ((await (await app.request("/api/project")).json()) as ProjectSnapshot).workItems[0];
       const resume = "/api/work-items/first/sequence/resume";
-      const scope = scenario === "clean" ? { kind: "ticket", ticket: 1 } : { kind: "all" };
+      const scope =
+        scenario === "clean" || scenario === "conflict-one"
+          ? { kind: "ticket", ticket: 1 }
+          : { kind: "all" };
       expect((await post(resume, { scope })).status).toBe(202);
       await expect.poll(async () => (await snapshot()).activeStint?.waiting).toBe(true);
       const active = (await snapshot()).activeStint as Stint;
@@ -122,7 +125,7 @@ test.each(["clean", "conflict", "unresolved", "missing-tip"] as const)(
       expect(run(worktree.path, "log", "-1", "--format=%s")).toBe("Agent implementation");
       await writeFile(
         join(item.path, "shared.txt"),
-        scenario === "conflict" ? "developer\n" : "base\n",
+        scenario.startsWith("conflict") ? "developer\n" : "base\n",
       );
       await writeFile(join(item.path, "other.txt"), "independent work");
       run(item.path, "add", ".");
@@ -219,11 +222,40 @@ test.each(["clean", "conflict", "unresolved", "missing-tip"] as const)(
         });
         expect((await startNext()).status).toBe(409);
         expect((await post(resume, { scope: { kind: "all" } })).status).toBe(409);
-        if (scenario === "conflict") {
+        if (scenario.startsWith("conflict")) {
           expect(result.conflictMerge).toBeUndefined();
           expect(result.sequence).toMatchObject({ paths: ["shared.txt"] });
           expect(run(item.path, "rev-parse", "HEAD")).toBe(before);
           expect(run(item.path, "rev-parse", "MERGE_HEAD")).toBe(tip);
+          await writeFile(join(item.path, "shared.txt"), "manual\n");
+          run(item.path, "commit", "-qam", "Resolve conflict");
+          const verify = () => post(`/api/stints/${id}/ticket-merge/verify`, {});
+          const responses = await Promise.all([verify(), verify()]);
+          for (const response of responses)
+            expect(await response.json()).toEqual({ verified: true });
+          if (scenario === "conflict-one")
+            expect((await snapshot()).sequence).toEqual({
+              state: "paused",
+              reason: "ticket-done",
+              ticket: 1,
+            });
+          else {
+            await expect.poll(async () => (await snapshot()).activeStint?.ticket).toBe(2);
+            await expect.poll(() => launches).toHaveLength(2);
+            expect((await snapshot()).activeStint?.baseCommit).toBe(
+              run(item.path, "rev-parse", "HEAD"),
+            );
+          }
+          const entries = (
+            await readFile(join(root, `.stintwork/local/stints/${id}.jsonl`), "utf8")
+          )
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          expect(
+            entries.filter((e) => e.type === "ticket_merge").map((e) => e.result.state),
+          ).toEqual(["blocked", "verified"]);
+          expect(run(item.path, "show", "-s", "--format=%P", "HEAD")).toBe(`${before} ${tip}`);
         } else if (scenario === "unresolved") {
           run(item.path, "merge-base", "--is-ancestor", tip, "HEAD");
           expect(result.tickets[0].resolved).toBe(false);
@@ -233,7 +265,7 @@ test.each(["clean", "conflict", "unresolved", "missing-tip"] as const)(
         }
       }
       expect(run(worktree.path, "rev-parse", "HEAD")).toBe(tip);
-      expect(launches).toEqual([worktree.path]);
+      if (scenario !== "conflict") expect(launches).toEqual([worktree.path]);
       expect(run(root, "rev-parse", "HEAD")).toBe(main);
       expect(run(root, "status", "--porcelain")).toBe("");
       expect(await readFile(join(root, issue), "utf8")).toBe(ready);

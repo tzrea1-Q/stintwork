@@ -82,8 +82,13 @@ test.each(["clean", "conflict"])(
     const hold = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let releasePeers!: () => void;
+    const holdPeers = new Promise<void>((resolve) => {
+      releasePeers = resolve;
+    });
     const merge = git.mergeTicket;
     const spy = vi.spyOn(git, "mergeTicket").mockImplementation(async (...args) => {
+      if (scenario === "conflict" && !args[1].branch.includes("/01-")) await holdPeers;
       await hold;
       return merge(...args);
     });
@@ -263,6 +268,122 @@ test.each(["clean", "conflict"])(
         expect((await manual(10)).status).toBe(409);
         expect(launched).toEqual([...members, 8, 9]);
         expect(spy).toHaveBeenCalledTimes(1);
+        const stopped = await item();
+        const conflict = required(stopped.stints.find((s) => s.ticket === 1));
+        const before = command(tree.path, "rev-parse", "HEAD");
+        const tip = required(conflict.checkpointCommit);
+        const evidence = { before, tip, target: tree.branch, stintId: conflict.id };
+        expect(stopped.sequence).toMatchObject({
+          branch: conflict.worktree?.branch,
+          target: tree.branch,
+          conflict: { ...evidence, problem: "unfinished" },
+        });
+        const check = () => post(`/api/stints/${conflict.id}/ticket-merge/verify`);
+        async function blocked(problem: string) {
+          const response = await check();
+          expect(await response.json()).toEqual({ verified: false });
+          expect((await item()).sequence).toMatchObject({
+            reason: "merge-blocked",
+            ticket: 1,
+            paths: ["shared.txt"],
+            conflict: { ...evidence, problem },
+          });
+          expect((await manual(10)).status).toBe(409);
+          expect(launched).toEqual([...members, 8, 9]);
+          expect(spy).toHaveBeenCalledTimes(1);
+        }
+        // Staging all the paths still leaves MERGE_HEAD.
+        await writeFile(join(tree.path, "shared.txt"), "manual resolution\n");
+        command(tree.path, "add", "shared.txt");
+        expect(command(tree.path, "rev-parse", "MERGE_HEAD")).toBe(tip);
+        await blocked("unfinished");
+        // Keep the exact same resolved tree while dropping each parent in turn.
+        const resolvedTree = command(tree.path, "write-tree");
+        command(tree.path, "merge", "--quit");
+        for (const parent of [before, tip]) {
+          const partial = command(
+            tree.path,
+            "commit-tree",
+            resolvedTree,
+            "-p",
+            parent,
+            "-m",
+            "Partial",
+          );
+          command(tree.path, "update-ref", "HEAD", partial);
+          expect(command(tree.path, "status", "--porcelain")).toBe("");
+          await blocked(parent === before ? "missingTicket" : "missingWorkItem");
+          expect(command(tree.path, "rev-parse", "HEAD")).toBe(partial);
+        }
+        await writeFile(join(tree.path, "keep.txt"), "developer work");
+        const merged = command(
+          tree.path,
+          "commit-tree",
+          resolvedTree,
+          "-p",
+          before,
+          "-p",
+          tip,
+          "-m",
+          "Manual merge",
+        );
+        command(tree.path, "update-ref", "HEAD", merged);
+        await blocked("dirty");
+        expect(command(tree.path, "status", "--porcelain")).toBe("?? keep.txt");
+        await writeFile(join(tree.path, issue("first", 1)), content(1, "ready-for-agent"));
+        command(tree.path, "add", ".");
+        command(tree.path, "commit", "-qm", "Reopen");
+        await blocked("unresolved");
+        await writeFile(join(tree.path, issue("first", 1)), content(1, "resolved"));
+        await blocked("dirty");
+        command(tree.path, "commit", "-qam", "Resolve ticket");
+        let previous = command(tree.path, "rev-parse", "HEAD");
+        // The commit alone resumes the round. Finish another peer during the first queued merge.
+        await expect.poll(() => launched).toEqual([...members, 8, 9, 10]);
+        await expect.poll(() => spy.mock.calls.length).toBe(2);
+        expect(activeStints(await item())).toHaveLength(5);
+        await finish(5);
+        await expect
+          .poll(async () => (await item()).stints.filter((s) => s.ticketMerge?.state === "pending"))
+          .toHaveLength(4);
+        const queued = await item();
+        expect(spy).toHaveBeenCalledTimes(2);
+        releasePeers();
+        await expect
+          .poll(async () =>
+            (await item()).stints.filter((s) => s.ticketMerge?.state === "verified"),
+          )
+          .toHaveLength(5);
+        expect(launched).toEqual([...members, 8, 9, 10]);
+        const resumed = await item();
+        expect(resumed.nextStart?.scope).toEqual(first.nextStart?.scope);
+        expect(resumed.stints.find((s) => s.id === conflict.id)?.ticketMerge).toEqual({
+          state: "verified",
+          before,
+          commit: previous,
+        });
+        expect((await check()).status).toBe(409);
+        const peers = queued.stints
+          .filter((s) => s.ticketMerge?.state === "pending")
+          .sort(
+            (a, b) =>
+              required(a.endedAt).localeCompare(required(b.endedAt)) ||
+              required(a.ticket) - required(b.ticket),
+          );
+        for (const peer of peers) {
+          const result = resumed.stints.find((s) => s.id === peer.id)?.ticketMerge;
+          if (result?.state !== "verified") throw new Error("Missing queued merge");
+          expect(command(tree.path, "show", "-s", "--format=%P", result.commit)).toBe(
+            `${previous} ${peer.checkpointCommit}`,
+          );
+          previous = result.commit;
+        }
+        expect(command(tree.path, "rev-parse", "HEAD")).toBe(previous);
+        expect(command(tree.path, "show", "HEAD:shared.txt")).toBe("manual resolution");
+        expect(command(tree.path, "show", "HEAD:keep.txt")).toBe("developer work");
+        expect(command(root, "rev-parse", "HEAD")).toBe(main);
+        expect(spy).toHaveBeenCalledTimes(5);
+        expect(activeStints(resumed)).toHaveLength(4);
         return;
       }
       await expect
@@ -297,6 +418,7 @@ test.each(["clean", "conflict"])(
       expect(command(root, "rev-parse", "HEAD")).toBe(main);
     } finally {
       release();
+      releasePeers();
       await server?.stop();
       spy.mockRestore();
       await rm(parent, { recursive: true, force: true });

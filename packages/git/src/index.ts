@@ -127,5 +127,6 @@ export {
   createTicketWorktree,
   ticketBase,
   mergeTicket,
+  verifyTicketMerge,
   ticketWorktree,
 } from "./ticket-worktree.js";

@@ -152,6 +152,7 @@ import {
   reserveStintWorkItem,
   verifyStintWorktree,
 } from "./stint-history.js";
+import { ticketConflictRecovery } from "./ticket-conflict.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import {
@@ -531,6 +532,38 @@ export function addStintRoutes(
       }
     };
   }
+  const stintFiles = createNodeRepoFiles(root);
+  const conflicts = ticketConflictRecovery({
+    root,
+    files: stintFiles,
+    readProjectFiles,
+    enqueue: enqueueMerge,
+    broadcast,
+    refresh,
+    fill: fillTicketPlaces,
+    claim: (slug) => claimOwner(slug, true),
+    warn: (error) =>
+      warn({
+        path: ".stintwork/local/stints/",
+        message: `Cannot verify ticket merge: ${String(error)}`,
+      }),
+  });
+  app.post("/api/stints/:stintId/ticket-merge/verify", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-verification" }, 400);
+    try {
+      const verified = await conflicts.verify(context.req.param("stintId"));
+      if (verified === undefined) return context.json({ code: "ticket-merge-unavailable" }, 409);
+      return context.json({ verified });
+    } catch {
+      return context.json({ code: "ticket-merge-unavailable" }, 409);
+    }
+  });
   function availablePlace(slug: string, ticket?: number) {
     const peers = [...active.values()].filter((state) => state.workItem === slug);
     if (!peers.length) return true;
@@ -558,7 +591,6 @@ export function addStintRoutes(
       return;
     return state;
   }
-  const stintFiles = createNodeRepoFiles(root);
   app.get("/api/work-items/:slug/next-start", (context) => {
     try {
       return context.json(readStartIntent(root, context.req.param("slug")) ?? null);
@@ -3224,7 +3256,12 @@ export function addStintRoutes(
               const project = readProjectFiles();
               const indexed = indexStints(project.files);
               // A blocked or older unclaimed result must stay ahead of this one.
-              if (indexed.warnings.length || outstandingMerge(indexed.stints, workItem)?.id !== id)
+              const next = outstandingMerge(indexed.stints, workItem);
+              if (
+                indexed.warnings.length ||
+                next?.id !== id ||
+                next.ticketMerge?.state !== "pending"
+              )
                 return;
               const result = await mergeFinishedTicket(
                 project.worktreePaths.get(workItem),
@@ -3236,6 +3273,7 @@ export function addStintRoutes(
               append({ type: "ticket_merge", at: new Date().toISOString(), result });
               refresh();
               if (result.state === "verified") fillTicketPlaces(workItem);
+              else if (result.conflict) conflicts.watch(id);
             },
           });
         }
@@ -5734,6 +5772,7 @@ export function addStintRoutes(
   return Object.assign(
     async () => {
       closing = true;
+      await conflicts.stop();
       await Promise.all(
         [...active.values()].map(async (state) => {
           const suspension = state.suspend?.();

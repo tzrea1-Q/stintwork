@@ -68,8 +68,37 @@ export async function mergeTicket(item: Worktree, ticket: Worktree, tip: string,
     `Merge ${ticket.branch} into ${item.branch}`,
     tip,
   ]);
+  const result = await verifyTicketMerge(item, before, tip);
+  if ("problem" in result)
+    throw new Error(`Cannot verify merge in ${item.path}: ${result.problem}`);
+  return result.commit;
+}
+
+// Verify the recorded objects even if a branch moved while the developer worked.
+export async function verifyTicketMerge(item: Worktree, before: string, tip: string) {
+  const git = gitAt(item.path);
+  const mergeHead = await git(["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"]);
+  const merging = () =>
+    lstat(mergeHead).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+  if (await merging()) return { problem: "unfinished" } as const;
   const head = await assertBranch(item.path, item.branch);
-  for (const commit of [before, tip]) await git(["merge-base", "--is-ancestor", commit, head]);
-  if (await git(["status", "--porcelain"])) throw new Error(`Uncommitted changes in ${item.path}`);
-  return head;
+  for (const commit of [before, tip]) {
+    try {
+      await git(["--no-replace-objects", "merge-base", "--is-ancestor", commit, head]);
+    } catch (error) {
+      if ((error as { code?: number }).code !== 1) throw error;
+      return { problem: commit === before ? "missingWorkItem" : "missingTicket" } as const;
+    }
+  }
+  if (await git(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]))
+    return { problem: "dirty" } as const;
+  await assertBranch(item.path, item.branch, head);
+  if (await merging()) return { problem: "unfinished" } as const;
+  return { commit: head } as const;
 }

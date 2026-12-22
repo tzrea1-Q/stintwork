@@ -6,11 +6,12 @@ import {
   type ProjectSnapshot,
   type Stint,
   type StintLogEntry,
+  type TicketConflict,
   ticketAttempts,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
 import { verifyStintWorktree } from "./stint-history.js";
-import { assertBranch, mergeTicket } from "@stintwork/git";
+import { assertBranch, mergeTicket, verifyTicketMerge } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 
@@ -90,19 +91,42 @@ export function verifyRetrySource(root: string, stint: Stint) {
   return stint.checkpointCommit;
 }
 
+type MergeResult = Extract<StintLogEntry, { type: "ticket_merge" }>["result"];
+
+export async function checkTicketConflict(
+  path: string | undefined,
+  slug: string,
+  ticket: number,
+  before: string,
+  conflict: TicketConflict,
+): Promise<{ problem: TicketConflict["problem"] } | { commit: string }> {
+  if (!path || conflict.target !== `stintwork/${slug}`) return { problem: "unavailable" };
+  try {
+    const result = await verifyTicketMerge({ path, branch: conflict.target }, before, conflict.tip);
+    if ("problem" in result) return result;
+    if (!resolvedInWorktree(path, slug, ticket)) return { problem: "unresolved" };
+    return result;
+  } catch {
+    return { problem: "unavailable" };
+  }
+}
+
 export async function mergeFinishedTicket(
   path: string | undefined,
   slug: string,
   ticket: number,
   worktree: Stint["worktree"],
   tip: string,
-): Promise<Extract<StintLogEntry, { type: "ticket_merge" }>["result"]> {
+): Promise<MergeResult> {
+  const target = `stintwork/${slug}`;
+  let attempted = false;
   let before: string | undefined;
   try {
     if (!path) throw new Error("Work item worktree unavailable");
-    const item = { path, branch: `stintwork/${slug}` };
+    const item = { path, branch: target };
     before = await assertBranch(path, item.branch);
     if (conflictState(path)) throw new Error("A merge is already in progress");
+    attempted = true;
     const commit = await mergeTicket(item, worktree, tip, before);
     if (!resolvedInWorktree(path, slug, ticket))
       throw new Error(`Ticket ${ticket} is not resolved in ${path}`);
@@ -110,7 +134,16 @@ export async function mergeFinishedTicket(
   } catch (error) {
     let paths: string[] = [];
     try {
-      paths = conflictState(path)?.unresolved ?? [];
+      const merge = conflictState(path);
+      paths = merge?.unresolved ?? [];
+      if (attempted && before && merge?.mainCommit === tip)
+        return {
+          state: "blocked",
+          before,
+          paths,
+          error: String(error),
+          conflict: { target, tip, problem: "unfinished" },
+        };
     } catch {
       /* Preserve the original Git error if the worktree disappeared. */
     }

@@ -910,6 +910,22 @@ export const en = {
       verified: "Verified",
       pendingMerge: "Awaiting merge",
       mergeStopped: "Merge blocked",
+      manualMerge:
+        "Resolve and commit the merge in the work item worktree. New starts and merges pause until verification passes. Stintwork checks automatically, or you can check now.",
+      verifyMerge: "Verify merge now",
+      verifyFailed: "Could not check this merge. Refresh the project and try again.",
+      stillPaused: "Checked. The merge is still blocked.",
+      mergeProblems: {
+        unfinished: "The merge is still open. Stage the resolved files and finish the merge.",
+        missingWorkItem:
+          "The original work item commit is missing from the work item branch. Merge that commit back in.",
+        missingTicket:
+          "The original ticket commit is missing from the work item branch. Merge that commit back in.",
+        dirty:
+          "The work item worktree has uncommitted changes. Save them and leave the worktree clean.",
+        unresolved: "Mark the ticket resolved in the work item worktree and commit the change.",
+        unavailable: "Cannot verify the work item branch. Check the worktree and its Git history.",
+      },
       planWait: "Waiting for plan",
       replyWait: "Waiting for reply",
       permissionWait: "Waiting for permission",

@@ -212,10 +212,40 @@ export type StintLogEvent =
   | StintToolUpdate
   | { type: "message_delta" | "thought_delta"; id: string; text: string; at?: string }
   | StintEvent;
+const mergeProblems = [
+  "unfinished",
+  "missingWorkItem",
+  "missingTicket",
+  "dirty",
+  "unresolved",
+  "unavailable",
+] as const;
+export type TicketConflict = {
+  target: string;
+  tip: string;
+  problem: (typeof mergeProblems)[number];
+};
+export function isTicketConflict(value: unknown): value is TicketConflict {
+  const conflict = value as Partial<TicketConflict> | undefined;
+  return (
+    typeof conflict?.target === "string" &&
+    typeof conflict.tip === "string" &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(conflict.tip) &&
+    !!conflict.problem &&
+    mergeProblems.includes(conflict.problem)
+  );
+}
+
 type TicketMerge =
   | { state: "pending" }
   | { state: "verified"; before: string; commit: string }
-  | { state: "blocked"; before?: string; error: string; paths: string[] };
+  | {
+      state: "blocked";
+      before?: string;
+      error: string;
+      paths: string[];
+      conflict?: TicketConflict;
+    };
 
 export type Stint = {
   id: string;
@@ -528,10 +558,26 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       }
     );
   }
-  if (entry.type === "ticket_merge")
-    return stint?.ticketMerge?.state === "pending"
-      ? { ...stint, ticketMerge: entry.result }
-      : stint;
+  if (entry.type === "ticket_merge") {
+    const prior = stint?.ticketMerge;
+    if (!stint || !prior || prior.state === "verified") return stint;
+    const result = entry.result;
+    if (
+      result.state === "blocked" &&
+      result.conflict &&
+      (result.conflict.tip !== stint.checkpointCommit ||
+        result.conflict.target !== `stintwork/${stint.workItem}`)
+    )
+      return stint;
+    if (prior.state === "blocked") {
+      if (!prior.conflict || prior.before !== result.before) return stint;
+      if (result.state === "blocked")
+        return result.conflict
+          ? { ...stint, ticketMerge: { ...prior, conflict: result.conflict } }
+          : stint;
+    }
+    return { ...stint, ticketMerge: result };
+  }
   if (entry.type === "handoff_answered")
     return stint && stint.status !== "running" && stint.handoff && !stint.handoffAnswer
       ? { ...stint, handoffAnswer: { at: entry.at, note: entry.note } }
@@ -917,6 +963,8 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (result?.state === "verified" && sha(result.before) && sha(result.commit)) ||
       (result?.state === "blocked" &&
         (result.before === undefined || sha(result.before)) &&
+        (result.conflict === undefined ||
+          (sha(result.before) && isTicketConflict(result.conflict))) &&
         typeof result.error === "string" &&
         Array.isArray(result.paths) &&
         result.paths.every((path) => typeof path === "string"))

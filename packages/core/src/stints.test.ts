@@ -1172,6 +1172,42 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
   );
   expect(foldStintLog([started, verified, ended])?.ticketMerge).toEqual({ state: "pending" });
   expect(foldStintLog([started, ended, blocked, verified])?.ticketMerge).toEqual(blocked.result);
+  const conflict = {
+    target: `stintwork/${started.stint.workItem}`,
+    tip: "b".repeat(40),
+    problem: "unfinished" as const,
+  };
+  const paused: StintLogEntry = {
+    ...blocked,
+    result: {
+      state: "blocked",
+      before: "a".repeat(40),
+      paths: ["shared.txt"],
+      error: "conflict",
+      conflict,
+    },
+  };
+  expect(isStintLogEntry(paused)).toBe(true);
+  expect(
+    isStintLogEntry({
+      ...paused,
+      result: { ...paused.result, conflict: { ...conflict, tip: "HEAD" } },
+    }),
+  ).toBe(false);
+  expect(
+    foldStintLog([
+      started,
+      ended,
+      paused,
+      {
+        ...verified,
+        result: { state: "verified", before: "d".repeat(40), commit: "c".repeat(40) },
+      },
+    ])?.ticketMerge,
+  ).toEqual(paused.result);
+  expect(foldStintLog([started, ended, paused, verified, paused])?.ticketMerge).toEqual(
+    verified.result,
+  );
   const stint = foldStintLog([started, ended, verified, blocked]);
   expect(stint && summarizeStint(stint).ticketMerge).toEqual(verified.result);
 });

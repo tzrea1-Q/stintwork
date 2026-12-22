@@ -24,7 +24,16 @@ export function itemSequence(
       reason: "merge-blocked",
       ticket: pending.ticket,
       branch: pending.worktree.branch,
-      target: `stintwork/${item.slug}`,
+      target: pending.ticketMerge.conflict?.target ?? `stintwork/${item.slug}`,
+      ...(pending.ticketMerge.conflict && pending.ticketMerge.before
+        ? {
+            conflict: {
+              ...pending.ticketMerge.conflict,
+              before: pending.ticketMerge.before,
+              stintId: pending.id,
+            },
+          }
+        : {}),
       paths: pending.ticketMerge.paths,
       error: pending.ticketMerge.error,
     } as const;

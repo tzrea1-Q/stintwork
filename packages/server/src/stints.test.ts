@@ -664,9 +664,26 @@ test("fills the preview with the ticket worktree at launch and preserves it acro
       encoding: "utf8",
     }).trim(),
   ).toBe(".stintwork/local/stints/example.jsonl");
-  await writeFile(join(stint.worktree.path, "uncommitted.txt"), "Preserve me");
-  const next: { stint: Stint } = await (await start(project)).json();
+  const edit = join(stint.worktree.path, "uncommitted.txt");
+  await writeFile(edit, "Preserve me");
+  // An unresolved ending only permits retry. Protect edits in the previous worktree.
+  const verify = await project.app.request(`/api/stints/${stint.id}/ticket-merge/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(verify.status).toBe(409);
+  const unsafe = await start(project);
+  expect(unsafe.status).toBe(409);
+  expect(await unsafe.json()).toMatchObject({ reasonMessage: { code: "brief.retryUnsafe" } });
+  expect(await readFile(edit, "utf8")).toBe("Preserve me");
+  const saved = join(dirname(root), "saved.txt");
+  renameSync(edit, saved);
+  const retry = await start(project);
+  expect(retry.status).toBe(201);
+  const next: { stint: Stint } = await retry.json();
   expect(next.stint.worktree.path).not.toEqual(stint.worktree.path);
+  renameSync(saved, edit);
   await finished(project, next.stint.id);
   expect(await readFile(join(stint.worktree.path, "uncommitted.txt"), "utf8")).toBe("Preserve me");
   const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();

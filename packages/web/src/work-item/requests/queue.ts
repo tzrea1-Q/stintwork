@@ -146,7 +146,7 @@ export function developerRequests(
   const intent = item.nextStart;
   const paused = item.sequence?.state === "paused" ? item.sequence : undefined;
   if (
-    !active &&
+    (!active || paused?.reason === "merge-blocked") &&
     !item.conflictMerge &&
     !item.hasCloseStageProgress &&
     !item.recoveryCleanupBlocked &&
@@ -161,10 +161,12 @@ export function developerRequests(
       item.reviewRound?.reason !== "checkpoint-moved" &&
       (!paused || (paused.reason === "start-failed" && paused.ticket === intent.ticket));
     if (retry || paused) {
+      const target =
+        paused?.reason === "merge-blocked" ? (paused.conflict?.stintId ?? paused.ticket) : paused;
       requests.push({
         kind: "recovery",
         mode: retry ? "retry" : "resume",
-        id: `recovery:${JSON.stringify([item.slug, stage.id, retry ? intent.startId : paused])}`,
+        id: `recovery:${JSON.stringify([item.slug, stage.id, retry ? intent.startId : target])}`,
       });
     } else if (
       (!intent || !["ready", "starting", "close-pending", "uncertain"].includes(intent.state)) &&

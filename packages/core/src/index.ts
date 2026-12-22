@@ -213,6 +213,8 @@ export {
   type StintRecoveryEntry,
   type StintStatus,
   type StintSummary,
+  type TicketConflict,
+  isTicketConflict,
   summarizeStint,
 } from "./stints.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";

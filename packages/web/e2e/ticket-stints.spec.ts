@@ -2,7 +2,7 @@
 import { expect, test } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
-import { ticketProgressFixture } from "../src/ticket-stint-fixture";
+import { ticketProgressFixture, ticketConflictFixture } from "../src/ticket-stint-fixture";
 import { assertLayout } from "./layout-check";
 import { stubLanguagePreference } from "./support/language-preference";
 
@@ -73,6 +73,42 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeInViewport();
         await assertLayout(page);
+      });
+
+      test(`ticket conflict recovery ${language} ${width} ${scheme}`, async ({ page }, info) => {
+        const t = language === "en" ? en : zhCN;
+        const labels = t.conversation.sequence;
+        const { snapshot, paths, earlier, before } = ticketConflictFixture();
+        await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
+        await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
+        await stubLanguagePreference(page, language);
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.route("**/api/stints/previous", (route) =>
+          route.fulfill({ json: { stint: earlier } }),
+        );
+        await page.route("**/api/stints/result-5/ticket-merge/verify", (route) =>
+          route.fulfill({ json: { verified: false } }),
+        );
+        await page.goto("/?view=pipeline&item=recovery");
+        await expect(page.locator("[data-permission-panel]")).toBeInViewport();
+        const next = page.getByRole("button", { name: t.conversation.nextRequest });
+        for (let i = 0; i < 3; i++) await next.click();
+        await expect(page.getByText(labels.mergeProblems.missingTicket)).toBeVisible();
+        await expect(page.getByText(new RegExp(before))).toBeVisible();
+        await expect(page.getByText(new RegExp(paths[0]))).toBeVisible();
+        const verify = page.getByRole("button", { name: labels.verifyMerge });
+        await page.screenshot({ path: info.outputPath("conflict-reason.png") });
+        await page.getByRole("button", { name: t.conversation.previousRequest }).focus();
+        await page.keyboard.press("Tab");
+        await expect(verify).toBeFocused();
+        await expect(verify).toBeInViewport();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("conflict.png") });
+        await page.keyboard.press("Enter");
+        await expect(page.getByText(labels.stillPaused)).toBeVisible();
+        await page.getByRole("button", { name: t.conversation.previousRequest }).click();
+        await expect(page.locator("[data-plan-approval]")).toBeVisible();
       });
     }
   }

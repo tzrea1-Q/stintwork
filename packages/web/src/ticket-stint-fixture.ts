@@ -108,3 +108,29 @@ export function ticketProgressFixture() {
   });
   return fixture;
 }
+
+export function ticketConflictFixture() {
+  const fixture = ticketProgressFixture();
+  const { item } = fixture;
+  const branch = "stintwork-tickets/recovery/05-abcdef12-3456-7890-abcd-ef1234567890";
+  const paths = [`packages/${"long-directory/".repeat(10)}shared.ts`, "README.md"];
+  const target = "stintwork/recovery";
+  const before = "b".repeat(40);
+  const conflict = { target, tip: "a".repeat(40), problem: "missingTicket" as const };
+  const result = item.stints.find((s) => s.ticket === 5);
+  if (!result) throw new Error("Missing ticket");
+  result.checkpointCommit = conflict.tip;
+  result.worktree = { branch, path: "/ticket-05" };
+  result.ticketMerge = { state: "blocked", paths, before, error: "Conflict", conflict };
+  item.sequence = {
+    state: "paused",
+    reason: "merge-blocked",
+    ticket: 5,
+    branch,
+    paths,
+    target,
+    error: "Conflict",
+    conflict: { ...conflict, before, stintId: result.id },
+  };
+  return { ...fixture, paths, branch, before, conflict };
+}
