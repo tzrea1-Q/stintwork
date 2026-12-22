@@ -141,21 +141,23 @@ function Segment({
   const failed = stint.status === "preparation-failed";
   const reason =
     cause &&
-    (cause.create
-      ? state.t.conversation.nextStart.createCause
-      : cause.automaticFix
-        ? state.t.conversation.nextStart.automaticFixCause
-        : cause.reReview
-          ? state.t.conversation.nextStart.reReviewCause
-          : cause.reviewNote
-            ? state.t.conversation.nextStart.sendBackCause
-            : cause.resume && stint.ticket !== null
-              ? state.t.conversation.nextStart.resumeCause(stint.ticket)
-              : cause.ticket === undefined
-                ? state.t.conversation.nextStart.cause(
-                    causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
-                  )
-                : state.t.conversation.nextStart.ticketCause(cause.ticket));
+    (cause.ticketResolution
+      ? t.conversation.sequence.resolving
+      : cause.create
+        ? state.t.conversation.nextStart.createCause
+        : cause.automaticFix
+          ? state.t.conversation.nextStart.automaticFixCause
+          : cause.reReview
+            ? state.t.conversation.nextStart.reReviewCause
+            : cause.reviewNote
+              ? state.t.conversation.nextStart.sendBackCause
+              : cause.resume && stint.ticket !== null
+                ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                : cause.ticket === undefined
+                  ? state.t.conversation.nextStart.cause(
+                      causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                    )
+                  : state.t.conversation.nextStart.ticketCause(cause.ticket));
   const fallback =
     cause?.modelFallback &&
     cause.model &&

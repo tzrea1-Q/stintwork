@@ -8,6 +8,7 @@ import { type GateCondition, outputGateConditions } from "./gate-output.js";
 import type { ProjectSnapshot } from "./project.js";
 import { reviewGateConditions } from "./review-evidence.js";
 import type { StagedWorkItem } from "./stages.js";
+import { ticketAttempts } from "./ticket-sequence.js";
 import {
   builtInWorkflows,
   type StageId,
@@ -26,7 +27,7 @@ export type GateRecord = {
 };
 export type GateWorkItem = ProjectSnapshot["workItems"][number];
 
-export function gateStints(item: GateWorkItem, workflows: WorkflowDefinitions = builtInWorkflows) {
+function stageHistory(item: GateWorkItem, workflows: WorkflowDefinitions) {
   const stages = workflows[item.workflow].stages;
   const position = stages.findIndex(({ id }) => id === item.stage);
   const boundary = [
@@ -39,13 +40,15 @@ export function gateStints(item: GateWorkItem, workflows: WorkflowDefinitions = 
         : [],
     )
     .filter(Number.isFinite);
-  return item.stints
-    .filter(
-      (stint) =>
-        stint.stage === item.stage &&
-        stint.status !== "preparation-failed" &&
-        boundary.every((at) => Date.parse(stint.startedAt) > at),
-    )
+  return item.stints.filter(
+    (stint) =>
+      stint.stage === item.stage && boundary.every((at) => Date.parse(stint.startedAt) > at),
+  );
+}
+
+export function gateStints(item: GateWorkItem, workflows: WorkflowDefinitions = builtInWorkflows) {
+  return stageHistory(item, workflows)
+    .filter((stint) => stint.status !== "preparation-failed")
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
 }
 
@@ -102,6 +105,45 @@ export function githubGateIncludesTickets(
   return tickets === -1 || stages.findIndex((entry) => entry.id === stage) >= tickets;
 }
 
+// Only the latest attempt can supply a ticket result. All attempts, including
+// resolution stints, still contribute decisions through gateStints.
+export function implementTicketGate(item: GateWorkItem, workflows: WorkflowDefinitions) {
+  const stage = workflows[item.workflow].stages.find(({ id }) => id === item.stage);
+  if (item.github || stage?.column !== "implement" || stage.gate !== "manual") return;
+  const history = stageHistory(item, workflows);
+  const attempts = ticketAttempts(history, stage.id);
+  if (!attempts.size && !history.some((s) => s.ticketMerge || s.cause?.ticketResolution)) return;
+  const results = [...attempts.values()];
+  const source = results.find((s) => s.ticketMerge?.state === "verified");
+  const running =
+    item.activeStint ||
+    item.additionalActiveStints?.length ||
+    item.stints.some((s) => s.status === "running");
+  const unresolved = item.tickets.some((ticket) => !ticket.resolved);
+  const unverified = results.find(
+    (s) =>
+      s.status !== "finished" ||
+      s.ticketMerge?.state !== "verified" ||
+      !s.checkpointCommit ||
+      !s.handoff ||
+      !item.tickets.some((ticket) => ticket.number === s.ticket),
+  );
+  let blocker: CoreText | undefined;
+  if (running) blocker = coreText({ code: "gate.running" });
+  else if (item.conflictMerge) blocker = coreText({ code: "ship.mergeInProgress" });
+  else if (item.stints.some((s) => s.ticketMerge && s.ticketMerge.state !== "verified"))
+    blocker = coreText({ code: "gate.ticketEvidence" });
+  else if (unresolved) blocker = coreText({ code: "gate.ticketsUnresolved" });
+  else if (
+    !source ||
+    unverified ||
+    item.ticketEvidenceMissing ||
+    item.outputWarnings?.some(({ path }) => path.startsWith(`.scratch/${item.slug}/issues/`))
+  )
+    blocker = coreText({ code: "gate.ticketEvidence" });
+  return { source, blocker, attempts };
+}
+
 export function gateReadiness(
   item: GateWorkItem,
   workflows: WorkflowDefinitions = builtInWorkflows,
@@ -109,12 +151,16 @@ export function gateReadiness(
   const stages = workflows[item.workflow].stages;
   const position = stages.findIndex(({ id }) => id === item.stage);
   const nextStage = stages[position + 1]?.id;
-  const stageStint = item.stints.find(
-    (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
-  );
-  const ticketsResolved =
-    item.tickets.every(({ resolved }) => resolved) &&
-    !item.stints.some((stint) => stint.ticketMerge && stint.ticketMerge.state !== "verified");
+  const tickets = implementTicketGate(item, workflows);
+  const stageStint =
+    tickets?.source ??
+    item.stints.find(
+      (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
+    );
+  const ticketsResolved = tickets
+    ? !tickets.blocker
+    : item.tickets.every(({ resolved }) => resolved) &&
+      !item.stints.some((stint) => stint.ticketMerge && stint.ticketMerge.state !== "verified");
   let reason: CoreText | null = null;
   if (item.merged) reason = coreText({ code: "workItem.shipped" });
   else if (item.gateWriteActive) reason = coreText({ code: "gate.activeWrite" });
@@ -147,9 +193,9 @@ export function gateReadiness(
   else if (
     stages[position].column === "implement" &&
     stages[position].gate === "manual" &&
-    (item.tickets.length > 0 || !stages[position].skill)
+    (tickets || item.tickets.length > 0 || !stages[position].skill)
   ) {
-    if (!ticketsResolved) reason = coreText({ code: "gate.ticketsUnresolved" });
+    if (!ticketsResolved) reason = tickets?.blocker ?? coreText({ code: "gate.ticketsUnresolved" });
   } else {
     const evidenceAfter = [
       item.stages[item.stage ?? ""]?.reopened,
@@ -190,13 +236,16 @@ export function gateReadiness(
   if (
     stage?.column === "implement" &&
     stage.gate === "manual" &&
-    (item.tickets.length > 0 || !stage.skill)
+    (tickets || item.tickets.length > 0 || !stage.skill)
   )
     conditions.push({
       id: "ticket-resolution",
-      label: coreText({ code: "gate.ticketResolution" }),
+      label: coreText({
+        code:
+          tickets?.blocker?.code === "gate.running" ? "gate.ticketStints" : "gate.ticketResolution",
+      }),
       ready: ticketsResolved,
-      action: coreText({ code: "gate.ticketsUnresolved" }),
+      action: tickets?.blocker ?? coreText({ code: "gate.ticketsUnresolved" }),
     });
   reason ??= conditions.find((condition) => !condition.ready)?.action ?? null;
   return {

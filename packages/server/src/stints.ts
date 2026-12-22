@@ -51,6 +51,7 @@ import {
   foldStintLog,
   gateReadiness,
   gateStints,
+  implementTicketGate,
   hasUnresolvedHandoff,
   indexStints,
   isPermissionLevel,
@@ -111,7 +112,11 @@ import {
   readCloseProgress,
   writeCloseProgress,
 } from "./close-stage-progress.js";
-import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
+import {
+  confirmsUnresolvedItems,
+  gateClosingSet,
+  memoryGroupConflict,
+} from "./close-stage-proposals.js";
 import { conflictState } from "./conflict-state.js";
 import { InvalidCreationStart } from "./create-work-item.js";
 import {
@@ -153,6 +158,7 @@ import {
   reserveStintWorkItem,
   verifyStintWorktree,
 } from "./stint-history.js";
+import { readImplementGate } from "./implement-gate.js";
 import { inspectTicketRound, recoveredCheckpoint } from "./ticket-recovery.js";
 import { ticketConflictRecovery } from "./ticket-conflict.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
@@ -674,6 +680,8 @@ export function addStintRoutes(
     if (stage?.gate === "evidence") readReviewEvidence?.(project, snapshot, indexed.stints);
     let closing: ReturnType<typeof gateClosingSet>;
     const indexedStints = indexed.stints;
+    readImplementGate(item, snapshot.workflows, project.worktreePaths.get(slug), indexedStints);
+    const ticketGate = implementTicketGate(item, snapshot.workflows);
     await yieldImmediate();
     try {
       closing = gateClosingSet(
@@ -690,7 +698,8 @@ export function addStintRoutes(
     const selected = indexedStints
       .filter(({ id }) => selectedIds.has(id))
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
-    const stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
+    const latest = selected.find((entry) => entry.id === ticketGate?.source?.id) ?? selected.at(-1);
+    const stint = selected.find((entry) => entry.status === "running") ?? latest;
     const blockers: string[] = [];
     if (outstandingMerge(indexedStints, slug) || conflictState(project.worktreePaths.get(slug)))
       blockers.push("merge-in-progress");
@@ -719,7 +728,6 @@ export function addStintRoutes(
     }
     if (selected.filter((entry) => entry.status === "running").length > 1)
       blockers.push("multiple-running-stints");
-    const latest = selected.at(-1);
     if (latest && latest !== stint && latest.status !== "running") {
       if (latest.status !== "finished" && latest.status !== "stopped")
         blockers.push("stint-not-ended");
@@ -728,8 +736,9 @@ export function addStintRoutes(
     }
     const requirements = gateReadiness(item, snapshot.workflows).conditions;
     if (
-      stage?.gate !== "evidence" &&
-      requirements.some((condition) => condition.id !== "memory" && !condition.ready)
+      (ticketGate && (blockedRounds.has(slug) || startingIntents.has(slug))) ||
+      (stage?.gate !== "evidence" &&
+        requirements.some((condition) => condition.id !== "memory" && !condition.ready))
     )
       blockers.push("gate-requirements-unmet");
     if (item.merged) blockers.push("work-item-shipped");
@@ -2021,12 +2030,12 @@ export function addStintRoutes(
       return context.json({ code: "invalid-close-request" }, 400);
     const slug = context.req.param("slug");
     const closeProject = readProjectFiles();
-    if (
-      outstandingMerge(indexStints(closeProject.files).stints, slug) ||
-      conflictState(closeProject.worktreePaths.get(slug))
-    )
+    const pendingMerge = outstandingMerge(indexStints(closeProject.files).stints, slug);
+    if (pendingMerge || conflictState(closeProject.worktreePaths.get(slug)))
       return context.json(
-        coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+        coreTextWire({
+          reason: coreText({ code: pendingMerge ? "gate.ticketEvidence" : "ship.mergeInProgress" }),
+        }),
         409,
       );
     if (closingStages.has(slug)) return context.json({ code: "close-in-progress" }, 409);
@@ -2197,7 +2206,10 @@ export function addStintRoutes(
       let selected = savedIds
         .map((id) => stints.find((entry) => entry.id === id))
         .filter((entry): entry is Stint => !!entry);
-      let stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
+      const source = implementTicketGate(item, snapshot.workflows)?.source;
+      const latestResult = () =>
+        selected.find((entry) => entry.id === source?.id) ?? selected.at(-1);
+      let stint = selected.find((entry) => entry.status === "running") ?? latestResult();
       if (!stint) return context.json({ code: "no-stage-stint" }, 409);
       const inFinish =
         stint.status === "running" && (stint.finishing || activeFor(slug)?.finishing);
@@ -2214,7 +2226,7 @@ export function addStintRoutes(
       if (blocker) return context.json({ code: blocker, ...(progress ? { progress } : {}) }, 409);
       if (!["running", "finished", "stopped", "failed"].includes(stint.status))
         return context.json({ code: "stint-not-ended", ...(progress ? { progress } : {}) }, 409);
-      const latestBeforeFinish = selected.at(-1);
+      const latestBeforeFinish = latestResult();
       if (
         latestBeforeFinish &&
         latestBeforeFinish !== stint &&
@@ -2282,7 +2294,7 @@ export function addStintRoutes(
           .filter((entry): entry is Stint => !!entry);
       }
       if (!stint || stint.status === "running") return fail("handoff", "finish-in-progress");
-      const latest = selected.at(-1);
+      const latest = latestResult();
       if (!stint.handoff || !latest?.handoff) return fail("handoff", "handoff-missing");
       if (progress.steps.find((step) => step.id === "handoff")?.status !== "done")
         mark("handoff", "done");
@@ -2307,20 +2319,12 @@ export function addStintRoutes(
       );
       const { unresolvedItems, proposals, groups } = closing;
       const unresolved = unresolvedItems.length === 1 ? unresolvedItems[0].unresolved : undefined;
-      const confirmedItems = body.confirmedUnresolvedItems as
-        | { stintId: string; unresolved: string }[]
-        | undefined;
+      const confirmedItems = body.confirmedUnresolvedItems;
       progress.unresolvedConfirmed =
         unresolvedItems.length > 0 &&
         body.unresolvedConfirmed &&
-        ((confirmedItems?.length === unresolvedItems.length &&
-          unresolvedItems.every((entry) =>
-            confirmedItems.some(
-              (confirmed) =>
-                confirmed.stintId === entry.stintId && confirmed.unresolved === entry.unresolved,
-            ),
-          )) ||
-          (unresolvedItems.length === 1 && body.confirmedUnresolved === unresolved));
+        (confirmsUnresolvedItems(unresolvedItems, confirmedItems) ||
+          (!source && unresolvedItems.length === 1 && body.confirmedUnresolved === unresolved));
       save();
       if (unresolvedItems.length && !progress.unresolvedConfirmed)
         return context.json(
@@ -2344,7 +2348,7 @@ export function addStintRoutes(
         )
           return fail("memory", "memory-file-conflict", { path: group.path });
       }
-      readCloseProposals(project.files, snapshot, indexed.stints);
+      readCloseProposals(project.files, snapshot, source ? selected : indexed.stints);
       await yieldImmediate();
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item || item.memoryProposalError) return fail("memory", "proposals-unavailable");
@@ -2507,6 +2511,7 @@ export function addStintRoutes(
           }
         : {
             confirmUnresolved: progress.unresolvedConfirmed,
+            ...(source ? { confirmedUnresolvedItems: confirmedItems } : {}),
             ...(body.failedChecksReason === undefined
               ? {}
               : { failedChecksReason: body.failedChecksReason }),
@@ -2666,7 +2671,7 @@ export function addStintRoutes(
     readProjectFiles,
     root,
     refresh,
-    (slug) => hasActive(slug) || isChecking(slug),
+    (slug) => hasActive(slug) || isChecking(slug) || startingIntents.has(slug),
     workflowWrites,
     readReviewEvidence,
     githubSource?.getSnapshot,

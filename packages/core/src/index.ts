@@ -98,6 +98,7 @@ export {
   type GateWorkItem,
   gateReadiness,
   gateStints,
+  implementTicketGate,
   gateUnresolvedItems,
   githubGateIncludesTickets,
   workflowGate,

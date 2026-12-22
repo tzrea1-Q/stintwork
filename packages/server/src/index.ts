@@ -70,6 +70,7 @@ import { createNodeRepoFiles } from "./repo-files.js";
 import { createReviewEvidenceReader } from "./review-evidence.js";
 import { reviewRound } from "./review-round.js";
 import { addRoadmapRoute } from "./roadmap.js";
+import { readImplementGate } from "./implement-gate.js";
 import { outstandingMerge } from "./ticket-merge.js";
 import { itemSequence } from "./sequence-status.js";
 import { addSetupRoutes } from "./setup.js";
@@ -468,6 +469,13 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot, indexedStints.stints);
     snapshot.warnings.push(...project.warnings);
     const sequenceStints = indexedStints.stints;
+    for (const item of snapshot.workItems)
+      readImplementGate(
+        item,
+        snapshot.workflows,
+        project.worktreePaths.get(item.slug),
+        sequenceStints,
+      );
     stintHistory = new Map();
     for (const stint of sequenceStints) {
       if (!stintHistory.has(stint.workItem)) stintHistory.set(stint.workItem, new Map());

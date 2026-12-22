@@ -204,6 +204,18 @@ test.each(ticketMergeScenarios)(
       expect(await readFile(join(item.path, issue), "utf8")).toBe(ready);
       // Even a matching edit on the work item side cannot substitute for the merge.
       await writeFile(join(item.path, issue), resolved);
+      if (scenario === "clean") {
+        expect((await post("/api/work-items/first/gates/implement/approve", {})).status).toBe(409);
+        expect(
+          (
+            await post("/api/work-items/first/close-stage", {
+              decisions: {},
+              previewHashes: {},
+              unresolvedConfirmed: false,
+            })
+          ).status,
+        ).toBe(409);
+      }
       expect((await post(resume, { scope: { kind: "all" } })).status).toBe(409);
       const startNext = () =>
         post("/api/stints", { workItem: "first", ticket: 2, agent: "codex", conversational: true });

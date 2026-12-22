@@ -6,6 +6,7 @@ import {
   type AttentionItem,
   gateReadiness,
   gateStints,
+  implementTicketGate,
   type HandoffUnresolvedAttentionItem,
   type ProjectSnapshot,
   pendingStintPermissions,
@@ -143,9 +144,11 @@ export function developerRequests(
     active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
   if (item.conflictMerge && !active && !item.stints.some((stint) => stint.status === "running"))
     requests.push({ kind: "conflict-merge", id: `conflict-merge:${item.slug}` });
+  const ticketGate = implementTicketGate(item, workflows);
   const intent = item.nextStart;
   const paused = item.sequence?.state === "paused" ? item.sequence : undefined;
   if (
+    !(ticketGate && gate.ready) &&
     (!active || paused?.reason === "merge-blocked") &&
     !item.conflictMerge &&
     !item.hasCloseStageProgress &&
@@ -205,19 +208,20 @@ export function developerRequests(
       stageStint.status === "finished" ||
       stageStint.status === "stopped" ||
       (stage?.gate === "evidence" && stageStint.status === "failed"));
-  const close =
-    running.length <= 1 &&
-    !item.conflictMerge &&
-    !!item.stage &&
-    (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
-    (item.hasCloseStageProgress ||
-      (requests.some((request) => request.kind === "reply") &&
-        stage?.gate !== "merge" &&
-        gate.nextStage) ||
-      (stage &&
-        stage.gate !== "merge" &&
-        gate.nextStage &&
-        (finishedTickets || closableStageStint || (!active && stage.skill === null))));
+  const close = ticketGate
+    ? gate.ready || (!!item.hasCloseStageProgress && !ticketGate.blocker)
+    : running.length <= 1 &&
+      !item.conflictMerge &&
+      !!item.stage &&
+      (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
+      (item.hasCloseStageProgress ||
+        (requests.some((request) => request.kind === "reply") &&
+          stage?.gate !== "merge" &&
+          gate.nextStage) ||
+        (stage &&
+          stage.gate !== "merge" &&
+          gate.nextStage &&
+          (finishedTickets || closableStageStint || (!active && stage.skill === null))));
   if (close)
     requests.push({
       kind: "close-stage",

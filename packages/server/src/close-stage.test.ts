@@ -133,7 +133,7 @@ test.each([
         `decisions:\n  - id: 'memory-proposal:["earlier-clarify","GLOSSARY.md"]'\n    kind: memory-proposal\n    status: accepted\n    reason: ''\n    by: Developer\n    at: 2026-01-01T00:00:00.000Z\n`;
     for (let i = 1; i <= 3; i++)
       files[`.scratch/first/issues/0${i}-ticket.md`] =
-        `# Ticket ${i}\nStatus: ready-for-agent\nBlocked by: none\n`;
+        `# Ticket ${i}\nStatus: ${scenario === "stints-changed" && i === 3 ? "resolved" : "ready-for-agent"}\nBlocked by: none\n`;
     for (const [path, content] of Object.entries(files)) {
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), content);
@@ -287,10 +287,6 @@ test.each([
         );
       }
       if (i === 2 && scenario === "stints-changed") {
-        await writeFile(
-          join(worktree, ".scratch/first/issues/03-ticket.md"),
-          "# Ticket 3\nStatus: resolved\nBlocked by: none\n",
-        );
         const first = await (await project.app.request("/api/work-items/first/close-stage")).json();
         vi.spyOn(reviewWrites, "saveWorkItemReview").mockRejectedValueOnce(new Error("injected"));
         const failed = await post("/api/work-items/first/close-stage", {
@@ -307,6 +303,7 @@ test.each([
           join(worktree, ".scratch/first/issues/03-ticket.md"),
           "# Ticket 3\nStatus: ready-for-agent\nBlocked by: none\n",
         );
+        execFileSync("git", ["commit", "-qam", "Reopen ticket 03"], { cwd: worktree });
       }
     }
     if (scenario === "shared-accepted") {
@@ -392,8 +389,8 @@ test.each([
       return;
     }
     expect(preview).toMatchObject({
-      canClose: true,
-      blockers: [],
+      canClose: !scenario.startsWith("interrupted"),
+      blockers: scenario.startsWith("interrupted") ? ["gate-requirements-unmet"] : [],
       unresolvedItems: [
         { stintId: ids[0], unresolved: "First question" },
         { stintId: ids[1], unresolved: "Second question" },
@@ -414,6 +411,18 @@ test.each([
       unresolvedConfirmed: true,
       confirmedUnresolvedItems: [...preview.unresolvedItems].reverse(),
     };
+    if (scenario.startsWith("interrupted")) {
+      expect((await post("/api/work-items/first/close-stage", request)).status).toBe(409);
+      expect(
+        (
+          await post("/api/work-items/first/gates/implement/approve", {
+            confirmUnresolved: true,
+            confirmedUnresolvedItems: preview.unresolvedItems,
+          })
+        ).status,
+      ).toBe(409);
+      return;
+    }
     if (scenario === "stints-changed") {
       const changed = await post("/api/work-items/first/close-stage", request);
       expect(await changed.json()).toMatchObject({

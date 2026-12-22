@@ -604,3 +604,86 @@ test("an inactive merge has one conflict request ahead of the gate and appears i
     ),
   ).toBe(false);
 });
+
+test("isolated ticket stints wait for a verified result, including after manual conflict recovery", () => {
+  const active = {
+    ...recoveryStint("resumed"),
+    stage: "implement",
+    ticket: 1,
+    waiting: true,
+    turnStopped: true,
+    worktree: { branch: "stintwork-tickets/recovery/01-result", path: "/ticket" },
+    events: [],
+  };
+  const snapshot = recoverySnapshot(active);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.tickets = [
+    {
+      number: 1,
+      title: "One",
+      slug: "one",
+      path: "one.md",
+      resolved: true,
+      status: "resolved",
+      body: "",
+      blocked: false,
+      blockedBy: [],
+      comments: [],
+    },
+  ];
+  const requests = () =>
+    developerRequests(item, snapshot.workflows, snapshot.attentionItems).map(
+      (request) => request.kind,
+    );
+  expect(requests()).toEqual(["reply"]);
+  item.activeStint = null;
+  const result = {
+    ...active,
+    status: "finished" as const,
+    checkpointCommit: "tip",
+    handoff: {
+      stint: active.id,
+      agent: active.agent,
+      stoppedAt: "Done",
+      unresolved: "None",
+      nextStep: "Review",
+    },
+  };
+  item.stints = [result];
+  expect(requests()).not.toContain("close-stage");
+  item.stints[0].ticketMerge = { state: "pending" };
+  expect(requests()).not.toContain("close-stage");
+  item.stints[0].ticketMerge = { state: "verified", before: "base", commit: "merge" };
+  item.stints.unshift({
+    ...result,
+    id: "resolver",
+    status: "failed",
+    checkpointCommit: null,
+    cause: {
+      stage: "implement",
+      commit: "base",
+      ticketResolution: { stintId: active.id, tip: "tip" },
+    },
+    startedAt: "2026-12-21T00:00:00Z",
+  });
+  item.sequence = { state: "paused", reason: "ticket-done", ticket: 1 };
+  snapshot.attentionItems = [
+    {
+      kind: "handoff-unresolved",
+      id: "question",
+      workItem: item.slug,
+      ticket: 1,
+      stintId: "resolver",
+      agent: active.agent,
+      title: "Question",
+      details: "Which version?",
+      raisedAt: active.startedAt,
+    },
+  ];
+  expect(requests()).toEqual(["close-stage"]);
+  expect(conversationAttentionItems(snapshot)).toEqual([]);
+  item.ticketEvidenceMissing = true;
+  expect(requests()).not.toContain("close-stage");
+});

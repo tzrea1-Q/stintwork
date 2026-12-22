@@ -256,7 +256,10 @@ export function CloseStageCard({
     if (state.item) setRefreshedItem(undefined);
   }, [state.item]);
   const item = refreshedItem ?? state.item;
-  const multipleStints =
+  const ticketResults =
+    !item.github && item.stints?.some((stint) => stint.stage === item.stage && !!stint.ticketMerge);
+  const attributeStints =
+    ticketResults ||
     (item.stints?.filter(
       (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
     ).length ?? 0) > 1;
@@ -374,6 +377,7 @@ export function CloseStageCard({
       stint.stage,
       stint.status,
       stint.checkpointCommit,
+      stint.ticketMerge?.state,
       stint.handoff?.unresolved,
       stint.handoffAnswer,
       stint.findings?.commit,
@@ -438,13 +442,13 @@ export function CloseStageCard({
           setConfirmed(
             (previous) =>
               previous ||
-              (!(multipleStints || (data.unresolvedItems?.length ?? 0) > 1) &&
+              (!(attributeStints || (data.unresolvedItems?.length ?? 0) > 1) &&
                 !!data.progress?.unresolvedConfirmed),
           );
       }
       return data;
     },
-    [url, labels.loadFailed, multipleStints],
+    [url, labels.loadFailed, attributeStints],
   );
   useEffect(() => {
     if (!visible || busy || complete || lastRefreshKey.current === refreshKey) return;
@@ -624,7 +628,7 @@ export function CloseStageCard({
           ...(failedChecksReason ? { failedChecksReason } : {}),
           ...(confirmation &&
           current.unresolvedItems?.length &&
-          (multipleStints || current.unresolvedItems.length > 1)
+          (attributeStints || current.unresolvedItems.length > 1)
             ? { confirmedUnresolvedItems: current.unresolvedItems }
             : {}),
           ...(confirmation && current.unresolved
@@ -880,7 +884,7 @@ export function CloseStageCard({
   const unresolvedItems = preview?.unresolvedItems ?? [];
   const multiUnresolved =
     unresolvedItems.length > 1 ||
-    (unresolvedItems.length > 0 && (multipleStints || !preview?.unresolved));
+    (unresolvedItems.length > 0 && (attributeStints || !preview?.unresolved));
   const showConfirmationReason =
     (!!preview?.unresolved || unresolvedItems.length > 0) && !confirmed;
   const files: Group[] =
@@ -888,9 +892,16 @@ export function CloseStageCard({
     (preview?.proposals ?? []).map((proposal) => ({ ...proposal, proposals: [proposal] }));
   const stintLabel = (stintId: string) => {
     const stint = item.stints?.find((entry) => entry.id === stintId);
-    return stint?.ticket != null
-      ? labels.ticketLabel(String(stint.ticket).padStart(2, "0"))
-      : labels.stintLabel(stintId);
+    if (stint?.ticket == null) return labels.stintLabel(stintId);
+    const ticket = labels.ticketLabel(String(stint.ticket).padStart(2, "0"));
+    if (!ticketResults) return ticket;
+    return [
+      ticket,
+      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
+      labels.stintLabel(stintId),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   };
   const hasDetails =
     recovery ||
@@ -1551,7 +1562,7 @@ export function CloseStageCard({
                             }
                           >
                             {(group.proposals.length > 1 ||
-                              (multipleStints && group.proposals[0]?.stintId)) &&
+                              (attributeStints && group.proposals[0]?.stintId)) &&
                               group.proposals.map((entry) => (
                                 <ProposalFile
                                   key={entry.stintId}
@@ -1607,7 +1618,7 @@ export function CloseStageCard({
               {multiUnresolved ? (
                 unresolvedItems.map((entry) => (
                   <div key={entry.stintId} className="space-y-2">
-                    <span className="text-xs font-medium text-muted-foreground">
+                    <span className="wrap-anywhere text-xs font-medium text-muted-foreground">
                       {stintLabel(entry.stintId)}
                     </span>
                     <Markdown className="text-foreground">{entry.unresolved}</Markdown>

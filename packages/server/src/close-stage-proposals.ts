@@ -78,6 +78,9 @@ export function gateClosingSet(
   const allProposals = worktree
     ? full.flatMap((stint) => {
         if (stint.status !== "running" && !stint.checkpointCommit) return [];
+        // A live ticket edits a different worktree. Only its checkpoint is gate evidence.
+        if (stint.status === "running" && stint.worktree.branch.startsWith("stintwork-tickets/"))
+          return [];
         return closeStageProposals(
           worktree,
           stint.baseCommit,
@@ -143,6 +146,19 @@ export function gateClosingSet(
     };
   });
   return { stints: selected, unresolvedItems, proposals, groups };
+}
+
+export function confirmsUnresolvedItems(
+  items: ReturnType<typeof gateClosingSet>["unresolvedItems"],
+  answers: unknown,
+) {
+  return (
+    Array.isArray(answers) &&
+    answers.length === items.length &&
+    items.every(({ stintId, unresolved }) =>
+      answers.some((answer) => answer?.stintId === stintId && answer.unresolved === unresolved),
+    )
+  );
 }
 
 export function memoryGroupConflict(

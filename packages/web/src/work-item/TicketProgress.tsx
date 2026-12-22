@@ -2,6 +2,7 @@
 import {
   activeStints,
   eligibleTickets,
+  implementTicketGate,
   pausedTickets,
   type StintSummary,
   pendingStintPermissions,
@@ -12,7 +13,7 @@ import {
 } from "@stintwork/core";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { eventError, ticketStatus } from "../i18n/language";
+import { eventError, renderCoreText, ticketStatus } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { SegmentedProgress } from "../ui/SegmentedProgress";
@@ -21,20 +22,23 @@ import { SystemEvent } from "./timeline/SystemEvent";
 import { ticketNumber } from "./requests/TicketScopeChoice";
 import type { DrawerState } from "./useDrawerState";
 
-export function TicketProgress({ state: { item, t, stage } }: { state: DrawerState }) {
+export function TicketProgress({ state: { item, t, stage, workflows } }: { state: DrawerState }) {
   const scope = item.nextStart?.targetStage === item.stage ? item.nextStart?.scope : undefined;
   const paused = pausedTickets(item.stints, stage?.id ?? "", scope);
   const running = activeStints(item);
+  const ticketGate = implementTicketGate(item, workflows);
   if (
     item.github ||
     stage?.column !== "implement" ||
     item.merged ||
-    (!paused.size &&
+    (!ticketGate &&
+      !paused.size &&
       scope?.kind !== "round" &&
       running.length < 2 &&
       !item.stints.some((s) => s.ticketMerge))
   )
     return null;
+  const blocker = ticketGate?.blocker;
   const labels = t.conversation.sequence;
   const attempts = item.stints.filter((s) => s.stage === stage.id && !s.cause?.ticketResolution);
   const latest = new Map([...attempts].reverse().map((s) => [s.ticket, s]));
@@ -155,6 +159,9 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
           tone="success"
         />
       </div>
+      {blocker && !pending && !blocked && !running.length && (
+        <span className="text-blocked-foreground">{renderCoreText(blocker, blocker.text, t)}</span>
+      )}
       {paused.size > 0 && (
         <span className="text-blocked-foreground">{labels.pausedCount(paused.size)}</span>
       )}

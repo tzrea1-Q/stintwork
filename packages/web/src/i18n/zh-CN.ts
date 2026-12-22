@@ -1687,6 +1687,8 @@ export const zhCN: Catalog = {
     "workItem.shipped": "此工作项已交付。",
     "gate.noApproval": "此阶段没有批准关卡。",
     "gate.running": "此工作项有正在运行的 Stint。请先结束或停止，再批准。",
+    "gate.ticketStints": "实现阶段正在等待所有工单 Stint 结束并完成合并。",
+    "gate.ticketEvidence": "批准前，请核实每张工单的检查点和合并结果都在工作项分支上。",
     "gate.ticketResolution": "工单已解决",
     "gate.ticketsUnresolved": "所有工单都必须解决后才能批准。",
     "gate.stintUnfinished": "阶段 Stint 必须结束后才能批准。",

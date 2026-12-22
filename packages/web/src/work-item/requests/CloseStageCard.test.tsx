@@ -2400,3 +2400,26 @@ test.each(["memory-file-conflict", "proposals-changed", "other"])(
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   },
 );
+
+test("one pending question names its isolated ticket stint and confirms that exact source", async () => {
+  const unresolvedItems = [{ stintId: "attempt-1", unresolved: "Which option?" }];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({ blockers: [], proposals: [], unresolved: "Which option?", unresolvedItems }),
+    )
+    .mockResolvedValueOnce(response({ stage: "review" }));
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "attempt-1", stage: "implement", ticket: 1, ticketMerge: { state: "verified" } },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByText("Ticket 01 · Stint attempt-1")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body)).confirmedUnresolvedItems).toEqual(
+    unresolvedItems,
+  );
+});

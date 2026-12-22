@@ -10,10 +10,12 @@ import {
   failedChecksApproval,
   type GateRecord,
   gateReadiness,
+  indexStints,
   workflowGate,
 } from "@stintwork/core";
 import type { Hono } from "hono";
-import { gateClosingSet } from "./close-stage-proposals.js";
+import { confirmsUnresolvedItems, gateClosingSet } from "./close-stage-proposals.js";
+import { readImplementGate } from "./implement-gate.js";
 import { outstandingMerge } from "./ticket-merge.js";
 import { conflictState } from "./conflict-state.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
@@ -64,7 +66,8 @@ export function addGateRoutes(
       const discoveryFailure = project.warnings.find(({ path }) => path === ".git");
       if (discoveryFailure)
         return context.json(coreTextWire({ reason: discoveryFailure.message }), 503);
-      const snapshot = resolveProjectSnapshot(project, getSnapshot);
+      const indexed = indexStints(project.files);
+      const snapshot = resolveProjectSnapshot(project, getSnapshot, indexed);
       if (snapshot.setup.tracker === "github-issues" && /^github-[1-9]\d*$/.test(slug))
         return context.json(
           {
@@ -79,12 +82,12 @@ export function addGateRoutes(
           coreTextWire({ reason: coreText({ code: "server.workItemNotFound" }) }),
           404,
         );
-      if (
-        action === "approve" &&
-        (outstandingMerge(item.stints, slug) || conflictState(project.worktreePaths.get(slug)))
-      )
+      const pending = outstandingMerge(item.stints, slug);
+      if (action === "approve" && (pending || conflictState(project.worktreePaths.get(slug))))
         return context.json(
-          coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+          coreTextWire({
+            reason: coreText({ code: pending ? "gate.ticketEvidence" : "ship.mergeInProgress" }),
+          }),
           409,
         );
       if (item.merged)
@@ -114,6 +117,15 @@ export function addGateRoutes(
         readReviewEvidence?.(project, snapshot);
       else if (action === "approve" && stage.column === "clarify")
         readMemoryProposals(project.files, snapshot);
+      const verifiedHead =
+        action === "approve"
+          ? readImplementGate(
+              item,
+              snapshot.workflows,
+              project.worktreePaths.get(slug),
+              indexed.stints,
+            )
+          : undefined;
       const gate = gateReadiness(item, snapshot.workflows);
       const exception =
         action === "approve" && stage.gate === "evidence" && "failedChecksReason" in body
@@ -132,12 +144,31 @@ export function addGateRoutes(
           409,
         );
       }
+      const closing = action === "approve" ? gateClosingSet(item, snapshot.workflows) : undefined;
       const unresolved =
-        action === "approve"
-          ? gateClosingSet(item, snapshot.workflows)
-              .unresolvedItems.map((entry) => entry.unresolved)
-              .join("\n") || undefined
-          : undefined;
+        closing?.unresolvedItems.map((entry) => entry.unresolved).join("\n") || undefined;
+      if (closing && verifiedHead) {
+        const ids = new Set(closing.stints.map((entry) => entry.id));
+        readMemoryProposals(
+          project.files,
+          snapshot,
+          indexed.stints.filter((stint) => ids.has(stint.id)),
+        );
+        if (item.memoryProposalError || item.memoryProposals?.length)
+          return context.json(
+            coreTextWire({ reason: coreText({ code: "gate.decideMemory" }) }),
+            409,
+          );
+        const confirmed = "confirmedUnresolvedItems" in body && body.confirmedUnresolvedItems;
+        if (unresolved && !confirmsUnresolvedItems(closing.unresolvedItems, confirmed))
+          return context.json(
+            {
+              reasonCode: "unresolved-confirmation-required",
+              unresolvedItems: closing.unresolvedItems,
+            },
+            409,
+          );
+      }
       if (
         unresolved &&
         !(
@@ -170,7 +201,7 @@ export function addGateRoutes(
             encoding: "utf8",
           })
         ).stdout.trim();
-        if (exception && item.headCommit !== commit)
+        if ((exception && item.headCommit !== commit) || (verifiedHead && verifiedHead !== commit))
           return context.json({ code: "evidence-stale", conditions: gate.conditions }, 409);
         let by = "Developer";
         try {
@@ -195,7 +226,7 @@ export function addGateRoutes(
           slug,
           (text) => {
             if (
-              exception &&
+              (exception || verifiedHead) &&
               execFileSync("git", ["rev-parse", "HEAD"], {
                 cwd: directory,
                 encoding: "utf8",

@@ -115,6 +115,7 @@ export type ProjectSnapshot = {
       unresolved?: string;
     };
     sequence?: SequenceStatus;
+    ticketEvidenceMissing?: boolean;
     nextStageStart?: {
       stage: string;
       agent: string | null;

@@ -215,6 +215,17 @@ test.each(["clean", "conflict", "automatic"])(
         409, 409, 409,
       ]);
       expect(launched).toEqual([1, 2, 3, 4, 5]);
+      expect(
+        (
+          await post("/api/work-items/first/close-stage", {
+            decisions: {},
+            previewHashes: {},
+            unresolvedConfirmed: false,
+          })
+        ).status,
+      ).toBe(409);
+      expect((await post("/api/work-items/first/gates/implement/approve")).status).toBe(409);
+      expect(activeStints(await item("first")).find((s) => s.ticket === 4)?.turnStopped).toBe(true);
       if (scenario === "clean") {
         for (const n of [1, 2, 3, 4]) expect((await manual(n, "other")).status).toBe(201);
         const race = await Promise.all([
@@ -708,6 +719,16 @@ test("all tickets start from verified direct blockers without waiting for peers"
     await expect.poll(() => events.filter((m) => m.entry.type === "ticket_merge")).toHaveLength(10);
     const result = await item();
     expect(result.stints).toHaveLength(10);
+    expect(result.stage).toBe("implement");
+    expect(result.stages.implement.approved).toBeUndefined();
+    expect(await (await app.request("/api/work-items/first/close-stage")).json()).toMatchObject({
+      stage: "implement",
+      canClose: true,
+      blockers: [],
+      nextStage: "review",
+    });
+    const snapshot = (await (await app.request("/api/project")).json()) as ProjectSnapshot;
+    expect(snapshot.attentionItems.filter((entry) => entry.kind === "gate-ready")).toHaveLength(1);
     expect(command(root, "worktree", "list", "--porcelain")).not.toContain(".ticket-");
     expect(command(root, "branch", "--list", "stintwork-tickets/*")).toBe("");
     expect(result.tickets.every((t) => t.resolved)).toBe(true);
@@ -1029,6 +1050,155 @@ test("an unresolved ticket remains paused after its last peer merges", async () 
     expect(launches).toEqual([1, 2, 3, 4, 7, 9, 1]);
     expect(command(tree.path, "show", "HEAD:partial.txt")).toBe("partial work");
     command(tree.path, "merge-base", "--is-ancestor", required(first.checkpointCommit), "HEAD");
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("Implement collects the limited run, retry and failed resolver only after both merges", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-gate-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { tree } = await graphFixture(root);
+    for (let n = 3; n <= graph.length; n++)
+      await writeFile(join(tree.path, issue("first", n)), graphTicket(n, "resolved"));
+    await writeFile(join(tree.path, "shared.txt"), "base\n");
+    command(tree.path, "add", ".");
+    command(tree.path, "commit", "-qm", "Previously resolved tickets");
+    const question = (text: string): FakeAgentStep => ({
+      type: "message",
+      text: `## Where I stopped\nDone\n## Unresolved\n${text}\n## Suggested next\nReview`,
+    });
+    const resolve = (n: number): FakeAgentStep => ({
+      type: "write",
+      path: issue("first", n),
+      content: graphTicket(n, "resolved"),
+    });
+    const agents = [
+      createFakeAgentLauncher([resolve(1)], [question("First?")]),
+      createFakeAgentLauncher(
+        [{ type: "write", path: "GLOSSARY.md", content: "Original attempt" }],
+        [question("Earlier?")],
+      ),
+      createFakeAgentLauncher([{ type: "write", path: "shared.txt", content: "ticket\n" }], [], {
+        afterTurnRequests: [
+          [resolve(2), { type: "write", path: "AGENTS.md", content: "Retry" }],
+          [question("Retry?")],
+        ],
+      }),
+      createFakeAgentLauncher(
+        [{ type: "write", path: "shared.txt", content: "partial\n" }],
+        [question("Which version?")],
+      ),
+    ];
+    let launches = 0;
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => required(agents[launches++])(options),
+    });
+    const { app } = server;
+    const { post, item, verified, waiting, byTicket, finish } = graphRequests(app);
+    const close = "/api/work-items/first/close-stage";
+    const approve = "/api/work-items/first/gates/implement/approve";
+    const preview = async () => (await app.request(close)).json();
+    const blocked = async () => {
+      expect((await preview()).canClose).toBe(false);
+      expect(
+        (await post(close, { decisions: {}, previewHashes: {}, unresolvedConfirmed: true })).status,
+      ).toBe(409);
+      expect((await post(approve, { confirmUnresolved: true })).status).toBe(409);
+      expect((await item()).stage).toBe("implement");
+    };
+    expect(
+      (
+        await post("/api/work-items/first/sequence/resume", {
+          scope: { kind: "ticket", ticket: 1 },
+        })
+      ).status,
+    ).toBe(202);
+    await verified(1);
+    const first = required(await byTicket(1));
+    await blocked();
+    const status = (value: string) =>
+      writeFile(join(tree.path, issue("first", 2)), graphTicket(2, value));
+    await status("resolved");
+    await blocked();
+    await status("ready-for-agent");
+    const second = await post("/api/work-items/first/sequence/resume", {
+      scope: { kind: "ticket", ticket: 2 },
+    });
+    expect(second.status, await second.text()).toBe(202);
+    await waiting(2);
+    const earlier = required(await byTicket(2));
+    expect((await post(`/api/stints/${earlier.id}/finish`)).status).toBe(202);
+    await expect.poll(async () => (await byTicket(2))?.checkpointCommit).toBeTruthy();
+    await status("resolved");
+    await blocked();
+    await status("ready-for-agent");
+    const retried = await post("/api/stints", {
+      workItem: "first",
+      agent: "codex",
+      ticket: 2,
+      conversational: true,
+      retryStintId: earlier.id,
+    });
+    expect(retried.status, await retried.text()).toBe(201);
+    await waiting(2);
+    const retry = required(await byTicket(2));
+    await writeFile(join(tree.path, "shared.txt"), "concurrent\n");
+    command(tree.path, "commit", "-qam", "Concurrent work");
+    await finish(2);
+    await expect
+      .poll(async () => (await item()).sequence)
+      .toMatchObject({
+        reason: "merge-blocked",
+        conflict: { resolution: { state: "failed" } },
+      });
+    const resolver = required((await item()).stints.find((s) => s.cause?.ticketResolution));
+    await blocked();
+    await writeFile(join(tree.path, "shared.txt"), "combined\n");
+    command(tree.path, "commit", "-qam", "Manual resolution");
+    expect(await (await post(`/api/stints/${retry.id}/ticket-merge/verify`)).json()).toEqual({
+      verified: true,
+    });
+    const result = await preview();
+    const unresolvedItems = [
+      { stintId: first.id, unresolved: "First?" },
+      { stintId: earlier.id, unresolved: "Earlier?" },
+      { stintId: retry.id, unresolved: "Retry?" },
+      { stintId: resolver.id, unresolved: "Which version?" },
+    ];
+    expect(result).toMatchObject({ canClose: true, blockers: [], unresolvedItems });
+    expect(result.proposals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stintId: earlier.id, path: "GLOSSARY.md" }),
+        expect.objectContaining({ stintId: retry.id, path: "AGENTS.md" }),
+      ]),
+    );
+    const snapshot = (await (await app.request("/api/project")).json()) as ProjectSnapshot;
+    expect(snapshot.attentionItems.filter((entry) => entry.kind === "gate-ready")).toHaveLength(1);
+    expect(snapshot.workItems[0].stages.implement.approved).toBeUndefined();
+    expect(snapshot.workItems[0].reviewDecisions).toEqual([]);
+    expect(launches).toBe(4);
+    expect(
+      (await post(approve, { confirmUnresolved: true, confirmedUnresolvedItems: unresolvedItems }))
+        .status,
+    ).toBe(409);
+    expect(
+      (
+        await post(close, {
+          decisions: {},
+          previewHashes: {},
+          unresolvedConfirmed: true,
+          confirmedUnresolvedItems: unresolvedItems.slice(1),
+        })
+      ).status,
+    ).toBe(409);
+    expect((await item()).stage).toBe("implement");
+    const rewritten = command(tree.path, "commit-tree", "HEAD^{tree}", "-m", "Drop merge history");
+    command(tree.path, "update-ref", "HEAD", rewritten);
+    await blocked();
   } finally {
     await server?.stop();
     await rm(parent, { recursive: true, force: true });
