@@ -8,14 +8,17 @@ import {
   type StintLiveMessage,
   type StintLogEntry,
 } from "@stintwork/core";
+import { verifyTicketMerge } from "@stintwork/git";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { conflictState } from "./conflict-state.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { appendStintLog, readStint, verifyStintWorktree } from "./stint-history.js";
 import {
   checkTicketConflict,
   mergeFinishedTicket,
   outstandingMerge,
+  resolvedInWorktree,
   type ticketMergeQueue,
 } from "./ticket-merge.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
@@ -57,11 +60,10 @@ export function ticketConflictRecovery(options: {
     );
   }
 
-  function record(stint: Stint, result: MergeEntry["result"]) {
+  function append(stint: Stint, entry: StintLogEntry) {
     const relative = `.stintwork/local/stints/${stint.id}.jsonl`;
     const text = options.files.read(relative);
     if (!text) throw new Error("Ticket merge history unavailable");
-    const entry: MergeEntry = { type: "ticket_merge", at: new Date().toISOString(), result };
     appendStintLog(join(options.root, relative), entry);
     options.broadcast({
       type: "stint",
@@ -70,6 +72,10 @@ export function ticketConflictRecovery(options: {
       sequence: text.split("\n").filter(Boolean).length + 1,
       entry,
     });
+  }
+
+  function record(stint: Stint, result: MergeEntry["result"]) {
+    append(stint, { type: "ticket_merge", at: new Date().toISOString(), result });
     options.refresh();
     if (result.state === "verified") {
       waitingForPlace.delete(stint.workItem);
@@ -110,7 +116,7 @@ export function ticketConflictRecovery(options: {
 
   // A peer's in-memory queue entry may have run while the conflict was open.
   // Re-read the oldest uncredited result after every write, under the same Git writer.
-  async function resume(slug: string, id: string, retry?: string) {
+  async function resume(slug: string, id: string, retry?: string, restarting = false) {
     // Completions received during verification still have their own queued callbacks.
     let waiting: Set<string> | undefined;
     while (!closing) {
@@ -131,6 +137,12 @@ export function ticketConflictRecovery(options: {
         break;
       const path = project.worktreePaths.get(slug);
       const prior = next.ticketMerge;
+      if (!waiting && restarting && prior?.state === "pending")
+        waiting = new Set(
+          indexed.stints
+            .filter((s) => s.workItem === slug && s.ticketMerge?.state === "pending")
+            .map((s) => s.id),
+        );
       if (!waiting) {
         if (
           next.id !== id ||
@@ -143,6 +155,22 @@ export function ticketConflictRecovery(options: {
         let resolution: TicketConflict["resolution"] = attempt;
         if (attempt?.state === "running") {
           const child = indexed.stints.find((s) => s.id === attempt.id);
+          if (!child && restarting) {
+            // Reservation precedes the child log, and launch always follows it.
+            // A crash in between consumes the automatic attempt.
+            record(next, {
+              ...prior,
+              conflict: {
+                ...prior.conflict,
+                resolution: {
+                  state: "failed",
+                  id: attempt.id,
+                  error: "Server stopped before the resolution stint was recorded.",
+                },
+              },
+            });
+            break;
+          }
           if (!child || child.cause?.ticketResolution?.stintId !== id || child.status === "running")
             break;
           const state =
@@ -209,6 +237,41 @@ export function ticketConflictRecovery(options: {
       } else {
         if (!waiting.delete(next.id) || prior?.state !== "pending" || next.status !== "finished")
           break;
+        if (restarting && path) {
+          const before = prior.before ?? next.baseCommit;
+          const landed = await verifyTicketMerge(
+            { path, branch: `stintwork/${slug}` },
+            before,
+            next.checkpointCommit,
+          );
+          if (landed.commit) {
+            if (!resolvedInWorktree(path, slug, next.ticket))
+              throw new Error(`Ticket ${next.ticket} is not resolved in ${path}`);
+            record(next, { state: "verified", before, commit: landed.commit });
+            continue;
+          }
+          if (landed.problem === "unfinished" && prior.before) {
+            const merge = conflictState(path);
+            if (merge?.mainCommit === next.checkpointCommit) {
+              // No digest survived. Preserve the index for manual resolution.
+              record(next, {
+                state: "blocked",
+                before,
+                paths: merge.unresolved,
+                error:
+                  "Server stopped before the conflicted index was recorded. Resolve this merge manually.",
+                conflict: {
+                  target: `stintwork/${slug}`,
+                  tip: next.checkpointCommit,
+                  problem: "unfinished",
+                },
+              });
+              break;
+            }
+          }
+          if (landed.problem !== "missingTicket")
+            throw new Error(`Cannot verify ticket ${next.ticket} in ${path}: ${landed.problem}`);
+        }
         try {
           verifyStintWorktree(options.root, next);
         } catch (error) {
@@ -221,6 +284,7 @@ export function ticketConflictRecovery(options: {
           next.ticket,
           next.worktree,
           next.checkpointCommit,
+          (entry) => append(next, entry),
         );
         record(next, result);
         if (result.state !== "verified") break;
@@ -282,6 +346,17 @@ export function ticketConflictRecovery(options: {
   return {
     verify,
     watch,
+    async recover(next: Stint) {
+      const { workItem, id, endedAt, ticket } = next;
+      if (!ticket || !endedAt) throw new Error("Incomplete ticket merge history");
+      await options.enqueue(workItem, {
+        endedAt,
+        ticket,
+        merge: async () => {
+          await resume(workItem, id, undefined, true);
+        },
+      });
+    },
     placeFreed(slug: string) {
       const id = waitingForPlace.get(slug);
       if (id) watch(id, 0);

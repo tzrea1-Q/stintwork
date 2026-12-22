@@ -153,6 +153,7 @@ import {
   reserveStintWorkItem,
   verifyStintWorktree,
 } from "./stint-history.js";
+import { inspectTicketRound, recoveredCheckpoint } from "./ticket-recovery.js";
 import { ticketConflictRecovery } from "./ticket-conflict.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
@@ -207,6 +208,7 @@ type ActiveStint = {
   startReady?: boolean;
   completion?: Promise<void>;
   preparation?: Promise<void>;
+  cleanupChecked?: Promise<void>;
   setupCancellation?: AbortController;
   dependencySetupStarted?: boolean;
   stopRequested?: boolean;
@@ -515,7 +517,9 @@ export function addStintRoutes(
   // Actions address a stint. Workflow guards still reserve the entire work item.
   const active = new Map<string, ActiveStint>();
   const activeFor = (slug: string) => [...active.values()].find((state) => state.workItem === slug);
-  const hasActive = (slug: string) => !!activeFor(slug);
+  const blockedRounds = new Set<string>();
+  const recoveringRounds = new Map<string, Promise<void>>();
+  const hasActive = (slug: string) => blockedRounds.has(slug) || !!activeFor(slug);
   const enqueueMerge = ticketMergeQueue();
   // The on-disk owner excludes other servers. Only isolated ticket writers on
   // this server share it, through their final merge verification.
@@ -581,7 +585,10 @@ export function addStintRoutes(
         throw new Error(failure.reason ?? failure.code ?? "Could not start merge resolution");
       }
     },
-    claim: (slug) => claimOwner(slug, true),
+    claim: (slug) => {
+      if (blockedRounds.has(slug)) throw new Error("Ticket recovery is blocked");
+      return claimOwner(slug, true);
+    },
     warn: (error) =>
       warn({
         path: ".stintwork/local/stints/",
@@ -610,6 +617,7 @@ export function addStintRoutes(
       }
     });
   function availablePlace(slug: string, ticket?: number) {
+    if (blockedRounds.has(slug)) return false;
     const peers = [...active.values()].filter((state) => state.workItem === slug);
     if (!peers.length) return true;
     return (
@@ -1372,6 +1380,7 @@ export function addStintRoutes(
             intent.cause,
             intent.attempts.at(-1)?.id,
             preparation,
+            intent.scope,
           );
           if (started.ok)
             intent = transitionStartIntent(intent, {
@@ -1429,7 +1438,13 @@ export function addStintRoutes(
   // One durable next-start intent at a time. As soon as a launch is
   // established, reserve the next member without waiting for a turn to end.
   function fillTicketPlaces(slug: string) {
-    if (closing || startingIntents.has(slug)) return;
+    if (
+      closing ||
+      startingIntents.has(slug) ||
+      recoveringRounds.has(slug) ||
+      blockedRounds.has(slug)
+    )
+      return;
     try {
       const prior = readStartIntent(root, slug);
       if (!prior || !parallelTicket(prior)) return;
@@ -1728,10 +1743,112 @@ export function addStintRoutes(
     }
     startReReview(intent);
   }
+  // Discovery reserves every unfinished stint synchronously. Cleanup may run
+  // concurrently, but no replacement or merge can pass this work item's check.
+  async function recoverTicketRounds() {
+    const indexed = indexStints(stintFiles);
+    const slugs = new Set(
+      indexed.stints
+        .filter(
+          (s) =>
+            s.worktree.branch.startsWith("stintwork-tickets/") ||
+            s.cause?.ticketResolution ||
+            s.ticketScope ||
+            s.ticketMerge,
+        )
+        .map((s) => s.workItem),
+    );
+    for (const path of stintFiles.list(".stintwork/local/next-start/")) {
+      if (!path.endsWith(".json")) continue;
+      const slug = path.slice(".stintwork/local/next-start/".length, -5);
+      try {
+        if (readStartIntent(root, slug)?.scope) slugs.add(slug);
+      } catch {
+        // The start-intent pass reports unreadable files without dispatching.
+      }
+    }
+    for (const slug of slugs) {
+      if (githubWorkItem(slug)) continue;
+      const peers = [...active.values()].filter((s) => s.workItem === slug);
+      const check = Promise.all(peers.map((s) => s.cleanupChecked))
+        .then(async () => {
+          if (closing) return;
+          const project = readProjectFiles();
+          const indexed = indexStints(project.files);
+          const snapshot = resolveProjectSnapshot(project, undefined, indexed);
+          const item = snapshot.workItems.find((entry) => entry.slug === slug);
+          const history = indexed.stints.filter((s) => s.workItem === slug);
+          const unfinished = history.some(
+            (s) =>
+              s.ticket &&
+              (s.status === "running" || (s.ticketMerge && s.ticketMerge.state !== "verified")),
+          );
+          if (
+            !item ||
+            item.merged ||
+            !item.stage ||
+            snapshot.workflows[item.workflow]?.stages.find((s) => s.id === item.stage)?.column !==
+              "implement"
+          ) {
+            if (unfinished) throw new Error("The recorded Implement stage is no longer current");
+            return;
+          }
+          const release = claimOwner(slug, true);
+          try {
+            const path = project.worktreePaths.get(slug);
+            if (!path || indexed.warnings.length || trackerUnavailable(item, snapshot, true))
+              throw new Error("Cannot verify the work item worktree, ticket files or stint logs");
+            if (
+              new Set(history.map((s) => s.id)).size !== history.length ||
+              history.some((s) => s.ticket && readStint(stintFiles, s.id)?.workItem !== slug)
+            )
+              throw new Error("A ticket stint ID is duplicated or does not match its log");
+            if (
+              peers.some((s) => s.recoveryBlocked) ||
+              history.some(
+                (s) =>
+                  s.status === "running" &&
+                  (!active.has(s.id) || s.stage !== item.stage || !active.get(s.id)?.localTicket),
+              )
+            )
+              throw new Error("Cannot establish exclusive ownership of every ticket stint");
+            const intent = readStartIntent(root, slug);
+            if (intent?.scope && (!intent.ticket || !approvalCurrent(intent)))
+              throw new Error("The ticket authorization is no longer current");
+            const next = await inspectTicketRound(
+              root,
+              path,
+              item,
+              history.filter((s) => s.stage === item.stage),
+              intent?.targetStage === item.stage ? intent : undefined,
+            );
+            if (next && !closing) await conflicts.recover(next);
+          } finally {
+            release();
+          }
+        })
+        .catch((error) => {
+          blockedRounds.add(slug);
+          for (const peer of peers) {
+            peer.recoveryBlocked = true;
+            // A single-stint cleanup retry cannot clear a failed round check.
+            peer.retryRecovery = undefined;
+          }
+          warn({
+            path: `.scratch/${slug}/issues/`,
+            message: `Ticket recovery blocked for ${slug}: ${String(error)}. Check the recorded worktrees and logs before restarting Stintwork.`,
+          });
+        })
+        .finally(() => recoveringRounds.delete(slug));
+      recoveringRounds.set(slug, check);
+    }
+    await Promise.all(recoveringRounds.values());
+  }
   function recoverNextStarts() {
     for (const path of stintFiles.list(".stintwork/local/next-start/")) {
       if (!path.endsWith(".json")) continue;
       const slug = path.slice(".stintwork/local/next-start/".length, -5);
+      if (blockedRounds.has(slug) || closing) continue;
       try {
         let intent = readStartIntent(root, slug);
         const recordedState = intent?.state;
@@ -1816,6 +1933,8 @@ export function addStintRoutes(
     const indexed = indexStints(readProjectFiles().files);
     if (!indexed.warnings.length) {
       for (const workItem of new Set(indexed.stints.map((stint) => stint.workItem))) {
+        if (blockedRounds.has(workItem)) continue;
+        fillTicketPlaces(workItem);
         const latest = indexed.stints.find((stint) => stint.workItem === workItem);
         if (latest) {
           try {
@@ -2958,6 +3077,51 @@ export function addStintRoutes(
           : {}),
       };
     }
+    async function prepareResolution() {
+      if (!resolution) return;
+      const source = readStint(stintFiles, resolution.stintId);
+      const merge = source?.ticketMerge;
+      if (
+        source?.workItem !== workItem ||
+        source.ticket !== ticket ||
+        merge?.state !== "blocked" ||
+        merge.before !== baseCommit ||
+        merge.conflict?.tip !== resolution.tip ||
+        !merge.conflict.indexDigest ||
+        merge.conflict.resolution?.state !== "running" ||
+        merge.conflict.resolution.id !== id
+      )
+        throw new CoreTextError({ code: "brief.retryChanged" });
+      mergeEvidence = await prepareTicketResolution(
+        worktree.path,
+        worktree.branch,
+        baseCommit,
+        resolution.tip,
+        merge.paths,
+        merge.conflict.indexDigest,
+      );
+      // A resolution may have already edited an unmerged file before suspension.
+      // Compare against its original contents, not the edits found on restart.
+      if (recovery) {
+        const saved = readStint(stintFiles, id)?.events.find(
+          (event) => event.type === "other" && event.kind === "ticket_resolution_started",
+        );
+        if (saved?.type === "other") {
+          for (const path of merge.paths) {
+            const digest = saved.update[path];
+            if (digest !== null && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)))
+              throw new Error("Cannot verify the original conflict files");
+            mergeEvidence.files[path] = digest;
+          }
+        }
+      } else
+        append({
+          type: "event",
+          at: new Date().toISOString(),
+          event: { type: "other", kind: "ticket_resolution_started", update: mergeEvidence.files },
+        });
+      state.setupCancellation?.signal.throwIfAborted();
+    }
     function completionOutcome(stopReason = "unknown"): {
       status: Exclude<Stint["status"], "running" | "preparation-failed">;
       error?: CoreText;
@@ -3067,7 +3231,12 @@ export function addStintRoutes(
         if (isolatedTicket && !recovery && !preparationFailed)
           verifyStintWorktree(root, started.stint);
         verifiedWorktree = true;
+        if (recovery?.progress?.phase === "finalization" && (isolatedTicket || resolution)) {
+          checkpointCommit = recoveredCheckpoint(started.stint);
+          if (!checkpointCommit && resolution && status === "finished") await prepareResolution();
+        }
         if (
+          !checkpointCommit &&
           !preparationFailed &&
           (!resolution || mergeEvidence) &&
           !(
@@ -3319,6 +3488,7 @@ export function addStintRoutes(
                 ticket,
                 worktree,
                 tip,
+                append,
               );
               append({ type: "ticket_merge", at: new Date().toISOString(), result });
               refresh();
@@ -3642,30 +3812,7 @@ export function addStintRoutes(
       if (recovery) verifyRecoveryWorktree(started.stint);
       else if (isolatedTicket)
         checkTicketStart(workItem, ticket, started.stint.stage, state.briefBlockers);
-      if (resolution) {
-        const source = readStint(stintFiles, resolution.stintId);
-        const merge = source?.ticketMerge;
-        if (
-          source?.workItem !== workItem ||
-          source.ticket !== ticket ||
-          merge?.state !== "blocked" ||
-          merge.before !== baseCommit ||
-          merge.conflict?.tip !== resolution.tip ||
-          !merge.conflict.indexDigest ||
-          merge.conflict.resolution?.state !== "running" ||
-          merge.conflict.resolution.id !== id
-        )
-          throw new CoreTextError({ code: "brief.retryChanged" });
-        mergeEvidence = await prepareTicketResolution(
-          worktree.path,
-          worktree.branch,
-          baseCommit,
-          resolution.tip,
-          merge.paths,
-          merge.conflict.indexDigest,
-        );
-        state.setupCancellation?.signal.throwIfAborted();
-      }
+      if (resolution) await prepareResolution();
       const restored = stintSettings(
         readStint(stintFiles, id)?.events ?? [],
         recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
@@ -3673,7 +3820,7 @@ export function addStintRoutes(
       let firstConfigAdvertisement = !recovery;
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
-        ...(started.stint.cause ? { attemptId: started.stint.id } : {}),
+        ...(!recovery && started.stint.cause ? { attemptId: started.stint.id } : {}),
         cwd: worktree.path,
         ...(preparedAgent
           ? { preparedAgent }
@@ -4531,6 +4678,7 @@ export function addStintRoutes(
     cause?: Stint["cause"],
     startId?: string,
     confirmedPreparation?: unknown,
+    ticketScope?: StartIntent["scope"],
   ) {
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
@@ -4814,6 +4962,7 @@ export function addStintRoutes(
                 }
               : {}),
             ticket: localTicket ?? ticket?.number ?? null,
+            ...(localTicket && ticketScope ? { ticketScope } : {}),
             agent: initialAgent.id,
             // Preparation runs in the project root before a work-item worktree exists.
             worktree: { path: root, branch: `stintwork/${workItem.slug}` },
@@ -5260,6 +5409,7 @@ export function addStintRoutes(
                   }
                 : {}),
               ticket: localTicket ?? ticket?.number ?? null,
+              ...(localTicket && ticketScope ? { ticketScope } : {}),
               agent: agent.id,
               worktree,
               baseCommit,
@@ -5471,7 +5621,10 @@ export function addStintRoutes(
   }
 
   function verifyRecoveryWorktree(
-    stint: Pick<Stint, "id" | "workItem" | "stage" | "ticket" | "worktree" | "baseCommit">,
+    stint: Pick<
+      Stint,
+      "id" | "workItem" | "stage" | "ticket" | "worktree" | "baseCommit" | "cause"
+    >,
     finalizing = false,
   ) {
     if (
@@ -5489,7 +5642,9 @@ export function addStintRoutes(
       workItem.stints.find(
         (entry) =>
           entry.status !== "preparation-failed" &&
-          (!stint.worktree.branch.startsWith("stintwork-tickets/") ||
+          (!(
+            stint.cause?.ticketResolution || stint.worktree.branch.startsWith("stintwork-tickets/")
+          ) ||
             entry.ticket === stint.ticket),
       )?.id !== stint.id ||
       !project.workflows[workItem.workflow]?.stages.some((stage) => stage.id === stint.stage) ||
@@ -5518,7 +5673,8 @@ export function addStintRoutes(
       valid &&
       stint.ticket &&
       !githubWorkItem(stint.workItem) &&
-      stint.worktree.branch.startsWith(`stintwork-tickets/${stint.workItem}/`)
+      (stint.cause?.ticketResolution ||
+        stint.worktree.branch.startsWith(`stintwork-tickets/${stint.workItem}/`))
         ? stint.ticket
         : undefined;
     if (!availablePlace(stint.workItem, localTicket)) {
@@ -5769,7 +5925,9 @@ export function addStintRoutes(
         });
       checked?.();
       await detailReady;
-      if (closing || state.suspending) return;
+      if (recoveringRounds.has(stint.workItem)) await recoveringRounds.get(stint.workItem);
+      if (closing || state.suspending || state.recoveryBlocked || blockedRounds.has(stint.workItem))
+        return;
       if (
         !state.stopRequested &&
         !recovery.stopRequestedAt &&
@@ -5859,14 +6017,19 @@ export function addStintRoutes(
         })
         // Every early return, including shutdown, must release a waiting retry request.
         .finally(() => checked?.());
-    state.preparation = startRecovery();
+    state.cleanupChecked = new Promise<void>((resolve) => {
+      state.preparation = startRecovery(resolve);
+    });
   }
   return Object.assign(
     async () => {
       closing = true;
-      await conflicts.stop();
-      await Promise.all(
-        [...active.values()].map(async (state) => {
+      // Stop timers immediately, without delaying cancellation of a launcher
+      // still opening its first session. Drain in-flight Git checks before exit.
+      await Promise.all([
+        conflicts.stop(),
+        ...recoveringRounds.values(),
+        ...[...active.values()].map(async (state) => {
           const suspension = state.suspend?.();
           // Close bindings only after the launcher has synchronously disabled permission logging.
           if (state.suspending) {
@@ -5883,7 +6046,7 @@ export function addStintRoutes(
           if (state.id && (state.handle || state.ownsRecoveryReservation))
             activeStintIds.delete(state.id);
         }),
-      );
+      ]);
       await conflicts.drainStarts();
       await Promise.allSettled(startingIntents.values());
       clearQuestions();
@@ -5899,6 +6062,7 @@ export function addStintRoutes(
       hasQuestionBinding: (stintId: string, requestId: string) =>
         questions.get(stintId)?.has(requestId) ?? false,
       recover,
+      recoverTicketRounds,
       recoverNextStarts,
       startCreation: ({
         slug,

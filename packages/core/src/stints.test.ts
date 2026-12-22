@@ -1164,6 +1164,24 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
     at,
     result: { state: "blocked", error: "conflict", paths: ["shared.txt"] },
   };
+  const merging: StintLogEntry = {
+    type: "ticket_merge_started",
+    at,
+    before: "a".repeat(40),
+    tip: "b".repeat(40),
+  };
+  expect(isStintLogEntry(merging)).toBe(true);
+  expect(isStintLogEntry({ ...merging, before: "HEAD" })).toBe(false);
+  expect(foldStintLog([started, ended, merging])?.ticketMerge).toEqual({
+    state: "pending",
+    before: merging.before,
+  });
+  expect(foldStintLog([started, ended, { ...merging, tip: "c".repeat(40) }])?.ticketMerge).toEqual({
+    state: "pending",
+  });
+  expect(foldStintLog([started, ended, merging, verified, merging])?.ticketMerge).toEqual(
+    verified.result,
+  );
   expect(isStintLogEntry(ended)).toBe(true);
   expect(isStintLogEntry({ ...ended, checkpointCommit: undefined })).toBe(false);
   expect(isStintLogEntry(verified)).toBe(true);

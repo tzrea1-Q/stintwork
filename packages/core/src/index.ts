@@ -178,7 +178,7 @@ export {
   type StageRecords,
   workflowMerge,
 } from "./stages.js";
-export type { StartIntent, TicketScope } from "./start-intent.js";
+export { isTicketScope, type StartIntent, type TicketScope } from "./start-intent.js";
 export { pendingStintPermissions } from "./stint-permissions.js";
 export { pendingStintQuestions } from "./stint-questions.js";
 export {

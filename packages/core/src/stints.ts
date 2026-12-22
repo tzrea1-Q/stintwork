@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isTicketScope, type TicketScope } from "./start-intent.js";
 import type { Brief, BriefHandoff } from "./brief.js";
 import { type CoreTextMessage, readCoreTextWire } from "./core-text.js";
 import { isReviewFindings, type ReviewFindings } from "./findings.js";
@@ -255,7 +256,7 @@ export function isTicketConflict(value: unknown): value is TicketConflict {
 }
 
 type TicketMerge =
-  | { state: "pending" }
+  | { state: "pending"; before?: string }
   | { state: "verified"; before: string; commit: string }
   | {
       state: "blocked";
@@ -274,6 +275,7 @@ export type Stint = {
   ticket: number | null;
   agent: string;
   conversational?: boolean;
+  ticketScope?: TicketScope;
   cause?: {
     stage: string;
     commit: string;
@@ -358,10 +360,12 @@ export type StintLogEntry =
         | "baseCommit"
         | "brief"
         | "conversational"
+        | "ticketScope"
         | "cause"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
+  | { type: "ticket_merge_started"; at: string; before: string; tip: string }
   | { type: "ticket_merge"; at: string; result: Exclude<TicketMerge, { state: "pending" }> }
   | { type: "handoff_answered"; at: string; note: string | null }
   | {
@@ -577,6 +581,10 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       }
     );
   }
+  if (entry.type === "ticket_merge_started")
+    return stint?.ticketMerge?.state === "pending" && entry.tip === stint.checkpointCommit
+      ? { ...stint, ticketMerge: { state: "pending", before: entry.before } }
+      : stint;
   if (entry.type === "ticket_merge") {
     const prior = stint?.ticketMerge;
     if (!stint || !prior || prior.state === "verified") return stint;
@@ -989,10 +997,11 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (event.at === undefined || typeof event.at === "string")
     );
   }
-  if (entry.type === "ticket_merge") {
-    const result = entry.result as Record<string, unknown> | undefined;
+  if (entry.type === "ticket_merge" || entry.type === "ticket_merge_started") {
     const sha = (value: unknown) =>
       typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+    if (entry.type === "ticket_merge_started") return sha(entry.before) && sha(entry.tip);
+    const result = entry.result as Record<string, unknown> | undefined;
     return (
       (result?.state === "verified" && sha(result.before) && sha(result.commit)) ||
       (result?.state === "blocked" &&
@@ -1041,6 +1050,7 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     ["id", "workItem", "stage", "agent", "baseCommit"].every(
       (key) => typeof stint[key] === "string",
     ) &&
+    (stint.ticketScope === undefined || isTicketScope(stint.ticketScope)) &&
     (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
     (stint.kind === undefined || stint.kind === "review" || stint.kind === "fix") &&
     (stint.findingIds === undefined ||

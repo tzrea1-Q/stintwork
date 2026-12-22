@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isMergeConflicts, isPermissionLevel, type PermissionLevel } from "@stintwork/core";
+import {
+  isMergeConflicts,
+  isTicketScope,
+  isPermissionLevel,
+  type PermissionLevel,
+} from "@stintwork/core";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -172,25 +177,7 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !string(value.targetStage) ||
     (value.ticket !== undefined &&
       (!Number.isSafeInteger(value.ticket) || (value.ticket as number) < 1)) ||
-    (value.scope !== undefined &&
-      (!record(value.scope) ||
-        (value.scope.kind !== "all" &&
-          !(
-            value.scope.kind === "ticket" &&
-            Number.isSafeInteger(value.scope.ticket) &&
-            (value.scope.ticket as number) > 0
-          ) &&
-          !(
-            value.scope.kind === "round" &&
-            Number.isSafeInteger(value.scope.round) &&
-            (value.scope.round as number) > 0 &&
-            Array.isArray(value.scope.tickets) &&
-            value.scope.tickets.length > 0 &&
-            value.scope.tickets.every(
-              (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0,
-            ) &&
-            new Set(value.scope.tickets).size === value.scope.tickets.length
-          )))) ||
+    (value.scope !== undefined && !isTicketScope(value.scope)) ||
     !string(value.agent) ||
     !record(value.settings) ||
     !isPermissionLevel(value.settings.permissionLevel) ||

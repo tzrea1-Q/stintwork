@@ -117,6 +117,7 @@ export async function mergeFinishedTicket(
   ticket: number,
   worktree: Stint["worktree"],
   tip: string,
+  append: (entry: StintLogEntry) => void,
 ): Promise<MergeResult> {
   const target = `stintwork/${slug}`;
   let attempted = false;
@@ -126,6 +127,8 @@ export async function mergeFinishedTicket(
     const item = { path, branch: target };
     before = await assertBranch(path, item.branch);
     if (conflictState(path)) throw new Error("A merge is already in progress");
+    // A fast-forward has no merge commit to recover the original target from.
+    append({ type: "ticket_merge_started", at: new Date().toISOString(), before, tip });
     attempted = true;
     const commit = await mergeTicket(item, worktree, tip, before);
     if (!resolvedInWorktree(path, slug, ticket))

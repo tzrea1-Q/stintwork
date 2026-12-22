@@ -1435,6 +1435,7 @@ export function createProjectServer(
           },
           (warning) => recoveryWarnings.push(warning),
         );
+        return stopStints.recoverTicketRounds();
       });
       initialization = Promise.all([
         Promise.resolve().then(() => checks.recover()),
