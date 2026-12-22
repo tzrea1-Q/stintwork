@@ -133,12 +133,17 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.keyboard.press("Tab");
         await expect(verify).toBeFocused();
         await expect(verify).toBeInViewport();
+        await expect(verify).toHaveCSS("outline-style", "solid");
+        await expect(verify).toHaveCSS("outline-width", "2px");
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conflict.png") });
         await page.keyboard.press("Tab");
         const retry = page.getByRole("button", { name: labels.retryResolution });
         await expect(retry).toBeFocused();
         await expect(retry).toBeInViewport();
+        await expect(retry).toHaveCSS("outline-style", "solid");
+        await expect(retry).toHaveCSS("outline-width", "2px");
+        await page.screenshot({ path: info.outputPath("retry.png") });
         await page.keyboard.press("Enter");
         await expect(page.getByText(labels.retryResolutionFailed)).toBeVisible();
         await verify.press("Enter");

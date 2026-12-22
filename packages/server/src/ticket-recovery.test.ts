@@ -34,6 +34,7 @@ for await (const line of createInterface({input:process.stdin})) {
   if (method === "session/new" || method === "session/load") cwd = params.cwd;
   if (method && cwd) appendFileSync(process.env.TRACE,JSON.stringify({method,cwd,params,pid:process.pid})+"\n");
   if (id === "decision") {
+    appendFileSync(process.env.TRACE,JSON.stringify({method:"decision",cwd,params:result,pid:process.pid})+"\n");
     if (result?.outcome?.optionId === "allow" && cwd.endsWith("/first")) writeFileSync("shared.txt","combined\n");
     send({id:waiting,result:{stopReason:"end_turn"}});
   } else if (method === "initialize")
@@ -236,7 +237,20 @@ test("two restarts keep five places, the original sessions and a frozen round", 
       required((await f.open()).find((s) => s.id === second.id)),
     )[0];
     expect((await answer(saved)).status).toBe(409);
+    expect((await f.trace()).filter((r) => r.method === "decision")).toEqual([]);
     expect((await answer(live)).status).toBe(200);
+    const restored = (await f.trace()).filter(
+      (r) => r.method === "session/load" && r.cwd === second.worktree.path,
+    );
+    await expect
+      .poll(async () => (await f.trace()).filter((r) => r.method === "decision"))
+      .toEqual([
+        expect.objectContaining({
+          cwd: second.worktree.path,
+          pid: required(restored.at(-1)).pid,
+          params: { outcome: { outcome: "selected", optionId: "allow" } },
+        }),
+      ]);
     await f.finish(required(initial.find((s) => s.ticket === 1)));
     await expect
       .poll(async () => (await f.open()).map((s) => s.ticket).sort())

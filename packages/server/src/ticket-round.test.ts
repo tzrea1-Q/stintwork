@@ -61,6 +61,22 @@ function required<T>(value: T | undefined | null): T {
   return value;
 }
 
+// Keep the fixture's commit IDs and timings available after its repository is removed.
+function recordRound(scenario: string, item: ProjectSnapshot["workItems"][number]) {
+  if (!process.env.STINTWORK_WALKTHROUGH) return;
+  const stints = item.stints.map((s) => ({
+    ticket: s.ticket,
+    id: s.id,
+    resolverFor: s.cause?.ticketResolution?.stintId,
+    start: s.startedAt,
+    end: s.endedAt,
+    status: s.status,
+    checkpoint: s.checkpointCommit,
+    merge: s.ticketMerge,
+  }));
+  console.log("Ticket round", JSON.stringify({ scenario, scope: item.nextStart?.scope, stints }));
+}
+
 const members = [1, 2, 3, 4, 5, 6];
 const issue = (slug: string, n: number) =>
   `.scratch/${slug}/issues/${String(n).padStart(2, "0")}-work.md`;
@@ -71,13 +87,16 @@ const handoff: FakeAgentStep = {
   text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
 };
 
-test.each(["clean", "conflict", "automatic"])(
-  "a frozen round refills before merging and keeps completion order (%s)",
+test.each(["six independent", "clean", "conflict", "automatic"])(
+  "five places refill before merging and keep completion order (%s)",
   async (scenario) => {
     const parent = await mkdtemp(join(tmpdir(), "ticket-round-"));
     const root = join(parent, "project");
     // Keep a further eligible member in reserve when the first merge conflicts.
-    const authorized = scenario === "clean" ? members : [...members, 8, 9, 10];
+    const all = scenario === "six independent";
+    const clean = all || scenario === "clean";
+    const authorized = clean ? members : [...members, 8, 9, 10];
+    const scope = all ? { kind: "all" } : { kind: "round", tickets: authorized };
     let server: ReturnType<typeof createProjectServer> | undefined;
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
@@ -89,7 +108,7 @@ test.each(["clean", "conflict", "automatic"])(
     });
     const merge = git.mergeTicket;
     const spy = vi.spyOn(git, "mergeTicket").mockImplementation(async (...args) => {
-      if (scenario !== "clean" && !args[1].branch.includes("/01-")) await holdPeers;
+      if (!clean && !args[1].branch.includes("/01-")) await holdPeers;
       await hold;
       return merge(...args);
     });
@@ -110,7 +129,7 @@ test.each(["clean", "conflict", "automatic"])(
           `.scratch/${slug}/workflow.yaml`,
           "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
         );
-        for (const n of [...authorized, 7])
+        for (const n of all ? members : [...authorized, 7])
           await write(issue(slug, n), content(n, "ready-for-agent"));
       }
       command(root, "add", ".");
@@ -136,8 +155,7 @@ test.each(["clean", "conflict", "automatic"])(
           const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
           if (!n) return createFakeAgentLauncher([])(options);
           launched.push(n);
-          if (scenario === "clean" && (n === 1 || n === 6))
-            return createFakeAgentLauncher([], [handoff])(options);
+          if (clean && (n === 1 || n === 6)) return createFakeAgentLauncher([], [handoff])(options);
           const plan = (status: string): FakeAgentStep => ({
             type: "update",
             update: {
@@ -164,7 +182,7 @@ test.each(["clean", "conflict", "automatic"])(
             plan("completed"),
             { type: "write", path: issue("first", n), content: content(n, "resolved") },
           ];
-          if (scenario !== "clean" && n === 1)
+          if (!clean && n === 1)
             reply.push({ type: "write", path: "shared.txt", content: "ticket\n" });
           return createFakeAgentLauncher(initial, [], { afterTurnRequests: [reply, [handoff]] })(
             options,
@@ -188,7 +206,7 @@ test.each(["clean", "conflict", "automatic"])(
         post("/api/stints", { workItem, ticket, agent: "codex", conversational: true });
       const authorize = () =>
         post("/api/work-items/first/sequence/resume", {
-          scope: { kind: "round", tickets: authorized },
+          scope,
         });
       expect((await Promise.all([authorize(), authorize()])).map((r) => r.status).sort()).toEqual([
         202, 409,
@@ -198,7 +216,7 @@ test.each(["clean", "conflict", "automatic"])(
         .poll(async () => activeStints(await item()).filter((s) => s.waiting))
         .toHaveLength(3);
       const first = await item();
-      expect(first.nextStart?.scope).toEqual({ kind: "round", tickets: authorized, round: 1 });
+      expect(first.nextStart?.scope).toEqual(all ? scope : { ...scope, round: 1 });
       const open = activeStints(first);
       expect(new Set(open.map((s) => s.worktree.path)).size).toBe(5);
       expect(new Set(open.map((s) => s.worktree.branch)).size).toBe(5);
@@ -226,7 +244,7 @@ test.each(["clean", "conflict", "automatic"])(
       ).toBe(409);
       expect((await post("/api/work-items/first/gates/implement/approve")).status).toBe(409);
       expect(activeStints(await item("first")).find((s) => s.ticket === 4)?.turnStopped).toBe(true);
-      if (scenario === "clean") {
+      if (clean) {
         for (const n of [1, 2, 3, 4]) expect((await manual(n, "other")).status).toBe(201);
         const race = await Promise.all([
           manual(5, "other"),
@@ -241,7 +259,7 @@ test.each(["clean", "conflict", "automatic"])(
       }
       const finish = async (n: number) => {
         const { id, worktree } = required(activeStints(await item()).find((s) => s.ticket === n));
-        if (scenario === "clean" && (n === 1 || n === 6)) {
+        if (clean && (n === 1 || n === 6)) {
           await writeFile(join(worktree.path, issue("first", n)), content(n, "resolved"));
           expect((await post(`/api/stints/${id}/finish`)).status).toBe(202);
           return;
@@ -256,7 +274,17 @@ test.each(["clean", "conflict", "automatic"])(
         .poll(async () => activeStints(await item()).find((s) => s.ticket === 6)?.waiting)
         .toBe(true);
       expect(launched).toEqual(members);
-      expect(activeStints(await item())).toHaveLength(5);
+      const refilled = await item();
+      expect(activeStints(refilled)).toHaveLength(5);
+      expect(
+        activeStints(refilled)
+          .map((s) => s.ticket)
+          .sort(),
+      ).toEqual([2, 3, 4, 5, 6]);
+      expect(refilled.stints.find((s) => s.id === byTicket(1).id)).toMatchObject({
+        status: "finished",
+        ticketMerge: { state: "pending" },
+      });
       expect((await manual(1)).status).toBe(409);
       if (scenario !== "automatic")
         expect(
@@ -280,14 +308,14 @@ test.each(["clean", "conflict", "automatic"])(
         .toHaveLength(3);
       expect(spy).toHaveBeenCalledTimes(1);
       expect((await manual(1)).status).toBe(409);
-      if (scenario !== "clean") {
+      if (!clean) {
         await expect
           .poll(async () => activeStints(await item()).find((s) => s.ticket === 9)?.waiting)
           .toBe(true);
         expect(launched).toEqual([...members, 8, 9]);
       }
       release();
-      if (scenario !== "clean") {
+      if (!clean) {
         await expect
           .poll(async () => (await item()).sequence)
           .toMatchObject({ reason: "merge-blocked", ticket: 1, paths: ["shared.txt"] });
@@ -350,6 +378,7 @@ test.each(["clean", "conflict", "automatic"])(
             .toHaveLength(4);
           expect(activeStints(await item())).toHaveLength(5);
           expect(resolutions).toBe(1);
+          recordRound(scenario, await item());
           return;
         }
         await expect
@@ -480,23 +509,26 @@ test.each(["clean", "conflict", "automatic"])(
         expect(command(root, "rev-parse", "HEAD")).toBe(main);
         expect(spy).toHaveBeenCalledTimes(5);
         expect(activeStints(resumed)).toHaveLength(4);
+        recordRound(scenario, resumed);
         return;
       }
       await expect
         .poll(async () => (await item()).stints.filter((s) => s.ticketMerge?.state === "verified"))
         .toHaveLength(3);
-      expect((await manual(7)).status).toBe(409);
+      if (!all) expect((await manual(7)).status).toBe(409);
       await Promise.all([finish(2), finish(5), finish(6)]);
       await expect
         .poll(async () => (await item()).sequence)
-        .toEqual({ state: "paused", reason: "round-done", round: 1 });
+        .toEqual(all ? { state: "done" } : { state: "paused", reason: "round-done", round: 1 });
       const result = await item();
       expect(launched).toEqual(members);
       expect(result.stints).toHaveLength(6);
-      expect(result.tickets.find((t) => t.number === 7)).toMatchObject({
-        blocked: false,
-        resolved: false,
-      });
+      recordRound(scenario, result);
+      if (!all)
+        expect(result.tickets.find((t) => t.number === 7)).toMatchObject({
+          blocked: false,
+          resolved: false,
+        });
       let before = main;
       for (const s of result.stints.sort(
         (a, b) =>
@@ -612,6 +644,89 @@ test("a changed blocker invalidates the prepared brief even when both blockers a
   }
 });
 
+function graphServer(root: string, launches: number[]) {
+  return createProjectServer(root, join(root, "web"), {
+    launchAgent: (options) => {
+      const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+      launches.push(n);
+      return createFakeAgentLauncher([], [], {
+        afterTurnRequests: [
+          [
+            { type: "write", path: `result-${n}.txt`, content: `Work ${n}` },
+            { type: "commit", message: `Implement ticket ${n}` },
+            { type: "write", path: issue("first", n), content: graphTicket(n, "resolved") },
+          ],
+          [
+            {
+              type: "message",
+              text: `## Where I stopped\nImplemented [${n}]\n## Unresolved\nNone\n## Suggested next\nCheck [${n}]`,
+            },
+          ],
+        ],
+      })(options);
+    },
+  });
+}
+
+test.each(["round", "ticket"])(
+  "the ten-ticket graph stops at the authorized %s",
+  async (kind) => {
+    const parent = await mkdtemp(join(tmpdir(), "ticket-scope-"));
+    const root = join(parent, "project");
+    let server: ReturnType<typeof createProjectServer> | undefined;
+    try {
+      await graphFixture(root);
+      const launches: number[] = [];
+      server = graphServer(root, launches);
+      const { item, post, waiting, finish, verified } = graphRequests(server.app);
+      const round = [1, 2, 3, 4, 7];
+      const scope = kind === "round" ? { kind, tickets: round } : { kind, ticket: 7 };
+      const resume = "/api/work-items/first/sequence/resume";
+      expect((await post(resume, { scope })).status).toBe(202);
+      await waiting(7);
+      const expected = kind === "round" ? round : [7];
+      expect(launches).toEqual(expected);
+      for (const n of kind === "round" ? [7, 1, 2, 3, 4] : [7]) {
+        await finish(n);
+        await verified(n);
+      }
+      await expect
+        .poll(async () => (await item()).sequence)
+        .toEqual({
+          state: "paused",
+          ...(kind === "round"
+            ? { reason: "round-done", round: 1 }
+            : { reason: "ticket-done", ticket: 7 }),
+        });
+      expect((await post(resume)).status).toBe(409);
+      const result = await item();
+      expect(launches).toEqual(expected);
+      expect(result.stints).toHaveLength(expected.length);
+      recordRound(kind, result);
+      expect(activeStints(result)).toHaveLength(0);
+      expect(
+        result.tickets
+          .filter((t) => t.resolved)
+          .map((t) => t.number)
+          .sort(),
+      ).toEqual(expected);
+      expect(result.tickets.find((t) => t.number === 9)).toMatchObject({
+        blocked: false,
+        resolved: false,
+      });
+      expect(result.stage).toBe("implement");
+      expect(result.stages.implement.approved).toBeUndefined();
+      expect(
+        (await (await server.app.request("/api/work-items/first/close-stage")).json()).canClose,
+      ).toBe(false);
+    } finally {
+      await server?.stop();
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+  45000,
+);
+
 test("all tickets start from verified direct blockers without waiting for peers", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-graph-"));
   const root = join(parent, "project");
@@ -634,26 +749,7 @@ test("all tickets start from verified direct blockers without waiting for peers"
   try {
     const { main, tree } = await graphFixture(root);
     const launches: number[] = [];
-    server = createProjectServer(root, join(root, "web"), {
-      launchAgent: (options) => {
-        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
-        launches.push(n);
-        return createFakeAgentLauncher([], [], {
-          afterTurnRequests: [
-            [
-              { type: "write", path: issue("first", n), content: graphTicket(n, "resolved") },
-              { type: "write", path: `result-${n}.txt`, content: `Work ${n}` },
-            ],
-            [
-              {
-                type: "message",
-                text: `## Where I stopped\nImplemented [${n}]\n## Unresolved\nNone\n## Suggested next\nCheck [${n}]`,
-              },
-            ],
-          ],
-        })(options);
-      },
-    });
+    server = graphServer(root, launches);
     const { app } = server;
     const http = await server.start();
     http.listen(0, "127.0.0.1");
@@ -674,6 +770,11 @@ test("all tickets start from verified direct blockers without waiting for peers"
     await waiting(7);
     expect(launches).toEqual([1, 2, 3, 4, 7]);
     const initial = activeStints(await item());
+    expect(new Set(initial.map((s) => s.id)).size).toBe(5);
+    for (const s of initial) {
+      expect(command(s.worktree.path, "branch", "--show-current")).toBe(s.worktree.branch);
+      expect(command(s.worktree.path, "rev-parse", "HEAD")).toBe(main);
+    }
     expect(new Set(initial.map((s) => s.worktree.path)).size).toBe(5);
     expect(new Set(initial.map((s) => s.worktree.branch)).size).toBe(5);
     await finish(7);
@@ -733,21 +834,57 @@ test("all tickets start from verified direct blockers without waiting for peers"
     expect(command(root, "branch", "--list", "stintwork-tickets/*")).toBe("");
     expect(result.tickets.every((t) => t.resolved)).toBe(true);
     expect(command(root, "rev-parse", "HEAD")).toBe(main);
-    let open = 0;
-    for (const { entry } of events) {
-      if (entry.type === "started") open++;
-      if (entry.type === "ended") open--;
-      expect(open).toBeLessThanOrEqual(5);
+    expect(command(root, "diff", "HEAD", "--")).toBe("");
+    expect(command(root, "status", "--porcelain", "--", ".scratch", "result-*.txt")).toBe("");
+    const open = new Set<string>();
+    let peak = 0;
+    const starts: number[] = [];
+    const finishes: number[] = [];
+    const merges: number[] = [];
+    for (const { stintId, entry } of events) {
+      const ticket = required(result.stints.find((s) => s.id === stintId)?.ticket);
+      if (entry.type === "started") {
+        starts.push(ticket);
+        open.add(stintId);
+        peak = Math.max(peak, open.size);
+      }
+      if (entry.type === "ended") {
+        finishes.push(ticket);
+        expect(open.delete(stintId)).toBe(true);
+      }
+      if (entry.type === "ticket_merge" && entry.result.state === "verified") merges.push(ticket);
     }
-    expect(open).toBe(0);
-    for (const s of result.stints) {
+    expect(peak).toBe(5);
+    expect(open.size).toBe(0);
+    expect(starts).toEqual(launches);
+    expect(finishes).toEqual([7, 1, 2, 5, 4, 6, 9, 8, 3, 10]);
+    expect(merges).toEqual(finishes);
+    const tips = [];
+    for (const ticket of merges) {
+      const s = required(result.stints.find((s) => s.ticket === ticket));
+      if (s.ticketMerge?.state !== "verified") throw new Error("Missing ticket merge");
+      const checkpoint = required(s.checkpointCommit);
+      const agent = command(tree.path, "rev-parse", `${checkpoint}^`);
+      expect(command(tree.path, "show", "-s", "--format=%s", agent)).toBe(
+        `Implement ticket ${ticket}`,
+      );
+      expect(command(tree.path, "show", `HEAD:result-${ticket}.txt`)).toBe(`Work ${ticket}`);
+      command(tree.path, "merge-base", "--is-ancestor", checkpoint, s.ticketMerge.commit);
       const history = (await (await app.request(`/api/stints/${s.id}`)).json()).stint as Stint;
+      expect(command(tree.path, "rev-parse", `${agent}^`)).toBe(history.baseCommit);
+      tips.push({
+        ticket,
+        base: history.baseCommit,
+        agent,
+        checkpoint,
+        merged: s.ticketMerge.commit,
+      });
       const start = events.findIndex((m) => m.stintId === s.id && m.entry.type === "started");
       expect(events[start].entry).toMatchObject({
         stint: { brief: { prompt: history.brief.prompt } },
       });
       command(tree.path, "merge-base", "--is-ancestor", required(history.checkpointCommit), "HEAD");
-      const blockers = graph[required(s.ticket) - 1];
+      const blockers = graph[ticket - 1];
       for (const n of launches) {
         const blocker = required(result.stints.find((b) => b.ticket === n));
         if (!blockers.includes(n)) {
@@ -776,6 +913,13 @@ test("all tickets start from verified direct blockers without waiting for peers"
         );
       }
     }
+    expect(tips.find((t) => t.ticket === 9)?.base).toBe(tips[0].merged);
+    expect(command(tree.path, "rev-parse", "HEAD")).toBe(tips.at(-1)?.merged);
+    if (process.env.STINTWORK_WALKTHROUGH)
+      console.log(
+        "Conversation timeline",
+        JSON.stringify({ main, starts, finishes, peak, merges, tips }),
+      );
   } finally {
     releaseSeven();
     releaseTwo();
@@ -890,6 +1034,7 @@ test("a failed ticket keeps its work while peers merge and only one retry takes 
     });
     command(tree.path, "merge-base", "--is-ancestor", checkpoint, "HEAD");
     expect(command(tree.path, "show", "HEAD:progress.txt")).toBe("saved edit");
+    recordRound("retry", await item());
     expect(command(root, "rev-parse", "HEAD")).toBe(main);
   } finally {
     await server?.stop();

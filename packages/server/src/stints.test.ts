@@ -2810,7 +2810,12 @@ test("a non-conversational stint sends a plan revision and then finishes normall
   await finished(project, stint.id);
 });
 
-test("conversation targets reach only their own ACP process across simultaneous waits", async () => {
+test("conversation targets reach only their own ACP process across simultaneous waits", () =>
+  simultaneousWaits("second"));
+test("two tickets in the same work item route actions to independent ACP processes", () =>
+  simultaneousWaits("first"));
+
+async function simultaneousWaits(peer: "first" | "second") {
   const first = createFakeAgentLauncher(
     [
       {
@@ -2861,22 +2866,23 @@ test("conversation targets reach only their own ACP process across simultaneous 
     [],
     { settingsControls: true },
   );
-  // Scheduling is still serial per work item. Exercise two real receivers in one server.
   let launches = 0;
   const { root, project } = await fixture((options) =>
     (++launches === 1 ? first : second)(options),
   );
-  await mkdir(join(root, ".scratch/second/issues"), { recursive: true });
+  if (peer === "second") {
+    await mkdir(join(root, ".scratch/second/issues"), { recursive: true });
+    await writeFile(
+      join(root, ".scratch/second/workflow.yaml"),
+      "workflow: feature\nstage: implement\n",
+    );
+    await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
+  }
   await writeFile(
-    join(root, ".scratch/second/workflow.yaml"),
-    "workflow: feature\nstage: implement\n",
-  );
-  await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
-  await writeFile(
-    join(root, ".scratch/second/issues/02-second.md"),
+    join(root, `.scratch/${peer}/issues/02-second.md`),
     "# Second\nStatus: ready-for-agent\nBlocked by: none",
   );
-  execFileSync("git", ["add", ".scratch/second"], { cwd: root });
+  execFileSync("git", ["add", `.scratch/${peer}`], { cwd: root });
   execFileSync(
     "git",
     ["-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit", "-qm", "Second"],
@@ -2912,7 +2918,8 @@ test("conversation targets reach only their own ACP process across simultaneous 
       )
       .toBe(true);
   const a = await launch("first", 1);
-  const b = await launch("second", 2);
+  const b = await launch(peer, 2);
+  expect((await read(a)).worktree.path).not.toBe((await read(b)).worktree.path);
   const question = async () => pendingStintQuestions(await read(a))[0];
   const permission = async () => pendingStintPermissions(await read(b))[0];
   await expect.poll(question).toBeDefined();
@@ -2976,4 +2983,4 @@ test("conversation targets reach only their own ACP process across simultaneous 
   expect((await post(`/${b}/plans/${plan.requestId}`, decision)).ok).toBe(true);
   await received(b, "Second received");
   expect(launches).toBe(2);
-});
+}
