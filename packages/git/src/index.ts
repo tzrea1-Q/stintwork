@@ -125,6 +125,7 @@ export { cleanupMergedWorkItem, updateMainAfterPullRequest } from "./local-merge
 export {
   assertBranch,
   createTicketWorktree,
+  ticketBase,
   mergeTicket,
   ticketWorktree,
 } from "./ticket-worktree.js";

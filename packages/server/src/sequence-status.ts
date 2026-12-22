@@ -38,9 +38,13 @@ export function itemSequence(
       status: stint.status,
       waiting: stint.waiting,
       stoppedTurn: stint.turnStopped,
-      unattended: stint.events.some(
-        (event) => event.type === "other" && event.kind === "sequence_unattended_finish",
-      ),
+      unattended:
+        (!item.github &&
+          intent?.scope?.kind === "round" &&
+          stint.ticketMerge?.state === "verified") ||
+        stint.events.some(
+          (event) => event.type === "other" && event.kind === "sequence_unattended_finish",
+        ),
     })),
     intent,
   );

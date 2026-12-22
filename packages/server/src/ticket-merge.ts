@@ -23,13 +23,16 @@ export function resolvedInWorktree(path: string, slug: string, number: number) {
   );
 }
 
-export function outstandingMerge<T extends Pick<Stint, "workItem" | "ticketMerge" | "ticket">>(
-  stints: readonly T[],
-  slug: string,
-) {
-  return stints.find(
+export function outstandingMerge<
+  T extends Pick<Stint, "workItem" | "ticketMerge" | "ticket" | "endedAt">,
+>(stints: readonly T[], slug: string) {
+  const outstanding = stints.filter(
     (stint) =>
       stint.workItem === slug && stint.ticketMerge && stint.ticketMerge.state !== "verified",
+  );
+  return (
+    outstanding.find((entry) => entry.ticketMerge?.state === "blocked") ??
+    outstanding.sort(compareCompletions)[0]
   );
 }
 
@@ -59,4 +62,48 @@ export async function mergeFinishedTicket(
     }
     return { state: "blocked", before, paths, error: String(error) };
   }
+}
+
+type Completion = {
+  endedAt: string;
+  ticket: number;
+  merge: () => Promise<void>;
+};
+
+/** Keep the Git writer independent of the five agent places. The log timestamp
+ * has millisecond precision, so collect ties before selecting the next writer. */
+export function ticketMergeQueue() {
+  type Entry = Completion & { resolve: () => void; reject: (error: unknown) => void };
+  const queues = new Map<string, Entry[]>();
+  async function drain(slug: string, queue: Entry[]) {
+    while (queue.length) {
+      if (Date.parse(queue[0].endedAt) >= Date.now())
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      queue.sort(compareCompletions);
+      const entry = queue.shift();
+      if (!entry) break;
+      try {
+        await entry.merge();
+        entry.resolve();
+      } catch (error) {
+        entry.reject(error);
+      }
+    }
+    queues.delete(slug);
+  }
+  return (slug: string, completion: Completion) =>
+    new Promise<void>((resolve, reject) => {
+      const queue = queues.get(slug);
+      const entry = { ...completion, resolve, reject };
+      if (queue) queue.push(entry);
+      else {
+        const first = [entry];
+        queues.set(slug, first);
+        void drain(slug, first);
+      }
+    });
+}
+
+function compareCompletions(a: { endedAt: string | null; ticket: number | null }, b: typeof a) {
+  return (a.endedAt ?? "").localeCompare(b.endedAt ?? "") || (a.ticket ?? 0) - (b.ticket ?? 0);
 }

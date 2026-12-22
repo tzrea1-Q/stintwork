@@ -36,6 +36,7 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
+import { TicketProgress } from "./TicketProgress";
 import { RecordedTicketScope } from "./requests/TicketScopeChoice";
 import { InspectionPanel } from "./InspectionPanel";
 import { nextStartPreventsManualStart } from "./next-start";
@@ -817,7 +818,8 @@ export function Conversation({
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <TicketProgress state={state} />
         <section
           ref={viewport}
           onScroll={onScroll}

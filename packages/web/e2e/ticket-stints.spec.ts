@@ -2,7 +2,7 @@
 import { expect, test } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
-import { ticketStintFixture } from "../src/ticket-stint-fixture";
+import { ticketProgressFixture } from "../src/ticket-stint-fixture";
 import { assertLayout } from "./layout-check";
 import { stubLanguagePreference } from "./support/language-preference";
 
@@ -11,7 +11,7 @@ for (const language of ["en", "zh-CN"] as const) {
     for (const scheme of width === 1440 || width === 390 ? ["light", "dark"] : ["light"]) {
       test(`ticket stint selection ${language} ${width} ${scheme}`, async ({ page }, info) => {
         const t = language === "en" ? en : zhCN;
-        const { snapshot, earlier, question, busy } = ticketStintFixture();
+        const { snapshot, earlier, question, busy } = ticketProgressFixture();
         await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
         await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
         await stubLanguagePreference(page, language);
@@ -26,6 +26,22 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(page.locator("[data-permission-panel]")).toBeInViewport();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("permission.png") });
+        const progress = page.getByRole("button", { name: t.conversation.sequence.progress });
+        await progress.focus();
+        await page.keyboard.press("Enter");
+        const list = page.getByRole("dialog", { name: t.conversation.sequence.progress });
+        await expect(list).toHaveCSS("opacity", "1");
+        await expect(list.locator('[data-ticket-number="5"]')).toContainText(
+          t.conversation.sequence.pendingMerge,
+        );
+        await expect(list.locator('[data-ticket-number="6"]')).toContainText(
+          t.conversation.sequence.verified,
+        );
+        await expect(list.locator('[data-ticket-number="7"]')).toContainText(t.stints.blockedBy);
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("progress.png") });
+        await page.keyboard.press("Escape");
+        await expect(progress).toBeFocused();
         await target.focus();
         await page.keyboard.press("Enter");
         const menu = page.getByRole("menu");

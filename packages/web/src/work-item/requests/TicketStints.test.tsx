@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Board } from "../../Board";
 import { en } from "../../i18n/en";
 import { recoveryPermission } from "../../recovery-test-fixtures";
-import { ticketStintFixture } from "../../ticket-stint-fixture";
+import { ticketProgressFixture, ticketStintFixture } from "../../ticket-stint-fixture";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
@@ -205,4 +205,35 @@ test("switching away during a decline does not send a delayed redirect to either
   });
   expect(sent).toEqual([`/api/stints/${permission.id}/permissions/permission`]);
   expect(screen.getByRole("textbox", { name: en.conversation.reply })).toHaveValue("");
+});
+
+test("the progress list separates open requests, pending merges and verified tickets", async () => {
+  const { snapshot, earlier } = ticketProgressFixture();
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () => new Response(JSON.stringify({ stint: earlier })),
+  );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  const labels = en.conversation.sequence;
+  const trigger = screen.getByRole("button", { name: labels.progress });
+  expect(trigger.parentElement).toHaveTextContent("Active 4/5");
+  expect(trigger.parentElement).toHaveTextContent("Verified 1/7");
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  const progress = screen.getByRole("dialog", { name: labels.progress });
+  const rows = within(progress).getAllByRole("listitem");
+  [
+    labels.permissionWait,
+    labels.replyWait,
+    labels.planWait,
+    en.stints.statuses.running,
+    labels.pendingMerge,
+    labels.verified,
+    "Blocked by 05",
+  ].forEach((text, i) => {
+    expect(rows[i]).toHaveTextContent(text);
+  });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
 });

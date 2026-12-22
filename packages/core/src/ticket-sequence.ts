@@ -2,6 +2,8 @@
 import type { Ticket } from "./work-items.js";
 import type { TicketScope } from "./start-intent.js";
 
+export const ticketStintLimit = 5;
+
 export type TicketSelection =
   | { kind: "ready"; ticket: number }
   | { kind: "all-resolved" | "tracker-unavailable" }

@@ -7,6 +7,7 @@ import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/te
 import { createAgentRegistry, createCodexAgent, prepareAgent } from "@stintwork/agents";
 import { adapterCacheFixture } from "../../agents/test/adapter-cache-fixture.js";
 import { verifyRecordedAgent } from "../../agents/src/adapter-cache.js";
+import { activeStints, type ProjectSnapshot } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -575,29 +576,18 @@ test("restart keeps a round scope and pauses when the round is done", async () =
       scope: { kind: "round" },
     });
     expect(approval.status, await approval.clone().text()).toBe(200);
+    const running = async () => {
+      const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+      return activeStints(snapshot.workItems[0]);
+    };
     await expect
-      .poll(
-        async () =>
-          (await (await project.app.request("/api/work-items/first/next-start")).json())?.state,
-        { timeout: 10000 },
-      )
-      .toBe("started");
+      .poll(async () => (await running()).filter((stint) => stint.waiting))
+      .toHaveLength(2);
     const firstIntent = await (
       await project.app.request("/api/work-items/first/next-start")
     ).json();
     expect(firstIntent.scope).toEqual({ kind: "round", tickets: [1, 2], round: 1 });
-    const first = (await (await project.app.request(`/api/stints/${firstIntent.stintId}`)).json())
-      .stint;
-    await expect
-      .poll(
-        async () =>
-          (await (await project.app.request(`/api/stints/${first.id}`)).json()).stint.waiting,
-        { timeout: 10000 },
-      )
-      .toBe(true);
-    expect((await (await project.app.request(`/api/stints/${first.id}`)).json()).stint.status).toBe(
-      "running",
-    );
+    const [first, second] = (await running()).sort((a, b) => (a.ticket ?? 0) - (b.ticket ?? 0));
     await project.stop();
     await writeFile(
       join(first.worktree.path, ".scratch/first/issues/01-first.md"),
@@ -606,35 +596,16 @@ test("restart keeps a round scope and pauses when the round is done", async () =
     server = createProjectServer(root, join(root, "web"), options);
     project = server;
     await expect
-      .poll(
-        async () =>
-          ((intent) => intent?.ticket === 2 && intent.state === "started" && !!intent.stintId)(
-            await (await project.app.request("/api/work-items/first/next-start")).json(),
-          ),
-        { timeout: 10000 },
-      )
-      .toBe(true);
-    const second = await (await project.app.request("/api/work-items/first/next-start")).json();
-    expect(second.scope).toEqual(firstIntent.scope);
-    await expect
-      .poll(
-        async () =>
-          (await (await project.app.request(`/api/stints/${second.stintId}`)).json()).stint
-            ?.waiting,
-        { timeout: 10000 },
-      )
-      .toBe(true);
+      .poll(async () => (await running()).filter((stint) => stint.waiting).map((stint) => stint.id))
+      .toEqual([second.id]);
+    const restored = await (await project.app.request("/api/work-items/first/next-start")).json();
+    expect(restored.scope).toEqual(firstIntent.scope);
     await writeFile(
-      join(
-        (await (await project.app.request(`/api/stints/${second.stintId}`)).json()).stint.worktree
-          .path,
-        ".scratch/first/issues/02-second.md",
-      ),
+      join(second.worktree.path, ".scratch/first/issues/02-second.md"),
       "# Second\nStatus: resolved\nBlocked by: none\n",
     );
     expect(
-      (await post(`/api/stints/${second.stintId}/replies`, { id: "continue", text: "Continue" }))
-        .status,
+      (await post(`/api/stints/${second.id}/replies`, { id: "continue", text: "Continue" })).status,
     ).toBe(202);
     await expect
       .poll(

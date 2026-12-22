@@ -36,11 +36,20 @@ export async function assertBranch(path: string, branch: string, commit?: string
 
 type Worktree = { path: string; branch: string };
 
-export async function createTicketWorktree(item: Worktree, ticket: Worktree, base: string) {
-  await assertBranch(item.path, item.branch, base);
+// Another ticket may merge while this one is being prepared. Keep the
+// validated base in history and pin the actual tip used to fork this ticket.
+export async function ticketBase(item: Worktree, validated: string) {
+  const tip = await assertBranch(item.path, item.branch);
+  if (tip !== validated) await gitAt(item.path)(["merge-base", "--is-ancestor", validated, tip]);
+  return tip;
+}
+
+export async function createTicketWorktree(item: Worktree, ticket: Worktree, validated: string) {
+  const base = await ticketBase(item, validated);
   if ((await lstat(dirname(ticket.path))).isSymbolicLink())
     throw new Error("Unexpected worktree symlink");
   await gitAt(item.path)(["worktree", "add", "-b", ticket.branch, ticket.path, base]);
+  return base;
 }
 
 export async function mergeTicket(item: Worktree, ticket: Worktree, tip: string, before: string) {

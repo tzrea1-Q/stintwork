@@ -901,6 +901,15 @@ export const en = {
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
+      progress: "Ticket progress",
+      active: "Active",
+      verified: "Verified",
+      pendingMerge: "Awaiting merge",
+      mergeStopped: "Merge blocked",
+      planWait: "Waiting for plan",
+      replyWait: "Waiting for reply",
+      permissionWait: "Waiting for permission",
+      outsideRound: "Outside round",
       mergeTitle: "Verifying ticket merge",
       awaitingMerge: (ticket: string) => `Ticket ${ticket} finished and is awaiting merge.`,
       mergeBlocked: (ticket: string) =>

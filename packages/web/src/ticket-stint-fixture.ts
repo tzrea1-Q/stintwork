@@ -66,3 +66,31 @@ export function ticketStintFixture() {
   item.worktreePath = "/worktrees/recovery";
   return { snapshot, item, permission, question, plan, busy, earlier };
 }
+
+export function ticketProgressFixture() {
+  const fixture = ticketStintFixture();
+  const { item, earlier } = fixture;
+  for (const number of [5, 6, 7]) {
+    item.tickets.push({
+      ...item.tickets[0],
+      number,
+      title: number === 7 ? `Follow-up ${"long-path/".repeat(12)}` : `Ticket ${number}`,
+      path: `.scratch/recovery/issues/0${number}-work.md`,
+      blocked: number === 7,
+      blockedBy: number === 7 ? [5] : [],
+      resolved: number === 6,
+    });
+    if (number !== 7)
+      item.stints.push({
+        ...earlier,
+        ticket: number,
+        id: `result-${number}`,
+        status: "finished",
+        ticketMerge:
+          number === 5
+            ? { state: "pending" }
+            : { state: "verified", before: "base", commit: "tip" },
+      });
+  }
+  return fixture;
+}

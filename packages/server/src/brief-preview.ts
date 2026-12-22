@@ -330,7 +330,20 @@ export async function prepareStintBrief(
         return { reason: coreText({ code: "gate.evidenceChanged" }), status: 409 as const };
     }
   }
-  if (workItem.activeStint)
+  if (
+    workItem.activeStint &&
+    (remote ||
+      !ticket ||
+      stage?.column !== "implement" ||
+      workItem.stints.some(
+        (stint) =>
+          stint.status === "running" &&
+          (stint.stage !== stage.id ||
+            stint.ticket === ticket.number ||
+            !stint.ticket ||
+            !stint.worktree?.branch.startsWith("stintwork-tickets/")),
+      ))
+  )
     return {
       reason: coreText({ code: "stint.alreadyActive" }),
       status: 409 as const,

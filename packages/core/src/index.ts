@@ -216,7 +216,12 @@ export {
   summarizeStint,
 } from "./stints.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
-export { eligibleTickets, selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+export {
+  eligibleTickets,
+  selectNextTicket,
+  ticketStintLimit,
+  type TicketSelection,
+} from "./ticket-sequence.js";
 export { composeWorkItemFiles } from "./work-item-files.js";
 export {
   createMemoryRepoFiles,
