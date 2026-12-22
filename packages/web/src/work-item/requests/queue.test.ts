@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtInWorkflows, permissionPlanDetails } from "@stintwork/core";
 import { expect, test } from "vitest";
+import { ticketConflictFixture } from "../../ticket-stint-fixture";
 import { claudePlan } from "../../plan-test-fixtures";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
@@ -432,6 +433,39 @@ test("stage close retains unresolved ticket handoffs", () => {
     },
   ];
   expect(conversationAttentionItems(snapshot).map(({ id }) => id)).toEqual(["ticket"]);
+});
+
+test("recovery keeps the originating ticket and attempt after the last peer ends", () => {
+  const { snapshot, item } = ticketConflictFixture();
+  item.activeStint = null;
+  item.additionalActiveStints = [];
+  item.stints = item.stints.filter((s) => s.status !== "running");
+  const recovery = () =>
+    developerRequests(item, snapshot.workflows).find((r) => r.kind === "recovery");
+  expect(recovery()?.source).toMatchObject({ ticket: 5, id: "result-5" });
+  if (
+    item.sequence?.state !== "paused" ||
+    item.sequence.reason !== "merge-blocked" ||
+    !item.sequence.conflict
+  )
+    throw new Error("Expected a conflict");
+  item.sequence.conflict.resolution = { state: "failed", id: "resolver" };
+  expect(recovery()?.source).toMatchObject({ ticket: 5, id: "resolver", resolving: true });
+  item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+  expect(recovery()?.source).toMatchObject({ ticket: 8, id: "failed-8" });
+  item.sequence = { state: "paused", reason: "start-failed", ticket: 8 };
+  item.nextStart = {
+    workItem: item.slug,
+    targetStage: "implement",
+    cause: { stage: "tickets", commit: "base" },
+    ticket: 8,
+    state: "failed",
+    startId: "start",
+    agent: "codex",
+    settings: { permissionLevel: "ask" },
+    attempts: [{ id: "new-attempt" }],
+  };
+  expect(recovery()?.source).toMatchObject({ ticket: 8, id: "new-attempt" });
 });
 
 test("only the current start or paused ticket needs recovery, once in both lists", () => {

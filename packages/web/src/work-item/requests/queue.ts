@@ -35,6 +35,7 @@ export type DeveloperRequest =
       kind: "recovery";
       id: string;
       mode: "retry" | "resume";
+      source?: { ticket: number; id?: string; resolving?: boolean };
       failedTicket?: BoardWorkItem["stints"][number];
     }
   | { kind: "restart"; id: string; stint: BoardWorkItem["stints"][number] }
@@ -189,13 +190,29 @@ export function developerRequests(
           failedTicket,
         });
     } else if (retry || paused) {
+      const merge =
+        paused?.reason === "merge-blocked" ? (paused.conflict ?? paused.verification) : undefined;
       const target =
-        paused?.reason === "merge-blocked"
-          ? (paused.conflict?.stintId ?? paused.verification?.stintId ?? paused.ticket)
-          : paused;
+        paused?.reason === "merge-blocked" ? (merge?.stintId ?? paused.ticket) : paused;
+      const ticket = retry
+        ? intent.ticket
+        : paused && paused.reason !== "no-eligible" && "ticket" in paused
+          ? paused.ticket
+          : undefined;
+      const resolution = merge?.resolution;
+      const resolving = resolution && resolution.state !== "waiting";
+      const id = retry
+        ? intent.attempts.at(-1)?.id
+        : resolving
+          ? resolution.id
+          : (merge?.stintId ??
+            stageHistory(item, workflows).find(
+              (s) => s.ticket === ticket && !s.cause?.ticketResolution,
+            )?.id);
       requests.push({
         kind: "recovery",
         mode: retry ? "retry" : "resume",
+        ...(ticket ? { source: { ticket, id, resolving } } : {}),
         id: `recovery:${JSON.stringify([item.slug, stage.id, retry ? intent.startId : target])}`,
       });
     } else if (

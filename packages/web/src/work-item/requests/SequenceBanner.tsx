@@ -277,7 +277,7 @@ export function SequenceBanner({
                 {order.length === 0
                   ? labels.resume
                   : scope === "all"
-                    ? labels.continueAll(order.length)
+                    ? labels.continueAll(order.length, !!item.github)
                     : scope === "round"
                       ? labels.continueRound(numbers)
                       : labels.continueTicket(ticketNumber(ticket ?? 0))}

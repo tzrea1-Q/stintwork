@@ -525,6 +525,64 @@ test.each(["scope", "branch", "lost merge", "replacement", "copied marker"])(
   },
 );
 
+test("a paused all-ticket sequence needs fresh authorization after an offline edit", async () => {
+  const f = await fixture([1, 3]);
+  try {
+    await writeFile(join(f.tree, issue(3)), content(3, "deferred"));
+    command(f.tree, "commit", "-qam", "Defer 03");
+    await f.authorize({ kind: "all" });
+    await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+    await f.finish((await f.open())[0]);
+    expect((await f.item()).sequence).toMatchObject({ state: "paused", reason: "no-eligible" });
+    await f.restart(async () => {
+      await writeFile(join(f.tree, issue(3)), content(3));
+      command(f.tree, "commit", "-qam", "Ready for 03");
+    });
+    expect((await f.item()).sequence).toMatchObject({ state: "paused", selection: "ready" });
+    expect((await f.item()).stints).toHaveLength(1);
+    await f.authorize({ kind: "all" });
+    await expect.poll(async () => (await f.open()).map((s) => s.ticket)).toEqual([3]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a blocked ticket merge keeps Implement open for verification", async () => {
+  const f = await fixture([1]);
+  try {
+    const workflow = join(f.tree, ".scratch/first/workflow.yaml");
+    await writeFile(
+      workflow,
+      (await readFile(workflow, "utf8")) +
+        `  tickets:\n    approved:\n      commit: ${f.head()}\n      at: 2026-01-01T00:00:00Z\n`,
+    );
+    command(f.tree, "commit", "-qam", "Approve Tickets");
+    await f.authorize({ kind: "all" });
+    await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+    const [first] = await f.open();
+    await writeFile(join(f.tree, "save.txt"), "keep");
+    await writeFile(join(first.worktree.path, issue(1)), content(1, "resolved"));
+    expect((await f.post(`/api/stints/${first.id}/finish`, {})).status).toBe(202);
+    await expect
+      .poll(async () => (await f.item()).sequence)
+      .toMatchObject({ reason: "merge-blocked" });
+    const reopen = await f.post("/api/work-items/first/gates/tickets/reopen", {});
+    expect(reopen.status).toBe(409);
+    expect(await reopen.json()).toMatchObject({
+      reasonMessage: { code: "gate.ticketMergePending" },
+    });
+    expect((await f.item()).stage).toBe("implement");
+    command(f.tree, "add", "save.txt");
+    command(f.tree, "commit", "-qm", "Save work");
+    command(f.tree, "merge", "--no-edit", first.worktree.branch);
+    expect(await (await f.post(`/api/stints/${first.id}/ticket-merge/verify`, {})).json()).toEqual({
+      verified: true,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test("all tickets refill automatically after an unrecorded landing", async () => {
   const f = await fixture([1, 7]);
   try {

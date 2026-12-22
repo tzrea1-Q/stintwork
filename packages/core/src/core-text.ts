@@ -89,6 +89,7 @@ export const coreTextEnglish = {
   "gate.noApproval": "This stage has no approval gate.",
   "gate.running": "A stint is running on this work item. Finish or stop it before approving.",
   "gate.ticketStints": "Implement is waiting for all ticket stints to finish and merge.",
+  "gate.ticketMergePending": "Finish and verify the ticket merge before reopening a stage.",
   "gate.ticketEvidence":
     "Verify each ticket’s checkpoint and merge in the work item branch before approving.",
   "gate.ticketResolution": "Tickets resolved",

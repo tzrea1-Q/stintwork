@@ -83,6 +83,11 @@ export function addGateRoutes(
           404,
         );
       const pending = outstandingMerge(item.stints, slug);
+      if (action === "reopen" && pending)
+        return context.json(
+          coreTextWire({ reason: coreText({ code: "gate.ticketMergePending" }) }),
+          409,
+        );
       if (action === "approve" && (pending || conflictState(project.worktreePaths.get(slug))))
         return context.json(
           coreTextWire({

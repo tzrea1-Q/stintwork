@@ -975,8 +975,10 @@ export const en = {
       none: "None",
       missing: "Missing blockers",
       authorizeNext: "Choose a new scope to continue.",
-      continueAll: (count: number) =>
-        count === 1 ? "Continue all tickets (1)" : `Continue ${count} tickets in order`,
+      continueAll: (count: number, github = false) =>
+        github && count > 1
+          ? `Continue ${count} tickets in order`
+          : `Continue all tickets (${count})`,
       continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
       continueTicket: (number: string) => `Continue ticket ${number}`,
       roundDone: (round: number) => `Round ${round} done`,
@@ -1028,10 +1030,10 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
-      approveAll: (count: number, agent: string) =>
-        count === 1
-          ? `Approve and implement all tickets (1) · ${agent}`
-          : `Approve and implement ${count} tickets in order · ${agent}`,
+      approveAll: (count: number, agent: string, github = false) =>
+        github && count > 1
+          ? `Approve and implement ${count} tickets in order · ${agent}`
+          : `Approve and implement all tickets (${count}) · ${agent}`,
       approveRound: (numbers: string, agent: string) =>
         `Approve round · tickets ${numbers} · ${agent}`,
       scopeLabel: "Ticket scope",
@@ -1039,6 +1041,10 @@ export const en = {
       scopeRound: (numbers: string) => `This round (${numbers})`,
       scopeTicket: (number: string) => `One ticket (${number})`,
       executionOrder: "Execution order",
+      included: "Included tickets",
+      parallelAll:
+        "Up to five tickets run at once. Others start as their blockers merge and places open.",
+      parallelRound: "Up to five tickets run at once. Only tickets eligible now are included.",
       startingFix: (count: number, agent: string) =>
         `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
       failedFix: (count: number, agent: string) =>

@@ -966,7 +966,8 @@ export const zhCN: Catalog = {
       none: "无",
       missing: "缺少前置工单",
       authorizeNext: "请选择新的授权范围以继续。",
-      continueAll: (count) => `继续依次实现 ${count} 张工单`,
+      continueAll: (count, github) =>
+        github ? `继续依次实现 ${count} 张工单` : `继续实现全部工单（${count}）`,
       continueRound: (numbers) => `继续本轮 · 工单 ${numbers}`,
       continueTicket: (number) => `继续工单 ${number}`,
       roundDone: (round: number) => `第 ${round} 轮已完成`,
@@ -1020,13 +1021,19 @@ export const zhCN: Catalog = {
       approve: (stage, agent) => `批准并开始${stage} · ${agent}`,
       approveTicket: (ticket, agent) =>
         `批准并开始工单 ${String(ticket).padStart(2, "0")} · ${agent}`,
-      approveAll: (count, agent) => `批准并依次实现 ${count} 张工单 · ${agent}`,
+      approveAll: (count, agent, github) =>
+        github
+          ? `批准并依次实现 ${count} 张工单 · ${agent}`
+          : `批准并实现全部工单（${count}）· ${agent}`,
       approveRound: (numbers, agent) => `批准本轮 · 工单 ${numbers} · ${agent}`,
       scopeLabel: "工单范围",
       scopeAll: (count) => `全部工单（${count}）`,
       scopeRound: (numbers) => `仅本轮（${numbers}）`,
       scopeTicket: (number) => `仅一张工单（${number}）`,
       executionOrder: "执行顺序",
+      included: "授权工单列表",
+      parallelAll: "最多同时运行 5 张工单。前置工单合并后，有空位就启动后续工单。",
+      parallelRound: "本轮仅包含当前可启动的工单，最多同时运行 5 张。",
       starting: (stage, agent) => `正在启动${stage} · ${agent}…`,
       failed: (stage, agent) => `无法启动${stage} · ${agent}`,
       login: "此 Agent 需要你登录。",
@@ -1693,6 +1700,7 @@ export const zhCN: Catalog = {
     "gate.noApproval": "此阶段没有批准关卡。",
     "gate.running": "此工作项有正在运行的 Stint。请先结束或停止，再批准。",
     "gate.ticketStints": "实现阶段正在等待所有工单 Stint 结束并完成合并。",
+    "gate.ticketMergePending": "重新打开阶段前，请先完成并验证工单合并。",
     "gate.ticketEvidence": "批准前，请核实每张工单的检查点和合并结果都在工作项分支上。",
     "gate.ticketResolution": "工单已解决",
     "gate.ticketsUnresolved": "所有工单都必须解决后才能批准。",

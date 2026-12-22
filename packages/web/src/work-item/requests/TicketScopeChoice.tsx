@@ -83,7 +83,14 @@ export function TicketScopeChoice({
   const title = current ? `${ticketNumber(ticket)} · ${current.title}` : ticketNumber(ticket);
   const selected =
     scope === "all"
-      ? order
+      ? local
+        ? [
+            ...round,
+            ...order
+              .filter((entry) => !round.some((ready) => ready.number === entry.number))
+              .sort((a, b) => a.number - b.number),
+          ]
+        : order
       : scope === "round"
         ? round
         : order.filter((entry) => entry.number === ticket);
@@ -97,6 +104,13 @@ export function TicketScopeChoice({
       {local && (
         <span className="tabular-nums">
           {t.conversation.sequence.eligible} · {numbers}
+        </span>
+      )}
+      {local && scope !== "ticket" && (
+        <span>
+          {scope === "all"
+            ? t.conversation.nextStart.parallelAll
+            : t.conversation.nextStart.parallelRound}
         </span>
       )}
       {(local || order.length > 1) && (
@@ -153,7 +167,7 @@ export function TicketScopeChoice({
         aria-controls={`${id}-order`}
         onClick={() => setOpen(!open)}
       >
-        {t.conversation.nextStart.executionOrder}
+        {local ? t.conversation.nextStart.included : t.conversation.nextStart.executionOrder}
         <ChevronDown className={open ? "rotate-180" : ""} />
       </Button>
       {open && (

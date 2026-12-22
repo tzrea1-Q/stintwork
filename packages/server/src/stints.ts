@@ -1597,13 +1597,26 @@ export function addStintRoutes(
         return;
       const history = stageHistory(item, snapshot.workflows);
       if (prior.stintId && !history.some((s) => s.id === prior.stintId)) return;
-      if (outstandingMerge(history, slug)?.ticketMerge?.state === "blocked") return;
+      const pending = outstandingMerge(history, slug);
+      if (pending?.ticketMerge?.state === "blocked") return;
+      // Only settle the authorization when no peer or pending merge can release more work.
+      const lastId =
+        !pending && !history.some((s) => s.status === "running") ? history[0]?.id : undefined;
+      if (lastId && ticketSelectionStarted(lastId)) return;
       const attempted = new Set(history.map((entry) => entry.ticket));
       const next = eligibleTickets(
         ticketsForSelection(item, item.stage, snapshot.workflows),
         prior.scope,
       ).find(({ number }) => !attempted.has(number) && availablePlace(slug, number));
-      if (!next) return;
+      if (!next) {
+        if (lastId)
+          appendStintLog(join(root, `.stintwork/local/stints/${lastId}.jsonl`), {
+            type: "event",
+            at: new Date().toISOString(),
+            event: { type: "other", kind: "sequence_selection_started", update: {} },
+          });
+        return;
+      }
       reserveAndDispatch(
         {
           workItem: slug,

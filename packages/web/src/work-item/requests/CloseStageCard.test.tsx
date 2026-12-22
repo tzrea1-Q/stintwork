@@ -2221,7 +2221,7 @@ test("approval button keeps move wording when no stint starts", () => {
 });
 
 test.each([
-  ["All tickets (3)", "Approve and implement 3 tickets in order · Codex", { kind: "all" }],
+  ["All tickets (3)", "Approve and implement all tickets (3) · Codex", { kind: "all" }],
   [
     "This round (01, 03)",
     "Approve round · tickets 01, 03 · Codex",
@@ -2261,8 +2261,8 @@ test.each([
   } as unknown as DrawerState;
   render(<CloseStageCard state={target} onJump={() => {}} />);
   await userEvent.click(screen.getByRole("radio", { name: choice }));
-  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
-  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  expect(screen.getByRole("button", { name: "Included tickets" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );

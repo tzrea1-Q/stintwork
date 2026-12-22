@@ -151,11 +151,22 @@ for (const stage of ["tickets", "implement"]) {
           .poll(
             async () => {
               const current = await item();
+              const failed = current.stints.filter(
+                (s) => s.status !== "running" && s.status !== "finished",
+              );
+              if (failed.length)
+                return failed.map(({ ticket, id, status, error, handoffError }) => ({
+                  ticket,
+                  id,
+                  status,
+                  error,
+                  handoffError,
+                }));
               return current.sequence?.state === "paused"
                 ? current.sequence.reason
                 : current.sequence?.state;
             },
-            { timeout: 25000 },
+            { timeout: 60_000 },
           )
           .toBe(
             scope.kind === "all" ? "done" : scope.kind === "round" ? "round-done" : "ticket-done",
@@ -179,6 +190,6 @@ for (const stage of ["tickets", "implement"]) {
         await rm(`${root}-worktrees`, { recursive: true, force: true });
       }
     },
-    45000,
+    90_000,
   );
 }

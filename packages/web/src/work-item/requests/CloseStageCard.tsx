@@ -304,7 +304,11 @@ export function CloseStageCard({
     ? nextChoice?.ticket === undefined
       ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
       : scope === "all"
-        ? t.conversation.nextStart.approveAll(order.length, agentName(nextAgent, state.agents))
+        ? t.conversation.nextStart.approveAll(
+            order.length,
+            agentName(nextAgent, state.agents),
+            !!item.github,
+          )
         : scope === "round"
           ? t.conversation.nextStart.approveRound(numbers, agentName(nextAgent, state.agents))
           : t.conversation.nextStart.approveTicket(ticket, agentName(nextAgent, state.agents))

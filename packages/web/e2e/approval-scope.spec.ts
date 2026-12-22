@@ -106,7 +106,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({ path: info.outputPath("six-eligible.png") });
         await page.keyboard.press("Tab");
         await expect(
-          page.getByText(t.conversation.nextStart.executionOrder, { exact: true }),
+          page.getByText(t.conversation.nextStart.included, { exact: true }),
         ).toBeFocused();
         await page.keyboard.press("Enter");
         const keyboardButton = page.getByRole("button", {
@@ -144,7 +144,7 @@ for (const language of ["en", "zh-CN"] as const) {
         for (const entry of scopes) {
           await group.getByRole("radio", { name: entry.radio }).click();
           const disclosure = page.getByRole("button", {
-            name: t.conversation.nextStart.executionOrder,
+            name: t.conversation.nextStart.included,
           });
           if ((await disclosure.getAttribute("aria-expanded")) !== "true") await disclosure.click();
           await expect(disclosure.locator("xpath=following-sibling::ol/li")).toHaveText(

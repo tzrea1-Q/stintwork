@@ -111,6 +111,36 @@ test("the Review overlay records an explicit acceptance for a current risky blob
   expect(risk.getByText("Deliberate dummy fixture")).toBeInTheDocument();
 });
 
+test("Overview attributes a committed risk to its stint and leaves unknown risks on the branch", () => {
+  const project = snapshot();
+  const item = project.workItems[0];
+  const risk = { path: ".env.fixture", reasons: ["likely-secret" as const], blob: "b".repeat(40) };
+  item.riskyPaths = [risk];
+  item.headCommit = "c".repeat(40);
+  item.stints[0].worktree = { path: "/ticket", branch: "stintwork-tickets/first/01-test" };
+  item.stints[0].ticketMerge = { state: "verified", before: "base", commit: "merge" };
+  item.stints[0].checkpointWarnings = [
+    { ...risk, excluded: false, committed: true, commits: ["a".repeat(40)] },
+  ];
+  item.stints.unshift({
+    ...item.stints[0],
+    ticket: 2,
+    id: "follow-up",
+    checkpointWarnings: undefined,
+  });
+  project.attentionItems = deriveAttentionItems(project);
+  const { rerender } = render(<Board snapshot={project} />);
+  expect(screen.getByText("Ticket 01 · Stint stint")).toBeVisible();
+  expect(screen.queryByText(/Ticket 02 · Stint follow-up/)).toBeNull();
+  item.riskyPaths.push({ ...risk, path: ".env.unknown" });
+  const attentionItems = deriveAttentionItems(project);
+  expect(attentionItems).toContainEqual(
+    expect.objectContaining({ kind: "checkpoint-warning", ticket: null, stintId: "branch:first" }),
+  );
+  rerender(<Board snapshot={{ ...project, attentionItems }} />);
+  expect(screen.queryByText(/Ticket .* · Stint/)).toBeNull();
+});
+
 test("committed risky paths remain in Needs you after a clean follow-up until accepted", async () => {
   const project = snapshot();
   const item = project.workItems[0];

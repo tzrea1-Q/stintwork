@@ -104,7 +104,7 @@ test.each([
 });
 
 test.each([
-  ["All tickets (3)", "Continue 3 tickets in order", { kind: "all" }],
+  ["All tickets (3)", "Continue all tickets (3)", { kind: "all" }],
   ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round", tickets: [1, 3] }],
   ["One ticket (01)", "Continue ticket 01", { kind: "ticket", ticket: 1 }],
 ] as const)("continues with %s", async (choice, label, scope) => {
@@ -139,13 +139,40 @@ test.each([
   );
   expect(screen.getByText("Round 1 done")).toBeVisible();
   await userEvent.click(screen.getByRole("radio", { name: choice }));
-  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
-  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  expect(screen.getByRole("button", { name: "Included tickets" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await userEvent.click(screen.getByRole("button", { name: label }));
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ scope });
+});
+
+test("local scope lists eligible peers first while GitHub previews sequential execution", async () => {
+  const item = {
+    slug: "first",
+    tickets: [1, 2, 3].map((number) => ({
+      number,
+      title: `Work ${number}`,
+      status: "ready-for-agent",
+      resolved: false,
+      blockedBy: number === 2 ? [1] : [],
+    })),
+    sequence: { state: "paused", reason: "round-done", round: 1 },
+  };
+  const banner = (github?: object) => (
+    <SequenceBanner state={{ t: en, item: { ...item, github } } as unknown as DrawerState} />
+  );
+  const { rerender } = render(banner());
+  expect(screen.getByText("Eligible now · 01, 03")).toBeVisible();
+  expect(screen.getByText(/Up to five tickets.*blockers merge/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  const list = () => screen.getAllByRole("listitem").map((row) => row.textContent);
+  expect(list()).toEqual(["01 Work 1", "03 Work 3", "02 Work 2"]);
+  rerender(banner({}));
+  expect(screen.getByRole("button", { name: "Continue 3 tickets in order" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Execution order" })).toBeVisible();
+  expect(list()).toEqual(["01 Work 1", "02 Work 2", "03 Work 3"]);
 });
 
 test("explains a completed ticket", () => {
