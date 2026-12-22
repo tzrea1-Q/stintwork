@@ -35,7 +35,7 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
   )
     return null;
   const labels = t.conversation.sequence;
-  const attempts = item.stints.filter((s) => s.stage === stage.id);
+  const attempts = item.stints.filter((s) => s.stage === stage.id && !s.cause?.ticketResolution);
   const latest = new Map([...attempts].reverse().map((s) => [s.ticket, s]));
   const verified = item.tickets.filter(
     (ticket) => ticket.resolved && latest.get(ticket.number)?.ticketMerge?.state === "verified",

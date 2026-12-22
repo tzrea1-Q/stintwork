@@ -27,6 +27,7 @@ export function ticketAttempts(
   const attempts = new Map<number, StintSummary>();
   for (const stint of stints) {
     if (
+      !stint.cause?.ticketResolution &&
       stint.stage === stage &&
       stint.ticket !== null &&
       inScope(stint.ticket, scope) &&

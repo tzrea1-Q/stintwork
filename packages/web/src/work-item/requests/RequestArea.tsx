@@ -407,6 +407,7 @@ export function RequestArea({
   const ticketLabel = (stint: Stint) =>
     [
       stint.ticket !== null && t.stints.briefTicket(stint.ticket, !!item.github),
+      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
       t.conversation.closeStage.stintLabel(stint.id),
     ]
       .filter(Boolean)

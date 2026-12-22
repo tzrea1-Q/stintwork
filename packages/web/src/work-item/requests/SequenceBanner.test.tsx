@@ -298,3 +298,34 @@ test("manual verification targets the conflicted stint and never changes scope",
     expect.objectContaining({ method: "POST", body: "{}" }),
   );
 });
+
+test("only a stopped attempt offers retry, bound to that resolution and original merge", async () => {
+  const { item } = ticketConflictFixture();
+  const sequence = item.sequence;
+  if (sequence?.state !== "paused" || sequence.reason !== "merge-blocked" || !sequence.conflict)
+    throw new Error("Missing conflict");
+  const labels = en.conversation.sequence;
+  const banner = () => <SequenceBanner state={{ item, t: en } as unknown as DrawerState} />;
+  const conflict = sequence.conflict;
+  conflict.problem = "unfinished";
+  conflict.resolution = { state: "waiting" };
+  const view = render(banner());
+  expect(screen.getByText(labels.resolution.waiting)).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  conflict.resolution = { state: "running", id: "resolver" };
+  view.rerender(banner());
+  expect(screen.getByText(/Stint resolver/)).toHaveTextContent(labels.resolution.running);
+  expect(screen.queryByRole("button")).toBeNull();
+  conflict.resolution = { state: "abandoned", id: "resolver" };
+  view.rerender(banner());
+  expect(screen.getByText(/Stint resolver/)).toHaveTextContent(labels.resolution.abandoned);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 409 }));
+  await userEvent.click(screen.getByRole("button", { name: labels.retryResolution }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.retryResolutionFailed);
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints/result-5/ticket-merge/retry",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ resolutionId: "resolver" }) }),
+  );
+});

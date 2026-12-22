@@ -8,6 +8,7 @@ import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/t
 import {
   activeStints,
   pendingStintPermissions,
+  pendingStintQuestions,
   type ProjectSnapshot,
   type Stint,
   type StintLiveMessage,
@@ -70,7 +71,7 @@ const handoff: FakeAgentStep = {
   text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
 };
 
-test.each(["clean", "conflict"])(
+test.each(["clean", "conflict", "automatic"])(
   "a frozen round refills before merging and keeps completion order (%s)",
   async (scenario) => {
     const parent = await mkdtemp(join(tmpdir(), "ticket-round-"));
@@ -88,7 +89,7 @@ test.each(["clean", "conflict"])(
     });
     const merge = git.mergeTicket;
     const spy = vi.spyOn(git, "mergeTicket").mockImplementation(async (...args) => {
-      if (scenario === "conflict" && !args[1].branch.includes("/01-")) await holdPeers;
+      if (scenario !== "clean" && !args[1].branch.includes("/01-")) await holdPeers;
       await hold;
       return merge(...args);
     });
@@ -117,8 +118,21 @@ test.each(["clean", "conflict"])(
       const main = command(root, "rev-parse", "HEAD");
       const tree = await git.ensureWorktree(root, "first");
       const launched: number[] = [];
+      let resolutions = 0;
       server = createProjectServer(root, join(root, "web"), {
         launchAgent: (options) => {
+          if (options.cwd === tree.path) {
+            resolutions++;
+            return createFakeAgentLauncher(
+              scenario === "automatic"
+                ? [
+                    { type: "question", mode: "form", expected: { action: "decline" } },
+                    { type: "write", path: "shared.txt", content: "combined\n" },
+                  ]
+                : [{ type: "error", message: "Needs manual resolution" }],
+              [handoff],
+            )(options);
+          }
           const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
           if (!n) return createFakeAgentLauncher([])(options);
           launched.push(n);
@@ -150,7 +164,7 @@ test.each(["clean", "conflict"])(
             plan("completed"),
             { type: "write", path: issue("first", n), content: content(n, "resolved") },
           ];
-          if (scenario === "conflict" && n === 1)
+          if (scenario !== "clean" && n === 1)
             reply.push({ type: "write", path: "shared.txt", content: "ticket\n" });
           return createFakeAgentLauncher(initial, [], { afterTurnRequests: [reply, [handoff]] })(
             options,
@@ -233,33 +247,104 @@ test.each(["clean", "conflict"])(
       expect(launched).toEqual(members);
       expect(activeStints(await item())).toHaveLength(5);
       expect((await manual(1)).status).toBe(409);
-      expect(
-        (
-          await post(`/api/stints/${byTicket(2).id}/permissions/${permission.requestId}`, {
-            optionId: "allow",
-            attemptId: permission.attemptId,
-          })
-        ).status,
-      ).toBe(200);
-      await expect.poll(async () => activeStints(await item()).every((s) => s.waiting)).toBe(true);
+      if (scenario !== "automatic")
+        expect(
+          (
+            await post(`/api/stints/${byTicket(2).id}/permissions/${permission.requestId}`, {
+              optionId: "allow",
+              attemptId: permission.attemptId,
+            })
+          ).status,
+        ).toBe(200);
+      await expect
+        .poll(async () =>
+          activeStints(await item()).every(
+            (s) => s.waiting || (s.ticket === 2 && scenario === "automatic"),
+          ),
+        )
+        .toBe(true);
       await Promise.all([finish(4), finish(3)]);
       await expect
         .poll(async () => (await item()).stints.filter((s) => s.ticketMerge?.state === "pending"))
         .toHaveLength(3);
       expect(spy).toHaveBeenCalledTimes(1);
       expect((await manual(1)).status).toBe(409);
-      if (scenario === "conflict") {
+      if (scenario !== "clean") {
         await expect
           .poll(async () => activeStints(await item()).find((s) => s.ticket === 9)?.waiting)
           .toBe(true);
         expect(launched).toEqual([...members, 8, 9]);
       }
       release();
-      if (scenario === "conflict") {
+      if (scenario !== "clean") {
         await expect
           .poll(async () => (await item()).sequence)
           .toMatchObject({ reason: "merge-blocked", ticket: 1, paths: ["shared.txt"] });
+        const full = await item();
+        expect(activeStints(full)).toHaveLength(5);
+        const original = required(full.stints.find((s) => s.ticket === 1));
+        const check = () => post(`/api/stints/${original.id}/ticket-merge/verify`);
+        expect(await (await check()).json()).toEqual({ verified: false });
+        expect((await item()).sequence).toMatchObject({
+          conflict: { resolution: { state: "waiting" } },
+        });
+        expect(resolutions).toBe(0);
         await finish(6);
+        if (scenario === "automatic") {
+          await expect
+            .poll(async () =>
+              activeStints(await item()).some((s) => pendingStintQuestions(s).length),
+            )
+            .toBe(true);
+          const current = await item();
+          expect(activeStints(current)).toHaveLength(5);
+          const resolver = required(activeStints(current).find((s) => s.ticket === 1));
+          expect(resolver.cause?.ticketResolution?.stintId).toBe(original.id);
+          expect(resolver.worktree).toEqual(tree);
+          expect(resolver.brief.permissionLevel).toBe("ask");
+          expect(current.sequence).toMatchObject({
+            conflict: { resolution: { state: "running", id: resolver.id } },
+          });
+          expect((await manual(10)).status).toBe(409);
+          expect(await (await check()).json()).toEqual({ verified: false });
+          const question = required(pendingStintQuestions(resolver)[0]);
+          expect(
+            (
+              await post(`/api/stints/${resolver.id}/questions/${question.requestId}`, {
+                decline: true,
+              })
+            ).status,
+          ).toBe(200);
+          await expect.poll(() => launched).toEqual([...members, 8, 9, 10]);
+          expect(resolutions).toBe(1);
+          const resumed = await item();
+          expect(resumed.nextStart?.scope).toEqual(first.nextStart?.scope);
+          expect(
+            pendingStintPermissions(
+              required(activeStints(resumed).find((s) => s.id === byTicket(2).id)),
+            )[0],
+          ).toEqual(permission);
+          const checkpoint = required(
+            resumed.stints.find((s) => s.id === resolver.id)?.checkpointCommit,
+          );
+          expect(command(tree.path, "show", "-s", "--format=%P", checkpoint)).toBe(
+            `${resolver.baseCommit} ${original.checkpointCommit}`,
+          );
+          expect(command(tree.path, "show", `${checkpoint}:shared.txt`)).toBe("combined");
+          releasePeers();
+          await expect
+            .poll(async () =>
+              (await item()).stints.filter((s) => s.ticketMerge?.state === "verified"),
+            )
+            .toHaveLength(4);
+          expect(activeStints(await item())).toHaveLength(5);
+          expect(resolutions).toBe(1);
+          return;
+        }
+        await expect
+          .poll(async () => (await item()).sequence)
+          .toMatchObject({ conflict: { resolution: { state: "failed" } } });
+        expect(resolutions).toBe(1);
         await expect
           .poll(async () => (await item()).stints.filter((s) => s.ticketMerge?.state === "pending"))
           .toHaveLength(3);
@@ -269,7 +354,7 @@ test.each(["clean", "conflict"])(
         expect(launched).toEqual([...members, 8, 9]);
         expect(spy).toHaveBeenCalledTimes(1);
         const stopped = await item();
-        const conflict = required(stopped.stints.find((s) => s.ticket === 1));
+        const conflict = original;
         const before = command(tree.path, "rev-parse", "HEAD");
         const tip = required(conflict.checkpointCommit);
         const evidence = { before, tip, target: tree.branch, stintId: conflict.id };
@@ -278,7 +363,7 @@ test.each(["clean", "conflict"])(
           target: tree.branch,
           conflict: { ...evidence, problem: "unfinished" },
         });
-        const check = () => post(`/api/stints/${conflict.id}/ticket-merge/verify`);
+
         async function blocked(problem: string) {
           const response = await check();
           expect(await response.json()).toEqual({ verified: false });

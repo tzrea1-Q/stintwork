@@ -473,6 +473,11 @@ export const coreTextEnglish = {
   "agent.permissionForwardingEnded": "The stint ended before the permission was forwarded.",
   "agent.stintCancelled": "Stint cancelled.",
   "git.invalidCommit": "Invalid commit.",
+  "git.ticketMergeClosed": "The ticket merge is no longer open.",
+  "git.ticketMergeChanged": "The ticket merge parents, branch or staged files changed.",
+  "git.ticketMergeExcluded":
+    "The ticket merge contains excluded files. Check the checkpoint warnings.",
+  "git.ticketMergeParents": "The checkpoint does not have both original merge parents.",
   "git.mergePending": "Another Git operation is in progress.",
   "git.mergeDirty": "Commit or remove worktree changes before starting the merge.",
   "git.mergeUnresolved": template(

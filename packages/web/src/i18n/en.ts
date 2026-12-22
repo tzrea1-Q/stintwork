@@ -910,6 +910,16 @@ export const en = {
       verified: "Verified",
       pendingMerge: "Awaiting merge",
       mergeStopped: "Merge blocked",
+      resolving: "Resolving merge",
+      resolution: {
+        waiting: "Waiting for a free place to resolve this merge.",
+        running: "An agent is resolving this merge in the work item worktree.",
+        failed: "The agent could not complete the merge. Its work has been kept.",
+        abandoned: "The resolution stint stopped. Its work has been kept.",
+        unverified: "The agent finished, but the merge could not be verified.",
+      },
+      retryResolution: "Retry with agent",
+      retryResolutionFailed: "Cannot retry this merge. Check the current attempt and merge state.",
       manualMerge:
         "Resolve and commit the merge in the work item worktree. New starts and merges pause until verification passes. Stintwork checks automatically, or you can check now.",
       verifyMerge: "Verify merge now",

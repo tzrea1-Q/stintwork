@@ -13,7 +13,11 @@ export function itemSequence(
   )
     return;
   const history = stints.filter(
-    (stint) => stint.workItem === item.slug && stint.stage === item.stage && stint.ticket !== null,
+    (stint) =>
+      !stint.cause?.ticketResolution &&
+      stint.workItem === item.slug &&
+      stint.stage === item.stage &&
+      stint.ticket !== null,
   );
   const pending = outstandingMerge(history, item.slug);
   if (pending?.ticket && pending.ticketMerge?.state === "pending")

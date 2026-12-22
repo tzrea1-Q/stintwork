@@ -977,6 +977,7 @@ export function createProjectServer(
         before.stage !== stint.stage ||
         before.startedAt !== stint.startedAt ||
         before.status !== stint.status ||
+        entry?.type === "ticket_merge" ||
         before.ticketMerge?.state !== stint.ticketMerge?.state ||
         before.waiting !== stint.waiting ||
         before.turnStopped !== stint.turnStopped ||

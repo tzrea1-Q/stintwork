@@ -11,7 +11,7 @@ import {
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
 import { verifyStintWorktree } from "./stint-history.js";
-import { assertBranch, mergeTicket, verifyTicketMerge } from "@stintwork/git";
+import { assertBranch, mergeTicket, ticketMergeIndex, verifyTicketMerge } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 
@@ -136,14 +136,24 @@ export async function mergeFinishedTicket(
     try {
       const merge = conflictState(path);
       paths = merge?.unresolved ?? [];
-      if (attempted && before && merge?.mainCommit === tip)
+      if (attempted && before && merge?.mainCommit === tip) {
+        const indexDigest =
+          path && paths.length
+            ? await ticketMergeIndex(path, paths).catch(() => undefined)
+            : undefined;
         return {
           state: "blocked",
           before,
           paths,
           error: String(error),
-          conflict: { target, tip, problem: "unfinished" },
+          conflict: {
+            target,
+            tip,
+            problem: "unfinished",
+            ...(indexDigest ? { indexDigest, resolution: { state: "waiting" as const } } : {}),
+          },
         };
+      }
     } catch {
       /* Preserve the original Git error if the worktree disappeared. */
     }

@@ -15,6 +15,11 @@ afterEach(() => {
 
 test("switching requests selects the originating ticket, keeps history read-only and isolates drafts, queues and decisions", async () => {
   const { snapshot, earlier, permission, question, plan, busy } = ticketStintFixture();
+  question.cause = {
+    stage: "implement",
+    commit: "b".repeat(40),
+    ticketResolution: { stintId: "previous", tip: "a".repeat(40) },
+  };
   const calls: { path: string; body: unknown }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     if (init?.method === "POST")
@@ -33,7 +38,7 @@ test("switching requests selects the originating ticket, keeps history read-only
   const oldApproval = button("Approve");
   await user.type(input(), "First draft");
   await user.click(button("Next request"));
-  expect(button(/^Ticket 02 · Stint/)).toBeVisible();
+  expect(button(/^Ticket 02 · Resolving merge · Stint/)).toBeVisible();
   expect(await history.findByText("Earlier attempt")).toBeVisible();
   expect(history.getByText("Progress on ticket 2")).toBeVisible();
   fireEvent.click(oldApproval);

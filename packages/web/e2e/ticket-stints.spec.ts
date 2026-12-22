@@ -78,7 +78,23 @@ for (const language of ["en", "zh-CN"] as const) {
       test(`ticket conflict recovery ${language} ${width} ${scheme}`, async ({ page }, info) => {
         const t = language === "en" ? en : zhCN;
         const labels = t.conversation.sequence;
-        const { snapshot, paths, earlier, before } = ticketConflictFixture();
+        const { snapshot, paths, earlier, before, item } = ticketConflictFixture();
+        const sequence = item.sequence;
+        if (
+          sequence?.state !== "paused" ||
+          sequence.reason !== "merge-blocked" ||
+          !sequence.conflict
+        )
+          throw new Error("Missing conflict");
+        sequence.conflict.problem = "unfinished";
+        sequence.conflict.resolution = {
+          state: "failed",
+          id: "resolver-abcdef12-3456-7890-abcd-ef1234567890",
+          error: "Agent disconnected",
+        };
+        await page.route("**/api/stints/result-5/ticket-merge/retry", (route) =>
+          route.fulfill({ status: 409, json: {} }),
+        );
         await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
         await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
         await stubLanguagePreference(page, language);
@@ -94,7 +110,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(page.locator("[data-permission-panel]")).toBeInViewport();
         const next = page.getByRole("button", { name: t.conversation.nextRequest });
         for (let i = 0; i < 3; i++) await next.click();
-        await expect(page.getByText(labels.mergeProblems.missingTicket)).toBeVisible();
+        await expect(page.getByText(labels.mergeProblems.unfinished)).toBeVisible();
+        await expect(page.getByText("Agent disconnected")).toBeVisible();
         await expect(page.getByText(new RegExp(before))).toBeVisible();
         await expect(page.getByText(new RegExp(paths[0]))).toBeVisible();
         const verify = page.getByRole("button", { name: labels.verifyMerge });
@@ -105,7 +122,13 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(verify).toBeInViewport();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("conflict.png") });
+        await page.keyboard.press("Tab");
+        const retry = page.getByRole("button", { name: labels.retryResolution });
+        await expect(retry).toBeFocused();
+        await expect(retry).toBeInViewport();
         await page.keyboard.press("Enter");
+        await expect(page.getByText(labels.retryResolutionFailed)).toBeVisible();
+        await verify.press("Enter");
         await expect(page.getByText(labels.stillPaused)).toBeVisible();
         await page.getByRole("button", { name: t.conversation.previousRequest }).click();
         await expect(page.locator("[data-plan-approval]")).toBeVisible();

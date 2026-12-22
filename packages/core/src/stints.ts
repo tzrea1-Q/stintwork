@@ -220,7 +220,16 @@ const mergeProblems = [
   "unresolved",
   "unavailable",
 ] as const;
+const resolutionStates = ["running", "failed", "abandoned", "unverified"] as const;
 export type TicketConflict = {
+  indexDigest?: string;
+  resolution?:
+    | { state: "waiting" }
+    | {
+        state: (typeof resolutionStates)[number];
+        id: string;
+        error?: string;
+      };
   target: string;
   tip: string;
   problem: (typeof mergeProblems)[number];
@@ -232,7 +241,16 @@ export function isTicketConflict(value: unknown): value is TicketConflict {
     typeof conflict.tip === "string" &&
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(conflict.tip) &&
     !!conflict.problem &&
-    mergeProblems.includes(conflict.problem)
+    mergeProblems.includes(conflict.problem) &&
+    (conflict.indexDigest === undefined ||
+      (typeof conflict.indexDigest === "string" && /^[a-f0-9]{64}$/.test(conflict.indexDigest))) &&
+    (conflict.resolution === undefined ||
+      conflict.resolution?.state === "waiting" ||
+      (!!conflict.resolution &&
+        resolutionStates.includes(conflict.resolution.state) &&
+        typeof conflict.resolution.id === "string" &&
+        !!conflict.resolution.id &&
+        (conflict.resolution.error === undefined || typeof conflict.resolution.error === "string")))
   );
 }
 
@@ -263,6 +281,7 @@ export type Stint = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    ticketResolution?: { stintId: string; tip: string };
     mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
     reReview?: { fixStintId: string };
@@ -571,10 +590,25 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       return stint;
     if (prior.state === "blocked") {
       if (!prior.conflict || prior.before !== result.before) return stint;
-      if (result.state === "blocked")
-        return result.conflict
-          ? { ...stint, ticketMerge: { ...prior, conflict: result.conflict } }
-          : stint;
+      if (result.state === "blocked") {
+        if (!result.conflict || result.conflict.indexDigest !== prior.conflict.indexDigest)
+          return stint;
+        // Replaying an earlier pause cannot restore an automatic attempt or
+        // displace the current writer. A retry always has a new stint ID.
+        const previous = prior.conflict.resolution;
+        const next = result.conflict.resolution;
+        if (
+          previous &&
+          previous.state !== "waiting" &&
+          (!next ||
+            next.state === "waiting" ||
+            (next.id !== previous.id &&
+              (previous.state === "running" || next.state !== "running")) ||
+            (next.id === previous.id && previous.state !== "running" && next.state === "running"))
+        )
+          return stint;
+        return { ...stint, ticketMerge: { ...prior, conflict: result.conflict } };
+      }
     }
     return { ...stint, ticketMerge: result };
   }
@@ -990,6 +1024,17 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     );
   if (entry.type !== "started" || !entry.stint || typeof entry.stint !== "object") return false;
   const stint = entry.stint as Record<string, unknown>;
+  const resolution = (stint.cause as Stint["cause"])?.ticketResolution;
+  if (
+    resolution !== undefined &&
+    (!resolution ||
+      !stint.ticket ||
+      typeof resolution.stintId !== "string" ||
+      !resolution.stintId ||
+      typeof resolution.tip !== "string" ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolution.tip))
+  )
+    return false;
   const worktree = stint.worktree as Record<string, unknown> | undefined;
   const brief = stint.brief as Record<string, unknown> | undefined;
   return (

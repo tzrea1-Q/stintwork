@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { type AgentRegistry, findingsFormat, refreshAgentAvailability } from "@stintwork/agents";
 import {
   briefAvailability,
+  languageInstruction,
+  stageCloseInstruction,
   compileBrief,
   coreText,
   coreTextWire,
@@ -140,6 +142,7 @@ export async function prepareStintBrief(
       }
     | { reviewStintId: string; findingIds: string[] },
   stintId?: string,
+  resolutionSource?: string,
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -248,11 +251,66 @@ export async function prepareStintBrief(
     return { reason: coreText({ code: "server.workItemNotFound" }), status: 404 as const };
   const ticket =
     number === null ? null : workItem.tickets.find((candidate) => candidate.number === number);
-  if (ticket === undefined)
-    return { reason: coreText({ code: "server.ticketNotFound" }), status: 404 as const };
+
   const stage = snapshot.workflows[workItem.workflow]?.stages.find(
     (candidate) => candidate.id === workItem.stage,
   );
+  if (resolutionSource) {
+    const source = workItem.stints.find((s) => s.id === resolutionSource);
+    const merge = source?.ticketMerge;
+    const path = project.worktreePaths.get(slug);
+    if (
+      !path ||
+      !stage ||
+      stage.column !== "implement" ||
+      remote ||
+      workItem.github ||
+      workItem.merged ||
+      !number ||
+      source?.ticket !== number ||
+      !source.worktree ||
+      source.stage !== stage.id ||
+      merge?.state !== "blocked" ||
+      !merge.before ||
+      merge.conflict?.resolution?.state !== "running" ||
+      merge.conflict.resolution.id !== stintId ||
+      !chosenAgent ||
+      !chosenLevel
+    )
+      return { reason: coreText({ code: "brief.retryChanged" }), status: 409 as const };
+    const language = readProjectLanguage(root) ?? "en";
+    const registered = registry.get(chosenAgent);
+    return {
+      stage,
+      workItem,
+      ticket: null,
+      workflows: snapshot.workflows,
+      brief: {
+        language,
+        questions: true,
+        permissionLevel: chosenLevel,
+        agent: chosenAgent,
+        warnings: registered ? permissionPolicy(registered, chosenLevel).warnings : [],
+        skill: null,
+        pointers: [],
+        lastHandoff: null,
+        changedPaths: merge.paths,
+        prompt: [
+          `Resolve only the open merge for ticket ${String(number).padStart(2, "0")} in ${path}.`,
+          `Work item: ${merge.conflict.target} at ${merge.before}`,
+          `Ticket: ${source.worktree.branch} at ${merge.conflict.tip}`,
+          "Conflicted paths:",
+          ...merge.paths.map((p) => `- ${JSON.stringify(p)}`),
+          "Preserve both sides’ intent and any partial resolution. Edit only the conflicted paths. Remove conflict markers and run focused checks. Do not commit, abort, restart, stash or push. Stintwork will checkpoint the merge.",
+          "Ask the developer with your structured question tool when unsure. Report any remaining decisions under Unresolved in the handoff.",
+          stageCloseInstruction,
+          languageInstruction(language),
+        ].join("\n"),
+      },
+    };
+  }
+  if (ticket === undefined)
+    return { reason: coreText({ code: "server.ticketNotFound" }), status: 404 as const };
   const implementation =
     stage?.column === "implement" ||
     (workItem.workflow === undefined &&
@@ -381,7 +439,10 @@ export async function prepareStintBrief(
     : undefined;
   // An unsuccessful launch must not displace the last attempt that did work.
   const retry =
-    ended.find((stint) => stint.ticket === number && stint.stage === stage.id) ?? paused;
+    ended.find(
+      (stint) =>
+        !stint.cause?.ticketResolution && stint.ticket === number && stint.stage === stage.id,
+    ) ?? paused;
   const progress =
     paused && retry && !retry.handoff
       ? readStint(files, retry.id)

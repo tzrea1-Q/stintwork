@@ -388,6 +388,8 @@ export function NeedsYouQueue({
                       {"stint" in request && request.stint.ticket !== null && (
                         <p data-queue-metadata>
                           {t.stints.briefTicket(request.stint.ticket, !!workItem.github)} ·{" "}
+                          {request.stint.cause?.ticketResolution &&
+                            `${t.conversation.sequence.resolving} · `}
                           {t.conversation.closeStage.stintLabel(request.stint.id)}
                         </p>
                       )}

@@ -3,6 +3,7 @@
 import { pausedTickets, sequenceStatus } from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { eventError } from "../../i18n/language";
 import { Button } from "../../ui/Button";
 import { RetryTicket } from "../TicketProgress";
 import { ComposerBanner } from "../ComposerBanner";
@@ -21,7 +22,9 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
   const choice = useTicketScope(unavailable ? [] : (item.tickets ?? []));
-  const [error, setError] = useState<"changed" | "resumeFailed" | "verifyFailed" | "stillPaused">();
+  const [error, setError] = useState<
+    "changed" | "resumeFailed" | "verifyFailed" | "retryResolutionFailed" | "stillPaused"
+  >();
   const sequence = item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
@@ -50,22 +53,29 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const merging = sequence.state === "paused" && sequence.reason === "awaiting-merge";
   const blocked = sequence.state === "paused" && sequence.reason === "merge-blocked";
   const message = sequenceMessage(sequence, labels);
-  async function verify(stintId: string) {
+  const attempt = blocked ? sequence.conflict?.resolution : undefined;
+  const resolving = attempt?.state === "waiting" || attempt?.state === "running";
+  const resolver =
+    attempt && attempt.state !== "waiting"
+      ? item.stints.find((s) => s.id === attempt.id)
+      : undefined;
+  async function verify(stintId: string, resolutionId?: string) {
+    const failure = resolutionId ? "retryResolutionFailed" : "verifyFailed";
     setBusy(true);
     setError(undefined);
     try {
       const response = await fetch(
-        `/api/stints/${encodeURIComponent(stintId)}/ticket-merge/verify`,
+        `/api/stints/${encodeURIComponent(stintId)}/ticket-merge/${resolutionId ? "retry" : "verify"}`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: "{}",
+          body: JSON.stringify({ resolutionId }),
         },
       );
-      if (!response.ok) setError("verifyFailed");
-      else if (!(await response.json()).verified) setError("stillPaused");
+      if (!response.ok) setError(failure);
+      else if (!resolutionId && !(await response.json()).verified) setError("stillPaused");
     } catch {
-      setError("verifyFailed");
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -121,8 +131,27 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
           </span>
           {blocked && sequence.conflict && (
             <div className="grid min-w-0 max-w-full gap-2 wrap-anywhere">
-              <p>{labels.mergeProblems[sequence.conflict.problem]}</p>
-              <p className="text-muted-foreground">{labels.manualMerge}</p>
+              {attempt && (
+                <p>
+                  {labels.resolution[attempt.state]}{" "}
+                  {attempt.state !== "waiting" && t.conversation.closeStage.stintLabel(attempt.id)}
+                </p>
+              )}
+              {attempt && attempt.state !== "waiting" && attempt.error && (
+                <p>
+                  {eventError(
+                    resolver?.errorMessage ?? resolver?.handoffErrorMessage,
+                    attempt.error,
+                    t,
+                  )}
+                </p>
+              )}
+              {!resolving && (
+                <>
+                  <p>{labels.mergeProblems[sequence.conflict.problem]}</p>
+                  <p className="text-muted-foreground">{labels.manualMerge}</p>
+                </>
+              )}
               <div className="grid gap-1 font-mono text-xs">
                 <span>{item.worktreePath}</span>
                 <span>
@@ -133,15 +162,30 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
                 </span>
               </div>
               <span className="whitespace-pre-wrap">{sequence.paths.join("\n")}</span>
-              <Button
-                variant="outline"
-                size="sm"
-                className="justify-self-start"
-                disabled={busy}
-                onClick={() => sequence.conflict && void verify(sequence.conflict.stintId)}
-              >
-                {labels.verifyMerge}
-              </Button>
+              {!resolving && (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => sequence.conflict && void verify(sequence.conflict.stintId)}
+                  >
+                    {labels.verifyMerge}
+                  </Button>
+                  {attempt && sequence.conflict.problem === "unfinished" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        sequence.conflict && void verify(sequence.conflict.stintId, attempt.id)
+                      }
+                    >
+                      {labels.retryResolution}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {blocked && !sequence.conflict && (

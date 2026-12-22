@@ -1177,7 +1177,7 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
     tip: "b".repeat(40),
     problem: "unfinished" as const,
   };
-  const paused: StintLogEntry = {
+  const paused = {
     ...blocked,
     result: {
       state: "blocked",
@@ -1186,8 +1186,20 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
       error: "conflict",
       conflict,
     },
-  };
+  } satisfies StintLogEntry;
   expect(isStintLogEntry(paused)).toBe(true);
+  const attempt = (state: "running" | "failed", id: string) => ({
+    ...paused,
+    result: { ...paused.result, conflict: { ...conflict, resolution: { state, id } } },
+  });
+  const resolving = attempt("running", "resolution");
+  const failed = attempt("failed", "resolution");
+  const retry = attempt("running", "retry");
+  expect(isStintLogEntry(resolving)).toBe(true);
+  expect(isStintLogEntry(attempt("running", ""))).toBe(false);
+  const history = [started, ended, paused, resolving, failed];
+  expect(foldStintLog([...history, paused, resolving])?.ticketMerge).toEqual(failed.result);
+  expect(foldStintLog([...history, retry, failed])?.ticketMerge).toEqual(retry.result);
   expect(
     isStintLogEntry({
       ...paused,
