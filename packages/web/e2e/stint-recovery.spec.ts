@@ -419,9 +419,10 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await page.locator('.board-scroll [data-work-item="recovery"]').click();
     const drawer = page.locator(".work-item-drawer");
-    const more = drawer.getByRole("button", { name: t.stints.moreActions });
-    await more.click();
-    await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
+    const reviewTrigger = drawer
+      .locator(".drawer-header")
+      .getByRole("button", { name: t.stints.openReview, exact: true });
+    await reviewTrigger.click();
     const review = page.locator(".review-overlay");
     await expect(review.getByText(t.review.checks.noEvidence, { exact: true })).toBeVisible();
     await expect(
@@ -445,7 +446,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await capture(page, info, "review-conflicting-actions", ".review-overlay");
     await page.keyboard.press("Escape");
     await expect(review).not.toBeVisible();
-    await expect(more).toBeFocused();
+    await expect(reviewTrigger).toBeFocused();
   });
 
   test(`recovery Stop ${language}`, async ({ page }, info) => {

@@ -155,7 +155,7 @@ export function Footer({
       {(activeTab !== "overview" || item.merged) && gateAction.error && (
         <p role="alert">{gateAction.error}</p>
       )}
-      {item.worktreePath && (
+      {!conversation && item.worktreePath && (
         <Button
           variant={reviewPrimary && !item.conflictMerge ? "primary" : "secondary"}
           size="sm"
@@ -238,6 +238,11 @@ export function Footer({
         )}
         {!startCard &&
           !nextWorking &&
+          ((stageAction && item.sequence?.state !== "paused") ||
+            (nextTicket && !item.conflictMerge && !restart && item.sequence?.state !== "paused") ||
+            (!conversation && !!approvePrimary && !!stage && !item.conflictMerge) ||
+            !!message ||
+            (!conversation && !!item.worktreePath)) &&
           ((requestsPending && !item.activeStint) ||
             ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
             <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>

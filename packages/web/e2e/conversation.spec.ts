@@ -141,7 +141,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({ path: info.outputPath("conversation-history.png") });
         await expect(
           main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await main.getByRole("button", { name: t.conversation.details }).click();
         await expect(main.getByRole("tab", { name: t.detailTabs.overview })).toBeVisible();
         await assertLayout(page);
@@ -226,7 +226,7 @@ test("review, checks and ship remain reachable", async ({ page }) => {
   );
   await page.goto(`/?view=pipeline&item=${item.slug}`);
   const main = page.getByRole("main", { name: item.title });
-  await main.getByRole("button", { name: en.stints.openReview }).click();
+  await main.locator(".drawer-header").getByRole("button", { name: en.stints.openReview }).click();
   await expect(page.getByRole("region", { name: en.review.diff.checks })).toBeVisible();
   await page.getByRole("button", { name: en.review.diff.close }).click();
   await main.getByRole("button", { name: en.conversation.details }).click();

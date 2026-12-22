@@ -73,7 +73,18 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(round.getByText("First malformed reply")).toBeVisible();
         await expect(round.getByText("Second malformed reply")).toBeVisible();
         await page.keyboard.press("Space");
-        await page.getByRole("button", { name: t.stints.openReview, exact: true }).click();
+        if (width < 640) {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.moreActions })
+            .click();
+          await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
+        } else {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.openReview, exact: true })
+            .click();
+        }
         const dialog = page.getByRole("dialog");
         if (width < 768) await dialog.getByRole("button", { name: t.review.diff.findings }).click();
         await expect(dialog.getByRole("alert")).toContainText(
