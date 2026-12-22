@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Stint, TicketRetention } from "@stintwork/core";
+import { ticketBranchPrefix, type Stint, type TicketRetention } from "@stintwork/core";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises";
@@ -23,7 +23,7 @@ export function ticketWorktree(itemPath: string, slug: string, ticket: number, i
   const name = `${String(ticket).padStart(2, "0")}-${id}`;
   return {
     path: join(dirname(itemPath), `.ticket-${name}`),
-    branch: `stintwork-tickets/${slug}/${name}`,
+    branch: `${ticketBranchPrefix(slug)}${name}`,
   };
 }
 
@@ -76,11 +76,21 @@ export async function createTicketWorktree(item: Worktree, ticket: Worktree, val
   return base;
 }
 
+export class TicketMergeError extends Error {
+  constructor(
+    readonly problem: NonNullable<Awaited<ReturnType<typeof verifyTicketMerge>>["problem"]>,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function mergeTicket(item: Worktree, ticket: Worktree, tip: string, before: string) {
   const git = gitAt(item.path);
   await assertBranch(ticket.path, ticket.branch, tip);
   await assertBranch(item.path, item.branch, before);
-  if (await git(["status", "--porcelain"])) throw new Error(`Uncommitted changes in ${item.path}`);
+  if (await git(["status", "--porcelain"]))
+    throw new TicketMergeError("dirty", `Uncommitted changes in ${item.path}`);
   // Pin the checkpoint even if another writer moves the ticket ref.
   await withGitIdentity(git, [
     "merge",
@@ -93,8 +103,11 @@ export async function mergeTicket(item: Worktree, ticket: Worktree, tip: string,
     tip,
   ]);
   const result = await verifyTicketMerge(item, before, tip);
-  if ("problem" in result)
-    throw new Error(`Cannot verify merge in ${item.path}: ${result.problem}`);
+  if (result.problem)
+    throw new TicketMergeError(
+      result.problem,
+      `Cannot verify merge in ${item.path}: ${result.problem}`,
+    );
   return result.commit;
 }
 

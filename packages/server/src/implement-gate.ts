@@ -7,6 +7,7 @@ import {
   type GateWorkItem,
   type Stint,
   type WorkflowDefinitions,
+  isTicketWorktree,
 } from "@stintwork/core";
 import { conflictState } from "./conflict-state.js";
 
@@ -47,7 +48,7 @@ export function readImplementGate(
 
     // Tickets resolved before this visit need no new stint. A status edit
     // during a limited authorization must not stand in for a missing merge.
-    const first = history.find((s) => s.worktree?.branch.startsWith("stintwork-tickets/"));
+    const first = history.find((s) => isTicketWorktree(s.worktree));
     const base = stints.find((s) => s.id === first?.id)?.baseCommit;
     if (!base || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) return;
     const prefix = `.scratch/${item.slug}/issues/`;

@@ -392,7 +392,10 @@ export function RequestArea({
       }
     }
   }
-  const recovery = requests.find((request) => request.kind === "recovery");
+  const recovery =
+    current?.kind === "recovery"
+      ? current
+      : requests.find((request) => request.kind === "recovery");
   const ship = requests.find((request) => request.kind === "ship");
   const starting = item.nextStart?.state === "ready" || item.nextStart?.state === "starting";
   const sequenceReply =
@@ -544,7 +547,7 @@ export function RequestArea({
                 state={state}
               />
             ) : (
-              <SequenceBanner state={state} />
+              <SequenceBanner state={state} failedTicket={recovery.failedTicket} />
             )}
           </div>
         )}

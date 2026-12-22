@@ -6,7 +6,7 @@ import { ToggleGroup, ToggleGroupItem } from "../../ui/ToggleGroup";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/Select";
 import { ticketOrder } from "./ticket-order";
 import type { DrawerState } from "../useDrawerState";
-import type { Ticket, TicketScope } from "@stintwork/core";
+import { ticketsForSelection, type Ticket, type TicketScope } from "@stintwork/core";
 import type { Catalog } from "../../i18n/en";
 
 export const ticketNumber = (number: number) => String(number).padStart(2, "0");
@@ -44,7 +44,7 @@ export function RecordedTicketScope({ state: { item, t } }: { state: DrawerState
         : labels.all;
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
-  const remaining = item.tickets
+  const remaining = ticketsForSelection(item)
     .filter(
       (entry) =>
         !entry.resolved ||

@@ -17,6 +17,7 @@ export type SequenceStatus =
       branch: string;
       target: string;
       conflict?: TicketConflict & { before: string; stintId: string };
+      verification?: TicketConflict & { before: string; stintId: string };
       paths: string[];
       error: string;
     }

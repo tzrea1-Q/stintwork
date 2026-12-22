@@ -56,7 +56,7 @@ export function ticketConflictRecovery(options: {
       id,
       setTimeout(() => {
         timers.delete(id);
-        void verify(id).catch(options.warn);
+        void verify(id, undefined, "watch").catch(options.warn);
       }, delay).unref(),
     );
   }
@@ -81,7 +81,11 @@ export function ticketConflictRecovery(options: {
     if (result.state === "verified") {
       waitingForPlace.delete(stint.workItem);
       options.fill(stint.workItem);
-    } else if (result.conflict && result.conflict.resolution?.state !== "running")
+    } else if (
+      result.conflict &&
+      result.conflict.problem !== "confirmation" &&
+      result.conflict.resolution?.state !== "running"
+    )
       watch(stint.id, result.conflict.resolution?.state === "waiting" ? 0 : 2000);
   }
 
@@ -117,7 +121,14 @@ export function ticketConflictRecovery(options: {
 
   // A peer's in-memory queue entry may have run while the conflict was open.
   // Re-read the oldest uncredited result after every write, under the same Git writer.
-  async function resume(slug: string, id: string, retry?: string, restarting = false) {
+  async function resume(
+    slug: string,
+    id: string,
+    trigger: "restart" | "watch" | "developer",
+    retry?: string,
+  ) {
+    const restarting = trigger === "restart";
+    const explicit = trigger === "developer";
     // Completions received during verification still have their own queued callbacks.
     let waiting: Set<string> | undefined;
     while (!closing) {
@@ -138,12 +149,31 @@ export function ticketConflictRecovery(options: {
         break;
       const path = project.worktreePaths.get(slug);
       const prior = next.ticketMerge;
-      if (!waiting && restarting && prior?.state === "pending")
-        waiting = new Set(
+      const pendingIds = () =>
+        new Set(
           indexed.stints
             .filter((s) => s.workItem === slug && s.ticketMerge?.state === "pending")
             .map((s) => s.id),
         );
+      if (!waiting && restarting && prior?.state === "pending") waiting = pendingIds();
+      if (!waiting && prior?.state === "blocked" && !prior.conflict) {
+        // A stopped merge has no resolver. Only a developer request can credit a
+        // manual landing, against the original checkpoint and work item history.
+        if (!explicit || next.id !== id) break;
+        const before = prior.before ?? next.baseCommit;
+        const result = await checkTicketConflict(path, slug, next.ticket, before, {
+          target: `stintwork/${slug}`,
+          tip: next.checkpointCommit,
+        });
+        if ("problem" in result) {
+          if (prior.problem !== result.problem)
+            record(next, { ...prior, before, problem: result.problem });
+          break;
+        }
+        record(next, await verifiedTicketMerge(options.root, next, before, result.commit));
+        waiting = pendingIds();
+        continue;
+      }
       if (!waiting) {
         if (
           next.id !== id ||
@@ -152,6 +182,7 @@ export function ticketConflictRecovery(options: {
           prior.conflict?.tip !== next.checkpointCommit
         )
           break;
+        if (!explicit && prior.conflict.problem === "confirmation") break;
         const attempt = prior.conflict.resolution;
         let resolution: TicketConflict["resolution"] = attempt;
         if (attempt?.state === "running") {
@@ -222,19 +253,19 @@ export function ticketConflictRecovery(options: {
           else watch(id);
           break;
         }
-        if (attempt?.state === "running" && resolution?.state !== "unverified") {
-          // A failed agent may have committed independently. Require explicit verification.
-          record(next, { ...prior, conflict: { ...prior.conflict, resolution } });
-          clearTimeout(timers.get(id));
-          timers.delete(id);
+        if (
+          (attempt?.state === "running" || restarting) &&
+          (resolution?.state === "failed" || resolution?.state === "abandoned")
+        ) {
+          // A failed agent may have committed independently. Keep this pause across restarts.
+          record(next, {
+            ...prior,
+            conflict: { ...prior.conflict, problem: "confirmation", resolution },
+          });
           break;
         }
         record(next, await verifiedTicketMerge(options.root, next, prior.before, result.commit));
-        waiting = new Set(
-          indexed.stints
-            .filter((s) => s.workItem === slug && s.ticketMerge?.state === "pending")
-            .map((s) => s.id),
-        );
+        waiting = pendingIds();
       } else {
         if (!waiting.delete(next.id) || prior?.state !== "pending" || next.status !== "finished")
           break;
@@ -289,19 +320,17 @@ export function ticketConflictRecovery(options: {
     return waiting !== undefined;
   }
 
-  async function verify(id: string, retry?: string): Promise<boolean | undefined> {
+  async function verify(
+    id: string,
+    retry?: string,
+    trigger: "watch" | "developer" = "developer",
+  ): Promise<boolean | undefined> {
     const pending = checks.get(id);
     if (pending) return retry ? pending.then(() => verify(id, retry)) : pending;
     const stint = readStint(options.files, id);
-    if (
-      closing ||
-      !stint?.ticket ||
-      !stint.endedAt ||
-      stint.ticketMerge?.state !== "blocked" ||
-      !stint.ticketMerge.conflict
-    )
+    if (closing || !stint?.ticket || !stint.endedAt || stint.ticketMerge?.state !== "blocked")
       return;
-    const attempt = stint.ticketMerge.conflict.resolution;
+    const attempt = stint.ticketMerge.conflict?.resolution;
     if (
       retry &&
       (!attempt ||
@@ -321,7 +350,7 @@ export function ticketConflictRecovery(options: {
           endedAt,
           ticket,
           merge: async () => {
-            verified = await resume(slug, id, retry);
+            verified = await resume(slug, id, trigger, retry);
           },
         });
         return verified;
@@ -349,7 +378,7 @@ export function ticketConflictRecovery(options: {
         endedAt,
         ticket,
         merge: async () => {
-          await resume(workItem, id, undefined, true);
+          await resume(workItem, id, "restart");
         },
       });
     },

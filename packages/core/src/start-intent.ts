@@ -40,6 +40,7 @@ export type StartIntent = {
   findingIds?: string[];
   ticket?: number;
   scope?: TicketScope;
+  resolvedBeforeImplement?: number[];
   agent: string;
   settings: {
     permissionLevel: PermissionLevel;

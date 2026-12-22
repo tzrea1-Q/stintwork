@@ -502,13 +502,48 @@ test.each(["hand-started", "restart"])(
           { timeout: 10000 },
         )
         .toBe("finished");
+      const snapshot = async () =>
+        ((await (await project.app.request("/api/project")).json()) as ProjectSnapshot)
+          .workItems[0];
       await expect
         .poll(
           async () =>
-            (await (await project.app.request("/api/work-items/first/close-stage")).json())
-              .canClose,
+            (await snapshot()).stints.find((s) => s.id === next.stintId)?.ticketMerge?.state,
         )
-        .toBe(true);
+        .toBe("verified");
+      const canClose = async () =>
+        (await (await project.app.request("/api/work-items/first/close-stage")).json()).canClose;
+      // Ticket 02's edit to the deferred ticket is not a result for 03.
+      expect(await canClose()).toBe(false);
+      const itemTree = (await snapshot()).worktreePath;
+      if (!itemTree) throw new Error("Missing work item worktree");
+      const third = ".scratch/first/issues/03-deferred.md";
+      await writeFile(
+        join(itemTree, third),
+        "# Third\nStatus: ready-for-agent\nBlocked by: none\n",
+      );
+      git("-C", itemTree, "commit", "-qam", "Authorize remaining work");
+      const post = (url: string, body: unknown) =>
+        project.app.request(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const start = await post("/api/work-items/first/sequence/resume", {
+        scope: { kind: "ticket", ticket: 3 },
+      });
+      expect(start.status, await start.text()).toBe(202);
+      await expect.poll(async () => (await snapshot()).activeStint?.waiting).toBe(true);
+      const last = (await snapshot()).activeStint;
+      if (last?.ticket !== 3) throw new Error("Expected a separate stint for ticket 03");
+      await writeFile(
+        join(last.worktree.path, third),
+        "# Third\nStatus: resolved\nBlocked by: none\n",
+      );
+      expect(
+        (await post(`/api/stints/${last.id}/replies`, { id: "resolve", text: "Continue" })).status,
+      ).toBe(202);
+      await expect.poll(canClose).toBe(true);
     } finally {
       await server?.stop();
       await rm(root, { recursive: true, force: true });

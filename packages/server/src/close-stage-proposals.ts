@@ -10,8 +10,13 @@ import {
   type GateWorkItem,
   type Stint,
   type WorkflowDefinitions,
+  isTicketWorktree,
 } from "@stintwork/core";
 import { checkpointFileDiff } from "@stintwork/git";
+
+export function memoryBase(stint: Stint) {
+  return stint.memoryBaseCommit ?? stint.baseCommit;
+}
 
 type Content = { mode: string; bytes: Buffer } | null;
 export type CloseStageProposal = {
@@ -75,28 +80,28 @@ export function gateClosingSet(
   const full = selected
     .map(({ id }) => stints.find((stint) => stint.id === id))
     .filter((stint): stint is Stint => !!stint);
+  const bases = new Map(full.map((stint) => [stint.id, memoryBase(stint)]));
   const allProposals = worktree
     ? full.flatMap((stint) => {
         if (stint.status !== "running" && !stint.checkpointCommit) return [];
         // A live ticket edits a different worktree. Only its checkpoint is gate evidence.
-        if (stint.status === "running" && stint.worktree.branch.startsWith("stintwork-tickets/"))
-          return [];
+        if (stint.status === "running" && isTicketWorktree(stint.worktree)) return [];
         return closeStageProposals(
           worktree,
-          stint.baseCommit,
+          memoryBase(stint),
           stint.status === "running" ? undefined : (stint.checkpointCommit ?? undefined),
         ).map((proposal) => ({
           ...proposal,
           stintId: stint.id,
           diff: stint.checkpointCommit
-            ? checkpointFileDiff(worktree, stint.baseCommit, stint.checkpointCommit, proposal.path)
+            ? checkpointFileDiff(worktree, memoryBase(stint), stint.checkpointCommit, proposal.path)
             : git(worktree, [
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
                 "--no-renames",
-                stint.baseCommit,
+                memoryBase(stint),
                 "--",
                 proposal.path,
               ]).toString(),
@@ -117,7 +122,7 @@ export function gateClosingSet(
       review && worktree && first
         ? {
             rejectionChangesContent:
-              hash(committed(worktree, first.baseCommit, path)) !== hash(current(worktree, path)),
+              hash(committed(worktree, memoryBase(first), path)) !== hash(current(worktree, path)),
           }
         : {};
     if (entries.length === 1 || !worktree || !first)
@@ -133,7 +138,7 @@ export function gateClosingSet(
           JSON.stringify({
             entries: entries.map(({ stintId, hash: proposalHash, before, after }) => ({
               stintId,
-              baseCommit: full.find((stint) => stint.id === stintId)?.baseCommit,
+              baseCommit: bases.get(stintId),
               hash: proposalHash,
               before,
               after,
@@ -194,7 +199,7 @@ export function memoryGroupConflict(
     for (const [index, stint] of members.entries()) {
       execFileSync(
         "git",
-        ["merge-base", "--is-ancestor", stint.baseCommit, stint.checkpointCommit as string],
+        ["merge-base", "--is-ancestor", memoryBase(stint), stint.checkpointCommit as string],
         { cwd: worktree, stdio: "ignore" },
       );
       execFileSync(
@@ -203,7 +208,7 @@ export function memoryGroupConflict(
           "merge-base",
           "--is-ancestor",
           stint.checkpointCommit as string,
-          members[index + 1]?.baseCommit ?? "HEAD",
+          members[index + 1] ? memoryBase(members[index + 1]) : "HEAD",
         ],
         { cwd: worktree, stdio: "ignore" },
       );
@@ -211,7 +216,7 @@ export function memoryGroupConflict(
         "rev-list",
         "--first-parent",
         "--full-history",
-        `${stint.baseCommit}..${stint.checkpointCommit}`,
+        `${memoryBase(stint)}..${stint.checkpointCommit}`,
         "--",
         group.path,
       ])
@@ -224,7 +229,7 @@ export function memoryGroupConflict(
       "rev-list",
       "--first-parent",
       "--full-history",
-      `${members[0].baseCommit}..HEAD`,
+      `${memoryBase(members[0])}..HEAD`,
       "--",
       group.path,
     ])

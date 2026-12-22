@@ -178,6 +178,9 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     (value.ticket !== undefined &&
       (!Number.isSafeInteger(value.ticket) || (value.ticket as number) < 1)) ||
     (value.scope !== undefined && !isTicketScope(value.scope)) ||
+    (value.resolvedBeforeImplement !== undefined &&
+      (!Array.isArray(value.resolvedBeforeImplement) ||
+        !value.resolvedBeforeImplement.every(Number.isSafeInteger))) ||
     !string(value.agent) ||
     !record(value.settings) ||
     !isPermissionLevel(value.settings.permissionLevel) ||

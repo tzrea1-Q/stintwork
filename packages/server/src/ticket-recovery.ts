@@ -9,6 +9,7 @@ import {
   type Stint,
   ticketAttempts,
   ticketStintLimit,
+  isTicketWorktree,
 } from "@stintwork/core";
 import { assertBranch, ticketWorktree } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
@@ -189,7 +190,7 @@ export async function inspectTicketRound(
           (head !== stint.baseCommit || conflictState(path)?.mainCommit !== conflict?.tip))
       )
         throw new Error(`Cannot verify the open merge for resolution stint ${stint.id}`);
-    } else if (!stint.worktree.branch.startsWith("stintwork-tickets/") || conflictState(tree))
+    } else if (!isTicketWorktree(stint.worktree) || conflictState(tree))
       throw new Error(`Cannot verify isolated ticket worktree ${tree}`);
   }
   for (const [number, stint] of attempts) {

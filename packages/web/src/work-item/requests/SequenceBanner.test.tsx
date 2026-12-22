@@ -272,6 +272,34 @@ test("when only a failed ticket is eligible, retry keeps the existing authorizat
   });
 });
 
+test.each([en, zhCN])(
+  "blocked merges explain the problem and keep raw output in details",
+  async (t) => {
+    const { item } = ticketConflictFixture();
+    const sequence = item.sequence;
+    if (sequence?.state !== "paused" || sequence.reason !== "merge-blocked" || !sequence.conflict)
+      throw new Error("Missing merge");
+    sequence.verification = { ...sequence.conflict, problem: "dirty" };
+    delete sequence.conflict;
+    sequence.paths = [];
+    sequence.error = "Error: Uncommitted changes in /item";
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response('{"verified":true}'));
+    render(<SequenceBanner state={{ item, t } as unknown as DrawerState} />);
+    const labels = t.conversation.sequence;
+    expect(screen.getByText(labels.mergeProblems.dirty)).toBeVisible();
+    expect(screen.getByText(sequence.error)).not.toBeVisible();
+    await userEvent.click(screen.getByText(labels.mergeDetails));
+    expect(screen.getByText(sequence.error)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: labels.verifyMerge }));
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/stints/result-5/ticket-merge/verify",
+      expect.objectContaining({ body: "{}" }),
+    );
+  },
+);
+
 test("manual verification targets the conflicted stint and never changes scope", async () => {
   const { item, paths, branch, before, conflict } = ticketConflictFixture();
   const fetcher = vi

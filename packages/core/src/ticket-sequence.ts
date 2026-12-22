@@ -1,9 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ProjectSnapshot } from "./project.js";
 import type { Ticket } from "./work-items.js";
 import type { StintSummary } from "./stints.js";
 import type { TicketScope } from "./start-intent.js";
 
 export const ticketStintLimit = 5;
+
+export function ticketBranchPrefix(slug?: string) {
+  return `stintwork-tickets/${slug ? `${slug}/` : ""}`;
+}
+
+// Classification only. Git writes still require an exact branch, path and owner.
+export function isTicketWorktree(tree: StintSummary["worktree"], slug?: string) {
+  return !!tree?.branch.startsWith(ticketBranchPrefix(slug));
+}
+
+type SelectionItem = Pick<
+  ProjectSnapshot["workItems"][number],
+  "github" | "stage" | "stints" | "tickets" | "stages" | "nextStart"
+>;
+
+function visit(item: SelectionItem, stage: string) {
+  const reopened = item.stages?.[stage]?.reopened;
+  const since =
+    reopened && typeof reopened === "object" && "at" in reopened && typeof reopened.at === "string"
+      ? Date.parse(reopened.at)
+      : 0;
+  return (item.stints ?? []).filter(
+    (s) => s.stage === stage && (!since || Date.parse(s.startedAt) > since),
+  );
+}
+
+// Capture once, before asynchronous launch. Later scopes cannot turn status edits
+// into evidence. The first stint keeps this record after the intent is replaced.
+export function ticketBaseline(item: SelectionItem, stage: string) {
+  if (item.github || ticketAttempts(visit(item, stage), stage).size) return {};
+  const initial =
+    item.nextStart?.targetStage === stage ? item.nextStart.resolvedBeforeImplement : undefined;
+  return {
+    resolvedBeforeImplement: initial ?? item.tickets.filter((t) => t.resolved).map((t) => t.number),
+  };
+}
+
+// Only tickets resolved before this Implement visit can count without a merge.
+// Keep the original Markdown rows intact for the tracker view.
+export function ticketsForSelection(item: SelectionItem, stage = item.stage) {
+  if (item.github || !stage) return item.tickets;
+  const history = visit(item, stage);
+  const attempts = ticketAttempts(history, stage);
+  const initial =
+    history.reverse().find((s) => s.resolvedBeforeImplement)?.resolvedBeforeImplement ??
+    (item.nextStart?.targetStage === stage ? item.nextStart.resolvedBeforeImplement : undefined);
+  return item.tickets.map((ticket) => {
+    if (!ticket.resolved) return ticket;
+    const attempt = attempts.get(ticket.number);
+    const verified = attempt
+      ? attempt.ticketMerge?.state === "verified"
+      : initial
+        ? initial.includes(ticket.number)
+        : !attempts.size;
+    return verified ? ticket : { ...ticket, resolved: false };
+  });
+}
 
 export type TicketSelection =
   | { kind: "ready"; ticket: number }
@@ -31,8 +89,7 @@ export function ticketAttempts(
       stint.stage === stage &&
       stint.ticket !== null &&
       inScope(stint.ticket, scope) &&
-      (stint.status === "preparation-failed" ||
-        stint.worktree?.branch.startsWith("stintwork-tickets/")) &&
+      (stint.status === "preparation-failed" || isTicketWorktree(stint.worktree)) &&
       !attempts.has(stint.ticket)
     )
       attempts.set(stint.ticket, stint);

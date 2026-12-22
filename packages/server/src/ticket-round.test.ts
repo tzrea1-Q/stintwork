@@ -978,6 +978,7 @@ test("a failed ticket keeps its work while peers merge and only one retry takes 
     ).toBe(202);
     await waiting(7);
     await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+    expect((await item()).sequence).toMatchObject({ reason: "stint-failed", ticket: 1 });
     const failed = required(await byTicket(1));
     const checkpoint = required(failed.checkpointCommit);
     const source = required(failed.worktree);
@@ -1315,6 +1316,7 @@ test("Implement collects the limited run, retry and failed resolver only after b
       { stintId: resolver.id, unresolved: "Which version?" },
     ];
     expect(result).toMatchObject({ canClose: true, blockers: [], unresolvedItems });
+    expect(result.proposals).toHaveLength(2);
     expect(result.proposals).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ stintId: earlier.id, path: "GLOSSARY.md" }),
@@ -1341,11 +1343,123 @@ test("Implement collects the limited run, retry and failed resolver only after b
       ).status,
     ).toBe(409);
     expect((await item()).stage).toBe("implement");
+    const proposals = (await item()).memoryProposals;
+    expect(proposals).toHaveLength(2);
+    const glossary = required(proposals?.find((p) => p.path === "GLOSSARY.md"));
+    expect(glossary.stintId).toBe(earlier.id);
+    expect(
+      (
+        await post("/api/work-items/first/memory-proposals/decision", {
+          id: glossary.id,
+          status: "rejected",
+        })
+      ).ok,
+    ).toBe(true);
+    expect(command(tree.path, "ls-files", "GLOSSARY.md")).toBe("");
+    expect(command(tree.path, "show", "HEAD:AGENTS.md")).toBe("Retry");
     const rewritten = command(tree.path, "commit-tree", "HEAD^{tree}", "-m", "Drop merge history");
     command(tree.path, "update-ref", "HEAD", rewritten);
     await blocked();
   } finally {
     await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("a committed status edit cannot release a dependant of a ticket beyond capacity", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-status-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { tree } = await graphFixture(root);
+    for (const n of [5, 6, 7])
+      await writeFile(
+        join(tree.path, issue("first", n)),
+        content(n, "ready-for-agent").replace("by: 01", "by: 06"),
+      );
+    command(tree.path, "commit", "-qam", "Six independent");
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        return createFakeAgentLauncher([], [], {
+          afterTurnRequests: [
+            [{ type: "write", path: issue("first", n), content: content(n, "resolved") }],
+            [handoff],
+          ],
+        })(options);
+      },
+    });
+    const { post, waiting, finish, verified, byTicket } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+    ).toBe(202);
+    await waiting(5);
+    await writeFile(join(tree.path, issue("first", 6)), content(6, "resolved"));
+    command(tree.path, "commit", "-qam", "Status only");
+    await finish(1);
+    await verified(1);
+    expect(
+      (
+        await post("/api/stints", {
+          workItem: "first",
+          ticket: 7,
+          agent: "codex",
+          conversational: true,
+        })
+      ).status,
+    ).toBe(409);
+    expect(await byTicket(7)).toBeUndefined();
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("retrying a failed start uses a peer's latest permission and keeps the round", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-permission-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const install = vi.spyOn(git, "installWorktreeDependencies");
+  try {
+    const { tree } = await graphFixture(root);
+    for (let n = 3; n <= graph.length; n++)
+      await writeFile(join(tree.path, issue("first", n)), graphTicket(n, "resolved"));
+    command(tree.path, "commit", "-qam", "Two remaining");
+    install.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Preparation failed"));
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [], { settingsControls: true }),
+    });
+    const { post, item, waiting, byTicket } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "autonomous" })).ok,
+    ).toBe(true);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await waiting(1);
+    await expect.poll(async () => (await item()).nextStart?.state).toBe("failed");
+    const prior = required((await item()).nextStart);
+    expect(prior.settings.permissionLevel).toBe("autonomous");
+    expect((await item()).sequence).toMatchObject({ reason: "start-failed", ticket: 2 });
+    const first = required(await byTicket(1));
+    expect(
+      (await post(`/api/stints/${first.id}/settings`, { setting: "permissionLevel", value: "ask" }))
+        .status,
+    ).toBe(202);
+    expect(
+      (await post(`/api/stints/${first.id}/settings`, { setting: "model", value: "model-b" }))
+        .status,
+    ).toBe(202);
+    const retry = await post("/api/work-items/first/next-start/retry");
+    expect(retry.status, await retry.text()).toBe(202);
+    await waiting(2);
+    const current = await item();
+    expect(current.nextStart?.scope).toEqual(prior.scope);
+    expect(current.nextStart?.settings.model).toBe("model-b");
+    expect(activeStints(current).find((s) => s.ticket === 2)?.brief.permissionLevel).toBe("ask");
+  } finally {
+    await server?.stop();
+    install.mockRestore();
     await rm(parent, { recursive: true, force: true });
   }
 }, 45000);

@@ -88,6 +88,47 @@ for (const language of ["en", "zh-CN"] as const) {
         await assertLayout(page);
       });
 
+      test(`ticket failure beside active peers ${language} ${width} ${scheme}`, async ({
+        page,
+      }, info) => {
+        const t = language === "en" ? en : zhCN;
+        const { snapshot, item, earlier } = ticketProgressFixture();
+        item.stints = item.stints.filter((s) => s.ticket !== 5);
+        item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+        await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
+        await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
+        await stubLanguagePreference(page, language);
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.route("**/api/stints/previous", (route) =>
+          route.fulfill({ json: { stint: earlier } }),
+        );
+        await page.route("**/api/stints", (route) =>
+          route.fulfill({ status: 409, json: { reason: "Attempt changed" } }),
+        );
+        await page.goto("/?view=pipeline&item=recovery");
+        await expect(page.locator("[data-permission-panel]")).toBeInViewport();
+        const next = page.getByRole("button", { name: t.conversation.nextRequest });
+        for (let i = 0; i < 3; i++) await next.click();
+        const retry = page.getByRole("button", { name: t.conversation.sequence.retryTicket("08") });
+        await page.getByRole("button", { name: t.conversation.previousRequest }).focus();
+        await page.keyboard.press("Tab");
+        await expect(retry).toBeFocused();
+        await expect(retry).toBeInViewport();
+        await expect(retry).toHaveCSS("outline-style", "solid");
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("failure.png") });
+        const request = page.waitForRequest((req) => req.url().endsWith("/api/stints"));
+        await page.keyboard.press("Enter");
+        expect((await request).postDataJSON()).toMatchObject({
+          ticket: 8,
+          retryStintId: "failed-8",
+        });
+        await expect(page.getByRole("alert")).toHaveText("Attempt changed");
+        await page.getByRole("button", { name: t.conversation.previousRequest }).click();
+        await expect(page.locator("[data-plan-approval]")).toBeVisible();
+      });
+
       test(`ticket conflict recovery ${language} ${width} ${scheme}`, async ({ page }, info) => {
         const t = language === "en" ? en : zhCN;
         const labels = t.conversation.sequence;
@@ -124,7 +165,12 @@ for (const language of ["en", "zh-CN"] as const) {
         const next = page.getByRole("button", { name: t.conversation.nextRequest });
         for (let i = 0; i < 3; i++) await next.click();
         await expect(page.getByText(labels.mergeProblems.unfinished)).toBeVisible();
-        await expect(page.getByText("Agent disconnected")).toBeVisible();
+        const details = page.getByText(labels.mergeDetails);
+        await expect(page.getByText(/Agent disconnected/)).toBeHidden();
+        await details.click();
+        await expect(page.getByText(/Agent disconnected/)).toBeVisible();
+        await assertLayout(page);
+        await details.click();
         await expect(page.getByText(new RegExp(before))).toBeVisible();
         await expect(page.getByText(new RegExp(paths[0]))).toBeVisible();
         const verify = page.getByRole("button", { name: labels.verifyMerge });

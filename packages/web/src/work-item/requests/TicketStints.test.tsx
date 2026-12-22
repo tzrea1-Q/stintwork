@@ -213,7 +213,12 @@ test("switching away during a decline does not send a delayed redirect to either
 });
 
 test("the progress list separates open requests, pending merges and verified tickets", async () => {
-  const { snapshot, earlier } = ticketProgressFixture();
+  const { snapshot, item, earlier } = ticketProgressFixture();
+  const running = item.stints.find((s) => s.ticket === 4);
+  if (!running) throw new Error("Missing active ticket");
+  running.worktree = { path: "/ticket-04", branch: "stintwork-tickets/recovery/04-active" };
+  item.tickets[3].resolved = true;
+  item.tickets[6].blockedBy = [4, 5];
   vi.spyOn(globalThis, "fetch").mockImplementation(
     async () => new Response(JSON.stringify({ stint: earlier })),
   );
@@ -235,7 +240,7 @@ test("the progress list separates open requests, pending merges and verified tic
     en.stints.statuses.running,
     labels.pendingMerge,
     labels.verified,
-    "Blocked by 05",
+    "Blocked by 04, 05",
     labels.paused,
   ].forEach((text, i) => {
     expect(rows[i]).toHaveTextContent(text);
@@ -270,6 +275,87 @@ test("the progress list separates open requests, pending merges and verified tic
   expect(retry).toBeEnabled();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+test("a paused ticket can be retried from the request queue while peers work", async () => {
+  const { snapshot, item, earlier } = ticketProgressFixture();
+  item.stints = item.stints.filter((s) => s.ticket !== 5);
+  const failed = item.stints.find((s) => s.ticket === 8);
+  if (!failed) throw new Error("Missing failed ticket");
+  item.stints.push({
+    ...failed,
+    id: "failed-5",
+    ticket: 5,
+    worktree: { branch: "stintwork-tickets/recovery/05-failed", path: "/ticket-5" },
+  });
+  item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(JSON.stringify({ stint: earlier })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  for (let i = 0; i < 3; i++)
+    await user.click(screen.getByRole("button", { name: en.conversation.nextRequest }));
+  await user.click(screen.getByRole("button", { name: en.conversation.nextRequest }));
+  expect(
+    screen.getByRole("button", { name: en.conversation.sequence.retryTicket("05") }),
+  ).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: en.conversation.previousRequest }));
+  const retry = screen.getByRole("button", { name: en.conversation.sequence.retryTicket("08") });
+  expect(retry).toBeEnabled();
+  retry.focus();
+  await user.keyboard("{Enter}");
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints",
+    expect.objectContaining({
+      body: JSON.stringify({
+        workItem: "recovery",
+        ticket: 8,
+        retryStintId: "failed-8",
+        conversational: true,
+      }),
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: en.conversation.previousRequest }));
+  expect(
+    screen.queryByRole("button", { name: en.conversation.sequence.retryTicket("08") }),
+  ).toBeNull();
+});
+
+test("a start failure alongside live peers retries the recorded attempt without resuming the sequence", async () => {
+  const { snapshot, item, earlier } = ticketProgressFixture();
+  item.stints = item.stints.filter((s) => s.ticket !== 5);
+  item.sequence = { state: "paused", reason: "start-failed", ticket: 8 };
+  item.nextStart = {
+    workItem: item.slug,
+    agent: "codex",
+    state: "failed",
+    startId: "start",
+    targetStage: "implement",
+    ticket: 8,
+    cause: { stage: "tickets", commit: "base" },
+    attempts: [{ id: "failed-8" }],
+    settings: { permissionLevel: "ask" },
+    lastFailure: { code: "start-failed" },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(JSON.stringify({ stint: earlier })));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  for (let i = 0; i < 3; i++)
+    await user.click(screen.getByRole("button", { name: en.conversation.nextRequest }));
+  await user.click(screen.getByRole("button", { name: en.conversation.nextStart.retry }));
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/recovery/next-start/retry",
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        "X-Stintwork-Start": encodeURIComponent(JSON.stringify(["start", "failed-8"])),
+      }),
+    }),
+  );
 });
 
 test("conversation history identifies a retained branch after the worktree was removed", async () => {

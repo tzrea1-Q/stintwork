@@ -12,6 +12,7 @@ import {
   builtInWorkflows,
   gateReadiness,
 } from "@stintwork/core";
+import { ensureWorktree } from "@stintwork/git";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 import { saveWorkItemReview } from "./review-writes.js";
@@ -30,6 +31,12 @@ async function fixture(work?: readonly FakeAgentStep[]) {
   execFileSync("git", ["init", "--quiet", "--initial-branch=main", root]);
   git(root, "config", "user.name", "Developer");
   git(root, "config", "user.email", "developer@example.invalid");
+  const issues = {
+    ".scratch/first/issues/06-memory.md":
+      "# Memory proposals\nStatus: ready-for-agent\nBlocked by: none",
+    ".scratch/first/issues/07-memory.md":
+      "# Later proposal\nStatus: ready-for-agent\nBlocked by: 06",
+  };
   for (const [path, content] of Object.entries({
     "web/index.html": "<!doctype html><title>Stintwork</title>",
     "AGENTS.md": "Conventions",
@@ -38,22 +45,24 @@ async function fixture(work?: readonly FakeAgentStep[]) {
     ".scratch/first/workflow.yaml":
       "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
     ".scratch/first/spec.md": "# First work item",
-    ".scratch/first/issues/06-memory.md":
-      "# Memory proposals\nStatus: ready-for-agent\nBlocked by: none",
+    ...issues,
   })) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
   }
   git(root, "add", "--all");
   git(root, "commit", "--quiet", "-m", "Fixture");
+  const { path: itemPath } = await ensureWorktree(root, "first");
   let count = 0;
   const launchAgent: NonNullable<Parameters<typeof createProjectServer>[2]>["launchAgent"] = (
     options,
-  ) =>
-    createFakeAgentLauncher(
+  ) => {
+    const [path, issue] = Object.entries(issues)[count++];
+    return createFakeAgentLauncher(
       work ?? [
-        { type: "write", path: "GLOSSARY.md", content: `# Proposed glossary ${++count}\n` },
+        { type: "write", path: "GLOSSARY.md", content: `# Proposed glossary ${count}\n` },
         { type: "write", path: "implementation.txt", content: "Not project memory" },
+        { type: "write", path, content: issue.replace("ready-for-agent", "resolved") },
       ],
       [
         {
@@ -62,6 +71,7 @@ async function fixture(work?: readonly FakeAgentStep[]) {
         },
       ],
     )(options);
+  };
   const tracked = { parent, projects: [] as ReturnType<typeof createProjectServer>[] };
   fixtures.push(tracked);
   function open() {
@@ -72,7 +82,7 @@ async function fixture(work?: readonly FakeAgentStep[]) {
     tracked.projects.push(project);
     return project;
   }
-  return { root, project: open(), open };
+  return { root, project: open(), open, itemPath };
 }
 afterEach(async () => {
   for (const { parent, projects } of fixtures.splice(0)) {
@@ -83,22 +93,29 @@ afterEach(async () => {
 async function snapshot(project: ReturnType<typeof createProjectServer>): Promise<ProjectSnapshot> {
   return (await project.app.request("/api/project")).json();
 }
-async function start(project: ReturnType<typeof createProjectServer>) {
+async function start(project: ReturnType<typeof createProjectServer>, ticket = 6) {
   const response = await project.app.request("/api/stints", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ workItem: "first", ticket: 6, agent: "codex" }),
+    body: JSON.stringify({ workItem: "first", ticket, agent: "codex" }),
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { stint: Stint }).stint;
 }
-async function completed(project: ReturnType<typeof createProjectServer>, id: string) {
+async function completed(
+  project: ReturnType<typeof createProjectServer>,
+  id: string,
+  stopped = false,
+) {
   await expect
     .poll(
-      async () =>
-        (await snapshot(project)).workItems[0].stints.find((stint) => stint.id === id)?.endedAt,
+      async () => {
+        const stint = (await snapshot(project)).workItems[0].stints.find((s) => s.id === id);
+        return stopped ? !!stint?.endedAt : stint?.ticketMerge?.state === "verified";
+      },
+      { timeout: 5000 },
     )
-    .toBeTruthy();
+    .toBe(true);
   return snapshot(project);
 }
 function decide(
@@ -117,7 +134,7 @@ function decide(
 test.each(["accepted", "rejected"] as const)(
   "a fake-agent glossary proposal is %s on the branch and survives restart",
   async (status) => {
-    const { root, project, open } = await fixture();
+    const { root, project, open, itemPath } = await fixture();
     const started = await start(project);
     const ended = await completed(project, started.id);
     const proposals = ended.workItems[0].memoryProposals ?? [];
@@ -152,9 +169,9 @@ test.each(["accepted", "rejected"] as const)(
       at: expect.any(String),
     });
     const reviewPath = ".scratch/first/review.yaml";
-    expect(
-      parseReviewDecisions(await readFile(join(started.worktree.path, reviewPath), "utf8")),
-    ).toEqual([decision]);
+    expect(parseReviewDecisions(await readFile(join(itemPath, reviewPath), "utf8"))).toEqual([
+      decision,
+    ]);
     expect(parseReviewDecisions(git(root, "show", `${commit}:${reviewPath}`))).toEqual([decision]);
     expect(git(root, "show", `${commit}:GLOSSARY.md`)).toBe(
       status === "accepted" ? "# Proposed glossary 1" : "# Original glossary",
@@ -170,9 +187,9 @@ test.each(["accepted", "rejected"] as const)(
       memoryProposals: [],
       reviewDecisions: [decision],
     });
-    const head = git(started.worktree.path, "rev-parse", "HEAD");
+    const head = git(itemPath, "rev-parse", "HEAD");
     expect((await decide(final, proposal, status, "Developer reviewed")).status).toBe(200);
-    expect(git(started.worktree.path, "rev-parse", "HEAD")).toBe(head);
+    expect(git(itemPath, "rev-parse", "HEAD")).toBe(head);
     expect(
       (await decide(final, proposal, status === "accepted" ? "rejected" : "accepted")).status,
     ).toBe(409);
@@ -180,10 +197,10 @@ test.each(["accepted", "rejected"] as const)(
 );
 
 test("each stint has its own proposal for the same file; reject restores the stint base, including later commits", async () => {
-  const { project } = await fixture();
+  const { project, itemPath } = await fixture();
   const first = await start(project);
   await completed(project, first.id);
-  const second = await start(project);
+  const second = await start(project, 7);
   const ended = await completed(project, second.id);
   const proposals = ended.workItems[0].memoryProposals ?? [];
   expect(proposals).toHaveLength(2);
@@ -200,13 +217,11 @@ test("each stint has its own proposal for the same file; reject restores the sti
   ) as MemoryProposalAttentionItem;
   expect(later.diff).toContain("-# Proposed glossary 1");
   expect(later.diff).toContain("+# Proposed glossary 2");
-  await writeFile(join(second.worktree.path, "GLOSSARY.md"), "Later committed changes\n");
-  git(second.worktree.path, "add", "GLOSSARY.md");
-  git(second.worktree.path, "commit", "--quiet", "-m", "Later edits");
+  await writeFile(join(itemPath, "GLOSSARY.md"), "Later committed changes\n");
+  git(itemPath, "add", "GLOSSARY.md");
+  git(itemPath, "commit", "--quiet", "-m", "Later edits");
   expect((await decide(project, later, "rejected")).status).toBe(200);
-  expect(await readFile(join(second.worktree.path, "GLOSSARY.md"), "utf8")).toBe(
-    "# Proposed glossary 1\n",
-  );
+  expect(await readFile(join(itemPath, "GLOSSARY.md"), "utf8")).toBe("# Proposed glossary 1\n");
   const afterReject = await snapshot(project);
   expect(afterReject.workItems[0].reviewDecisions).toContainEqual(
     expect.objectContaining({ kind: "memory-proposal", id: later.id, status: "rejected" }),
@@ -232,13 +247,11 @@ test("each stint has its own proposal for the same file; reject restores the sti
     0,
   );
   expect(memoryReady(afterAccept)).toBe(true);
-  expect(await readFile(join(second.worktree.path, "GLOSSARY.md"), "utf8")).toBe(
-    "# Proposed glossary 1\n",
-  );
+  expect(await readFile(join(itemPath, "GLOSSARY.md"), "utf8")).toBe("# Proposed glossary 1\n");
 });
 
 test("memory decisions share the committed review file without losing finding decisions", async () => {
-  const { project } = await fixture();
+  const { project, itemPath } = await fixture();
   const started = await start(project);
   const ended = await completed(project, started.id);
   const finding = {
@@ -249,11 +262,11 @@ test("memory decisions share the committed review file without losing finding de
     by: "Developer",
     at: "2026-10-10T10:00:00Z",
   };
-  await saveWorkItemReview(started.worktree.path, "first", finding);
+  await saveWorkItemReview(itemPath, "first", finding);
   const proposal = ended.workItems[0].memoryProposals?.[0] as MemoryProposalAttentionItem;
   expect((await decide(project, proposal, "accepted")).status).toBe(200);
   const entries = parseReviewDecisions(
-    await readFile(join(started.worktree.path, ".scratch/first/review.yaml"), "utf8"),
+    await readFile(join(itemPath, ".scratch/first/review.yaml"), "utf8"),
   );
   expect(entries).toHaveLength(2);
   expect(entries[0]).toEqual(finding);
@@ -261,7 +274,7 @@ test("memory decisions share the committed review file without losing finding de
 });
 
 test("decisions reject bad requests and do not overwrite dirty memory or malformed reviews", async () => {
-  const { project } = await fixture();
+  const { project, itemPath } = await fixture();
   const started = await start(project);
   const ended = await completed(project, started.id);
   const proposal = ended.workItems[0].memoryProposals?.[0] as MemoryProposalAttentionItem;
@@ -293,15 +306,15 @@ test("decisions reject bad requests and do not overwrite dirty memory or malform
   expect((await decide(project, { ...proposal, id: "not-a-proposal" }, "accepted")).status).toBe(
     404,
   );
-  await writeFile(join(started.worktree.path, "GLOSSARY.md"), "Uncommitted developer work\n");
+  await writeFile(join(itemPath, "GLOSSARY.md"), "Uncommitted developer work\n");
   expect((await decide(project, proposal, "rejected")).status).toBe(409);
-  expect(await readFile(join(started.worktree.path, "GLOSSARY.md"), "utf8")).toBe(
+  expect(await readFile(join(itemPath, "GLOSSARY.md"), "utf8")).toBe(
     "Uncommitted developer work\n",
   );
   expect((await snapshot(project)).workItems[0].memoryProposals).toHaveLength(1);
-  await writeFile(join(started.worktree.path, ".scratch/first/review.yaml"), "decisions: broken\n");
+  await writeFile(join(itemPath, ".scratch/first/review.yaml"), "decisions: broken\n");
   expect((await decide(project, proposal, "accepted")).status).toBe(409);
-  expect(await readFile(join(started.worktree.path, ".scratch/first/review.yaml"), "utf8")).toBe(
+  expect(await readFile(join(itemPath, ".scratch/first/review.yaml"), "utf8")).toBe(
     "decisions: broken\n",
   );
 });
@@ -319,5 +332,5 @@ test("no non-memory changes become proposals; active stints cannot be decided", 
   });
   expect(response.status).toBe(409);
   await project.app.request(`/api/stints/${started.id}/stop`, { method: "POST" });
-  expect((await completed(project, started.id)).workItems[0].memoryProposals).toEqual([]);
+  expect((await completed(project, started.id, true)).workItems[0].memoryProposals).toEqual([]);
 });

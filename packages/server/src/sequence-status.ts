@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { outstandingMerge, ticketsForSelection } from "./ticket-merge.js";
-import { pausedTickets, sequenceStatus, type ProjectSnapshot, type Stint } from "@stintwork/core";
+import { outstandingMerge } from "./ticket-merge.js";
+import {
+  ticketsForSelection,
+  pausedTickets,
+  sequenceStatus,
+  type ProjectSnapshot,
+  type Stint,
+} from "@stintwork/core";
 
 export function itemSequence(
   item: ProjectSnapshot["workItems"][number],
@@ -37,14 +43,31 @@ export function itemSequence(
               stintId: pending.id,
             },
           }
-        : {}),
+        : pending.checkpointCommit
+          ? {
+              verification: {
+                stintId: pending.id,
+                before: pending.ticketMerge.before ?? pending.baseCommit,
+                target: `stintwork/${item.slug}`,
+                tip: pending.checkpointCommit,
+                problem: pending.ticketMerge.problem ?? "unavailable",
+              },
+            }
+          : {}),
       paths: pending.ticketMerge.paths,
       error: pending.ticketMerge.error,
     } as const;
   const intent = item.nextStart?.targetStage === item.stage ? item.nextStart : undefined;
   const unavailable = trackerUnavailable(item, snapshot, history.length > 0);
   if (!item.tickets.length && !history.length && !intent?.ticket && !unavailable) return;
-  // A later successful peer must not hide an earlier failure once all places are free.
+  // A peer still at work must not hide a start or stint that needs a decision.
+  if (
+    !item.github &&
+    intent?.ticket &&
+    !unavailable &&
+    ["blocked", "failed", "uncertain"].includes(intent.state)
+  )
+    return sequenceStatus(ticketsForSelection(item), [], intent);
   const paused =
     !item.github && item.stage
       ? pausedTickets(item.stints, item.stage, intent?.scope).values().next().value
@@ -52,7 +75,6 @@ export function itemSequence(
   if (
     paused?.ticket &&
     !unavailable &&
-    !history.some((s) => s.status === "running") &&
     (!intent || intent.state === "started" || intent.state === "superseded")
   )
     return {

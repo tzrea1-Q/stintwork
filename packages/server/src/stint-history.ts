@@ -29,6 +29,7 @@ import {
   type Stint,
   type StintLogEntry,
   type Warning,
+  isTicketWorktree,
 } from "@stintwork/core";
 
 import type { Hono } from "hono";
@@ -71,7 +72,7 @@ export function verifyStintWorktree(
   const projectPath = realpathSync(root);
   const worktreePath = realpathSync(stint.worktree.path);
   const expected =
-    stint.ticket && stint.worktree.branch.startsWith("stintwork-tickets/")
+    stint.ticket && isTicketWorktree(stint.worktree)
       ? ticketWorktree(
           join(dirname(projectPath), `${basename(projectPath)}-worktrees`, stint.workItem),
           stint.workItem,

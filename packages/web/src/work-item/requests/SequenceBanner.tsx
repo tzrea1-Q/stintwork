@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { pausedTickets, sequenceStatus } from "@stintwork/core";
+import {
+  activeStints,
+  pausedTickets,
+  sequenceStatus,
+  ticketStintLimit,
+  ticketsForSelection,
+  type StintSummary,
+} from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { eventError } from "../../i18n/language";
@@ -16,16 +23,34 @@ import {
 } from "./TicketScopeChoice";
 import { sequenceMessage } from "./sequence-message";
 
-export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: ReactNode }) {
+export function SequenceBanner({
+  state,
+  pager,
+  failedTicket,
+}: {
+  state: DrawerState;
+  pager?: ReactNode;
+  failedTicket?: StintSummary;
+}) {
   const { item, t } = state;
   const [busy, setBusy] = useState(false);
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
-  const choice = useTicketScope(unavailable ? [] : (item.tickets ?? []));
+  const tickets = unavailable || !item.tickets ? [] : ticketsForSelection(item);
+  const choice = useTicketScope(tickets);
   const [error, setError] = useState<
     "changed" | "resumeFailed" | "verifyFailed" | "retryResolutionFailed" | "stillPaused"
   >();
-  const sequence = item.sequence;
+  const sequence = failedTicket?.ticket
+    ? {
+        state: "paused" as const,
+        reason:
+          failedTicket.status === "finished" || failedTicket.status === "stopped"
+            ? ("stint-ended" as const)
+            : ("stint-failed" as const),
+        ticket: failedTicket.ticket,
+      }
+    : item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
   const labels = t.conversation.sequence;
@@ -36,8 +61,8 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   const retry =
     sequence.state === "paused" &&
     (sequence.reason === "stint-ended" || sequence.reason === "stint-failed") &&
-    choice.round.length > 0 &&
-    choice.round.every((entry) => paused?.has(entry.number))
+    (failedTicket ||
+      (choice.round.length > 0 && choice.round.every((entry) => paused?.has(entry.number))))
       ? paused?.get(sequence.ticket)
       : undefined;
   const exhausted =
@@ -48,17 +73,19 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
     (exhausted || sequence.reason === "stint-ended" || sequence.reason === "stint-failed") &&
     !order.length &&
     item.tickets?.length
-      ? sequenceStatus(item.tickets, [])
+      ? sequenceStatus(tickets, [])
       : undefined;
   const merging = sequence.state === "paused" && sequence.reason === "awaiting-merge";
   const blocked = sequence.state === "paused" && sequence.reason === "merge-blocked";
   const message = sequenceMessage(sequence, labels);
-  const attempt = blocked ? sequence.conflict?.resolution : undefined;
+  const evidence = blocked ? (sequence.conflict ?? sequence.verification) : undefined;
+  const attempt = evidence?.resolution;
   const resolving = attempt?.state === "waiting" || attempt?.state === "running";
   const resolver =
     attempt && attempt.state !== "waiting"
       ? item.stints.find((s) => s.id === attempt.id)
       : undefined;
+  const diagnostic = resolver?.errorMessage ?? resolver?.handoffErrorMessage;
   async function verify(stintId: string, resolutionId?: string) {
     const failure = resolutionId ? "retryResolutionFailed" : "verifyFailed";
     setBusy(true);
@@ -119,7 +146,9 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
               ? labels.waitingTitle
               : merging
                 ? labels.mergeTitle
-                : labels.pausedTitle}
+                : failedTicket
+                  ? labels.ticketPaused
+                  : labels.pausedTitle}
           </span>
           <span className="text-muted-foreground">
             {sequence.state === "paused" &&
@@ -129,7 +158,7 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
               ? labels.withFix(message)
               : message}
           </span>
-          {blocked && sequence.conflict && (
+          {blocked && evidence && (
             <div className="grid min-w-0 max-w-full gap-2 wrap-anywhere">
               {attempt && (
                 <p>
@@ -137,28 +166,26 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
                   {attempt.state !== "waiting" && t.conversation.closeStage.stintLabel(attempt.id)}
                 </p>
               )}
-              {attempt && attempt.state !== "waiting" && attempt.error && (
-                <p>
-                  {eventError(
-                    resolver?.errorMessage ?? resolver?.handoffErrorMessage,
-                    attempt.error,
-                    t,
-                  )}
-                </p>
+              {diagnostic && attempt && attempt.state !== "waiting" && attempt.error && (
+                <p>{eventError(diagnostic, attempt.error, t)}</p>
               )}
               {!resolving && (
                 <>
-                  <p>{labels.mergeProblems[sequence.conflict.problem]}</p>
-                  <p className="text-muted-foreground">{labels.manualMerge}</p>
+                  <p>{labels.mergeProblems[evidence.problem]}</p>
+                  {evidence.problem !== "confirmation" && (
+                    <p className="text-muted-foreground">
+                      {sequence.conflict ? labels.manualMerge : labels.manualLanding}
+                    </p>
+                  )}
                 </>
               )}
               <div className="grid gap-1 font-mono text-xs">
                 <span>{item.worktreePath}</span>
                 <span>
-                  {sequence.branch} · {sequence.conflict.tip}
+                  {sequence.branch} · {evidence.tip}
                 </span>
                 <span>
-                  → {sequence.target} · {sequence.conflict.before}
+                  → {sequence.target} · {evidence.before}
                 </span>
               </div>
               <span className="whitespace-pre-wrap">{sequence.paths.join("\n")}</span>
@@ -168,18 +195,16 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    onClick={() => sequence.conflict && void verify(sequence.conflict.stintId)}
+                    onClick={() => void verify(evidence.stintId)}
                   >
                     {labels.verifyMerge}
                   </Button>
-                  {attempt && sequence.conflict.problem === "unfinished" && (
+                  {attempt && evidence.problem === "unfinished" && (
                     <Button
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() =>
-                        sequence.conflict && void verify(sequence.conflict.stintId, attempt.id)
-                      }
+                      onClick={() => void verify(evidence.stintId, attempt.id)}
                     >
                       {labels.retryResolution}
                     </Button>
@@ -188,22 +213,42 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
               )}
             </div>
           )}
-          {blocked && !sequence.conflict && (
-            <span className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {`${sequence.branch} → ${sequence.target}\n${sequence.paths.join("\n") || sequence.error}`}
-            </span>
+          {blocked && (
+            <>
+              {!evidence && (
+                <span className="max-w-full whitespace-pre-wrap wrap-anywhere">
+                  {labels.mergeProblems.unavailable}
+                  {"\n"}
+                  {sequence.branch} → {sequence.target}
+                  {"\n"}
+                  {sequence.paths.join("\n")}
+                </span>
+              )}
+              <details className="max-w-full wrap-anywhere">
+                <summary className="cursor-pointer">{labels.mergeDetails}</summary>
+                <div className="whitespace-pre-wrap font-mono text-xs">
+                  {[sequence.error, attempt && attempt.state !== "waiting" && attempt.error]
+                    .filter(Boolean)
+                    .join("\n")}
+                </div>
+              </details>
+            </>
           )}
           <RecordedTicketScope state={state} />
           {sequence.state === "paused" &&
             (exhausted || (sequence.reason === "no-eligible" && sequence.selection !== "ready")) &&
             order.length > 0 && <span>{labels.authorizeNext}</span>}
           {next?.state === "paused" && <span>{labels.withFix(sequenceMessage(next, labels))}</span>}
+          {retry && <span>{t.conversation.closeStage.stintLabel(retry.id)}</span>}
           {retry && (
             <RetryTicket
               key={retry.id}
               stint={retry}
               t={t}
-              disabled={!choice.round.some((entry) => entry.number === retry.ticket)}
+              disabled={
+                activeStints(item).length >= ticketStintLimit ||
+                !choice.round.some((entry) => entry.number === retry.ticket)
+              }
             />
           )}
           {!retry && sequence.state === "paused" && !merging && !blocked && order.length > 0 && (

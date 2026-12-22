@@ -9,6 +9,8 @@ import {
   pendingStintQuestions,
   permissionPlanDetails,
   ticketStintLimit,
+  ticketAttempts,
+  ticketsForSelection,
   type Ticket,
 } from "@stintwork/core";
 import { ChevronDown } from "lucide-react";
@@ -41,11 +43,13 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
   const blocker = ticketGate?.blocker;
   const labels = t.conversation.sequence;
   const attempts = item.stints.filter((s) => s.stage === stage.id && !s.cause?.ticketResolution);
-  const latest = new Map([...attempts].reverse().map((s) => [s.ticket, s]));
-  const verified = item.tickets.filter(
+  const latest = ticketGate?.attempts ?? ticketAttempts(item.stints, stage.id);
+  const tickets = ticketsForSelection(item);
+  const resolved = new Set(tickets.filter((t) => t.resolved).map((t) => t.number));
+  const verified = tickets.filter(
     (ticket) => ticket.resolved && latest.get(ticket.number)?.ticketMerge?.state === "verified",
   ).length;
-  const eligible = eligibleTickets(item.tickets, scope);
+  const eligible = eligibleTickets(tickets, scope);
   const pending = attempts.filter((s) => s.ticketMerge?.state === "pending").length;
   const blocked = attempts.find((s) => s.ticketMerge?.state === "blocked");
   function status(ticket: Ticket): [Status, string] {
@@ -71,7 +75,10 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
     if (paused.has(ticket.number)) return ["blocked", labels.paused];
     if (previous && previous.status !== "finished")
       return ["blocked", t.stints.statuses[previous.status]];
-    if (ticket.blocked) return ["stopped", t.stints.blocked];
+    if (!ticket.resolved && item.tickets.some((t) => t.number === ticket.number && t.resolved))
+      return ["blocked", labels.unverified];
+    if (ticket.blocked || ticket.blockedBy.some((n) => !resolved.has(n)))
+      return ["stopped", t.stints.blocked];
     if (!ticket.resolved && scope?.kind === "round" && !scope.tickets.includes(ticket.number))
       return ["stopped", labels.outsideRound];
     return [
@@ -93,18 +100,12 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
         </PopoverTrigger>
         <PopoverContent align="start" className="w-96" aria-label={labels.progress}>
           <ol className="divide-y divide-border">
-            {[...item.tickets]
+            {[...tickets]
               .sort((a, b) => a.number - b.number)
               .map((ticket) => {
                 const [tone, label] = status(ticket);
                 const failure = paused.get(ticket.number);
-                const dependencies = ticket.blockedBy.filter(
-                  (n) =>
-                    !item.tickets.some((t) => t.number === n && t.resolved) ||
-                    paused.has(n) ||
-                    latest.get(n)?.ticketMerge?.state === "pending" ||
-                    latest.get(n)?.ticketMerge?.state === "blocked",
-                );
+                const dependencies = ticket.blockedBy.filter((n) => !resolved.has(n));
                 return (
                   <li
                     key={ticket.path}

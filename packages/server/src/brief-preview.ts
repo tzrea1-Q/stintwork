@@ -27,6 +27,7 @@ import {
   readWorkflow,
   stageAgent,
   ticketAttempts,
+  isTicketWorktree,
 } from "@stintwork/core";
 import { readStint } from "./stint-history.js";
 import { trackerUnavailable } from "./sequence-status.js";
@@ -402,7 +403,7 @@ export async function prepareStintBrief(
           (stint.stage !== stage.id ||
             stint.ticket === ticket.number ||
             !stint.ticket ||
-            !stint.worktree?.branch.startsWith("stintwork-tickets/")),
+            !isTicketWorktree(stint.worktree)),
       ))
   )
     return {
@@ -599,7 +600,8 @@ export async function prepareStintBrief(
     ticketWorktree: target,
     retrySource:
       paused &&
-      retry?.worktree?.branch.startsWith("stintwork-tickets/") &&
+      retry &&
+      isTicketWorktree(retry.worktree) &&
       retry.status !== "preparation-failed" &&
       !retry.ticketMerge
         ? retry.id

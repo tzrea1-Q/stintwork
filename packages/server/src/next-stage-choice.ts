@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  ticketsForSelection,
   selectNextTicket,
   stageAgent,
   type AgentProfile,
@@ -7,7 +8,7 @@ import {
   type TicketScope,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { ticketsForDispatch, ticketsForSelection } from "./ticket-merge.js";
+import { ticketsForDispatch } from "./ticket-merge.js";
 import { trackerUnavailable } from "./sequence-status.js";
 import { chosenModelAgent, type SettingsStint } from "./next-start-settings.js";
 

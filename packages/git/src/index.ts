@@ -130,6 +130,7 @@ export {
   cleanupMergedTicket,
   ticketBase,
   mergeTicket,
+  TicketMergeError,
   verifyTicketMerge,
   ticketWorktree,
 } from "./ticket-worktree.js";

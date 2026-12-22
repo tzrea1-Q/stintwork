@@ -933,12 +933,16 @@ export const en = {
       },
       retryResolution: "Retry with agent",
       retryResolutionFailed: "Cannot retry this merge. Check the current attempt and merge state.",
+      mergeDetails: "Merge details",
+      manualLanding: "Merge the ticket commit into the work item branch, then verify the result.",
       manualMerge:
         "Resolve and commit the merge in the work item worktree. New starts and merges pause until verification passes. Stintwork checks automatically, or you can check now.",
       verifyMerge: "Verify merge now",
       verifyFailed: "Could not check this merge. Refresh the project and try again.",
       stillPaused: "Checked. The merge is still blocked.",
       mergeProblems: {
+        confirmation:
+          "The agent stopped after the merge landed. Inspect the result and verify it to continue.",
         unfinished: "The merge is still open. Stage the resolved files and finish the merge.",
         missingWorkItem:
           "The original work item commit is missing from the work item branch. Merge that commit back in.",
@@ -959,6 +963,8 @@ export const en = {
         `The merge for ticket ${ticket} could not be verified. Dependent tickets are waiting.`,
       mergeConflict: (ticket: string) =>
         `Merge conflict on ticket ${ticket}. Both branches have been kept.`,
+      ticketPaused: "Ticket paused",
+      unverified: "Merge not verified",
       pausedTitle: "Ticket sequence paused",
       eligible: "Eligible now",
       chooseTicket: "Choose an eligible ticket",

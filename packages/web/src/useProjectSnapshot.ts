@@ -100,13 +100,16 @@ function isSequenceStatus(value: unknown) {
       positive(value.ticket) &&
       typeof value.branch === "string" &&
       typeof value.target === "string" &&
-      (value.conflict === undefined ||
-        (isRecord(value.conflict) &&
-          typeof value.conflict.stintId === "string" &&
-          typeof value.conflict.before === "string" &&
-          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.conflict.before) &&
-          isTicketConflict(value.conflict) &&
-          value.conflict.target === value.target)) &&
+      [value.conflict, value.verification].every(
+        (merge) =>
+          merge === undefined ||
+          (isRecord(merge) &&
+            typeof merge.stintId === "string" &&
+            typeof merge.before === "string" &&
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(merge.before) &&
+            isTicketConflict(merge) &&
+            merge.target === value.target),
+      ) &&
       typeof value.error === "string" &&
       Array.isArray(value.paths) &&
       value.paths.every((path) => typeof path === "string")

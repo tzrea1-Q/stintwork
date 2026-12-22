@@ -2,6 +2,7 @@
 
 import {
   activeStints,
+  pausedTickets,
   type Stint,
   type AttentionItem,
   gateReadiness,
@@ -29,7 +30,12 @@ export type DeveloperRequest =
     }
   | { kind: "ship"; id: string }
   | { kind: "conflict-merge"; id: string }
-  | { kind: "recovery"; id: string; mode: "retry" | "resume" }
+  | {
+      kind: "recovery";
+      id: string;
+      mode: "retry" | "resume";
+      failedTicket?: BoardWorkItem["stints"][number];
+    }
   | { kind: "restart"; id: string; stint: BoardWorkItem["stints"][number] }
   | { kind: "handoff-unresolved"; id: string; handoff: HandoffUnresolvedAttentionItem }
   | { kind: "resend"; stint: Stint; id: string; replyId: string; text: string }
@@ -149,7 +155,13 @@ export function developerRequests(
   const paused = item.sequence?.state === "paused" ? item.sequence : undefined;
   if (
     !(ticketGate && gate.ready) &&
-    (!active || paused?.reason === "merge-blocked") &&
+    (!active ||
+      paused?.reason === "merge-blocked" ||
+      (!item.github &&
+        stage?.column === "implement" &&
+        (paused?.reason === "stint-ended" ||
+          paused?.reason === "stint-failed" ||
+          paused?.reason === "start-failed"))) &&
     !item.conflictMerge &&
     !item.hasCloseStageProgress &&
     !item.recoveryCleanupBlocked &&
@@ -163,9 +175,19 @@ export function developerRequests(
       ["blocked", "failed", "uncertain"].includes(intent.state) &&
       item.reviewRound?.reason !== "checkpoint-moved" &&
       (!paused || (paused.reason === "start-failed" && paused.ticket === intent.ticket));
-    if (retry || paused) {
+    if (active && (paused?.reason === "stint-failed" || paused?.reason === "stint-ended")) {
+      for (const failedTicket of pausedTickets(item.stints, stage.id, intent?.scope).values())
+        requests.push({
+          kind: "recovery",
+          mode: "resume",
+          id: `recovery:${failedTicket.id}`,
+          failedTicket,
+        });
+    } else if (retry || paused) {
       const target =
-        paused?.reason === "merge-blocked" ? (paused.conflict?.stintId ?? paused.ticket) : paused;
+        paused?.reason === "merge-blocked"
+          ? (paused.conflict?.stintId ?? paused.verification?.stintId ?? paused.ticket)
+          : paused;
       requests.push({
         kind: "recovery",
         mode: retry ? "retry" : "resume",

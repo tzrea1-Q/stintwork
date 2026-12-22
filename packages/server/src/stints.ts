@@ -76,6 +76,8 @@ import {
   type StintRecoveryData,
   selectNextTicket,
   ticketAttempts,
+  ticketBaseline,
+  ticketsForSelection,
   ticketStintLimit,
   settingOption,
   stageAgent,
@@ -83,6 +85,7 @@ import {
   stintSettings,
   type Warning,
   type WorkflowStage,
+  isTicketWorktree,
 } from "@stintwork/core";
 import {
   assertBranch,
@@ -115,6 +118,7 @@ import {
 import {
   confirmsUnresolvedItems,
   gateClosingSet,
+  memoryBase,
   memoryGroupConflict,
 } from "./close-stage-proposals.js";
 import { conflictState } from "./conflict-state.js";
@@ -164,7 +168,6 @@ import { ticketConflictRecovery } from "./ticket-conflict.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import {
-  ticketsForSelection,
   ticketsForDispatch,
   ticketMergeQueue,
   verifyRetrySource,
@@ -1029,6 +1032,26 @@ export function addStintRoutes(
     dispatchStart(reserved, preparation);
     return reserved;
   }
+  function ticketStartSettings(
+    slug: string,
+    fallback: string,
+    permission: PermissionLevel,
+    stints: Stint[],
+  ) {
+    const history = stints.filter((stint) => stint.workItem === slug);
+    const agent = chosenModelAgent(history) ?? fallback;
+    return {
+      agent,
+      settings: workItemSettings(
+        slug,
+        history,
+        stints,
+        agent,
+        permission,
+        catalog.entries[agent]?.options,
+      ),
+    };
+  }
   app.post("/api/work-items/:slug/next-start/retry", async (context) => {
     const origin = context.req.header("origin");
     if (origin && origin !== new URL(context.req.url).origin)
@@ -1037,7 +1060,7 @@ export function addStintRoutes(
       context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
     )
       return context.json({ code: "invalid-retry" }, 400);
-    const intent = readStartIntent(root, context.req.param("slug"));
+    let intent = readStartIntent(root, context.req.param("slug"));
     if (!intent) return context.json({ code: "intent-not-found" }, 404);
     const expected = context.req.header("x-stintwork-start");
     if (
@@ -1073,12 +1096,21 @@ export function addStintRoutes(
       }
     }
     if (!attemptInactive(intent)) return context.json({ code: "attempt-active-or-unknown" }, 409);
-    if (
-      intent.ticket &&
-      !githubWorkItem(intent.workItem) &&
-      !ticketStillEligible(intent.workItem, intent.ticket, intent.scope)
-    )
-      return context.json({ code: "invalid-scope" }, 409);
+    if (intent.ticket && !githubWorkItem(intent.workItem)) {
+      if (!ticketStillEligible(intent.workItem, intent.ticket, intent.scope))
+        return context.json({ code: "invalid-scope" }, 409);
+      const indexed = indexStints(readProjectFiles().files);
+      if (indexed.warnings.length) return context.json({ code: "intent-not-retryable" }, 409);
+      intent = {
+        ...intent,
+        ...ticketStartSettings(
+          intent.workItem,
+          intent.agent,
+          intent.settings.permissionLevel,
+          indexed.stints,
+        ),
+      };
+    }
     let preparation: unknown;
     if (intent.lastFailure?.code === "agent-not-prepared") {
       let body: unknown;
@@ -1259,6 +1291,7 @@ export function addStintRoutes(
         targetStage: item.stage,
         ticket,
         scope,
+        ...ticketBaseline(item, item.stage),
         agent,
         settings: workItemSettings(
           slug,
@@ -1328,6 +1361,7 @@ export function addStintRoutes(
       trackerUnavailable(item, snapshot, true)
     )
       return false;
+    item.nextStart = readStartIntent(root, slug);
     const candidate = eligibleTickets(ticketsForSelection(item), scope).find(
       (ticket) => ticket.number === number,
     );
@@ -1497,7 +1531,6 @@ export function addStintRoutes(
         ({ number }) => !attempted.has(number) && availablePlace(slug, number),
       );
       if (!next) return;
-      const agent = chosenModelAgent(history) ?? prior.agent;
       reserveAndDispatch(
         {
           workItem: slug,
@@ -1505,14 +1538,11 @@ export function addStintRoutes(
           ticket: next.number,
           scope: prior.scope,
           cause: prior.cause,
-          agent,
-          settings: workItemSettings(
+          ...ticketStartSettings(
             slug,
-            history,
-            indexed.stints,
-            agent,
+            prior.agent,
             snapshot.permissionLevel ?? defaultPermissionLevel,
-            catalog.entries[agent]?.options,
+            indexed.stints,
           ),
           startId: randomUUID(),
           state: "ready",
@@ -1760,7 +1790,7 @@ export function addStintRoutes(
       indexed.stints
         .filter(
           (s) =>
-            s.worktree.branch.startsWith("stintwork-tickets/") ||
+            isTicketWorktree(s.worktree) ||
             s.cause?.ticketResolution ||
             s.ticketScope ||
             s.ticketMerge,
@@ -2367,7 +2397,7 @@ export function addStintRoutes(
         if (status === "rejected") {
           const first = selected.find((entry) => entry.id === group.proposals[0].stintId);
           if (!first) return fail("memory", "proposals-unavailable");
-          memoryRejections.push({ path: group.path, baseCommit: first.baseCommit });
+          memoryRejections.push({ path: group.path, baseCommit: memoryBase(first) });
         }
       }
       if (memoryDecisions.length) {
@@ -2602,7 +2632,7 @@ export function addStintRoutes(
         cause: { stage: progress.stage, commit },
         targetStage: target.id,
         ...(choice.ticket === undefined ? {} : { ticket: choice.ticket }),
-        ...(scope ? { scope } : {}),
+        ...(scope ? { scope, ...ticketBaseline(item, target.id) } : {}),
         agent,
         settings,
         startId: randomUUID(),
@@ -2982,7 +3012,7 @@ export function addStintRoutes(
     const { id, worktree, brief, baseCommit, agent: agentId, workItem, ticket } = started.stint;
     const resolution = started.stint.cause?.ticketResolution;
     let mergeEvidence: Awaited<ReturnType<typeof prepareTicketResolution>> | undefined;
-    const isolatedTicket = ticket !== null && worktree.branch.startsWith("stintwork-tickets/");
+    const isolatedTicket = ticket !== null && isTicketWorktree(worktree);
     const path = logPath ?? join(root, ".stintwork/local/stints", `${id}.jsonl`);
     function append(entry: StintLogEntry) {
       if (entry.type === "recovery" && !isStintLogEntry(entry))
@@ -4886,6 +4916,10 @@ export function addStintRoutes(
         );
       if (closing)
         return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
+      const baseline =
+        localTicket && !resolution
+          ? ticketBaseline({ ...workItem, nextStart: readStartIntent(root, slug) }, result.stage.id)
+          : {};
       const state: ActiveStint = {
         id: startId ?? randomUUID(),
         workItem: workItem.slug,
@@ -4968,6 +5002,7 @@ export function addStintRoutes(
                 }
               : {}),
             ticket: localTicket ?? ticket?.number ?? null,
+            ...baseline,
             ...(localTicket && ticketScope ? { ticketScope } : {}),
             agent: initialAgent.id,
             // Preparation runs in the project root before a work-item worktree exists.
@@ -5375,9 +5410,12 @@ export function addStintRoutes(
             if (!target) throw new CoreTextError({ code: "server.worktreeUnavailable" });
             if (!setupFailed) {
               // A resolved Markdown row can survive a rewrite that dropped its ticket commits.
+              const effective = ticketsForSelection(prepared.workItem, stage.id);
               const attempts = ticketAttempts(prepared.workItem.stints, stage.id);
               for (const number of prepared.ticket?.blockedBy ?? []) {
                 const blocker = attempts.get(number);
+                if (!effective.some((t) => t.number === number && t.resolved))
+                  throw new CoreTextError({ code: "brief.ticketNotReady" });
                 if (!blocker) continue;
                 if (blocker.ticketMerge?.state !== "verified" || !blocker.checkpointCommit)
                   throw new CoreTextError({ code: "brief.ticketNotReady" });
@@ -5415,6 +5453,7 @@ export function addStintRoutes(
                   }
                 : {}),
               ticket: localTicket ?? ticket?.number ?? null,
+              ...baseline,
               ...(localTicket && ticketScope ? { ticketScope } : {}),
               agent: agent.id,
               worktree,
@@ -5537,6 +5576,11 @@ export function addStintRoutes(
                     throw new CoreTextError({ code: "brief.ticketNotReady" });
                   const tip = verifyRetrySource(root, source);
                   retryHead = await mergeTicket(worktree, source.worktree, tip, baseCommit);
+                  append({
+                    type: "ticket_retry_merged",
+                    at: new Date().toISOString(),
+                    commit: retryHead,
+                  });
                 }
                 const previous = workItem.stints.find(
                   (entry) =>
@@ -5648,9 +5692,7 @@ export function addStintRoutes(
       workItem.stints.find(
         (entry) =>
           entry.status !== "preparation-failed" &&
-          (!(
-            stint.cause?.ticketResolution || stint.worktree.branch.startsWith("stintwork-tickets/")
-          ) ||
+          (!(stint.cause?.ticketResolution || isTicketWorktree(stint.worktree)) ||
             entry.ticket === stint.ticket),
       )?.id !== stint.id ||
       !project.workflows[workItem.workflow]?.stages.some((stage) => stage.id === stint.stage) ||
@@ -5679,8 +5721,7 @@ export function addStintRoutes(
       valid &&
       stint.ticket &&
       !githubWorkItem(stint.workItem) &&
-      (stint.cause?.ticketResolution ||
-        stint.worktree.branch.startsWith(`stintwork-tickets/${stint.workItem}/`))
+      (stint.cause?.ticketResolution || isTicketWorktree(stint.worktree, stint.workItem))
         ? stint.ticket
         : undefined;
     if (!availablePlace(stint.workItem, localTicket)) {

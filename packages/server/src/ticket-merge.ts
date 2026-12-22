@@ -7,7 +7,7 @@ import {
   type Stint,
   type StintLogEntry,
   type TicketConflict,
-  ticketAttempts,
+  ticketsForSelection,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
 import { verifyStintWorktree } from "./stint-history.js";
@@ -16,29 +16,12 @@ import {
   cleanupMergedTicket,
   withRepoLock,
   mergeTicket,
+  TicketMergeError,
   ticketMergeIndex,
   verifyTicketMerge,
 } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
-
-// Keep the tracker status visible, but withhold resolution for scheduling
-// until the ticket branch has been merged and verified.
-export function ticketsForSelection(
-  item: ProjectSnapshot["workItems"][number],
-  stage = item.stage,
-) {
-  if (item.github || !stage) return item.tickets;
-  const attempts = ticketAttempts(item.stints, stage);
-  if (!attempts.size) return item.tickets;
-  return item.tickets.map((ticket) => {
-    if (!ticket.resolved) return ticket;
-    const attempt = attempts.get(ticket.number);
-    return attempt && attempt.ticketMerge?.state !== "verified"
-      ? { ...ticket, resolved: false }
-      : ticket;
-  });
-}
 
 // A new authorization for all tickets or a round does not retry a failure.
 export function ticketsForDispatch(item: ProjectSnapshot["workItems"][number], stage = item.stage) {
@@ -105,7 +88,7 @@ export async function checkTicketConflict(
   slug: string,
   ticket: number,
   before: string,
-  conflict: TicketConflict,
+  conflict: Pick<TicketConflict, "target" | "tip">,
 ): Promise<{ problem: TicketConflict["problem"] } | { commit: string }> {
   if (!path || conflict.target !== `stintwork/${slug}`) return { problem: "unavailable" };
   try {
@@ -145,19 +128,25 @@ export async function mergeFinishedTicket(
   const { workItem: slug, ticket, worktree, checkpointCommit: tip } = stint;
   if (!ticket || !tip) throw new Error("Missing ticket checkpoint");
   const target = `stintwork/${slug}`;
+  let problem: TicketConflict["problem"] = "unavailable";
   let attempted = false;
   let before: string | undefined;
   try {
     if (!path) throw new Error("Work item worktree unavailable");
     const item = { path, branch: target };
     before = await assertBranch(path, item.branch);
-    if (conflictState(path)) throw new Error("A merge is already in progress");
+    if (conflictState(path)) {
+      problem = "unfinished";
+      throw new Error("A merge is already in progress");
+    }
     // A fast-forward has no merge commit to recover the original target from.
     append({ type: "ticket_merge_started", at: new Date().toISOString(), before, tip });
     attempted = true;
     const commit = await mergeTicket(item, worktree, tip, before);
-    if (!resolvedInWorktree(path, slug, ticket))
+    if (!resolvedInWorktree(path, slug, ticket)) {
+      problem = "unresolved";
       throw new Error(`Ticket ${ticket} is not resolved in ${path}`);
+    }
     return verifiedTicketMerge(root, stint, before, commit);
   } catch (error) {
     let paths: string[] = [];
@@ -185,7 +174,13 @@ export async function mergeFinishedTicket(
     } catch {
       /* Preserve the original Git error if the worktree disappeared. */
     }
-    return { state: "blocked", before, paths, error: String(error) };
+    return {
+      state: "blocked",
+      before,
+      paths,
+      problem: error instanceof TicketMergeError ? error.problem : problem,
+      error: String(error),
+    };
   }
 }
 

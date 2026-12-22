@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
+import type { StintSummary } from "./stints.js";
 import type { TicketScope } from "./start-intent.js";
-import { eligibleTickets, selectNextTicket } from "./ticket-sequence.js";
+import {
+  eligibleTickets,
+  selectNextTicket,
+  ticketBaseline,
+  ticketsForSelection,
+} from "./ticket-sequence.js";
 import type { Ticket } from "./work-items.js";
 
 function ticket(number: number, status: string, blockedBy: number[] = []): Ticket {
@@ -18,6 +24,54 @@ function ticket(number: number, status: string, blockedBy: number[] = []): Ticke
     comments: [],
   };
 }
+
+test("only a pre-existing resolution survives without a verified attempt", () => {
+  const item = {
+    stage: "implement",
+    stages: {},
+    tickets: [
+      ticket(1, "resolved"),
+      ticket(2, "ready-for-agent"),
+      ticket(3, "ready-for-agent", [1]),
+      ticket(4, "ready-for-agent", [2]),
+    ],
+    stints: [] as StintSummary[],
+  };
+  const baseline = ticketBaseline(item, item.stage);
+  item.tickets[1] = ticket(2, "resolved");
+  const nextStart = {
+    ...baseline,
+    workItem: "first",
+    state: "starting" as const,
+    targetStage: item.stage,
+    cause: { stage: "tickets", commit: "base" },
+    agent: "codex",
+    settings: { permissionLevel: "ask" as const },
+    startId: "one",
+    attempts: [],
+  };
+  expect(eligibleTickets(ticketsForSelection({ ...item, nextStart })).map((t) => t.number)).toEqual(
+    [3],
+  );
+  const attempt: StintSummary = {
+    ...baseline,
+    id: "first",
+    workItem: "first",
+    stage: item.stage,
+    ticket: 3,
+    agent: "codex",
+    status: "running",
+    worktree: { path: "/ticket", branch: "stintwork-tickets/first/03-first" },
+    startedAt: "2026-12-01T00:00:00Z",
+    endedAt: null,
+    checkpointCommit: null,
+    handoff: null,
+  };
+  item.stints.push(attempt);
+  expect(ticketBaseline(item, item.stage)).toEqual({});
+  expect(ticketsForSelection(item).map((t) => t.resolved)).toEqual([true, false, false, false]);
+  expect(item.tickets[1].resolved).toBe(true);
+});
 
 test("selects the lowest ready ticket whose blockers are resolved, skipping deferred work", () => {
   expect(
