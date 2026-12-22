@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { EventEmitter } from "node:events";
+
 import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { projectRegistry } from "./projects.js";
 
@@ -18,6 +19,7 @@ class Child extends EventEmitter {
 }
 class Window extends EventEmitter {
   focus = vi.fn();
+  show = vi.fn();
   destroy = vi.fn();
 }
 describe("project registry", () => {
@@ -44,6 +46,9 @@ describe("project registry", () => {
     await Promise.all([registry.open("a"), registry.open("a")]);
     await registry.open("b");
     expect(children).toHaveLength(2);
+    await registry.open("a");
+    expect(windows[0].show).toHaveBeenCalledOnce();
+    expect(windows[0].focus).toHaveBeenCalledOnce();
     windows[0].emit("closed");
     await registry.open("a");
     expect(children).toHaveLength(2);

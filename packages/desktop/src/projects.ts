@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 
 type Window = {
   focus(): void;
+  show(): void;
   once(event: "closed", listener: () => void): unknown;
   destroy(): void;
 };
@@ -46,7 +47,10 @@ export function projectRegistry<W extends Window>(options: {
           throw error;
         }
       }
-      if (entry.window) return entry.window.focus();
+      if (entry.window) {
+        entry.window.show();
+        return entry.window.focus();
+      }
       const current = entry;
       const window = await options.window(root, current.url);
       if (quitting || entries.get(root) !== current) {

@@ -834,3 +834,21 @@ test("answered permissions remain in the work run without a duplicate command", 
   expect(group).toMatchObject({ events: [events[0], events[3]] });
   expect(JSON.stringify(rows).split("echo a")).toHaveLength(2);
 });
+
+test.each([
+  ["failed", "completed", false, false],
+  ["completed", "failed", false, true],
+  ["completed", "failed", true, true],
+] as const)(
+  "last tool determines failure: %s then %s, trailing thought %s",
+  (first, last, thought, expected) => {
+    const events: StintEvent[] = [
+      { type: "tool_call", toolCallId: "a", kind: "execute", status: first },
+      { type: "tool_call", toolCallId: "b", kind: "execute", status: last },
+      ...(thought ? [{ type: "thought" as const, id: "t", text: "Thinking" }] : []),
+    ];
+    expect(deriveTimelineRows({ ...base, events })[0]).toMatchObject({
+      rows: [{ hasFailure: expected }],
+    });
+  },
+);

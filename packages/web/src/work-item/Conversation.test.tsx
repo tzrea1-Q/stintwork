@@ -1314,3 +1314,44 @@ test("merge start appears once with expandable files", async () => {
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
+
+test("ended stint uses its handoff while replay is still loading", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { vi } = await import("vitest");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const active = {
+    ...recoveryStint("resumed"),
+    events: [
+      { type: "message" as const, id: "h", collection: "handoff" as const, text: "Writing" },
+    ],
+  };
+  const snapshot = recoverySnapshot(active);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  expect(
+    conversation.getByRole("button", { name: en.conversation.collectingHandoff }),
+  ).toBeVisible();
+  const ended = {
+    ...active,
+    status: "finished" as const,
+    handoff: {
+      stint: active.id,
+      agent: "codex" as const,
+      stoppedAt: "Done",
+      unresolved: "None",
+      nextStep: "Review",
+    },
+  };
+  const next = structuredClone(snapshot);
+  next.workItems[0].activeStint = null;
+  next.workItems[0].stints = [summarizeStint(ended)];
+  view.rerender(<Board snapshot={next} />);
+  expect(conversation.getByRole("button", { name: "Handoff" })).toBeVisible();
+  expect(conversation.queryByText(en.conversation.event.handoffMissing)).toBeNull();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
