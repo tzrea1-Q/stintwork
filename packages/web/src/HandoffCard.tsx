@@ -99,11 +99,17 @@ export function HandoffCard({
         )}
         {(content || stint.status !== "running") && (
           <SystemEvent
-            label={missing.handoff ? copy.handoffMissing : t.stints.handoff}
-            warning={missing.handoff}
+            label={
+              stint.status === "running"
+                ? t.conversation.collectingHandoff
+                : missing.handoff
+                  ? copy.handoffMissing
+                  : t.stints.handoff
+            }
+            warning={stint.status !== "running" && missing.handoff}
           >
             {content}
-            {missing.handoff && (
+            {stint.status !== "running" && missing.handoff && (
               <p className="whitespace-pre-wrap">
                 {stint.handoffError
                   ? t.stints.noHandoffError(
