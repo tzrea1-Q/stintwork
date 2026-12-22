@@ -3467,7 +3467,6 @@ export function addStintRoutes(
           state.awaitingMerge = true;
           refresh();
           fillTicketPlaces(workItem);
-          const tip = checkpointCommit;
           await enqueueMerge(workItem, {
             endedAt,
             ticket,
@@ -3479,15 +3478,17 @@ export function addStintRoutes(
               if (
                 indexed.warnings.length ||
                 next?.id !== id ||
+                next.ticket !== ticket ||
+                next.checkpointCommit !== checkpointCommit ||
+                next.worktree.path !== worktree.path ||
+                next.worktree.branch !== worktree.branch ||
                 next.ticketMerge?.state !== "pending"
               )
                 return;
               const result = await mergeFinishedTicket(
+                root,
                 project.worktreePaths.get(workItem),
-                workItem,
-                ticket,
-                worktree,
-                tip,
+                next,
                 append,
               );
               append({ type: "ticket_merge", at: new Date().toISOString(), result });

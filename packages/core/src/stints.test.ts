@@ -1185,6 +1185,12 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
   expect(isStintLogEntry(ended)).toBe(true);
   expect(isStintLogEntry({ ...ended, checkpointCommit: undefined })).toBe(false);
   expect(isStintLogEntry(verified)).toBe(true);
+  expect(
+    isStintLogEntry({ ...verified, result: { ...verified.result, retained: "ignored" } }),
+  ).toBe(true);
+  expect(isStintLogEntry({ ...verified, result: { ...verified.result, retained: "other" } })).toBe(
+    false,
+  );
   expect(isStintLogEntry({ ...verified, result: { ...verified.result, commit: "HEAD" } })).toBe(
     false,
   );

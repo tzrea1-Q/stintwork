@@ -257,7 +257,12 @@ test("replay credits a landed tip, drains the remaining results in completion or
     const open = await f.open();
     const byTicket = (n: number) => required(open.find((s) => s.ticket === n));
     const order = [4, 1, 3];
-    for (const number of order) await f.finish(byTicket(number));
+    // Keep these trees until the fixture rewinds to the pre-cleanup state.
+    const keep = (n: number) => join(byTicket(n).worktree.path, ".stintwork/local/keep");
+    for (const number of order) {
+      await writeFile(keep(number), "preserve");
+      await f.finish(byTicket(number));
+    }
     // Reject the last ticket's replacement process so ADR 0012 checkpoints
     // its private edit and leaves the failure paused through the next restart.
     const failed = byTicket(5);
@@ -271,14 +276,22 @@ test("replay credits a landed tip, drains the remaining results in completion or
       .toBe("interrupted");
     const before = await f.item();
     const firstTip = required(before.stints.find((s) => s.ticket === 4)?.checkpointCommit);
+    for (const n of order) {
+      const record = required(before.stints.find((s) => s.ticket === n));
+      expect(record.ticketMerge).toMatchObject({ state: "verified", retained: "ignored" });
+      expect(record.worktree).toEqual(byTicket(n).worktree);
+      expect(record.handoff?.stoppedAt).toBe("Done");
+    }
     const failureTip = f.head(failed.worktree.path);
     merges.mockClear();
     checkpoints.mockClear();
     // Replay the durable state after Git landed 04 but before the log append.
     await f.restart(async () => {
       command(f.tree, "reset", "--hard", firstTip);
-      for (const n of order)
+      for (const n of order) {
+        await rm(keep(n));
         await f.truncate(byTicket(n).id, n === 4 ? "ticket_merge" : "ticket_merge_started");
+      }
     });
     await f.verified(3);
     expect(merges.mock.calls.map((call) => call[1].branch)).toEqual(
@@ -286,6 +299,8 @@ test("replay credits a landed tip, drains the remaining results in completion or
     );
     expect(checkpoints).not.toHaveBeenCalled();
     const after = await f.item();
+    for (const n of order)
+      expect(command(f.root, "branch", "--list", byTicket(n).worktree.branch)).toBe("");
     expect(after.nextStart?.scope).toEqual(before.nextStart?.scope);
     expect(after.stints.map((s) => [s.id, s.checkpointCommit])).toEqual(
       before.stints.map((s) => [s.id, s.checkpointCommit]),
@@ -312,6 +327,8 @@ test("a single ticket checkpoint survives a crash before the ending is logged", 
     await f.authorize({ kind: "ticket", ticket: 1 });
     await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
     const [s] = await f.open();
+    const keep = join(s.worktree.path, ".stintwork/local/keep");
+    await writeFile(keep, "preserve");
     await f.finish(s);
     const tip = f.head(s.worktree.path);
     const original = await f.item();
@@ -319,10 +336,18 @@ test("a single ticket checkpoint survives a crash before the ending is logged", 
     await f.restart(async () => {
       command(f.tree, "reset", "--hard", s.baseCommit);
       await f.truncate(s.id, "ended");
+      await rm(keep);
       await writeFile(join(s.worktree.path, "later.txt"), "not part of this checkpoint");
     });
     await f.verified(1);
     expect(f.head()).toBe(tip);
+    expect((await f.item()).stints[0].ticketMerge).toMatchObject({
+      state: "verified",
+      retained: "untracked",
+    });
+    expect(await readFile(join(s.worktree.path, "later.txt"), "utf8")).toBe(
+      "not part of this checkpoint",
+    );
     expect(checkpoints).not.toHaveBeenCalled();
     expect((await f.item()).stints).toHaveLength(1);
     expect((await f.trace()).filter((r) => r.method === "session/load")).toHaveLength(0);
@@ -484,6 +509,9 @@ test("all tickets refill automatically after an unrecorded landing", async () =>
       .toEqual([7]);
     expect((await f.open())[0].baseCommit).toBe(f.head());
     expect((await f.item()).stints).toHaveLength(2);
+    expect((await f.item()).stints.find((s) => s.id === first.id)?.ticketMerge).not.toHaveProperty(
+      "retained",
+    );
   } finally {
     await f.close();
   }

@@ -86,10 +86,14 @@ export function ticketProgressFixture() {
         ticket: number,
         id: `result-${number}`,
         status: "finished",
+        worktree: {
+          path: `/projects/${"long-directory/".repeat(8)}.ticket-0${number}-abcdef12-3456-7890-abcd-ef1234567890`,
+          branch: `stintwork-tickets/recovery/0${number}-abcdef12-3456-7890-abcd-ef1234567890`,
+        },
         ticketMerge:
           number === 5
             ? { state: "pending" }
-            : { state: "verified", before: "base", commit: "tip" },
+            : { state: "verified", before: "base", commit: "tip", retained: "ignored" },
       });
   }
   item.tickets.push({

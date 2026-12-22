@@ -11,7 +11,14 @@ import {
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
 import { verifyStintWorktree } from "./stint-history.js";
-import { assertBranch, mergeTicket, ticketMergeIndex, verifyTicketMerge } from "@stintwork/git";
+import {
+  assertBranch,
+  cleanupMergedTicket,
+  withRepoLock,
+  mergeTicket,
+  ticketMergeIndex,
+  verifyTicketMerge,
+} from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 
@@ -111,14 +118,32 @@ export async function checkTicketConflict(
   }
 }
 
+export async function verifiedTicketMerge(
+  root: string,
+  stint: Stint,
+  before: string,
+  commit: string,
+) {
+  const result = { state: "verified" as const, before, commit };
+  const retained = await withRepoLock(root, () =>
+    cleanupMergedTicket(
+      root,
+      stint,
+      result,
+      (path) => !!stint.ticket && resolvedInWorktree(path, stint.workItem, stint.ticket),
+    ),
+  ).catch(() => "ownership" as const);
+  return retained ? { ...result, retained } : result;
+}
+
 export async function mergeFinishedTicket(
+  root: string,
   path: string | undefined,
-  slug: string,
-  ticket: number,
-  worktree: Stint["worktree"],
-  tip: string,
+  stint: Stint,
   append: (entry: StintLogEntry) => void,
 ): Promise<MergeResult> {
+  const { workItem: slug, ticket, worktree, checkpointCommit: tip } = stint;
+  if (!ticket || !tip) throw new Error("Missing ticket checkpoint");
   const target = `stintwork/${slug}`;
   let attempted = false;
   let before: string | undefined;
@@ -133,7 +158,7 @@ export async function mergeFinishedTicket(
     const commit = await mergeTicket(item, worktree, tip, before);
     if (!resolvedInWorktree(path, slug, ticket))
       throw new Error(`Ticket ${ticket} is not resolved in ${path}`);
-    return { state: "verified", before, commit };
+    return verifiedTicketMerge(root, stint, before, commit);
   } catch (error) {
     let paths: string[] = [];
     try {

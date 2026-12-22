@@ -240,6 +240,12 @@ test("the progress list separates open requests, pending merges and verified tic
   ].forEach((text, i) => {
     expect(rows[i]).toHaveTextContent(text);
   });
+  const kept = within(rows[5]).getByRole("button", { name: new RegExp(labels.keptWorktree) });
+  kept.focus();
+  await user.keyboard("{Enter}");
+  expect(rows[5]).toHaveTextContent(labels.retention.ignored);
+  expect(rows[5]).toHaveTextContent("/projects/long-directory/");
+  expect(rows[5]).toHaveTextContent("stintwork-tickets/recovery/06-");
   const fetcher = vi.mocked(globalThis.fetch);
   fetcher.mockResolvedValueOnce(
     new Response(JSON.stringify({ reason: "Attempt changed" }), { status: 409 }),
@@ -264,4 +270,26 @@ test("the progress list separates open requests, pending merges and verified tic
   expect(retry).toBeEnabled();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+test("conversation history identifies a retained branch after the worktree was removed", async () => {
+  const { snapshot, item, earlier } = ticketProgressFixture();
+  const result = item.stints.find((stint) => stint.ticket === 6);
+  if (!result?.worktree || result.ticketMerge?.state !== "verified")
+    throw new Error("Missing merge");
+  result.ticketMerge.retained = "branch";
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async (url) =>
+      new Response(JSON.stringify({ stint: String(url).endsWith(result.id) ? result : earlier })),
+  );
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  const history = within(screen.getByRole("region", { name: en.conversation.title }));
+  await user.click(history.getByRole("button", { name: en.conversation.allTicketHistory }));
+  const labels = en.conversation.sequence;
+  await user.click(history.getByRole("button", { name: new RegExp(labels.keptBranch) }));
+  expect(history.getByText(labels.retention.branch)).toBeVisible();
+  expect(history.getByText(result.worktree.branch)).toBeVisible();
+  expect(history.queryByText(result.worktree.path)).toBeNull();
 });

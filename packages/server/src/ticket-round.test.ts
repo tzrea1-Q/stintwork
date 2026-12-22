@@ -708,6 +708,8 @@ test("all tickets start from verified direct blockers without waiting for peers"
     await expect.poll(() => events.filter((m) => m.entry.type === "ticket_merge")).toHaveLength(10);
     const result = await item();
     expect(result.stints).toHaveLength(10);
+    expect(command(root, "worktree", "list", "--porcelain")).not.toContain(".ticket-");
+    expect(command(root, "branch", "--list", "stintwork-tickets/*")).toBe("");
     expect(result.tickets.every((t) => t.resolved)).toBe(true);
     expect(command(root, "rev-parse", "HEAD")).toBe(main);
     let open = 0;

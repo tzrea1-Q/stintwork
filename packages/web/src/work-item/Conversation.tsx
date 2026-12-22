@@ -36,7 +36,7 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
-import { TicketProgress } from "./TicketProgress";
+import { RetainedTicket, TicketProgress } from "./TicketProgress";
 import { RecordedTicketScope } from "./requests/TicketScopeChoice";
 import { InspectionPanel } from "./InspectionPanel";
 import { nextStartPreventsManualStart } from "./next-start";
@@ -301,6 +301,7 @@ function Segment({
       {!failed && (!active || handoff || stint.handoff || stint.error) && (
         <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
       )}
+      <RetainedTicket stint={stint} t={t} />
       {findings.length > 0 && (!review || !stint.findings || stint.kind === "fix") && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
           <CodeBlock>{findings.join("")}</CodeBlock>

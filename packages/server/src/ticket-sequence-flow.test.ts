@@ -431,7 +431,7 @@ test.each(["hand-started", "restart"])(
         execFileSync(
           "git",
           ["rev-list", "--count", `${stint.baseCommit}..${first.checkpointCommit}`],
-          { cwd: stint.worktree.path, encoding: "utf8" },
+          { cwd: root, encoding: "utf8" },
         ).trim(),
       ).toBe("1");
       const intent = await (await project.app.request("/api/work-items/first/next-start")).json();
@@ -829,7 +829,7 @@ test.each(["all-ready", "deferred", "round", "ticket"])(
           execFileSync(
             "git",
             ["rev-list", "--count", `${record.baseCommit}..${record.checkpointCommit}`],
-            { cwd: record.worktree.path, encoding: "utf8" },
+            { cwd: root, encoding: "utf8" },
           ).trim(),
         ).toBe("1");
         const log = (

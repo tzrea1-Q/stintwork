@@ -17,6 +17,7 @@ import { appendStintLog, readStint, verifyStintWorktree } from "./stint-history.
 import {
   checkTicketConflict,
   mergeFinishedTicket,
+  verifiedTicketMerge,
   outstandingMerge,
   resolvedInWorktree,
   type ticketMergeQueue,
@@ -228,7 +229,7 @@ export function ticketConflictRecovery(options: {
           timers.delete(id);
           break;
         }
-        record(next, { state: "verified", before: prior.before, commit: result.commit });
+        record(next, await verifiedTicketMerge(options.root, next, prior.before, result.commit));
         waiting = new Set(
           indexed.stints
             .filter((s) => s.workItem === slug && s.ticketMerge?.state === "pending")
@@ -247,7 +248,7 @@ export function ticketConflictRecovery(options: {
           if (landed.commit) {
             if (!resolvedInWorktree(path, slug, next.ticket))
               throw new Error(`Ticket ${next.ticket} is not resolved in ${path}`);
-            record(next, { state: "verified", before, commit: landed.commit });
+            record(next, await verifiedTicketMerge(options.root, next, before, landed.commit));
             continue;
           }
           if (landed.problem === "unfinished" && prior.before) {
@@ -278,13 +279,8 @@ export function ticketConflictRecovery(options: {
           record(next, { state: "blocked", paths: [], error: String(error) });
           break;
         }
-        const result = await mergeFinishedTicket(
-          path,
-          slug,
-          next.ticket,
-          next.worktree,
-          next.checkpointCommit,
-          (entry) => append(next, entry),
+        const result = await mergeFinishedTicket(options.root, path, next, (entry) =>
+          append(next, entry),
         );
         record(next, result);
         if (result.state !== "verified") break;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
@@ -239,7 +239,9 @@ test.each(ticketMergeScenarios)(
       expect(log.filter((entry) => entry.type === "ticket_merge")[0].result.state).toBe(
         history.ticketMerge?.state,
       );
+      expect(history.checkpointCommit).toBe(tip);
       if (scenario === "clean") {
+        expect(history.ticketMerge).not.toHaveProperty("retained");
         expect(result.sequence).toEqual({ state: "paused", reason: "ticket-done", ticket: 1 });
         expect(run(item.path, "rev-parse", "HEAD^1")).toBe(before);
         expect(run(item.path, "rev-parse", "HEAD^2")).toBe(tip);
@@ -404,7 +406,12 @@ test.each(ticketMergeScenarios)(
           expect(await readFile(join(item.path, issue), "utf8")).toBe(resolved);
         }
       }
-      expect(run(worktree.path, "rev-parse", "HEAD")).toBe(tip);
+      if (scenario === "unresolved" || scenario === "missing-tip") {
+        expect(run(worktree.path, "rev-parse", "HEAD")).toBe(tip);
+      } else {
+        await expect(lstat(worktree.path)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(run(root, "branch", "--list", worktree.branch)).toBe("");
+      }
       if (!scenario.startsWith("conflict")) expect(launches).toEqual([worktree.path]);
       expect(run(root, "rev-parse", "HEAD")).toBe(main);
       expect(run(root, "status", "--porcelain")).toBe("");

@@ -214,6 +214,7 @@ export {
   type StintStatus,
   type StintSummary,
   type TicketConflict,
+  type TicketRetention,
   isTicketConflict,
   summarizeStint,
 } from "./stints.js";

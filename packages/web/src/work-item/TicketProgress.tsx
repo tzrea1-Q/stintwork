@@ -17,6 +17,7 @@ import { Button } from "../ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { SegmentedProgress } from "../ui/SegmentedProgress";
 import { StatusChip, type Status } from "../ui/StatusChip";
+import { SystemEvent } from "./timeline/SystemEvent";
 import { ticketNumber } from "./requests/TicketScopeChoice";
 import type { DrawerState } from "./useDrawerState";
 
@@ -118,6 +119,7 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
                       )}
                     </span>
                     <StatusChip status={tone}>{label}</StatusChip>
+                    <RetainedTicket stint={latest.get(ticket.number)} t={t} />
                     {failure && (
                       <RetryTicket
                         key={failure.id}
@@ -231,5 +233,29 @@ export function RetryTicket({
         </span>
       )}
     </div>
+  );
+}
+
+export function RetainedTicket({ stint, t }: { stint?: StintSummary; t: DrawerState["t"] }) {
+  const merge = stint?.ticketMerge;
+  if (!stint?.worktree || merge?.state !== "verified" || !merge.retained) return null;
+  const labels = t.conversation.sequence;
+  const branchOnly = merge.retained === "branch";
+  return (
+    <SystemEvent
+      className="w-full"
+      label={branchOnly ? labels.keptBranch : labels.keptWorktree}
+      warning
+    >
+      <p>{labels.retention[merge.retained]}</p>
+      {!branchOnly && (
+        <p>
+          <code>{stint.worktree.path}</code>
+        </p>
+      )}
+      <p>
+        <code>{stint.worktree.branch}</code>
+      </p>
+    </SystemEvent>
   );
 }

@@ -41,6 +41,19 @@ for (const language of ["en", "zh-CN"] as const) {
           t.conversation.sequence.verified,
         );
         await expect(list.locator('[data-ticket-number="7"]')).toContainText(t.stints.blockedBy);
+        const retained = list.locator('[data-ticket-number="6"]');
+        const warning = retained.getByRole("button", {
+          name: new RegExp(t.conversation.sequence.keptWorktree),
+        });
+        await warning.focus();
+        await expect(warning).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(retained).toContainText(t.conversation.sequence.retention.ignored);
+        await expect(retained).toContainText("/projects/long-directory/");
+        await expect(retained).toContainText("stintwork-tickets/recovery/06-");
+        await retained.scrollIntoViewIfNeeded();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("retained.png") });
         const retry = list.getByRole("button", { name: t.conversation.sequence.retryTicket("08") });
         await retry.focus();
         await expect(retry).toBeFocused();

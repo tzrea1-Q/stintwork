@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Stint, TicketRetention } from "@stintwork/core";
 import { execFile } from "node:child_process";
-import { lstat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { listWorkItemWorktreesAsync } from "./worktrees.js";
 import { withGitIdentity } from "./checkpoints.js";
 
 const execute = promisify(execFile);
@@ -48,7 +51,28 @@ export async function createTicketWorktree(item: Worktree, ticket: Worktree, val
   const base = await ticketBase(item, validated);
   if ((await lstat(dirname(ticket.path))).isSymbolicLink())
     throw new Error("Unexpected worktree symlink");
-  await gitAt(item.path)(["worktree", "add", "-b", ticket.branch, ticket.path, base]);
+  // Match the branch creation reflog to a marker that disappears with this
+  // particular linked worktree. A reused name or checkpoint alone proves neither.
+  const owner = randomUUID();
+  const git = gitAt(item.path);
+  await git([
+    "update-ref",
+    "--no-deref",
+    "--create-reflog",
+    "-m",
+    `Stintwork ticket ${owner}`,
+    `refs/heads/${ticket.branch}`,
+    base,
+    "",
+  ]);
+  await git(["worktree", "add", ticket.path, ticket.branch]);
+  await assertBranch(ticket.path, ticket.branch, base);
+  const admin = await gitAt(ticket.path)(["rev-parse", "--absolute-git-dir"]);
+  await writeFile(
+    join(admin, "stintwork-ticket"),
+    `${owner}\n${await directoryIdentity(ticket.path)}`,
+    { flag: "wx" },
+  );
   return base;
 }
 
@@ -101,4 +125,147 @@ export async function verifyTicketMerge(item: Worktree, before: string, tip: str
   await assertBranch(item.path, item.branch, head);
   if (await merging()) return { problem: "unfinished" } as const;
   return { commit: head } as const;
+}
+
+async function directoryIdentity(path: string) {
+  const stat = await lstat(path, { bigint: true });
+  if (!stat.isDirectory() || (await realpath(path)) !== path)
+    throw new Error("Ticket worktree path changed");
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
+async function filesToKeep(path: string, admin: string): Promise<TicketRetention | undefined> {
+  const git = gitAt(path);
+  const operations = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "REBASE_HEAD",
+    "BISECT_START",
+    "sequencer",
+    "rebase-merge",
+    "rebase-apply",
+    "index.lock",
+    "locked",
+  ];
+  if ((await readdir(admin)).some((entry) => operations.includes(entry))) return "operation";
+  // Skip-worktree and assume-unchanged can hide edits even from worktree remove.
+  const tracked = await git(["ls-files", "-v", "-z"]);
+  if (tracked.split("\0").some((entry) => entry && !entry.startsWith("H "))) return "dirty";
+  const { stdout: status, stderr } = await execute(
+    "git",
+    [
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "core.untrackedCache=false",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignored",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+    ],
+    { cwd: path, maxBuffer: 16 * 1024 * 1024 },
+  );
+  // Git can warn about unreadable directories and still exit successfully.
+  if (stderr) return "dirty";
+  for (const entry of status.split("\0")) {
+    if (!entry) continue;
+    // ensureLocalIgnore creates this one disposable file in every ticket.
+    if (entry === "!! .stintwork/local/.gitignore") {
+      const ignore = join(path, ".stintwork/local/.gitignore");
+      if ((await lstat(ignore)).isFile() && (await readFile(ignore, "utf8")) === "*\n") continue;
+    }
+    if (entry.startsWith("!! ")) return "ignored";
+    if (entry.startsWith("?? ")) return "untracked";
+    return "dirty";
+  }
+}
+
+// Called under the repo lock and the work item's merge queue. Cleanup is
+// best-effort; a refusal must not turn a verified merge into a failed one.
+export async function cleanupMergedTicket(
+  root: string,
+  stint: Pick<Stint, "id" | "workItem" | "ticket" | "worktree" | "baseCommit" | "checkpointCommit">,
+  result: NonNullable<Stint["ticketMerge"]>,
+  resolved: (path: string) => boolean,
+): Promise<TicketRetention | undefined> {
+  const { workItem, ticket, worktree, checkpointCommit: tip } = stint;
+  if (result.state !== "verified" || !tip || !ticket) return "merge";
+  let refusal: TicketRetention = "ownership";
+  try {
+    const { worktrees, registryPath } = await listWorkItemWorktreesAsync(root);
+    const item = worktrees.get(workItem);
+    if (!item) return "ownership";
+    const { path, branch } = ticketWorktree(item.path, workItem, ticket, stint.id);
+    if (worktree.path !== path || worktree.branch !== branch || path === (await realpath(root)))
+      return "ownership";
+    const git = gitAt(item.path);
+    const ref = `refs/heads/${branch}`;
+    // Recovery can replay a landing after either removal, before the log append.
+    const exists = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (!exists)
+      return (await git(["for-each-ref", "--format=%(refname)", ref])) ? "branch" : undefined;
+    if (!exists.isDirectory()) return "ownership";
+    const admin = await gitAt(path)(["rev-parse", "--absolute-git-dir"]);
+    if (dirname(admin) !== registryPath || (await realpath(admin)) !== admin) return "ownership";
+    const marker = join(admin, "stintwork-ticket");
+    if (!(await lstat(marker)).isFile()) return "ownership";
+    const [owner, identity] = (await readFile(marker, "utf8")).split("\n");
+    if (!/^[a-f0-9-]{36}$/.test(owner)) return "ownership";
+    const ownsBranch = async () => {
+      const log = await git(["reflog", "show", "--format=%H %gs", ref]);
+      return (
+        !/ branch: (?:copied|renamed) /i.test(log) &&
+        log.split("\n").at(-1) === `${stint.baseCommit} Stintwork ticket ${owner}`
+      );
+    };
+    const registrations = async () =>
+      (await git(["worktree", "list", "--porcelain", "-z"]))
+        .split("\0\0")
+        .map((record) => record.split("\0"))
+        .filter((fields) => fields.includes(`branch ${ref}`));
+    refusal = "merge";
+    const verified = await verifyTicketMerge(item, result.before, tip);
+    if (verified.commit !== result.commit || !resolved(item.path)) return "merge";
+    refusal = "ownership";
+    const registered = await registrations();
+    if (
+      registered.length !== 1 ||
+      !registered[0].includes(`worktree ${path}`) ||
+      !(await ownsBranch())
+    )
+      return "ownership";
+    if (
+      identity !== (await directoryIdentity(path)) ||
+      (await readFile(marker, "utf8")) !== `${owner}\n${identity}`
+    )
+      return "ownership";
+    if ((await assertBranch(path, branch)) !== tip) return "moved";
+    refusal = "merge";
+    await assertBranch(item.path, item.branch, result.commit);
+    refusal = "dirty";
+    const reason = await filesToKeep(path, admin);
+    if (reason) return reason;
+    refusal = "ownership";
+    if (identity !== (await directoryIdentity(path))) return "ownership";
+    if ((await assertBranch(path, branch)) !== tip) return "moved";
+    refusal = "remove";
+    await git(["worktree", "remove", path]);
+    refusal = "branch";
+    if ((await registrations()).length || !(await ownsBranch())) return "branch";
+    // Both refs must still be at the verified commits in the same transaction.
+    const update = execute("git", ["update-ref", "--no-deref", "--stdin"], { cwd: item.path });
+    update.child.stdin?.end(
+      `verify refs/heads/${item.branch} ${result.commit}\ndelete ${ref} ${tip}\n`,
+    );
+    await update;
+    return undefined;
+  } catch {
+    return refusal;
+  }
 }

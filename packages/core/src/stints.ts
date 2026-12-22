@@ -255,9 +255,22 @@ export function isTicketConflict(value: unknown): value is TicketConflict {
   );
 }
 
+const retentionReasons = [
+  "ownership",
+  "merge",
+  "moved",
+  "dirty",
+  "untracked",
+  "ignored",
+  "operation",
+  "remove",
+  "branch",
+] as const;
+export type TicketRetention = (typeof retentionReasons)[number];
+
 type TicketMerge =
   | { state: "pending"; before?: string }
-  | { state: "verified"; before: string; commit: string }
+  | { state: "verified"; before: string; commit: string; retained?: TicketRetention }
   | {
       state: "blocked";
       before?: string;
@@ -1003,7 +1016,11 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     if (entry.type === "ticket_merge_started") return sha(entry.before) && sha(entry.tip);
     const result = entry.result as Record<string, unknown> | undefined;
     return (
-      (result?.state === "verified" && sha(result.before) && sha(result.commit)) ||
+      (result?.state === "verified" &&
+        sha(result.before) &&
+        sha(result.commit) &&
+        (result.retained === undefined ||
+          retentionReasons.includes(result.retained as TicketRetention))) ||
       (result?.state === "blocked" &&
         (result.before === undefined || sha(result.before)) &&
         (result.conflict === undefined ||
