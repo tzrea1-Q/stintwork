@@ -1,6 +1,6 @@
 # 12 — Verify the parallel ticket walkthrough with the maintainer
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 09, 10, 11
 
 ## What to build
@@ -17,7 +17,7 @@ Make the five exit scenarios repeatable on one integrated revision. Record obser
 - [x] Fail 01 after an edit. Let 07 merge and 09 run while 05 waits. Retry explicitly and inspect the preserved work, retry brief and both blocker references for 05. Check simultaneous finishes, duplicate requests, merge order and retention of an unsafe worktree.
 - [x] Force same-line conflicts with active peers. Observe the pause, queued completions, capacity limit and successful automatic recovery. Repeat with a failed attempt, inspect the stopped state and demonstrate verified manual recovery. Test dirty, missing-parent and unresolved outcomes. Restart at all four points in the spec and compare identities, requests, scope, order and history for duplicates or extra attempts.
 - [x] Verify actual recipients across simultaneous requests, selection changes, queued replies, interruptions, settings and reconnects. Retain Playwright screenshots at 1440, 1024, 768 and 390 CSS px in English and Simplified Chinese with both colour schemes at 1440 and 390. Check keyboard access, visible focus, long paths and reachable recovery choices. Verify GitHub Issues stays sequential and other stages retain their gates.
-- [ ] Record the revision, starts and finishes, peak unfinished count, branch tips, merge order, recovery outcomes and evidence locations. Record the maintainer’s explicit acceptance or specific failures separately. Leave this ticket unresolved until the scenarios pass and the maintainer accepts the walkthrough.
+- [x] Record the revision, starts and finishes, peak unfinished count, branch tips, merge order, recovery outcomes and evidence locations. Record the maintainer’s explicit acceptance or specific failures separately. Leave this ticket unresolved until the scenarios pass and the maintainer accepts the walkthrough.
 
 ## Comments
 
@@ -88,4 +88,4 @@ Local evidence is ignored by Git. `coverage/ticket-12/final/index.html` presents
 
 ### Maintainer verdict
 
-No verdict received yet. The ticket remains open pending explicit acceptance or specific failures from the maintainer.
+On 2026-12-21 the maintainer explicitly accepted the five-scenario parallel ticket walkthrough recorded in `a268ba0`, replying “同意”.
