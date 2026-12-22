@@ -210,7 +210,7 @@ test("rerendering a snapshot does not refetch an unchanged historical stint", as
   window.history.replaceState(null, "", "/");
 });
 
-test("active conversation keeps review in More and removes the start action from its footer", async () => {
+test("active conversation keeps review in the header and removes it from its footer", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const userEvent = (await import("@testing-library/user-event")).default;
   const { vi } = await import("vitest");
@@ -234,9 +234,13 @@ test("active conversation keeps review in More and removes the start action from
   ).not.toBeInTheDocument();
   expect(within(footer).queryByRole("button", { name: "Open review" })).not.toBeInTheDocument();
   const user = userEvent.setup();
-  await user.click(within(main).getByRole("button", { name: "More actions" }));
-  await user.click(screen.getByRole("menuitem", { name: "Open review" }));
+  const header = main.querySelector(".drawer-header");
+  if (!header) throw new Error("Missing header");
+  const trigger = within(header as HTMLElement).getByRole("button", { name: "Open review" });
+  await user.click(trigger);
   expect(await screen.findByRole("dialog")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await (await import("@testing-library/react")).waitFor(() => expect(trigger).toHaveFocus());
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");

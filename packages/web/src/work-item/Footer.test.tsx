@@ -161,3 +161,18 @@ test("merge in progress hides starts and approval while keeping Open review seco
   expect(review).toHaveClass("bg-card");
   expect(review).not.toHaveClass("bg-primary");
 });
+
+test("conversation with no secondary actions leaves no empty container", () => {
+  const view = render(
+    <Footer
+      conversation
+      state={{
+        ...state,
+        showStageAction: false,
+        item: { ...state.item, nextStart: undefined, worktreePath: "/worktree" },
+      }}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Open review" })).toBeNull();
+  expect(view.container.querySelector("[data-request-secondary]")).toBeNull();
+});

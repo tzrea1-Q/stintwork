@@ -56,9 +56,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(
         main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
       ).toHaveCount(0);
-      await main.getByRole("button", { name: t.stints.moreActions }).click();
-      await expect(page.getByRole("menuitem", { name: t.stints.openReview })).toBeVisible();
-      await page.keyboard.press("Escape");
+      if (width < 640) {
+        await main.getByRole("button", { name: t.stints.moreActions }).click();
+        await expect(page.getByRole("menuitem", { name: t.stints.openReview })).toBeVisible();
+        await page.keyboard.press("Escape");
+      } else {
+        await expect(
+          main.locator(".drawer-header").getByRole("button", { name: t.stints.openReview }),
+        ).toBeVisible();
+      }
       const input = main.getByRole("textbox", { name: t.conversation.reply });
       const initialHeight = (await input.boundingBox())?.height ?? 0;
       await input.fill("One\nTwo\nThree");
@@ -265,3 +271,52 @@ test("reply is queued immediately and restored with the reason when rejected", a
   await expect(main.getByRole("alert")).toHaveText(en.conversation.replyFinishing);
   await expect(conversation.getByText("Continue with the next change")).toHaveCount(0);
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 390]) {
+    for (const phase of ["stint", "checks"] as const) {
+      test(`review location and focus during ${phase} ${width}px ${language}`, async ({ page }) => {
+        const t = language === "en" ? en : zhCN;
+        await page.setViewportSize({ width, height: 900 });
+        await stubLanguagePreference(page, language);
+        const snapshot = structuredClone(dialogSnapshot);
+        const item = snapshot.workItems[0];
+        item.worktreePath = "/tmp/review-worktree";
+        if (phase === "stint") {
+          const stint = {
+            ...recoveryStint("resumed"),
+            workItem: item.slug,
+            waiting: true,
+            events: [],
+          };
+          item.activeStint = stint;
+          item.stints = [summarizeStint(stint)];
+        } else {
+          item.activeStint = null;
+          item.reviewRound = { phase: "checking", automatic: true, findings: 1 };
+        }
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.goto(`/?view=pipeline&item=${item.slug}`);
+        const main = page.getByRole("main", { name: item.title });
+        const header = main.locator(".drawer-header");
+        const direct = header.getByRole("button", { name: t.stints.openReview, exact: true });
+        const more = header.getByRole("button", { name: t.stints.moreActions });
+        await expect(
+          main.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
+        ).toHaveCount(0);
+        if (width < 640) {
+          await expect(direct).toBeHidden();
+          await more.click();
+          await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
+        } else {
+          await expect(direct).toBeVisible();
+          await direct.click();
+        }
+        await expect(page.locator(".review-overlay")).toBeVisible();
+        await page.getByRole("button", { name: t.review.diff.close }).click();
+        await expect(width < 640 ? more : direct).toBeFocused();
+      });
+    }
+  }
+}
