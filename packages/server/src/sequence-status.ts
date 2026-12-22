@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { outstandingMerge } from "./ticket-merge.js";
+import { outstandingMerge, ticketsForSelection } from "./ticket-merge.js";
 import { sequenceStatus, type ProjectSnapshot, type Stint } from "@stintwork/core";
 
 export function itemSequence(
@@ -32,7 +32,7 @@ export function itemSequence(
   const unavailable = trackerUnavailable(item, snapshot, history.length > 0);
   if (!item.tickets.length && !history.length && !intent?.ticket && !unavailable) return;
   return sequenceStatus(
-    unavailable ? null : item.tickets,
+    unavailable ? null : ticketsForSelection(item),
     history.map((stint) => ({
       ticket: stint.ticket,
       status: stint.status,
@@ -40,7 +40,8 @@ export function itemSequence(
       stoppedTurn: stint.turnStopped,
       unattended:
         (!item.github &&
-          intent?.scope?.kind === "round" &&
+          !!intent?.scope &&
+          intent.scope.kind !== "ticket" &&
           stint.ticketMerge?.state === "verified") ||
         stint.events.some(
           (event) => event.type === "other" && event.kind === "sequence_unattended_finish",

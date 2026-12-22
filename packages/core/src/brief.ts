@@ -45,7 +45,12 @@ export type BriefInput = {
   changedPaths?: readonly string[];
   checkpointCommit?: string | null;
   ticketWorktree?: { path: string; branch: string };
-  ticketEvidence?: string;
+  ticketHandoffSource?: "Tickets" | "Previous ticket";
+  directBlockers?: readonly {
+    number: number;
+    handoff?: BriefHandoff | null;
+    checkpointCommit?: string | null;
+  }[];
   reviewRange?: { mergeBase: string; headCommit: string };
   github?: {
     repository: string;
@@ -97,6 +102,10 @@ export function briefAvailability(
   return null;
 }
 
+function formatHandoff(handoff: BriefHandoff, title: string) {
+  return `${title} (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`;
+}
+
 export function compileBrief({
   files,
   workItem,
@@ -108,7 +117,8 @@ export function compileBrief({
   changedPaths = [],
   checkpointCommit = null,
   ticketWorktree,
-  ticketEvidence,
+  ticketHandoffSource,
+  directBlockers = [],
   reviewRange,
   github,
 }: BriefInput): Brief {
@@ -179,7 +189,7 @@ export function compileBrief({
           ]
         : []),
       handoff
-        ? `Last handoff (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`
+        ? formatHandoff(handoff, "Last handoff")
         : "Last handoff: none — start from the project conventions and work item scope.",
       ...developerNotes.map(
         (note) =>
@@ -265,6 +275,8 @@ export function compileBrief({
 
   const changed = [...new Set(changedPaths)].sort();
   const handoff = lastHandoff ? { ...lastHandoff } : null;
+  const includeLastHandoff = !directBlockers.length || ticketHandoffSource === "Previous ticket";
+  const missing = [!handoff && "handoff", !checkpointCommit && "checkpoint"].filter(Boolean);
   const ticketScoped = ticket && stage.column === "implement";
   const planningOutput =
     stage.gate === "spec" ||
@@ -288,17 +300,36 @@ export function compileBrief({
           `Review both Standards and Spec${stage.skill ? ` with ${stage.skill}` : ""}. Do not implement fixes or change project files. Findings will be requested after the handoff.`,
         ]
       : []),
-    handoff
-      ? `Last handoff (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`
-      : "Last handoff: none — start from the project conventions and work item scope.",
+    ...(includeLastHandoff
+      ? [
+          handoff
+            ? formatHandoff(handoff, "Last handoff")
+            : "Last handoff: none — start from the project conventions and work item scope.",
+          ...(ticketHandoffSource && missing.length
+            ? [`${ticketHandoffSource} ${missing.join(" and ")} unavailable.`]
+            : []),
+          ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
+        ]
+      : []),
+    ...directBlockers.map((blocker) => {
+      const label = `Blocker ${formatBlockers([blocker.number], false)}`;
+      return [
+        blocker.handoff
+          ? formatHandoff(blocker.handoff, `${label} handoff`)
+          : `${label} handoff unavailable.`,
+        blocker.checkpointCommit
+          ? `Checkpoint commit: ${blocker.checkpointCommit}`
+          : `${label} checkpoint unavailable.`,
+      ].join("\n");
+    }),
     ...developerNotes.map(
       (note) =>
         `${note.source === "review" ? "Review" : "Developer"} note (${note.at}):\n${note.text}`,
     ),
-    ...(ticketEvidence ? [ticketEvidence] : []),
-    ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
     [
-      "Changed since the last handoff:",
+      directBlockers.length && checkpointCommit
+        ? `Changed since checkpoint ${checkpointCommit}:`
+        : "Changed since the last handoff:",
       ...(changed.length ? changed.map((path) => `- ${path}`) : ["- none"]),
       "Where the handoff and the files disagree, the files win.",
     ].join("\n"),

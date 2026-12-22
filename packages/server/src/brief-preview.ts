@@ -24,6 +24,7 @@ import {
   readWorkflow,
   stageAgent,
 } from "@stintwork/core";
+import { ticketAttempts } from "./ticket-merge.js";
 import { trackerUnavailable } from "./sequence-status.js";
 import { changedSince, ticketWorktree, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
@@ -377,23 +378,21 @@ export async function prepareStintBrief(
   const ticketsStage = [...snapshot.workflows[workItem.workflow].stages]
     .reverse()
     .find((entry) => entry.column === "tickets");
+  const attempts = localTicket ? ticketAttempts(workItem.stints, stage.id) : undefined;
+  const blockers = (localTicket?.blockedBy ?? []).map((number) => {
+    const attempt = attempts?.get(number);
+    return { number, stint: attempt?.ticketMerge?.state === "verified" ? attempt : undefined };
+  });
+  // Keep one comparison point for changed paths and history. Each other
+  // direct blocker still contributes its own evidence to the prompt.
   const previous = localTicket
     ? (retry ??
-      ended.find((stint) =>
-        localTicket.blockedBy.length
-          ? stint.ticket !== null &&
-            localTicket.blockedBy.includes(stint.ticket) &&
-            stint.ticketMerge?.state === "verified"
-          : stint.stage === ticketsStage?.id,
-      ))
+      (blockers.length
+        ? ended.find((stint) => blockers.some((blocker) => blocker.stint === stint))
+        : ended.find((stint) => stint.stage === ticketsStage?.id)))
     : number === null
       ? ended[0]
       : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
-  const source = retry ? "Previous ticket" : localTicket?.blockedBy.length ? "Blocker" : "Tickets";
-  const missing = [
-    !previous?.handoff && "handoff",
-    !previous?.checkpointCommit && "checkpoint",
-  ].filter(Boolean);
   const checkpointCommit = previous?.checkpointCommit ?? null;
   let changedPaths: string[] = [];
   let reviewRange: { mergeBase: string; headCommit: string } | undefined;
@@ -443,9 +442,17 @@ export async function prepareStintBrief(
     ticket,
     lastHandoff: previous?.handoff,
     ticketWorktree: target,
-    ...(localTicket && missing.length
-      ? { ticketEvidence: `${source} ${missing.join(" and ")} unavailable.` }
-      : {}),
+    directBlockers: blockers.map(({ number, stint }) => ({
+      number,
+      handoff: stint?.handoff,
+      checkpointCommit: stint?.checkpointCommit,
+    })),
+    ticketHandoffSource:
+      localTicket && (retry || !blockers.length)
+        ? retry
+          ? "Previous ticket"
+          : "Tickets"
+        : undefined,
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
       fix ? reviewNotes.filter((note) => "noteId" in fix && note.id === fix.noteId) : reviewNotes,

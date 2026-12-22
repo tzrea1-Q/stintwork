@@ -152,6 +152,8 @@ import {
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import {
+  ticketAttempts,
+  ticketsForSelection,
   ticketMergeQueue,
   mergeFinishedTicket,
   outstandingMerge,
@@ -192,6 +194,7 @@ type ActiveStint = {
   id: string;
   workItem: string;
   localTicket?: number;
+  briefBlockers?: readonly number[];
   awaitingMerge?: boolean;
   attemptId?: string;
   handle?: AgentStint;
@@ -540,8 +543,8 @@ export function addStintRoutes(
       /^github-\d+$/.test(slug) && githubSource?.getSnapshot().setup.tracker === "github-issues"
     );
   }
-  function roundTicket(intent: StartIntent) {
-    return intent.scope?.kind === "round" && !githubWorkItem(intent.workItem)
+  function parallelTicket(intent: StartIntent) {
+    return intent.scope && intent.scope.kind !== "ticket" && !githubWorkItem(intent.workItem)
       ? intent.ticket
       : undefined;
   }
@@ -871,13 +874,13 @@ export function addStintRoutes(
   }
   function attemptInactive(intent: StartIntent): boolean {
     if (
-      !availablePlace(intent.workItem, roundTicket(intent)) ||
+      !availablePlace(intent.workItem, parallelTicket(intent)) ||
       startingIntents.has(intent.workItem)
     )
       return false;
     let release: (() => void) | undefined;
     try {
-      release = claimOwner(intent.workItem, !!roundTicket(intent));
+      release = claimOwner(intent.workItem, !!parallelTicket(intent));
       const attempt = intent.attempts.at(-1);
       const id = attempt?.id;
       if (!id) return true;
@@ -904,7 +907,7 @@ export function addStintRoutes(
     replace?: StartIntent | null,
     preparation?: unknown,
   ) {
-    const member = roundTicket(intent);
+    const member = parallelTicket(intent);
     if (!availablePlace(intent.workItem, member) || startingIntents.has(intent.workItem))
       throw new Error("A stint is already active");
     const release = claimOwner(intent.workItem, !!member);
@@ -1127,9 +1130,10 @@ export function addStintRoutes(
         !("scope" in body)
       )
         return context.json({ code: "scope-required" }, 409);
+      const tickets = ticketsForSelection(item);
       const scope = resolveTicketScope(
         (body as Record<string, unknown>).scope,
-        item.tickets,
+        tickets,
         item.nextStart?.scope?.kind === "round" ? item.nextStart.scope.round + 1 : 1,
       );
       if (!scope) return context.json({ code: "invalid-scope" }, 400);
@@ -1137,7 +1141,7 @@ export function addStintRoutes(
       const retryPrevious =
         !("scope" in body) && (status.reason === "stint-ended" || status.reason === "stint-failed");
       const selection = selectNextTicket(
-        item.tickets,
+        tickets,
         retryPrevious ? { kind: "ticket", ticket: status.ticket } : scope,
       );
       if (selection.kind !== "ready") return context.json(status, 409);
@@ -1209,7 +1213,12 @@ export function addStintRoutes(
     checkingIntents.set(intent.workItem, task);
   }
   // Agent preparation and dependency setup can outlive the snapshot that authorized a start.
-  function ticketStillEligible(slug: string, number: number, scope?: StartIntent["scope"]) {
+  function ticketStillEligible(
+    slug: string,
+    number: number,
+    scope?: StartIntent["scope"],
+    briefBlockers?: readonly number[],
+  ) {
     const project = readProjectFiles();
     const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
     snapshot.warnings.push(...project.warnings);
@@ -1221,23 +1230,32 @@ export function addStintRoutes(
       trackerUnavailable(item, snapshot, true)
     )
       return false;
-    const candidate = eligibleTickets(item.tickets, scope).find(
+    const candidate = eligibleTickets(ticketsForSelection(item), scope).find(
       (ticket) => ticket.number === number,
     );
     if (!candidate) return false;
-    // A status edit in the work item cannot release a ticket awaiting proof.
+    // Even a change between two resolved blockers would leave the agent
+    // working from a different set of handoffs than its ticket requires.
+    if (
+      briefBlockers &&
+      (candidate.blockedBy.length !== briefBlockers.length ||
+        briefBlockers.some((blocker) => !candidate.blockedBy.includes(blocker)))
+    )
+      return false;
     return !item.stints.some(
       ({ ticket, ticketMerge }) =>
-        ticketMerge?.state === "blocked" ||
-        (ticketMerge?.state === "pending" &&
-          ticket !== null &&
-          (ticket === number || candidate.blockedBy.includes(ticket))),
+        ticketMerge?.state === "blocked" || (ticketMerge?.state === "pending" && ticket === number),
     );
   }
-  function checkTicketStart(slug: string, number: number, stage: string) {
+  function checkTicketStart(
+    slug: string,
+    number: number,
+    stage: string,
+    briefBlockers?: readonly number[],
+  ) {
     const intent = readStartIntent(root, slug);
     const scope = intent?.targetStage === stage ? intent.scope : undefined;
-    if (!ticketStillEligible(slug, number, scope))
+    if (!ticketStillEligible(slug, number, scope, briefBlockers))
       throw new CoreTextError({ code: "brief.ticketNotReady" });
   }
   function dispatchStart(reserved: StartIntent, preparation?: unknown) {
@@ -1323,23 +1341,26 @@ export function addStintRoutes(
       .catch((error) => console.error("Could not dispatch next stint:", error))
       .finally(() => {
         startingIntents.delete(reserved.workItem);
-        if (roundTicket(reserved)) fillRound(reserved.workItem);
+        if (parallelTicket(reserved)) fillTicketPlaces(reserved.workItem);
       });
     startingIntents.set(reserved.workItem, task);
   }
   // One durable next-start intent at a time. As soon as a launch is
   // established, reserve the next member without waiting for a turn to end.
-  function fillRound(slug: string) {
+  function fillTicketPlaces(slug: string) {
     if (closing || startingIntents.has(slug)) return;
     try {
       const prior = readStartIntent(root, slug);
-      if (prior?.state !== "started" || !roundTicket(prior)) return;
+      if (prior?.state !== "started" || !parallelTicket(prior)) return;
       const project = readProjectFiles();
-      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      const indexed = indexStints(project.files);
+      if (indexed.warnings.length) return;
+      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot, indexed);
       snapshot.warnings.push(...project.warnings);
       const item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (
         !item ||
+        !project.worktreePaths.has(slug) ||
         item.github ||
         item.merged ||
         item.stage !== prior.targetStage ||
@@ -1347,14 +1368,12 @@ export function addStintRoutes(
         conflictState(project.worktreePaths.get(slug))
       )
         return;
-      const indexed = indexStints(project.files);
-      if (indexed.warnings.length) return;
       const history = indexed.stints.filter((entry) => entry.workItem === slug);
       if (outstandingMerge(history, slug)?.ticketMerge?.state === "blocked") return;
       const attempted = new Set(
         history.filter((entry) => entry.stage === item.stage).map((entry) => entry.ticket),
       );
-      const next = eligibleTickets(item.tickets, prior.scope).find(
+      const next = eligibleTickets(ticketsForSelection(item), prior.scope).find(
         ({ number }) => !attempted.has(number) && availablePlace(slug, number),
       );
       if (!next) return;
@@ -1385,7 +1404,7 @@ export function addStintRoutes(
     } catch (error) {
       warn({
         path: ".stintwork/local/next-start/",
-        message: `Cannot fill ticket round: ${String(error)}`,
+        message: `Cannot start eligible tickets: ${String(error)}`,
       });
     }
   }
@@ -1484,7 +1503,7 @@ export function addStintRoutes(
     )
       return;
     const prior = readStartIntent(root, workItem);
-    if (prior && roundTicket(prior)) return;
+    if (prior && parallelTicket(prior)) return;
     if (
       prior &&
       (!["started", "superseded"].includes(prior.state) ||
@@ -1518,7 +1537,7 @@ export function addStintRoutes(
         trackerUnavailable(item, snapshot, true) ||
         !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
           ? { kind: "tracker-unavailable" }
-          : selectNextTicket(item.tickets, current?.scope);
+          : selectNextTicket(ticketsForSelection(item), current?.scope);
       appendStintLog(log, {
         type: "event",
         at: new Date().toISOString(),
@@ -1869,7 +1888,11 @@ export function addStintRoutes(
           return context.json({ code: "tracker-unavailable" }, 409);
         // Freeze even a legacy round request before a handoff can change the tickets.
         if (requestedScope !== undefined) {
-          requestedScope = resolveTicketScope(requestedScope, item.tickets, 1);
+          requestedScope = resolveTicketScope(
+            requestedScope,
+            ticketsForSelection(item, preview.nextStage),
+            1,
+          );
           if (!requestedScope) return context.json({ code: "invalid-scope" }, 400);
         }
       }
@@ -2281,7 +2304,7 @@ export function addStintRoutes(
         return context.json({ code: "tracker-unavailable" }, 409);
       const scope =
         enteringImplement && (item.tickets.length || requestedScope !== undefined)
-          ? resolveTicketScope(requestedScope, item.tickets, 1)
+          ? resolveTicketScope(requestedScope, ticketsForSelection(item, preview.nextStage), 1)
           : undefined;
       if (scope === null) return context.json({ code: "invalid-scope" }, 400);
       const approved = await request(gatePath, gateBody);
@@ -3146,8 +3169,8 @@ export function addStintRoutes(
         }
       }
       const { error, handoffError, ...rest } = details;
-      // Explicit finish may deliver a resolved ticket. Only an existing round
-      // authorization can refill its place without an unattended finish.
+      // An explicitly finished ticket can also release a place and its dependants
+      // within the existing authorization.
       const awaitingMerge =
         isolatedTicket &&
         status === "finished" &&
@@ -3174,7 +3197,7 @@ export function addStintRoutes(
         if (awaitingMerge && checkpointCommit && ticket !== null) {
           state.awaitingMerge = true;
           refresh();
-          fillRound(workItem);
+          fillTicketPlaces(workItem);
           const tip = checkpointCommit;
           await enqueueMerge(workItem, {
             endedAt,
@@ -3194,7 +3217,7 @@ export function addStintRoutes(
               );
               append({ type: "ticket_merge", at: new Date().toISOString(), result });
               refresh();
-              if (result.state === "verified") fillRound(workItem);
+              if (result.state === "verified") fillTicketPlaces(workItem);
             },
           });
         }
@@ -3203,6 +3226,7 @@ export function addStintRoutes(
         state.releaseOwnership = undefined;
         active.delete(state.id);
         refresh();
+        if (isolatedTicket && !awaitingMerge) fillTicketPlaces(workItem);
         if (reReview && status === "finished") startReReview(reReview);
         if (automaticFix && status === "finished") {
           const intent = automaticFix;
@@ -3505,7 +3529,8 @@ export function addStintRoutes(
           },
         });
       if (recovery) verifyRecoveryWorktree(started.stint);
-      else if (isolatedTicket) checkTicketStart(workItem, ticket, started.stint.stage);
+      else if (isolatedTicket)
+        checkTicketStart(workItem, ticket, started.stint.stage, state.briefBlockers);
       const restored = stintSettings(
         readStint(stintFiles, id)?.events ?? [],
         recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
@@ -5007,20 +5032,19 @@ export function addStintRoutes(
             )
               throw new Error("approval-stale");
           }
-          if (localTicket) checkTicketStart(workItem.slug, localTicket, stage.id);
+          if (localTicket) {
+            state.briefBlockers = prepared.ticket?.blockedBy;
+            checkTicketStart(workItem.slug, localTicket, stage.id, state.briefBlockers);
+          }
           const itemTree = worktree;
           if (ticket && !workItem.github && stage.column === "implement") {
             const target = prepared.ticketWorktree;
             if (!target) throw new CoreTextError({ code: "server.worktreeUnavailable" });
             if (!setupFailed) {
               // A resolved Markdown row can survive a rewrite that dropped its ticket commits.
+              const attempts = ticketAttempts(prepared.workItem.stints, stage.id);
               for (const number of prepared.ticket?.blockedBy ?? []) {
-                const blocker = prepared.workItem.stints.find(
-                  (entry) =>
-                    entry.stage === stage.id &&
-                    entry.ticket === number &&
-                    entry.worktree?.branch.startsWith("stintwork-tickets/"),
-                );
+                const blocker = attempts.get(number);
                 if (!blocker) continue;
                 if (blocker.ticketMerge?.state !== "verified" || !blocker.checkpointCommit)
                   throw new CoreTextError({ code: "brief.ticketNotReady" });

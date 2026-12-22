@@ -1,8 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-import { indexWorkItems, type Stint, type StintLogEntry } from "@stintwork/core";
+import {
+  indexWorkItems,
+  type ProjectSnapshot,
+  type Stint,
+  type StintLogEntry,
+  type StintSummary,
+} from "@stintwork/core";
 import { assertBranch, mergeTicket } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
+
+// Stint history is newest first. An earlier verified attempt cannot vouch
+// for a ticket that has since been reopened and started again.
+export function ticketAttempts(stints: readonly StintSummary[], stage: string) {
+  const attempts = new Map<number, StintSummary>();
+  for (const stint of stints) {
+    if (
+      stint.stage === stage &&
+      stint.ticket !== null &&
+      stint.worktree?.branch.startsWith("stintwork-tickets/") &&
+      !attempts.has(stint.ticket)
+    )
+      attempts.set(stint.ticket, stint);
+  }
+  return attempts;
+}
+
+// Keep the tracker status visible, but withhold resolution for scheduling
+// until the ticket branch has been merged and verified.
+export function ticketsForSelection(
+  item: ProjectSnapshot["workItems"][number],
+  stage = item.stage,
+) {
+  if (item.github || !stage) return item.tickets;
+  const attempts = ticketAttempts(item.stints, stage);
+  if (!attempts.size) return item.tickets;
+  return item.tickets.map((ticket) => {
+    if (!ticket.resolved) return ticket;
+    const attempt = attempts.get(ticket.number);
+    return attempt && attempt.ticketMerge?.state !== "verified"
+      ? { ...ticket, resolved: false }
+      : ticket;
+  });
+}
 
 export function resolvedInWorktree(path: string, slug: string, number: number) {
   const files = createNodeRepoFiles(path);

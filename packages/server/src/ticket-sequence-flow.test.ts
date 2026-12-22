@@ -792,7 +792,7 @@ test.each(["all-ready", "deferred", "round", "ticket"])(
           a.startedAt.localeCompare(b.startedAt),
         );
       expect(sequence.map((entry: { ticket: number }) => entry.ticket)).toEqual(
-        scenario === "deferred" ? [1, 3] : [1, 2, 3],
+        scenario === "deferred" ? [1, 3] : [1, 3, 2],
       );
       expect(
         sequence.every(
@@ -808,7 +808,7 @@ test.each(["all-ready", "deferred", "round", "ticket"])(
           .filter((entry: { resolved: boolean }) => !entry.resolved)
           .map((entry: { number: number }) => entry.number),
       ).toEqual(scenario === "deferred" ? [2] : []);
-      for (const [index, entry] of sequence.entries()) {
+      for (const entry of sequence) {
         const record = (await (await project.app.request(`/api/stints/${entry.id}`)).json()).stint;
         expect(record.brief.prompt).toContain(`issues/${tickets[entry.ticket - 1][0]}`);
         if (entry.ticket === 1 || entry.ticket === 3) {
@@ -817,12 +817,14 @@ test.each(["all-ready", "deferred", "round", "ticket"])(
             item.stints.find((stint: { id: string }) => stint.id === initial.id).checkpointCommit,
           );
         }
-        if (index > 0)
-          expect(record.cause).toMatchObject({
-            stage: "implement",
-            ticket: sequence[index - 1].ticket,
-            commit: sequence[index - 1].checkpointCommit,
-          });
+        if (entry.ticket === 2) {
+          expect(record.brief.lastHandoff?.stint).toBe(sequence[0].id);
+          expect(record.brief.checkpointCommit).toBe(sequence[0].checkpointCommit);
+        }
+        expect(record.cause).toEqual({
+          stage: "tickets",
+          commit: item.stages.tickets.approved.commit,
+        });
         expect(
           execFileSync(
             "git",

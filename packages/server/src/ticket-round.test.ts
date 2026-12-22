@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
-import { activeStints, pendingStintPermissions, type ProjectSnapshot } from "@stintwork/core";
+import {
+  activeStints,
+  pendingStintPermissions,
+  type ProjectSnapshot,
+  type Stint,
+  type StintLiveMessage,
+} from "@stintwork/core";
 import * as git from "@stintwork/git";
 import { expect, test, vi } from "vitest";
+import { WebSocket } from "ws";
 import { createProjectServer } from "./index.js";
 import { ticketMergeQueue } from "./ticket-merge.js";
 
@@ -296,3 +304,249 @@ test.each(["clean", "conflict"])(
   },
   45000,
 );
+
+const graph = [[], [], [], [], [1, 2], [4, 5], [], [6, 7], [7], [3, 8, 9]];
+const graphTicket = (n: number, status = "ready-for-agent") =>
+  `# Work ${n}\nStatus: ${status}\nBlocked by: ${graph[n - 1].map((b) => String(b).padStart(2, "0")).join(", ") || "none"}\n`;
+
+async function graphFixture(root: string) {
+  command(dirname(root), "init", "-q", "-b", "main", root);
+  command(root, "config", "user.name", "Test");
+  command(root, "config", "user.email", "test@example.invalid");
+  await mkdir(join(root, ".scratch/first/issues"), { recursive: true });
+  await mkdir(join(root, "web"));
+  await writeFile(join(root, "web/index.html"), "Test");
+  await writeFile(join(root, ".scratch/first/spec.md"), "# Graph");
+  await writeFile(
+    join(root, ".scratch/first/workflow.yaml"),
+    "workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n",
+  );
+  for (let n = 1; n <= graph.length; n++)
+    await writeFile(join(root, issue("first", n)), graphTicket(n));
+  command(root, "add", ".");
+  command(root, "commit", "-qm", "Fixture");
+  const main = command(root, "rev-parse", "HEAD");
+  const tree = await git.ensureWorktree(root, "first");
+  return { main, tree };
+}
+
+test("a changed blocker invalidates the prepared brief even when both blockers are resolved", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-change-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const install = vi.spyOn(git, "installWorktreeDependencies");
+  try {
+    const { tree } = await graphFixture(root);
+    for (const n of [1, 7])
+      await writeFile(join(tree.path, issue("first", n)), graphTicket(n, "resolved"));
+    command(tree.path, "commit", "-qam", "External resolutions");
+    install.mockImplementationOnce(async () => {
+      await writeFile(
+        join(tree.path, issue("first", 9)),
+        graphTicket(9).replace("by: 07", "by: 01"),
+      );
+    });
+    const launchAgent = vi.fn(createFakeAgentLauncher([]));
+    server = createProjectServer(root, join(root, "web"), { launchAgent });
+    const response = await server.app.request("/api/stints", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workItem: "first", ticket: 9, agent: "codex", conversational: true }),
+    });
+    expect(install).toHaveBeenCalledOnce();
+    expect(response.ok).toBe(false);
+    expect(await response.json()).toMatchObject({
+      reasonMessage: { code: "brief.ticketNotReady" },
+    });
+    expect(launchAgent).not.toHaveBeenCalled();
+  } finally {
+    install.mockRestore();
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("all tickets start from verified direct blockers without waiting for peers", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-graph-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  let socket: WebSocket | undefined;
+  let releaseSeven!: () => void;
+  let releaseTwo!: () => void;
+  const seven = new Promise<void>((resolve) => {
+    releaseSeven = resolve;
+  });
+  const two = new Promise<void>((resolve) => {
+    releaseTwo = resolve;
+  });
+  const merge = git.mergeTicket;
+  const spy = vi.spyOn(git, "mergeTicket").mockImplementation(async (...args) => {
+    if (args[1].branch.includes("/07-")) await seven;
+    if (args[1].branch.includes("/02-")) await two;
+    return merge(...args);
+  });
+  try {
+    const { main, tree } = await graphFixture(root);
+    const launches: number[] = [];
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        launches.push(n);
+        return createFakeAgentLauncher([], [], {
+          afterTurnRequests: [
+            [
+              { type: "write", path: issue("first", n), content: graphTicket(n, "resolved") },
+              { type: "write", path: `result-${n}.txt`, content: `Work ${n}` },
+            ],
+            [
+              {
+                type: "message",
+                text: `## Where I stopped\nImplemented [${n}]\n## Unresolved\nNone\n## Suggested next\nCheck [${n}]`,
+              },
+            ],
+          ],
+        })(options);
+      },
+    });
+    const { app } = server;
+    const http = await server.start();
+    http.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    const address = http.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/live`);
+    const events: StintLiveMessage[] = [];
+    socket.on("message", (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.type === "stint") events.push(message);
+    });
+    await once(socket, "open");
+    const post = (url: string, body: unknown) =>
+      app.request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const item = async () =>
+      ((await (await app.request("/api/project")).json()) as ProjectSnapshot).workItems[0];
+    const byTicket = async (n: number) => (await item()).stints.find((s) => s.ticket === n);
+    const waiting = async (n: number) => {
+      await expect
+        .poll(async () => activeStints(await item()).find((s) => s.ticket === n)?.waiting)
+        .toBe(true);
+    };
+    const finish = async (n: number) => {
+      await waiting(n);
+      const { id } = required(await byTicket(n));
+      expect(
+        (await post(`/api/stints/${id}/replies`, { id: "finish", text: "Resolve" })).status,
+      ).toBe(202);
+    };
+    const verified = async (n: number) => {
+      await expect.poll(async () => (await byTicket(n))?.ticketMerge?.state).toBe("verified");
+    };
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+    ).toBe(202);
+    await waiting(7);
+    expect(launches).toEqual([1, 2, 3, 4, 7]);
+    const initial = activeStints(await item());
+    expect(new Set(initial.map((s) => s.worktree.path)).size).toBe(5);
+    expect(new Set(initial.map((s) => s.worktree.branch)).size).toBe(5);
+    await finish(7);
+    await expect.poll(() => spy.mock.calls.length).toBe(1);
+    expect(await byTicket(7)).toMatchObject({
+      status: "finished",
+      checkpointCommit: expect.any(String),
+      ticketMerge: { state: "pending" },
+    });
+    expect(await byTicket(9)).toBeUndefined();
+    releaseSeven();
+    await waiting(9);
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9]);
+    const peers = activeStints(await item());
+    expect(peers).toHaveLength(5);
+    for (const s of initial.filter((s) => s.ticket !== 7))
+      expect(peers.some((p) => p.id === s.id)).toBe(true);
+    expect(peers.find((s) => s.ticket === 9)?.baseCommit).toBe(
+      command(tree.path, "rev-parse", "HEAD"),
+    );
+
+    // A matching status edit can make 05 look eligible before 02 even finishes.
+    await writeFile(join(tree.path, issue("first", 2)), graphTicket(2, "resolved"));
+    command(tree.path, "commit", "-qam", "Status only");
+    await finish(1);
+    await verified(1);
+    expect(await byTicket(5)).toBeUndefined();
+    await finish(2);
+    await expect.poll(() => spy.mock.calls.length).toBe(3);
+    expect((await byTicket(2))?.ticketMerge?.state).toBe("pending");
+    expect(await byTicket(5)).toBeUndefined();
+    releaseTwo();
+    await waiting(5);
+    expect(activeStints(await item()).find((s) => s.ticket === 5)?.baseCommit).toBe(
+      command(tree.path, "rev-parse", "HEAD"),
+    );
+    for (const n of [5, 4, 6, 9, 8, 3, 10]) {
+      await finish(n);
+      await verified(n);
+    }
+    await expect.poll(async () => (await item()).sequence).toEqual({ state: "done" });
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9, 5, 6, 8, 10]);
+    await expect.poll(() => events.filter((m) => m.entry.type === "ticket_merge")).toHaveLength(10);
+    const result = await item();
+    expect(result.stints).toHaveLength(10);
+    expect(result.tickets.every((t) => t.resolved)).toBe(true);
+    expect(command(root, "rev-parse", "HEAD")).toBe(main);
+    let open = 0;
+    for (const { entry } of events) {
+      if (entry.type === "started") open++;
+      if (entry.type === "ended") open--;
+      expect(open).toBeLessThanOrEqual(5);
+    }
+    expect(open).toBe(0);
+    for (const s of result.stints) {
+      const history = (await (await app.request(`/api/stints/${s.id}`)).json()).stint as Stint;
+      const start = events.findIndex((m) => m.stintId === s.id && m.entry.type === "started");
+      expect(events[start].entry).toMatchObject({
+        stint: { brief: { prompt: history.brief.prompt } },
+      });
+      command(tree.path, "merge-base", "--is-ancestor", required(history.checkpointCommit), "HEAD");
+      const blockers = graph[required(s.ticket) - 1];
+      for (const n of launches) {
+        const blocker = required(result.stints.find((b) => b.ticket === n));
+        if (!blockers.includes(n)) {
+          expect(history.brief.prompt).not.toContain(`Implemented [${n}]`);
+          continue;
+        }
+        expect(
+          events
+            .slice(0, start)
+            .some(
+              (m) =>
+                m.stintId === blocker.id &&
+                m.entry.type === "ticket_merge" &&
+                m.entry.result.state === "verified",
+            ),
+        ).toBe(true);
+        expect(history.brief.prompt).toContain(`Implemented [${n}]`);
+        expect(history.brief.prompt).toContain(`Check [${n}]`);
+        expect(history.brief.prompt).toContain(required(blocker.checkpointCommit));
+        command(
+          tree.path,
+          "merge-base",
+          "--is-ancestor",
+          required(blocker.checkpointCommit),
+          history.baseCommit,
+        );
+      }
+    }
+  } finally {
+    releaseSeven();
+    releaseTwo();
+    socket?.terminate();
+    await server?.stop();
+    spy.mockRestore();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
