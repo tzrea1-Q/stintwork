@@ -17,6 +17,8 @@ The CLI finds the git repository containing the current directory and shows that
 
 Add `--no-open` to start without opening a browser; open the printed address yourself. `--help` lists the options and `--version` prints the package version. Ctrl+C stops the server.
 
+On macOS, closing a desktop window keeps its project and agents running. Choose **Quit Stintwork** to stop them. Turn notifications off in **Needs you**. When work needs you, the Dock icon bounces and shows the number of waiting requests.
+
 ## 2. Set up your agents
 
 Stintwork uses your own installed agent CLIs and logins: for each agent you want it to use, install its CLI on PATH and sign in from another terminal.

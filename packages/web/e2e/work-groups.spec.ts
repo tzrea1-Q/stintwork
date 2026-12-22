@@ -10,8 +10,9 @@ import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 390]) {
-    for (const live of [false, true]) {
-      test(`work group ${language} ${width} ${live ? "live" : "settled"}`, async ({ page }) => {
+    for (const scenario of ["failed", "recovered", "live"] as const) {
+      const live = scenario === "live";
+      test(`work group ${language} ${width} ${scenario}`, async ({ page }) => {
         const t = language === "en" ? en : zhCN;
         await page.setViewportSize({ width, height: 800 });
         await stubLanguagePreference(page);
@@ -27,11 +28,13 @@ for (const language of ["en", "zh-CN"] as const) {
           kind: "execute",
           command: `printf command-${i}`,
           status:
-            i === 19
-              ? live
-                ? ("in_progress" as const)
-                : ("failed" as const)
-              : ("completed" as const),
+            i === 0 && scenario === "recovered"
+              ? ("failed" as const)
+              : i === 19 && scenario !== "recovered"
+                ? live
+                  ? ("in_progress" as const)
+                  : ("failed" as const)
+                : ("completed" as const),
         }));
         const active = {
           ...recoveryStint("resumed"),
@@ -72,7 +75,13 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(group.getByRole("button")).toHaveCount(1);
         if (live) await expect(toggle).toHaveAccessibleName(t.timeline.showRunSteps(20));
-        else await expect(toggle.locator('[role="img"]')).toBeVisible();
+        else if (scenario === "failed") {
+          await expect(toggle).toHaveAccessibleName(new RegExp(t.timeline.lastCommandError));
+          await expect(toggle.locator("svg").first()).toHaveClass(/text-destructive/);
+        } else {
+          await expect(toggle).not.toHaveAccessibleName(new RegExp(t.timeline.lastCommandError));
+          await expect(toggle.locator("svg").first()).not.toHaveClass(/text-destructive/);
+        }
         await toggle.click();
         await expect(group.getByRole("button", { name: "printf command-0" })).toBeVisible();
         if (live) {

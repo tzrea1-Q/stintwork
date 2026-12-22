@@ -10,8 +10,10 @@ import { helperExecutable } from "./helper-executable.js";
 import { loginPath } from "./login-path.js";
 import { lastProject, rememberProject } from "./preferences.js";
 import { projectRegistry } from "./projects.js";
+import { shouldHideWindow } from "./window-lifecycle.js";
 
 // Finder starts apps with a minimal PATH; servers need the developer's npm and agent CLIs.
+let quitting = false;
 let desktopPath = process.env.PATH ?? "";
 const preferences = () => join(app.getPath("userData"), "preferences.json");
 
@@ -64,7 +66,22 @@ const projects = projectRegistry<BrowserWindow>({
     const window = new BrowserWindow({
       title: `${basename(root)} — Stintwork`,
       backgroundColor: "#f2f2f3",
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    window.on("close", (event) => {
+      if (shouldHideWindow(process.platform, quitting)) {
+        event.preventDefault();
+        // Hiding a full-screen window leaves its empty black space behind on macOS.
+        if (window.isFullScreen()) {
+          window.once("leave-full-screen", () => window.hide());
+          window.setFullScreen(false);
+        } else window.hide();
+      }
     });
     window.webContents.on("page-title-updated", (event) => event.preventDefault());
     const blockExternal = (event: Electron.Event, target: string) => {
@@ -76,6 +93,15 @@ const projects = projectRegistry<BrowserWindow>({
     window.webContents.on("will-navigate", blockExternal);
     window.webContents.on("will-redirect", blockExternal);
     window.webContents.setWindowOpenHandler(({ url: target }) => {
+      if (target === "stintwork:attention") {
+        if (!BrowserWindow.getFocusedWindow()) app.dock?.bounce("critical");
+        return { action: "deny" };
+      }
+      if (target === "stintwork:show") {
+        window.show();
+        window.focus();
+        return { action: "deny" };
+      }
       if (new URL(target).origin !== url && ["http:", "https:"].includes(new URL(target).protocol))
         void shell.openExternal(target);
       return { action: "deny" };
@@ -142,15 +168,26 @@ app
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+function showHiddenWindows() {
+  const windows = BrowserWindow.getAllWindows();
+  for (const window of windows) if (!window.isVisible()) window.show();
+  return windows.length;
+}
+app.on("did-become-active", () => {
+  if (
+    process.platform === "darwin" &&
+    !BrowserWindow.getAllWindows().some((window) => window.isVisible())
+  )
+    showHiddenWindows();
+});
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  if (!showHiddenWindows()) {
     void lastProject(() => readFile(preferences(), "utf8"), findGitRoot)
       .then((root) => (root ? openProject(root) : selectProject()))
       .catch(report);
   }
 });
 let quitReady = false;
-let quitting = false;
 app.on("before-quit", (event) => {
   if (quitReady) return;
   event.preventDefault();

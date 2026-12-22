@@ -205,7 +205,8 @@ export function deriveTimelineRows(
       groupId,
       expanded: expandedWorkGroupIds.has(groupId),
       summary: toolGroupSummaryParts(events),
-      hasFailure: events.some((event) => event.type === "tool_call" && event.status === "failed"),
+      hasFailure:
+        [...events].reverse().find((event) => event.type === "tool_call")?.status === "failed",
       ...(latestInProgress ? { latestInProgress } : {}),
     };
   };

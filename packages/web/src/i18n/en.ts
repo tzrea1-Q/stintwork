@@ -832,6 +832,7 @@ export const en = {
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
   timeline: {
+    lastCommandError: "last command ended with an error",
     copyMessage: "Copy message",
     priority: { high: "High priority", medium: "Medium priority", low: "Low priority" },
     tasks: (done: number, total: number) => `Tasks ${done}/${total}`,

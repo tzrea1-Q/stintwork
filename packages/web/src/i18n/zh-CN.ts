@@ -831,6 +831,7 @@ export const zhCN: Catalog = {
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
   timeline: {
+    lastCommandError: "最后一条命令以错误结束",
     copyMessage: "复制消息",
     priority: { high: "高优先级", medium: "中优先级", low: "低优先级" },
     tasks: (done, total) => `任务 ${done}/${total}`,

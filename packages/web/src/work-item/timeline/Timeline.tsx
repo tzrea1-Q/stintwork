@@ -16,7 +16,7 @@ import {
   settingOption,
   stintConfigOptions,
 } from "@stintwork/core";
-import { Brain, ChevronRight, Eye, FilePenLine, Terminal, Wrench, X } from "lucide-react";
+import { Brain, ChevronRight, Eye, FilePenLine, Terminal, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
 import { useLanguage } from "../../i18n/language";
@@ -492,7 +492,7 @@ export function Timeline({
             row.kind === "work-live"
               ? t.timeline.showRunSteps(row.events.length)
               : row.hasFailure
-                ? `${label}, ${t.stints.statuses.failed}`
+                ? `${label}, ${t.timeline.lastCommandError}`
                 : label
           }
           onClick={(event) => {
@@ -509,18 +509,18 @@ export function Timeline({
           }}
           className="flex min-h-(--conversation-row-height) w-full min-w-0 items-center gap-2 rounded-sm text-left text-(length:--conversation-row-font-size) leading-(--conversation-row-line-height) text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <Icon aria-hidden="true" className="size-4 shrink-0" />
+          <span title={row.hasFailure ? t.timeline.lastCommandError : undefined}>
+            <Icon
+              aria-hidden="true"
+              className={`size-4 shrink-0 ${row.hasFailure ? "text-destructive opacity-60" : ""}`}
+            />
+          </span>
           <span className="min-w-0 flex-1 truncate" data-truncate title={displayLabel}>
             {displayLabel}
           </span>
           {row.kind === "work-live" && row.latestInProgress && (
             <span className="shrink-0 animate-pulse" aria-hidden="true">
               ●
-            </span>
-          )}
-          {row.hasFailure && (
-            <span role="img" aria-label={t.stints.statuses.failed}>
-              <X className="size-4 shrink-0 text-destructive" />
             </span>
           )}
           <ChevronRight
