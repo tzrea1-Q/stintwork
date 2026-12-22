@@ -75,6 +75,13 @@ decisions:
       brief. Tracked in the-workflow-runs-itself ticket 54.
     by: tzrea1-Q
     at: 2026-12-22T09:53:54.855Z
+  - id: e27e3092-9846-469a-8d9e-705fcb0fcba1:8
+    kind: finding
+    status: accepted
+    reason: Needs a ticket marked resolved by hand between its reservation and its
+      worktree. Tracked in the-workflow-runs-itself ticket 54.
+    by: tzrea1-Q
+    at: 2026-12-22T09:53:56.440Z
 developerNotes:
   - id: review:11ba5488-b2cc-4fe5-954e-4171a7d3ee30
     at: 2026-12-22T08:20:28.537Z
