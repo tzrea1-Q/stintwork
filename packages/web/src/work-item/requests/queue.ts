@@ -2,6 +2,7 @@
 
 import {
   activeStints,
+  stageHistory,
   pausedTickets,
   type Stint,
   type AttentionItem,
@@ -176,7 +177,11 @@ export function developerRequests(
       item.reviewRound?.reason !== "checkpoint-moved" &&
       (!paused || (paused.reason === "start-failed" && paused.ticket === intent.ticket));
     if (active && (paused?.reason === "stint-failed" || paused?.reason === "stint-ended")) {
-      for (const failedTicket of pausedTickets(item.stints, stage.id, intent?.scope).values())
+      for (const failedTicket of pausedTickets(
+        stageHistory(item, workflows),
+        stage.id,
+        intent?.scope,
+      ).values())
         requests.push({
           kind: "recovery",
           mode: "resume",

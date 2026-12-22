@@ -272,7 +272,18 @@ export type TicketRetention = (typeof retentionReasons)[number];
 
 type TicketMerge =
   | { state: "pending"; before?: string }
-  | { state: "verified"; before: string; commit: string; retained?: TicketRetention }
+  | {
+      state: "verified";
+      before: string;
+      commit: string;
+      retained?: TicketRetention;
+      retainedAttempts?: {
+        stintId: string;
+        path: string;
+        branch: string;
+        reason: TicketRetention;
+      }[];
+    }
   | {
       state: "blocked";
       before?: string;
@@ -1047,7 +1058,17 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
         sha(result.before) &&
         sha(result.commit) &&
         (result.retained === undefined ||
-          retentionReasons.includes(result.retained as TicketRetention))) ||
+          retentionReasons.includes(result.retained as TicketRetention)) &&
+        (result.retainedAttempts === undefined ||
+          (Array.isArray(result.retainedAttempts) &&
+            result.retainedAttempts.every(
+              (entry) =>
+                entry &&
+                typeof entry.stintId === "string" &&
+                typeof entry.path === "string" &&
+                typeof entry.branch === "string" &&
+                retentionReasons.includes(entry.reason),
+            )))) ||
       (result?.state === "blocked" &&
         (result.before === undefined || sha(result.before)) &&
         (result.problem === undefined ||

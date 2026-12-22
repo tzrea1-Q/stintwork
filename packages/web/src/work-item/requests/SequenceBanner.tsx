@@ -2,6 +2,7 @@
 
 import {
   activeStints,
+  stageHistory,
   pausedTickets,
   sequenceStatus,
   ticketStintLimit,
@@ -36,7 +37,8 @@ export function SequenceBanner({
   const [busy, setBusy] = useState(false);
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
-  const tickets = unavailable || !item.tickets ? [] : ticketsForSelection(item);
+  const tickets =
+    unavailable || !item.tickets ? [] : ticketsForSelection(item, item.stage, state.workflows);
   const choice = useTicketScope(tickets);
   const [error, setError] = useState<
     "changed" | "resumeFailed" | "verifyFailed" | "retryResolutionFailed" | "stillPaused"
@@ -57,7 +59,9 @@ export function SequenceBanner({
   const { order, ticket, numbers, scope } = choice;
   // With only paused tickets left, another blanket authorization cannot make progress.
   const paused =
-    item.stage && !item.github ? pausedTickets(item.stints ?? [], item.stage) : undefined;
+    item.stage && !item.github
+      ? pausedTickets(stageHistory(item, state.workflows), item.stage)
+      : undefined;
   const retry =
     sequence.state === "paused" &&
     (sequence.reason === "stint-ended" || sequence.reason === "stint-failed") &&

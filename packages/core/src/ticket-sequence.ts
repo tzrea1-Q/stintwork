@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { builtInWorkflows, type WorkflowDefinitions, type WorkflowId } from "./workflows.js";
 import type { ProjectSnapshot } from "./project.js";
 import type { Ticket } from "./work-items.js";
 import type { StintSummary } from "./stints.js";
@@ -18,23 +19,38 @@ export function isTicketWorktree(tree: StintSummary["worktree"], slug?: string) 
 type SelectionItem = Pick<
   ProjectSnapshot["workItems"][number],
   "github" | "stage" | "stints" | "tickets" | "stages" | "nextStart"
->;
+> & { workflow?: WorkflowId };
 
-function visit(item: SelectionItem, stage: string) {
-  const reopened = item.stages?.[stage]?.reopened;
-  const since =
-    reopened && typeof reopened === "object" && "at" in reopened && typeof reopened.at === "string"
-      ? Date.parse(reopened.at)
-      : 0;
+export function stageHistory(
+  item: Pick<SelectionItem, "workflow" | "stints" | "stage" | "stages">,
+  workflows: WorkflowDefinitions = builtInWorkflows,
+  stage = item.stage,
+) {
+  const stages = workflows[item.workflow ?? "feature"]?.stages ?? [];
+  const position = stages.findIndex(({ id }) => id === stage);
+  const boundary = [
+    item.stages?.[stages[position - 1]?.id ?? ""]?.approved,
+    item.stages?.[stage ?? ""]?.reopened,
+  ]
+    .flatMap((record) =>
+      record && typeof record === "object" && "at" in record && typeof record.at === "string"
+        ? [Date.parse(record.at)]
+        : [],
+    )
+    .filter(Number.isFinite);
   return (item.stints ?? []).filter(
-    (s) => s.stage === stage && (!since || Date.parse(s.startedAt) > since),
+    (stint) => stint.stage === stage && boundary.every((at) => Date.parse(stint.startedAt) > at),
   );
 }
 
 // Capture once, before asynchronous launch. Later scopes cannot turn status edits
 // into evidence. The first stint keeps this record after the intent is replaced.
-export function ticketBaseline(item: SelectionItem, stage: string) {
-  if (item.github || ticketAttempts(visit(item, stage), stage).size) return {};
+export function ticketBaseline(
+  item: SelectionItem,
+  stage: string,
+  workflows?: WorkflowDefinitions,
+) {
+  if (item.github || ticketAttempts(stageHistory(item, workflows, stage), stage).size) return {};
   const initial =
     item.nextStart?.targetStage === stage ? item.nextStart.resolvedBeforeImplement : undefined;
   return {
@@ -44,9 +60,13 @@ export function ticketBaseline(item: SelectionItem, stage: string) {
 
 // Only tickets resolved before this Implement visit can count without a merge.
 // Keep the original Markdown rows intact for the tracker view.
-export function ticketsForSelection(item: SelectionItem, stage = item.stage) {
+export function ticketsForSelection(
+  item: SelectionItem,
+  stage = item.stage,
+  workflows?: WorkflowDefinitions,
+) {
   if (item.github || !stage) return item.tickets;
-  const history = visit(item, stage);
+  const history = stageHistory(item, workflows, stage);
   const attempts = ticketAttempts(history, stage);
   const initial =
     history.reverse().find((s) => s.resolvedBeforeImplement)?.resolvedBeforeImplement ??

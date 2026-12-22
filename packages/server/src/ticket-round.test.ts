@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
@@ -182,6 +182,8 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
             plan("completed"),
             { type: "write", path: issue("first", n), content: content(n, "resolved") },
           ];
+          if (scenario === "automatic" && n === 1)
+            reply.push({ type: "write", path: "GLOSSARY.md", content: "Ticket glossary" });
           if (!clean && n === 1)
             reply.push({ type: "write", path: "shared.txt", content: "ticket\n" });
           return createFakeAgentLauncher(initial, [], { afterTurnRequests: [reply, [handoff]] })(
@@ -370,6 +372,13 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
             `${resolver.baseCommit} ${original.checkpointCommit}`,
           );
           expect(command(tree.path, "show", `${checkpoint}:shared.txt`)).toBe("combined");
+          const preview = await (await app.request("/api/work-items/first/close-stage")).json();
+          expect(preview.proposals).toEqual([
+            expect.objectContaining({ path: "GLOSSARY.md", stintId: original.id }),
+          ]);
+          expect(
+            resumed.memoryProposals?.filter((p) => p.path === "GLOSSARY.md").map((p) => p.stintId),
+          ).toEqual([original.id]);
           releasePeers();
           await expect
             .poll(async () =>
@@ -1035,6 +1044,8 @@ test("a failed ticket keeps its work while peers merge and only one retry takes 
     });
     command(tree.path, "merge-base", "--is-ancestor", checkpoint, "HEAD");
     expect(command(tree.path, "show", "HEAD:progress.txt")).toBe("saved edit");
+    await expect(lstat(source.path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(command(root, "branch", "--list", source.branch)).toBe("");
     recordRound("retry", await item());
     expect(command(root, "rev-parse", "HEAD")).toBe(main);
   } finally {
@@ -1292,6 +1303,8 @@ test("Implement collects the limited run, retry and failed resolver only after b
     expect(retried.status, await retried.text()).toBe(201);
     await waiting(2);
     const retry = required(await byTicket(2));
+    const priorTree = required(earlier.worktree);
+    await writeFile(join(priorTree.path, "keep.txt"), "developer edit");
     await writeFile(join(tree.path, "shared.txt"), "concurrent\n");
     command(tree.path, "commit", "-qam", "Concurrent work");
     await finish(2);
@@ -1308,6 +1321,11 @@ test("Implement collects the limited run, retry and failed resolver only after b
     expect(await (await post(`/api/stints/${retry.id}/ticket-merge/verify`)).json()).toEqual({
       verified: true,
     });
+    expect((await item()).stints.find((s) => s.id === retry.id)?.ticketMerge).toMatchObject({
+      state: "verified",
+      retainedAttempts: [{ stintId: earlier.id, ...priorTree, reason: "untracked" }],
+    });
+    expect((await lstat(join(priorTree.path, "keep.txt"))).isFile()).toBe(true);
     const result = await preview();
     const unresolvedItems = [
       { stintId: first.id, unresolved: "First?" },

@@ -228,6 +228,7 @@ export {
   isTicketWorktree,
   ticketBaseline,
   ticketsForSelection,
+  stageHistory,
   ticketAttempts,
   ticketStintLimit,
   type TicketSelection,

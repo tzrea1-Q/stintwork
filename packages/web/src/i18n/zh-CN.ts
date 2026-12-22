@@ -1788,6 +1788,15 @@ export const zhCN: Catalog = {
     "server.diffFailed": ({ detail }) => joinChinese("无法读取工作项差异：", detail),
     "server.reviewDiffFailed": ({ detail }) => joinChinese("无法准备审查差异：", detail),
     "server.checkpointCompareFailed": ({ detail }) => joinChinese("无法比较上次检查点：", detail),
+    "server.ticketRecoveryBlocked": ({ slug, detail }) =>
+      joinChinese(
+        "工作项",
+        slug,
+        "的工单恢复受阻。请先检查记录的工作树和日志，再重启 Stintwork。详细信息：",
+        detail,
+      ),
+    "server.ticketMergeFailed": ({ detail }) => joinChinese("无法验证工单合并结果：", detail),
+    "server.ticketStartFailed": ({ detail }) => joinChinese("无法启动符合条件的工单：", detail),
     "server.recoveryFailed": ({ detail }) => joinChinese("Stint 恢复失败：", detail),
     "server.jsonAgent": "需要 JSON 格式的 Agent 选择。",
     "server.jsonFinding": "需要 JSON 格式的审查发现操作。",

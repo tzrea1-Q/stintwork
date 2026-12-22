@@ -126,6 +126,7 @@ async function ensureWorktreeLocked(
 export { cleanupMergedWorkItem, updateMainAfterPullRequest } from "./local-merge.js";
 export {
   assertBranch,
+  assertTicketOwner,
   createTicketWorktree,
   cleanupMergedTicket,
   ticketBase,

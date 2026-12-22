@@ -3,6 +3,7 @@ import {
   activeStints,
   eligibleTickets,
   implementTicketGate,
+  stageHistory,
   pausedTickets,
   type StintSummary,
   pendingStintPermissions,
@@ -26,7 +27,8 @@ import type { DrawerState } from "./useDrawerState";
 
 export function TicketProgress({ state: { item, t, stage, workflows } }: { state: DrawerState }) {
   const scope = item.nextStart?.targetStage === item.stage ? item.nextStart?.scope : undefined;
-  const paused = pausedTickets(item.stints, stage?.id ?? "", scope);
+  const history = stageHistory(item, workflows);
+  const paused = pausedTickets(history, stage?.id ?? "", scope);
   const running = activeStints(item);
   const ticketGate = implementTicketGate(item, workflows);
   if (
@@ -42,9 +44,9 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
     return null;
   const blocker = ticketGate?.blocker;
   const labels = t.conversation.sequence;
-  const attempts = item.stints.filter((s) => s.stage === stage.id && !s.cause?.ticketResolution);
-  const latest = ticketGate?.attempts ?? ticketAttempts(item.stints, stage.id);
-  const tickets = ticketsForSelection(item);
+  const attempts = history.filter((s) => !s.cause?.ticketResolution);
+  const latest = ticketGate?.attempts ?? ticketAttempts(history, stage.id);
+  const tickets = ticketsForSelection(item, item.stage, workflows);
   const resolved = new Set(tickets.filter((t) => t.resolved).map((t) => t.number));
   const verified = tickets.filter(
     (ticket) => ticket.resolved && latest.get(ticket.number)?.ticketMerge?.state === "verified",
@@ -246,24 +248,29 @@ export function RetryTicket({
 
 export function RetainedTicket({ stint, t }: { stint?: StintSummary; t: DrawerState["t"] }) {
   const merge = stint?.ticketMerge;
-  if (!stint?.worktree || merge?.state !== "verified" || !merge.retained) return null;
+  if (!stint?.worktree || merge?.state !== "verified") return null;
   const labels = t.conversation.sequence;
-  const branchOnly = merge.retained === "branch";
-  return (
+  const resources = [
+    ...(merge.retained ? [{ ...stint.worktree, stintId: stint.id, reason: merge.retained }] : []),
+    ...(merge.retainedAttempts ?? []),
+  ];
+  return resources.map(({ stintId, path, branch, reason }) => (
     <SystemEvent
+      key={stintId}
       className="w-full"
-      label={branchOnly ? labels.keptBranch : labels.keptWorktree}
+      label={reason === "branch" ? labels.keptBranch : labels.keptWorktree}
       warning
     >
-      <p>{labels.retention[merge.retained]}</p>
-      {!branchOnly && (
+      {stintId !== stint.id && <p>{t.conversation.closeStage.stintLabel(stintId)}</p>}
+      <p>{labels.retention[reason]}</p>
+      {reason !== "branch" && (
         <p>
-          <code>{stint.worktree.path}</code>
+          <code>{path}</code>
         </p>
       )}
       <p>
-        <code>{stint.worktree.branch}</code>
+        <code>{branch}</code>
       </p>
     </SystemEvent>
-  );
+  ));
 }

@@ -21,6 +21,7 @@ import {
   type ProjectSnapshot,
   parseReviewDeveloperNotes,
   pendingDeveloperNotes,
+  stageHistory,
   pausedTickets,
   permissionPolicy,
   projectPermissionLevel,
@@ -435,14 +436,16 @@ export async function prepareStintBrief(
     localTicket && stintId && itemPath
       ? ticketWorktree(itemPath, slug, localTicket.number, stintId)
       : undefined;
-  const paused = localTicket
-    ? pausedTickets(workItem.stints, stage.id).get(localTicket.number)
-    : undefined;
+  const visit = stageHistory(workItem, snapshot.workflows);
+  const paused = localTicket ? pausedTickets(visit, stage.id).get(localTicket.number) : undefined;
   // An unsuccessful launch must not displace the last attempt that did work.
   const retry =
-    ended.find(
+    visit.find(
       (stint) =>
-        !stint.cause?.ticketResolution && stint.ticket === number && stint.stage === stage.id,
+        !stint.cause?.ticketResolution &&
+        stint.ticket === number &&
+        stint.status !== "running" &&
+        stint.status !== "preparation-failed",
     ) ?? paused;
   const progress =
     paused && retry && !retry.handoff
@@ -456,7 +459,7 @@ export async function prepareStintBrief(
   const ticketsStage = [...snapshot.workflows[workItem.workflow].stages]
     .reverse()
     .find((entry) => entry.column === "tickets");
-  const attempts = localTicket ? ticketAttempts(workItem.stints, stage.id) : undefined;
+  const attempts = localTicket ? ticketAttempts(visit, stage.id) : undefined;
   const blockers = (localTicket?.blockedBy ?? []).map((number) => {
     const attempt = attempts?.get(number);
     return { number, stint: attempt?.ticketMerge?.state === "verified" ? attempt : undefined };

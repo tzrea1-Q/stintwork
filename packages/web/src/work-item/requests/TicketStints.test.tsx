@@ -216,6 +216,11 @@ test("the progress list separates open requests, pending merges and verified tic
   const { snapshot, item, earlier } = ticketProgressFixture();
   const running = item.stints.find((s) => s.ticket === 4);
   if (!running) throw new Error("Missing active ticket");
+  const merged = item.stints.find((s) => s.ticket === 6)?.ticketMerge;
+  if (merged?.state !== "verified") throw new Error("Missing merged ticket");
+  merged.retainedAttempts = [
+    { stintId: "prior", path: "/prior/path", branch: "prior-branch", reason: "branch" },
+  ];
   running.worktree = { path: "/ticket-04", branch: "stintwork-tickets/recovery/04-active" };
   item.tickets[3].resolved = true;
   item.tickets[6].blockedBy = [4, 5];
@@ -251,6 +256,11 @@ test("the progress list separates open requests, pending merges and verified tic
   expect(rows[5]).toHaveTextContent(labels.retention.ignored);
   expect(rows[5]).toHaveTextContent("/projects/long-directory/");
   expect(rows[5]).toHaveTextContent("stintwork-tickets/recovery/06-");
+  await user.click(within(rows[5]).getByRole("button", { name: new RegExp(labels.keptBranch) }));
+  expect(rows[5]).toHaveTextContent("Stint prior");
+  expect(rows[5]).toHaveTextContent(labels.retention.branch);
+  expect(rows[5]).toHaveTextContent("prior-branch");
+  expect(rows[5]).not.toHaveTextContent("/prior/path");
   const fetcher = vi.mocked(globalThis.fetch);
   fetcher.mockResolvedValueOnce(
     new Response(JSON.stringify({ reason: "Attempt changed" }), { status: 409 }),

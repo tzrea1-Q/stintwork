@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { ticketWorktree } from "@stintwork/git";
+import { assertTicketOwner, ticketWorktree } from "@stintwork/git";
 import { processIdentity, systemProcesses } from "@stintwork/agents";
 import {
   coreText,
@@ -101,6 +101,7 @@ export function verifyStintWorktree(
   execFileSync("git", ["merge-base", "--is-ancestor", stint.baseCommit, "HEAD"], {
     cwd: worktreePath,
   });
+  if (expected) assertTicketOwner(projectPath, expected, stint.baseCommit);
   return worktreePath;
 }
 

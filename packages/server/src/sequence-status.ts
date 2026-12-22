@@ -2,6 +2,7 @@
 import { outstandingMerge } from "./ticket-merge.js";
 import {
   ticketsForSelection,
+  stageHistory,
   pausedTickets,
   sequenceStatus,
   type ProjectSnapshot,
@@ -18,11 +19,13 @@ export function itemSequence(
     "implement"
   )
     return;
+  const visit = stageHistory(item, snapshot.workflows);
+  const ids = new Set(visit.map((s) => s.id));
   const history = stints.filter(
     (stint) =>
       !stint.cause?.ticketResolution &&
       stint.workItem === item.slug &&
-      stint.stage === item.stage &&
+      ids.has(stint.id) &&
       stint.ticket !== null,
   );
   const pending = outstandingMerge(history, item.slug);
@@ -67,10 +70,10 @@ export function itemSequence(
     !unavailable &&
     ["blocked", "failed", "uncertain"].includes(intent.state)
   )
-    return sequenceStatus(ticketsForSelection(item), [], intent);
+    return sequenceStatus(ticketsForSelection(item, item.stage, snapshot.workflows), [], intent);
   const paused =
     !item.github && item.stage
-      ? pausedTickets(item.stints, item.stage, intent?.scope).values().next().value
+      ? pausedTickets(visit, item.stage, intent?.scope).values().next().value
       : undefined;
   if (
     paused?.ticket &&
@@ -86,7 +89,7 @@ export function itemSequence(
       ticket: paused.ticket,
     } as const;
   return sequenceStatus(
-    unavailable ? null : ticketsForSelection(item),
+    unavailable ? null : ticketsForSelection(item, item.stage, snapshot.workflows),
     history.map((stint) => ({
       ticket: stint.ticket,
       status: stint.status,

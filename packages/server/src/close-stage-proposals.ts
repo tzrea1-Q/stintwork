@@ -12,10 +12,21 @@ import {
   type WorkflowDefinitions,
   isTicketWorktree,
 } from "@stintwork/core";
-import { checkpointFileDiff } from "@stintwork/git";
+import { checkpointChangedPaths, checkpointFileDiff } from "@stintwork/git";
 
 export function memoryBase(stint: Stint) {
   return stint.memoryBaseCommit ?? stint.baseCommit;
+}
+
+// The first-parent diff of a resolution includes the incoming ticket. Only
+// changes relative to both parents belong to the resolution stint.
+export function resolutionChanges(root: string, stint: Stint) {
+  const resolution = stint.cause?.ticketResolution;
+  if (!resolution) return;
+  if (!stint.checkpointCommit) return new Set(stint.brief.changedPaths);
+  const changes = new Set(checkpointChangedPaths(root, resolution.tip, stint.checkpointCommit));
+  // Git can combine non-overlapping edits from both parents without the resolver.
+  return new Set(stint.brief.changedPaths.filter((path) => changes.has(path)));
 }
 
 type Content = { mode: string; bytes: Buffer } | null;
@@ -86,32 +97,40 @@ export function gateClosingSet(
         if (stint.status !== "running" && !stint.checkpointCommit) return [];
         // A live ticket edits a different worktree. Only its checkpoint is gate evidence.
         if (stint.status === "running" && isTicketWorktree(stint.worktree)) return [];
+        const resolution = resolutionChanges(worktree, stint);
         return closeStageProposals(
           worktree,
           memoryBase(stint),
           stint.status === "running" ? undefined : (stint.checkpointCommit ?? undefined),
-        ).map((proposal) => ({
-          ...proposal,
-          stintId: stint.id,
-          diff: stint.checkpointCommit
-            ? checkpointFileDiff(worktree, memoryBase(stint), stint.checkpointCommit, proposal.path)
-            : git(worktree, [
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                memoryBase(stint),
-                "--",
-                proposal.path,
-              ]).toString(),
-          decided: item.reviewDecisions?.find(
-            (decision) =>
-              decision.kind === "memory-proposal" &&
-              decision.id === `memory-proposal:${JSON.stringify([stint.id, proposal.path])}` &&
-              decision.status !== "open",
-          )?.status,
-        }));
+        )
+          .filter(({ path }) => !resolution || resolution.has(path))
+          .map((proposal) => ({
+            ...proposal,
+            stintId: stint.id,
+            diff: stint.checkpointCommit
+              ? checkpointFileDiff(
+                  worktree,
+                  memoryBase(stint),
+                  stint.checkpointCommit,
+                  proposal.path,
+                )
+              : git(worktree, [
+                  "diff",
+                  "--no-ext-diff",
+                  "--no-textconv",
+                  "--no-color",
+                  "--no-renames",
+                  memoryBase(stint),
+                  "--",
+                  proposal.path,
+                ]).toString(),
+            decided: item.reviewDecisions?.find(
+              (decision) =>
+                decision.kind === "memory-proposal" &&
+                decision.id === `memory-proposal:${JSON.stringify([stint.id, proposal.path])}` &&
+                decision.status !== "open",
+            )?.status,
+          }));
       })
     : [];
   const proposals = allProposals.filter((proposal) => !proposal.decided);
@@ -212,6 +231,20 @@ export function memoryGroupConflict(
         ],
         { cwd: worktree, stdio: "ignore" },
       );
+      // A non-fast-forward landing appears on the first-parent path in place
+      // of the ticket commits. Credit only an exact, unchanged transfer.
+      const landing = stint.ticketMerge;
+      if (
+        landing?.state === "verified" &&
+        landing.commit !== stint.checkpointCommit &&
+        git(worktree, ["show", "-s", "--format=%P", landing.commit]).toString().trim() ===
+          `${landing.before} ${stint.checkpointCommit}` &&
+        hash(committed(worktree, landing.before, group.path)) ===
+          hash(committed(worktree, memoryBase(stint), group.path)) &&
+        hash(committed(worktree, landing.commit, group.path)) ===
+          hash(committed(worktree, stint.checkpointCommit as string, group.path))
+      )
+        allowed.add(landing.commit);
       for (const commit of git(worktree, [
         "rev-list",
         "--first-parent",

@@ -55,12 +55,14 @@ import {
   hasUnresolvedHandoff,
   indexStints,
   isPermissionLevel,
+  isCoreTextMessage,
   isStintLogEntry,
   languageInstruction,
   latestReviewStint,
   type PermissionLevel,
   parseReviewDecisions,
   parseReviewDeveloperNotes,
+  stageHistory,
   pausedTickets,
   pendingStintPermissions,
   pendingStintQuestions,
@@ -601,7 +603,10 @@ export function addStintRoutes(
     warn: (error) =>
       warn({
         path: ".stintwork/local/stints/",
-        message: `Cannot verify ticket merge: ${String(error)}`,
+        ...coreTextFields(
+          "message",
+          coreText({ code: "server.ticketMergeFailed", params: { detail: String(error) } }),
+        ),
       }),
   });
   for (const action of ["verify", "retry"])
@@ -1260,7 +1265,7 @@ export function addStintRoutes(
         !("scope" in body)
       )
         return context.json({ code: "scope-required" }, 409);
-      const tickets = ticketsForSelection(item);
+      const tickets = ticketsForSelection(item, item.stage, snapshot.workflows);
       const scope = resolveTicketScope(
         (body as Record<string, unknown>).scope,
         tickets,
@@ -1271,7 +1276,9 @@ export function addStintRoutes(
       const retryPrevious =
         !("scope" in body) && (status.reason === "stint-ended" || status.reason === "stint-failed");
       const selection = selectNextTicket(
-        retryPrevious || scope.kind === "ticket" ? tickets : ticketsForDispatch(item),
+        retryPrevious || scope.kind === "ticket"
+          ? tickets
+          : ticketsForDispatch(item, item.stage, snapshot.workflows),
         retryPrevious ? { kind: "ticket", ticket: status.ticket } : scope,
       );
       if (selection.kind !== "ready") return context.json(status, 409);
@@ -1291,7 +1298,7 @@ export function addStintRoutes(
         targetStage: item.stage,
         ticket,
         scope,
-        ...ticketBaseline(item, item.stage),
+        ...ticketBaseline(item, item.stage, snapshot.workflows),
         agent,
         settings: workItemSettings(
           slug,
@@ -1362,9 +1369,10 @@ export function addStintRoutes(
     )
       return false;
     item.nextStart = readStartIntent(root, slug);
-    const candidate = eligibleTickets(ticketsForSelection(item), scope).find(
-      (ticket) => ticket.number === number,
-    );
+    const candidate = eligibleTickets(
+      ticketsForSelection(item, item.stage, snapshot.workflows),
+      scope,
+    ).find((ticket) => ticket.number === number);
     if (!candidate) return false;
     // Even a change between two resolved blockers would leave the agent
     // working from a different set of handoffs than its ticket requires.
@@ -1390,6 +1398,71 @@ export function addStintRoutes(
     if (!ticketStillEligible(slug, number, scope, briefBlockers))
       throw new CoreTextError({ code: "brief.ticketNotReady" });
   }
+  function savePreparationFailure(
+    started: Extract<StintLogEntry, { type: "started" }>,
+    reason: CoreText,
+  ) {
+    const path = join(prepareLogs(root).directory, `${started.stint.id}.jsonl`);
+    const at = started.at;
+    const ended: StintLogEntry = {
+      type: "ended",
+      at,
+      status: "preparation-failed",
+      dependencySetupStarted: false,
+      ...coreTextFields("error", reason),
+    };
+    writeFileSync(
+      path,
+      `${[started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n")}\n`,
+      { flag: "wx" },
+    );
+    refresh([path]);
+  }
+
+  // A reserved ticket can lose eligibility before there is even a brief.
+  // Record the attempt so the next intent can move on without losing the pause.
+  async function recordIneligibleTicket(intent: StartIntent, response: Response) {
+    const ticket = parallelTicket(intent);
+    const id = intent.attempts.at(-1)?.id;
+    if (!ticket || !id || response.status !== 409) return false;
+    const { reasonMessage } = (await response.json()) as { reasonMessage?: unknown };
+    if (
+      !isCoreTextMessage(reasonMessage) ||
+      !["brief.ticketNotReady", "brief.ticketResolved", "brief.blockedBy"].includes(
+        reasonMessage.code,
+      )
+    )
+      return false;
+    const current = readStartIntent(root, intent.workItem);
+    if (
+      current?.state !== "starting" ||
+      current.attempts.at(-1)?.id !== id ||
+      !approvalCurrent(intent)
+    )
+      return false;
+    savePreparationFailure(
+      {
+        type: "started",
+        at: new Date().toISOString(),
+        stint: {
+          id,
+          workItem: intent.workItem,
+          stage: intent.targetStage,
+          ticket,
+          agent: intent.agent,
+          cause: intent.cause,
+          ticketScope: intent.scope,
+          resolvedBeforeImplement: intent.resolvedBeforeImplement,
+          worktree: { path: root, branch: `stintwork/${intent.workItem}` },
+          baseCommit: intent.cause.commit,
+          brief: { skill: null, pointers: [], changedPaths: [], lastHandoff: null, prompt: "" },
+        },
+      },
+      coreText(reasonMessage),
+    );
+    return true;
+  }
+
   function dispatchStart(reserved: StartIntent, preparation?: unknown) {
     if (startingIntents.has(reserved.workItem)) return;
     const task = Promise.resolve()
@@ -1425,7 +1498,7 @@ export function addStintRoutes(
             preparation,
             intent.scope,
           );
-          if (started.ok)
+          if (started.ok || (await recordIneligibleTicket(intent, started)))
             intent = transitionStartIntent(intent, {
               type: "started",
               stintId: intent.attempts.at(-1)?.id ?? intent.startId,
@@ -1522,14 +1595,14 @@ export function addStintRoutes(
         conflictState(project.worktreePaths.get(slug))
       )
         return;
-      const history = indexed.stints.filter((entry) => entry.workItem === slug);
+      const history = stageHistory(item, snapshot.workflows);
+      if (prior.stintId && !history.some((s) => s.id === prior.stintId)) return;
       if (outstandingMerge(history, slug)?.ticketMerge?.state === "blocked") return;
-      const attempted = new Set(
-        history.filter((entry) => entry.stage === item.stage).map((entry) => entry.ticket),
-      );
-      const next = eligibleTickets(ticketsForSelection(item), prior.scope).find(
-        ({ number }) => !attempted.has(number) && availablePlace(slug, number),
-      );
+      const attempted = new Set(history.map((entry) => entry.ticket));
+      const next = eligibleTickets(
+        ticketsForSelection(item, item.stage, snapshot.workflows),
+        prior.scope,
+      ).find(({ number }) => !attempted.has(number) && availablePlace(slug, number));
       if (!next) return;
       reserveAndDispatch(
         {
@@ -1554,7 +1627,10 @@ export function addStintRoutes(
     } catch (error) {
       warn({
         path: ".stintwork/local/next-start/",
-        message: `Cannot start eligible tickets: ${String(error)}`,
+        ...coreTextFields(
+          "message",
+          coreText({ code: "server.ticketStartFailed", params: { detail: String(error) } }),
+        ),
       });
     }
   }
@@ -1687,7 +1763,10 @@ export function addStintRoutes(
         trackerUnavailable(item, snapshot, true) ||
         !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
           ? { kind: "tracker-unavailable" }
-          : selectNextTicket(ticketsForDispatch(item), current?.scope);
+          : selectNextTicket(
+              ticketsForDispatch(item, item.stage, snapshot.workflows),
+              current?.scope,
+            );
       appendStintLog(log, {
         type: "event",
         at: new Date().toISOString(),
@@ -1851,14 +1930,28 @@ export function addStintRoutes(
               )
             )
               throw new Error("Cannot establish exclusive ownership of every ticket stint");
-            const intent = readStartIntent(root, slug);
+            const current = new Set(stageHistory(item, snapshot.workflows).map((s) => s.id));
+            if (
+              history.some(
+                (s) =>
+                  !current.has(s.id) &&
+                  (s.status === "running" || (s.ticketMerge && s.ticketMerge.state !== "verified")),
+              )
+            )
+              throw new Error("Unfinished ticket outside the current Implement stage");
+            const recorded = readStartIntent(root, slug);
+            const intent =
+              recorded?.stintId &&
+              history.some((s) => s.id === recorded.stintId && !current.has(s.id))
+                ? undefined
+                : recorded;
             if (intent?.scope && (!intent.ticket || !approvalCurrent(intent)))
               throw new Error("The ticket authorization is no longer current");
             const next = await inspectTicketRound(
               root,
               path,
               item,
-              history.filter((s) => s.stage === item.stage),
+              history.filter((s) => current.has(s.id)),
               intent?.targetStage === item.stage ? intent : undefined,
             );
             if (next && !closing) await conflicts.recover(next);
@@ -1875,7 +1968,13 @@ export function addStintRoutes(
           }
           warn({
             path: `.scratch/${slug}/issues/`,
-            message: `Ticket recovery blocked for ${slug}: ${String(error)}. Check the recorded worktrees and logs before restarting Stintwork.`,
+            ...coreTextFields(
+              "message",
+              coreText({
+                code: "server.ticketRecoveryBlocked",
+                params: { slug, detail: String(error) },
+              }),
+            ),
           });
         })
         .finally(() => recoveringRounds.delete(slug));
@@ -2144,7 +2243,7 @@ export function addStintRoutes(
         if (requestedScope !== undefined) {
           requestedScope = resolveTicketScope(
             requestedScope,
-            ticketsForSelection(item, preview.nextStage),
+            ticketsForSelection(item, preview.nextStage, snapshot.workflows),
             1,
           );
           if (!requestedScope) return context.json({ code: "invalid-scope" }, 400);
@@ -2554,7 +2653,11 @@ export function addStintRoutes(
         return context.json({ code: "tracker-unavailable" }, 409);
       const scope =
         enteringImplement && (item.tickets.length || requestedScope !== undefined)
-          ? resolveTicketScope(requestedScope, ticketsForSelection(item, preview.nextStage), 1)
+          ? resolveTicketScope(
+              requestedScope,
+              ticketsForSelection(item, preview.nextStage, snapshot.workflows),
+              1,
+            )
           : undefined;
       if (scope === null) return context.json({ code: "invalid-scope" }, 400);
       const approved = await request(gatePath, gateBody);
@@ -2632,7 +2735,7 @@ export function addStintRoutes(
         cause: { stage: progress.stage, commit },
         targetStage: target.id,
         ...(choice.ticket === undefined ? {} : { ticket: choice.ticket }),
-        ...(scope ? { scope, ...ticketBaseline(item, target.id) } : {}),
+        ...(scope ? { scope, ...ticketBaseline(item, target.id, snapshot.workflows) } : {}),
         agent,
         settings,
         startId: randomUUID(),
@@ -3524,6 +3627,7 @@ export function addStintRoutes(
                 root,
                 project.worktreePaths.get(workItem),
                 next,
+                indexed.stints,
                 append,
               );
               append({ type: "ticket_merge", at: new Date().toISOString(), result });
@@ -4918,7 +5022,11 @@ export function addStintRoutes(
         return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
       const baseline =
         localTicket && !resolution
-          ? ticketBaseline({ ...workItem, nextStart: readStartIntent(root, slug) }, result.stage.id)
+          ? ticketBaseline(
+              { ...workItem, nextStart: readStartIntent(root, slug) },
+              result.stage.id,
+              result.workflows,
+            )
           : {};
       const state: ActiveStint = {
         id: startId ?? randomUUID(),
@@ -4934,7 +5042,10 @@ export function addStintRoutes(
           const history = stints.filter(
             (s) => s.workItem === slug && s.stage === result.stage.id && s.ticket === localTicket,
           );
-          const paused = pausedTickets(history, result.stage.id).get(localTicket);
+          const paused = pausedTickets(
+            stageHistory(workItem, result.workflows),
+            result.stage.id,
+          ).get(localTicket);
           const marker = paused?.recovery?.attempt?.marker;
           if (
             warnings.length ||
@@ -4986,7 +5097,6 @@ export function addStintRoutes(
           state.stopRequested && !(preparationError instanceof ProcessOwnershipError)
             ? coreText({ code: "agent.preparationCancelled" })
             : errorText(preparationError);
-        const path = join(prepareLogs(root).directory, `${state.id}.jsonl`);
         const at = new Date().toISOString();
         const started: StintLogEntry = {
           type: "started",
@@ -5026,19 +5136,7 @@ export function addStintRoutes(
               : {}),
           },
         };
-        const ended: StintLogEntry = {
-          type: "ended",
-          at,
-          status: "preparation-failed",
-          dependencySetupStarted: false,
-          ...coreTextFields("error", reason),
-        };
-        writeFileSync(
-          path,
-          `${[started, ended].map((entry) => JSON.stringify(coreTextWire(entry))).join("\n")}\n`,
-          { flag: "wx" },
-        );
-        refresh([path]);
+        savePreparationFailure(started, reason);
       }
       const runStart = async () => {
         let prepared: () => void = () => {};
@@ -5410,8 +5508,15 @@ export function addStintRoutes(
             if (!target) throw new CoreTextError({ code: "server.worktreeUnavailable" });
             if (!setupFailed) {
               // A resolved Markdown row can survive a rewrite that dropped its ticket commits.
-              const effective = ticketsForSelection(prepared.workItem, stage.id);
-              const attempts = ticketAttempts(prepared.workItem.stints, stage.id);
+              const effective = ticketsForSelection(
+                prepared.workItem,
+                stage.id,
+                prepared.workflows,
+              );
+              const attempts = ticketAttempts(
+                stageHistory(prepared.workItem, prepared.workflows),
+                stage.id,
+              );
               for (const number of prepared.ticket?.blockedBy ?? []) {
                 const blocker = attempts.get(number);
                 if (!effective.some((t) => t.number === number && t.resolved))

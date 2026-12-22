@@ -15,6 +15,7 @@ import {
 import { ensureWorktree } from "@stintwork/git";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
+import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
 import { saveWorkItemReview } from "./review-writes.js";
 
 const fixtures: { parent: string; projects: ReturnType<typeof createProjectServer>[] }[] = [];
@@ -57,6 +58,16 @@ async function fixture(work?: readonly FakeAgentStep[]) {
   const launchAgent: NonNullable<Parameters<typeof createProjectServer>[2]>["launchAgent"] = (
     options,
   ) => {
+    if (options.cwd === itemPath)
+      return createFakeAgentLauncher(
+        [{ type: "write", path: "AGENTS.md", content: "Combined conventions" }],
+        [
+          {
+            type: "message",
+            text: "## Where I stopped\nResolved\n## Unresolved\nNone\n## Suggested next\nReview",
+          },
+        ],
+      )(options);
     const [path, issue] = Object.entries(issues)[count++];
     return createFakeAgentLauncher(
       work ?? [
@@ -130,6 +141,59 @@ function decide(
     body: JSON.stringify({ id: proposal.id, status, reason }),
   });
 }
+
+test("a merge resolution owns only its own proposal and the inherited proposal can be rejected", async () => {
+  const { project, itemPath } = await fixture([]);
+  const post = (path: string, body: unknown) =>
+    project.app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const response = await post("/api/stints", {
+    workItem: "first",
+    ticket: 6,
+    agent: "codex",
+    conversational: true,
+  });
+  const { stint } = (await response.json()) as { stint: Stint };
+  await expect
+    .poll(async () => (await snapshot(project)).workItems[0].activeStint?.waiting)
+    .toBe(true);
+  await writeFile(join(itemPath, "AGENTS.md"), "Developer conventions");
+  git(itemPath, "commit", "-qam", "Concurrent edit");
+  await writeFile(join(stint.worktree.path, "AGENTS.md"), "Ticket conventions");
+  await writeFile(join(stint.worktree.path, "GLOSSARY.md"), "Ticket glossary");
+  const issue = join(stint.worktree.path, ".scratch/first/issues/06-memory.md");
+  await writeFile(issue, (await readFile(issue, "utf8")).replace("ready-for-agent", "resolved"));
+  expect((await post(`/api/stints/${stint.id}/finish`, {})).status).toBe(202);
+  const {
+    workItems: [item],
+    workflows,
+  } = await completed(project, stint.id);
+  const resolver = item.stints.find((s) => s.cause?.ticketResolution);
+  expect(resolver?.checkpointCommit).toBeTruthy();
+  const full = await Promise.all(
+    item.stints.map(
+      async ({ id }) =>
+        (await (await project.app.request(`/api/stints/${id}`)).json()).stint as Stint,
+    ),
+  );
+  const closing = gateClosingSet(item, workflows, full, itemPath);
+  const glossary = closing.groups.find((group) => group.path === "GLOSSARY.md");
+  if (!glossary) throw new Error("Missing glossary proposal");
+  expect(glossary.proposals.map((p) => p.stintId)).toEqual([stint.id]);
+  expect(closing.proposals.filter((p) => p.stintId === resolver?.id).map((p) => p.path)).toEqual([
+    "AGENTS.md",
+  ]);
+  expect(memoryGroupConflict(itemPath, item, full, glossary)).toBe(false);
+  const proposals = item.memoryProposals?.filter((p) => p.path === "GLOSSARY.md");
+  expect(proposals?.map((p) => p.stintId)).toEqual([stint.id]);
+  if (!proposals?.[0]) throw new Error("Missing snapshot proposal");
+  expect((await decide(project, proposals[0], "rejected")).status).toBe(200);
+  expect(await readFile(join(itemPath, "GLOSSARY.md"), "utf8")).toBe("# Original glossary\n");
+  expect(await readFile(join(itemPath, "AGENTS.md"), "utf8")).toBe("Combined conventions");
+});
 
 test.each(["accepted", "rejected"] as const)(
   "a fake-agent glossary proposal is %s on the branch and survives restart",

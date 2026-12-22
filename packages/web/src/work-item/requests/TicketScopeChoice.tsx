@@ -32,7 +32,7 @@ export function useTicketScope(tickets: Ticket[]) {
   return { order, round, scope, ticket, numbers, request, stale, choose, setChosen };
 }
 
-export function RecordedTicketScope({ state: { item, t } }: { state: DrawerState }) {
+export function RecordedTicketScope({ state: { item, t, workflows } }: { state: DrawerState }) {
   const scope = item.nextStart?.targetStage === item.stage ? item.nextStart?.scope : undefined;
   if (!scope || item.github) return null;
   const labels = t.conversation.sequence;
@@ -44,7 +44,7 @@ export function RecordedTicketScope({ state: { item, t } }: { state: DrawerState
         : labels.all;
   const unavailable =
     item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
-  const remaining = ticketsForSelection(item)
+  const remaining = ticketsForSelection(item, item.stage, workflows)
     .filter(
       (entry) =>
         !entry.resolved ||

@@ -2,11 +2,15 @@
 import {
   CoreTextError,
   indexWorkItems,
+  stageHistory,
   pausedTickets,
+  type WorkflowDefinitions,
   type ProjectSnapshot,
   type Stint,
   type StintLogEntry,
   type TicketConflict,
+  type TicketRetention,
+  isTicketWorktree,
   ticketsForSelection,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
@@ -24,10 +28,14 @@ import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
 
 // A new authorization for all tickets or a round does not retry a failure.
-export function ticketsForDispatch(item: ProjectSnapshot["workItems"][number], stage = item.stage) {
-  const tickets = ticketsForSelection(item, stage);
+export function ticketsForDispatch(
+  item: ProjectSnapshot["workItems"][number],
+  stage = item.stage,
+  workflows?: WorkflowDefinitions,
+) {
+  const tickets = ticketsForSelection(item, stage, workflows);
   if (!stage || item.github) return tickets;
-  const paused = pausedTickets(item.stints, stage);
+  const paused = pausedTickets(stageHistory(item, workflows, stage), stage);
   return tickets.map((ticket) =>
     paused.has(ticket.number) ? { ...ticket, status: "paused" } : ticket,
   );
@@ -101,28 +109,78 @@ export async function checkTicketConflict(
   }
 }
 
+// A retry imports its predecessor by fast-forward or a two-parent merge.
+// Follow only that chain, never every old branch with the same ticket number.
+function retrySources(root: string, stint: Stint, history: readonly Stint[]) {
+  const sources: Stint[] = [];
+  let current = stint;
+  while (current.memoryBaseCommit) {
+    const head = current.memoryBaseCommit;
+    let tip = head;
+    try {
+      const parents = execFileSync(
+        "git",
+        ["--no-replace-objects", "show", "-s", "--format=%P", head],
+        { cwd: root, encoding: "utf8", stdio: "pipe" },
+      )
+        .trim()
+        .split(" ");
+      if (parents.length === 2 && parents[0] === current.baseCommit) tip = parents[1];
+    } catch {
+      break;
+    }
+    const source = history.find(
+      (s) =>
+        s.workItem === stint.workItem &&
+        s.stage === stint.stage &&
+        s.ticket === stint.ticket &&
+        s.status !== "running" &&
+        !s.ticketMerge &&
+        isTicketWorktree(s.worktree) &&
+        s.checkpointCommit === tip,
+    );
+    if (!source || source === stint || sources.includes(source)) break;
+    sources.push(source);
+    current = source;
+  }
+  return sources;
+}
+
 export async function verifiedTicketMerge(
   root: string,
   stint: Stint,
   before: string,
   commit: string,
+  history: readonly Stint[],
 ) {
   const result = { state: "verified" as const, before, commit };
-  const retained = await withRepoLock(root, () =>
-    cleanupMergedTicket(
-      root,
-      stint,
-      result,
-      (path) => !!stint.ticket && resolvedInWorktree(path, stint.workItem, stint.ticket),
-    ),
-  ).catch(() => "ownership" as const);
-  return retained ? { ...result, retained } : result;
+  const cleanup = (attempt: Stint) =>
+    withRepoLock(root, () =>
+      cleanupMergedTicket(
+        root,
+        attempt,
+        result,
+        (path) => !!stint.ticket && resolvedInWorktree(path, stint.workItem, stint.ticket),
+      ),
+    ).catch(() => "ownership" as const);
+  const retained = await cleanup(stint);
+  const retainedAttempts = [];
+  for (const source of retrySources(root, stint, history)) {
+    const reason: TicketRetention | undefined = await cleanup(source);
+    if (reason) retainedAttempts.push({ stintId: source.id, ...source.worktree, reason });
+  }
+  return {
+    ...result,
+    ...(retained ? { retained } : {}),
+    ...(retainedAttempts.length ? { retainedAttempts } : {}),
+  };
 }
 
 export async function mergeFinishedTicket(
   root: string,
   path: string | undefined,
   stint: Stint,
+  history: readonly Stint[],
   append: (entry: StintLogEntry) => void,
 ): Promise<MergeResult> {
   const { workItem: slug, ticket, worktree, checkpointCommit: tip } = stint;
@@ -147,7 +205,7 @@ export async function mergeFinishedTicket(
       problem = "unresolved";
       throw new Error(`Ticket ${ticket} is not resolved in ${path}`);
     }
-    return verifiedTicketMerge(root, stint, before, commit);
+    return verifiedTicketMerge(root, stint, before, commit, history);
   } catch (error) {
     let paths: string[] = [];
     try {

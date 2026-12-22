@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { coreText, coreTextFields } from "@stintwork/core";
 import { expect, test } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -86,6 +87,73 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeInViewport();
         await assertLayout(page);
+      });
+
+      test(`identify failed tickets in Needs you ${language} ${width} ${scheme}`, async ({
+        page,
+      }, info) => {
+        const t = language === "en" ? en : zhCN;
+        const { snapshot, item, earlier } = ticketProgressFixture();
+        item.stints = item.stints.filter((s) => s.ticket !== 5);
+        const detail = "Error: /projects/工程/.ticket-01";
+        const params = { slug: item.slug, detail };
+        snapshot.warnings = [
+          {
+            path: ".scratch/recovery/issues/",
+            ...coreTextFields(
+              "message",
+              coreText({ code: "server.ticketRecoveryBlocked", params }),
+            ),
+          },
+        ];
+        const failed = item.stints.find((s) => s.ticket === 8);
+        if (!failed) throw new Error("Missing failed ticket");
+        item.stints.push({
+          ...failed,
+          ticket: 5,
+          id: "failed-5",
+          worktree: { path: "/ticket-5", branch: "stintwork-tickets/recovery/05-failed" },
+        });
+        item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+        await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
+        await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
+        await stubLanguagePreference(page, language);
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.route("**/api/stints/previous", (route) =>
+          route.fulfill({ json: { stint: earlier } }),
+        );
+        await page.route("**/api/stints", (route) =>
+          route.fulfill({ status: 409, json: { reason: "Attempt changed" } }),
+        );
+        await page.goto("/?view=pipeline&item=recovery");
+        await expect(page.locator("[data-permission-panel]")).toBeInViewport();
+        await page.locator("#needs-you-trigger").press("Enter");
+        const requests = page.locator('.needs-you-queue [data-attention-kind="recovery"]');
+        await expect(requests).toHaveCount(2);
+        for (const number of [5, 8]) {
+          const row = requests.filter({ hasText: t.stints.briefTicket(number) });
+          await expect(row).toContainText(t.conversation.closeStage.stintLabel(`failed-${number}`));
+        }
+        const sheet = page.locator(".needs-you-queue");
+        await expect(sheet).toHaveCSS("opacity", "1");
+        const warning = sheet.getByRole("alert", { name: t.warningCallout.title(1) });
+        await warning.getByText(t.warningCallout.details).press("Enter");
+        await expect(warning.getByRole("list").last()).toContainText(
+          t.coreText["server.ticketRecoveryBlocked"](params),
+        );
+        await warning.scrollIntoViewIfNeeded();
+        await expect(requests.first()).toBeInViewport();
+        await expect(requests.last()).toBeInViewport();
+        await assertLayout(page, { region: ".needs-you-queue" });
+        await page.screenshot({ path: info.outputPath("recovery-requests.png") });
+        const choose = requests.filter({ hasText: t.stints.briefTicket(5) }).getByRole("button");
+        await choose.focus();
+        await expect(choose).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.getByRole("button", { name: t.conversation.sequence.retryTicket("05") }),
+        ).toBeVisible();
       });
 
       test(`ticket failure beside active peers ${language} ${width} ${scheme}`, async ({

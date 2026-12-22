@@ -318,6 +318,12 @@ export function NeedsYouQueue({
               .map((entry) => {
                 if ("request" in entry) {
                   const { workItem, request } = entry.request;
+                  const source =
+                    "stint" in request
+                      ? request.stint
+                      : "failedTicket" in request
+                        ? request.failedTicket
+                        : undefined;
                   const workflow = snapshot.workflows[workItem.workflow];
                   const stage = workflow.stages.find((stage) => stage.id === workItem.stage);
                   const currentName = stage
@@ -385,12 +391,12 @@ export function NeedsYouQueue({
                           );
                         })()}
                       <h3>{title()}</h3>
-                      {"stint" in request && request.stint.ticket !== null && (
+                      {source && source.ticket !== null && (
                         <p data-queue-metadata>
-                          {t.stints.briefTicket(request.stint.ticket, !!workItem.github)} ·{" "}
-                          {request.stint.cause?.ticketResolution &&
+                          {t.stints.briefTicket(source.ticket, !!workItem.github)} ·{" "}
+                          {source.cause?.ticketResolution &&
                             `${t.conversation.sequence.resolving} · `}
-                          {t.conversation.closeStage.stintLabel(request.stint.id)}
+                          {t.conversation.closeStage.stintLabel(source.id)}
                         </p>
                       )}
                       {request.kind === "ship" && <p>{t.conversation.stageOutput.ship}</p>}

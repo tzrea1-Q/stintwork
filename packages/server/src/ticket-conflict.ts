@@ -170,7 +170,10 @@ export function ticketConflictRecovery(options: {
             record(next, { ...prior, before, problem: result.problem });
           break;
         }
-        record(next, await verifiedTicketMerge(options.root, next, before, result.commit));
+        record(
+          next,
+          await verifiedTicketMerge(options.root, next, before, result.commit, indexed.stints),
+        );
         waiting = pendingIds();
         continue;
       }
@@ -264,7 +267,16 @@ export function ticketConflictRecovery(options: {
           });
           break;
         }
-        record(next, await verifiedTicketMerge(options.root, next, prior.before, result.commit));
+        record(
+          next,
+          await verifiedTicketMerge(
+            options.root,
+            next,
+            prior.before,
+            result.commit,
+            indexed.stints,
+          ),
+        );
         waiting = pendingIds();
       } else {
         if (!waiting.delete(next.id) || prior?.state !== "pending" || next.status !== "finished")
@@ -279,7 +291,10 @@ export function ticketConflictRecovery(options: {
           if (landed.commit) {
             if (!resolvedInWorktree(path, slug, next.ticket))
               throw new Error(`Ticket ${next.ticket} is not resolved in ${path}`);
-            record(next, await verifiedTicketMerge(options.root, next, before, landed.commit));
+            record(
+              next,
+              await verifiedTicketMerge(options.root, next, before, landed.commit, indexed.stints),
+            );
             continue;
           }
           if (landed.problem === "unfinished" && prior.before) {
@@ -310,8 +325,12 @@ export function ticketConflictRecovery(options: {
           record(next, { state: "blocked", paths: [], error: String(error) });
           break;
         }
-        const result = await mergeFinishedTicket(options.root, path, next, (entry) =>
-          append(next, entry),
+        const result = await mergeFinishedTicket(
+          options.root,
+          path,
+          next,
+          indexed.stints,
+          (entry) => append(next, entry),
         );
         record(next, result);
         if (result.state !== "verified") break;

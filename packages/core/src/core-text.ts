@@ -239,6 +239,19 @@ export const coreTextEnglish = {
     { detail: "string" },
     ({ detail }) => `Stint recovery failed: ${detail}`,
   ),
+  "server.ticketRecoveryBlocked": template(
+    { slug: "string", detail: "string" },
+    ({ slug, detail }) =>
+      `Ticket recovery blocked for ${slug}: ${detail}. Check the recorded worktrees and logs before restarting Stintwork.`,
+  ),
+  "server.ticketMergeFailed": template(
+    { detail: "string" },
+    ({ detail }) => `Cannot verify ticket merge: ${detail}`,
+  ),
+  "server.ticketStartFailed": template(
+    { detail: "string" },
+    ({ detail }) => `Cannot start eligible tickets: ${detail}`,
+  ),
   "server.jsonAgent": "A JSON agent choice is required.",
   "server.jsonFinding": "A JSON finding action is required.",
   "server.jsonGate": "A JSON gate action is required.",

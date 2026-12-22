@@ -462,7 +462,7 @@ test.each(["resume", "reserved", "unrecorded"])(
   },
 );
 
-test.each(["scope", "branch", "lost merge"])(
+test.each(["scope", "branch", "lost merge", "replacement", "copied marker"])(
   "block replacement writers on uncertain %s",
   async (problem) => {
     const f = await fixture([1, 3, 7]);
@@ -476,14 +476,26 @@ test.each(["scope", "branch", "lost merge"])(
           const intent = required(readStartIntent(f.root, "first"));
           writeStartIntent(f.root, { ...intent, scope: { kind: "all" } });
         } else if (problem === "branch") command(first.worktree.path, "switch", "--detach");
-        else command(f.tree, "reset", "--hard", first.baseCommit);
+        else if (problem === "lost merge") command(f.tree, "reset", "--hard", first.baseCommit);
+        else {
+          const { path, branch } = first.worktree;
+          const marker = () =>
+            join(command(path, "rev-parse", "--absolute-git-dir"), "stintwork-ticket");
+          const original = await readFile(marker());
+          command(f.root, "worktree", "remove", path);
+          command(f.root, "worktree", "add", path, branch);
+          if (problem === "copied marker") await writeFile(marker(), original);
+          await writeFile(join(path, "shared.txt"), "other edits");
+        }
       });
       expect((await f.project()).warnings.map((w) => w.message).join("\n")).toMatch(
         problem === "scope"
           ? /scope changed/
           : problem === "branch"
             ? /logged worktree/
-            : /recorded merge of ticket 1/,
+            : problem === "lost merge"
+              ? /recorded merge of ticket 1/
+              : /ownership of ticket worktree/,
       );
       expect(
         (
@@ -495,6 +507,15 @@ test.each(["scope", "branch", "lost merge"])(
           })
         ).status,
       ).toBe(409);
+      expect((await f.project()).warnings).toContainEqual(
+        expect.objectContaining({
+          messageMessage: expect.objectContaining({ code: "server.ticketRecoveryBlocked" }),
+        }),
+      );
+      if (problem === "replacement" || problem === "copied marker") {
+        expect(f.head(first.worktree.path)).toBe(first.baseCommit);
+        expect(await readFile(join(first.worktree.path, "shared.txt"), "utf8")).toBe("other edits");
+      }
       expect((await f.trace()).filter((r) => r.method === "session/load")).toHaveLength(0);
       expect((await f.trace()).filter((r) => r.method === "session/new")).toHaveLength(2);
       expect(f.head()).toBe(first.baseCommit);
@@ -530,6 +551,89 @@ test("all tickets refill automatically after an unrecorded landing", async () =>
     await f.close();
   }
 });
+
+test("a deferred reservation leaves a durable pause and starts the next authorized peer", async () => {
+  const f = await fixture([1, 3, 4]);
+  try {
+    await f.authorize({ kind: "ticket", ticket: 1 });
+    await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+    const [first] = await f.open();
+    await f.restart(async () => {
+      const intent = required(readStartIntent(f.root, "first"));
+      writeStartIntent(f.root, {
+        ...intent,
+        scope: { kind: "round", round: 1, tickets: [1, 3] },
+        state: "starting",
+        stintId: undefined,
+      });
+      await rm(join(f.root, ".stintwork/local/stints", `${first.id}.jsonl`));
+      command(f.root, "worktree", "remove", first.worktree.path);
+      command(f.root, "branch", "-d", first.worktree.branch);
+      await writeFile(join(f.tree, issue(1)), content(1, "deferred"));
+      command(f.tree, "commit", "-qam", "Defer first ticket");
+    });
+    await expect
+      .poll(async () => (await f.open()).filter((s) => s.waiting).map((s) => s.ticket))
+      .toEqual([3]);
+    const pause = required((await f.item()).stints.find((s) => s.ticket === 1));
+    expect(pause).toMatchObject({
+      status: "preparation-failed",
+      errorMessage: { code: "brief.ticketNotReady" },
+    });
+    await f.restart();
+    expect((await f.item()).stints.map((s) => s.ticket).sort()).toEqual([1, 3]);
+    expect((await f.item()).nextStart?.scope).toEqual({ kind: "round", round: 1, tickets: [1, 3] });
+  } finally {
+    await f.close();
+  }
+});
+
+test.each(["reopened", "approved"])(
+  "only the current Implement visit schedules and recovers tickets after %s",
+  async (boundary) => {
+    const f = await fixture([1, 3]);
+    try {
+      await f.authorize({ kind: "all" });
+      await expect.poll(async () => (await f.open()).filter((s) => s.waiting)).toHaveLength(2);
+      const previous = await f.open();
+      for (const stint of previous) await f.finish(stint);
+      await f.restart(async () => {
+        const at = new Date().toISOString();
+        const record = `${boundary}: {by: Developer, at: '${at}', commit: ${f.head()} }`;
+        await writeFile(
+          join(f.tree, ".scratch/first/workflow.yaml"),
+          `workflow: feature\nstage: implement\nstages:\n  implement:\n    agent: codex\n${boundary === "approved" ? "  tickets:\n" : ""}    ${record}\n`,
+        );
+        for (const n of [1, 3]) await writeFile(join(f.tree, issue(n)), content(n));
+        command(f.tree, "commit", "-qam", "New Implement visit");
+      });
+      expect((await f.project()).warnings).toEqual([]);
+      expect(await f.open()).toHaveLength(0);
+      await f.authorize({ kind: "all" });
+      await expect
+        .poll(async () =>
+          (await f.open())
+            .filter((s) => s.waiting)
+            .map((s) => s.ticket)
+            .sort(),
+        )
+        .toEqual([1, 3]);
+      const ids = (await f.open()).map((s) => s.id).sort();
+      await f.restart();
+      await expect
+        .poll(async () =>
+          (await f.open())
+            .filter((s) => s.recovery?.state === "resumed")
+            .map((s) => s.id)
+            .sort(),
+        )
+        .toEqual(ids);
+      expect((await f.item()).stints).toHaveLength(4);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test.each(["unstarted", "orphan"])(
   "recover a reserved ticket only with proven inactivity (%s)",

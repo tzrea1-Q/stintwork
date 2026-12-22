@@ -30,8 +30,8 @@ export function nextStageChoice(
   if (stage.column === "implement" && item.tickets.length > 0) {
     const selection = selectNextTicket(
       scope?.kind === "ticket"
-        ? ticketsForSelection(item, stage.id)
-        : ticketsForDispatch(item, stage.id),
+        ? ticketsForSelection(item, stage.id, workflows)
+        : ticketsForDispatch(item, stage.id, workflows),
       scope,
     );
     if (selection.kind !== "ready")

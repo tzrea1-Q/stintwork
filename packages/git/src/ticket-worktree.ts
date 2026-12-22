@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ticketBranchPrefix, type Stint, type TicketRetention } from "@stintwork/core";
-import { execFile } from "node:child_process";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -68,11 +69,9 @@ export async function createTicketWorktree(item: Worktree, ticket: Worktree, val
   await git(["worktree", "add", ticket.path, ticket.branch]);
   await assertBranch(ticket.path, ticket.branch, base);
   const admin = await gitAt(ticket.path)(["rev-parse", "--absolute-git-dir"]);
-  await writeFile(
-    join(admin, "stintwork-ticket"),
-    `${owner}\n${await directoryIdentity(ticket.path)}`,
-    { flag: "wx" },
-  );
+  await writeFile(join(admin, "stintwork-ticket"), `${owner}\n${directoryIdentity(ticket.path)}`, {
+    flag: "wx",
+  });
   return base;
 }
 
@@ -140,11 +139,52 @@ export async function verifyTicketMerge(item: Worktree, before: string, tip: str
   return { commit: head } as const;
 }
 
-async function directoryIdentity(path: string) {
-  const stat = await lstat(path, { bigint: true });
-  if (!stat.isDirectory() || (await realpath(path)) !== path)
+function directoryIdentity(path: string) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory() || realpathSync(path) !== path)
     throw new Error("Ticket worktree path changed");
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
+function ticketOwner(path: string, admin: string, registry: string) {
+  const marker = join(admin, "stintwork-ticket");
+  if (
+    dirname(admin) !== registry ||
+    realpathSync(admin) !== admin ||
+    !lstatSync(marker, { throwIfNoEntry: false })?.isFile()
+  )
+    return;
+  const identity = directoryIdentity(path);
+  const text = readFileSync(marker, "utf8");
+  const [owner] = text.split("\n");
+  if (/^[a-f0-9-]{36}$/.test(owner) && text === `${owner}\n${identity}`) return { owner, identity };
+}
+
+function matchesCreation(log: string, base: string, owner: string) {
+  return (
+    !/ branch: (?:copied|renamed) /i.test(log) &&
+    log.split("\n").at(-1) === `${base} Stintwork ticket ${owner}`
+  );
+}
+
+export function assertTicketOwner(root: string, tree: Worktree, base: string) {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trimEnd();
+  const registry = join(
+    git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+    "worktrees",
+  );
+  const admin = git(tree.path, "rev-parse", "--absolute-git-dir");
+  const marker = ticketOwner(tree.path, admin, registry);
+  if (
+    !marker ||
+    !matchesCreation(
+      git(root, "reflog", "show", "--format=%H %gs", `refs/heads/${tree.branch}`),
+      base,
+      marker.owner,
+    )
+  )
+    throw new Error(`Cannot verify ownership of ticket worktree ${tree.path}`);
 }
 
 async function filesToKeep(path: string, admin: string): Promise<TicketRetention | undefined> {
@@ -225,18 +265,15 @@ export async function cleanupMergedTicket(
       return (await git(["for-each-ref", "--format=%(refname)", ref])) ? "branch" : undefined;
     if (!exists.isDirectory()) return "ownership";
     const admin = await gitAt(path)(["rev-parse", "--absolute-git-dir"]);
-    if (dirname(admin) !== registryPath || (await realpath(admin)) !== admin) return "ownership";
-    const marker = join(admin, "stintwork-ticket");
-    if (!(await lstat(marker)).isFile()) return "ownership";
-    const [owner, identity] = (await readFile(marker, "utf8")).split("\n");
-    if (!/^[a-f0-9-]{36}$/.test(owner)) return "ownership";
-    const ownsBranch = async () => {
-      const log = await git(["reflog", "show", "--format=%H %gs", ref]);
-      return (
-        !/ branch: (?:copied|renamed) /i.test(log) &&
-        log.split("\n").at(-1) === `${stint.baseCommit} Stintwork ticket ${owner}`
+    const creation = ticketOwner(path, admin, registryPath);
+    if (!creation) return "ownership";
+    const { owner, identity } = creation;
+    const ownsBranch = async () =>
+      matchesCreation(
+        await git(["reflog", "show", "--format=%H %gs", ref]),
+        stint.baseCommit,
+        owner,
       );
-    };
     const registrations = async () =>
       (await git(["worktree", "list", "--porcelain", "-z"]))
         .split("\0\0")
@@ -254,8 +291,8 @@ export async function cleanupMergedTicket(
     )
       return "ownership";
     if (
-      identity !== (await directoryIdentity(path)) ||
-      (await readFile(marker, "utf8")) !== `${owner}\n${identity}`
+      identity !== directoryIdentity(path) ||
+      ticketOwner(path, admin, registryPath)?.owner !== owner
     )
       return "ownership";
     if ((await assertBranch(path, branch)) !== tip) return "moved";
@@ -265,7 +302,7 @@ export async function cleanupMergedTicket(
     const reason = await filesToKeep(path, admin);
     if (reason) return reason;
     refusal = "ownership";
-    if (identity !== (await directoryIdentity(path))) return "ownership";
+    if (identity !== directoryIdentity(path)) return "ownership";
     if ((await assertBranch(path, branch)) !== tip) return "moved";
     refusal = "remove";
     await git(["worktree", "remove", path]);

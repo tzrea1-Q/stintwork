@@ -21,7 +21,12 @@ import type { Hono } from "hono";
 import { saveWorkItemReview } from "./review-writes.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
-import { gateClosingSet, memoryBase, memoryGroupConflict } from "./close-stage-proposals.js";
+import {
+  gateClosingSet,
+  memoryBase,
+  memoryGroupConflict,
+  resolutionChanges,
+} from "./close-stage-proposals.js";
 
 export async function decideMemoryProposals(
   worktree: string,
@@ -67,12 +72,19 @@ export function createMemoryProposalReader(root: string) {
       for (const stint of stints) {
         if (stint.workItem !== item.slug || stint.status === "running" || !stint.checkpointCommit)
           continue;
-        const key = JSON.stringify([stint.id, memoryBase(stint), stint.checkpointCommit]);
+        const key = JSON.stringify([
+          stint.id,
+          memoryBase(stint),
+          stint.checkpointCommit,
+          stint.cause?.ticketResolution?.tip,
+          stint.cause?.ticketResolution && stint.brief.changedPaths,
+        ]);
         try {
           let diff = changes.get(key);
           if (!diff) {
+            const resolution = resolutionChanges(root, stint);
             diff = checkpointChangedPaths(root, memoryBase(stint), stint.checkpointCommit)
-              .filter(isProjectMemoryPath)
+              .filter((path) => isProjectMemoryPath(path) && (!resolution || resolution.has(path)))
               .map((path) => ({
                 path,
                 diff: checkpointFileDiff(

@@ -8,7 +8,7 @@ import { type GateCondition, outputGateConditions } from "./gate-output.js";
 import type { ProjectSnapshot } from "./project.js";
 import { reviewGateConditions } from "./review-evidence.js";
 import type { StagedWorkItem } from "./stages.js";
-import { ticketAttempts } from "./ticket-sequence.js";
+import { stageHistory, ticketAttempts } from "./ticket-sequence.js";
 import {
   builtInWorkflows,
   type StageId,
@@ -26,25 +26,6 @@ export type GateRecord = {
   remote?: { version: 1 | 2 | 3; parentId: string; digest: string };
 };
 export type GateWorkItem = ProjectSnapshot["workItems"][number];
-
-function stageHistory(item: GateWorkItem, workflows: WorkflowDefinitions) {
-  const stages = workflows[item.workflow].stages;
-  const position = stages.findIndex(({ id }) => id === item.stage);
-  const boundary = [
-    item.stages[stages[position - 1]?.id ?? ""]?.approved,
-    item.stages[item.stage ?? ""]?.reopened,
-  ]
-    .flatMap((record) =>
-      record && typeof record === "object" && "at" in record && typeof record.at === "string"
-        ? [Date.parse(record.at)]
-        : [],
-    )
-    .filter(Number.isFinite);
-  return item.stints.filter(
-    (stint) =>
-      stint.stage === item.stage && boundary.every((at) => Date.parse(stint.startedAt) > at),
-  );
-}
 
 export function gateStints(item: GateWorkItem, workflows: WorkflowDefinitions = builtInWorkflows) {
   return stageHistory(item, workflows)
