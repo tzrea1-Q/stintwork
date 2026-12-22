@@ -19,12 +19,14 @@ import {
   type ProjectSnapshot,
   parseReviewDeveloperNotes,
   pendingDeveloperNotes,
+  pausedTickets,
   permissionPolicy,
   projectPermissionLevel,
   readWorkflow,
   stageAgent,
+  ticketAttempts,
 } from "@stintwork/core";
-import { ticketAttempts } from "./ticket-merge.js";
+import { readStint } from "./stint-history.js";
 import { trackerUnavailable } from "./sequence-status.js";
 import { changedSince, ticketWorktree, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
@@ -374,7 +376,21 @@ export async function prepareStintBrief(
     localTicket && stintId && itemPath
       ? ticketWorktree(itemPath, slug, localTicket.number, stintId)
       : undefined;
-  const retry = ended.find((stint) => stint.ticket === number && stint.stage === stage.id);
+  const paused = localTicket
+    ? pausedTickets(workItem.stints, stage.id).get(localTicket.number)
+    : undefined;
+  // An unsuccessful launch must not displace the last attempt that did work.
+  const retry =
+    ended.find((stint) => stint.ticket === number && stint.stage === stage.id) ?? paused;
+  const progress =
+    paused && retry && !retry.handoff
+      ? readStint(files, retry.id)
+          ?.events.slice()
+          .reverse()
+          .find(
+            (event) => event.type === "message" && !event.id.startsWith("setup-") && !event.message,
+          )
+      : undefined;
   const ticketsStage = [...snapshot.workflows[workItem.workflow].stages]
     .reverse()
     .find((entry) => entry.column === "tickets");
@@ -441,6 +457,12 @@ export async function prepareStintBrief(
       : stage,
     ticket,
     lastHandoff: previous?.handoff,
+    retry: paused && {
+      id: paused.id,
+      status: paused.status,
+      reason: paused.error ?? paused.handoffError,
+      progress: progress?.type === "message" ? progress.text : undefined,
+    },
     ticketWorktree: target,
     directBlockers: blockers.map(({ number, stint }) => ({
       number,
@@ -514,6 +536,13 @@ export async function prepareStintBrief(
     stage,
     workflows: snapshot.workflows,
     ticketWorktree: target,
+    retrySource:
+      paused &&
+      retry?.worktree?.branch.startsWith("stintwork-tickets/") &&
+      retry.status !== "preparation-failed" &&
+      !retry.ticketMerge
+        ? retry.id
+        : undefined,
     brief: {
       ...brief,
       ...(mergeBrief ? { prompt: `${brief.prompt}${mergeBrief}` } : {}),

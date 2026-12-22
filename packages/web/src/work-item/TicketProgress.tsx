@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   activeStints,
+  eligibleTickets,
+  pausedTickets,
+  type StintSummary,
   pendingStintPermissions,
   pendingStintQuestions,
   permissionPlanDetails,
@@ -8,7 +11,8 @@ import {
   type Ticket,
 } from "@stintwork/core";
 import { ChevronDown } from "lucide-react";
-import { ticketStatus } from "../i18n/language";
+import { useState } from "react";
+import { eventError, ticketStatus } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { SegmentedProgress } from "../ui/SegmentedProgress";
@@ -17,13 +21,17 @@ import { ticketNumber } from "./requests/TicketScopeChoice";
 import type { DrawerState } from "./useDrawerState";
 
 export function TicketProgress({ state: { item, t, stage } }: { state: DrawerState }) {
-  const scope = item.nextStart?.scope;
+  const scope = item.nextStart?.targetStage === item.stage ? item.nextStart?.scope : undefined;
+  const paused = pausedTickets(item.stints, stage?.id ?? "", scope);
   const running = activeStints(item);
   if (
     item.github ||
     stage?.column !== "implement" ||
     item.merged ||
-    (scope?.kind !== "round" && running.length < 2 && !item.stints.some((s) => s.ticketMerge))
+    (!paused.size &&
+      scope?.kind !== "round" &&
+      running.length < 2 &&
+      !item.stints.some((s) => s.ticketMerge))
   )
     return null;
   const labels = t.conversation.sequence;
@@ -32,6 +40,7 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
   const verified = item.tickets.filter(
     (ticket) => ticket.resolved && latest.get(ticket.number)?.ticketMerge?.state === "verified",
   ).length;
+  const eligible = eligibleTickets(item.tickets, scope);
   const pending = attempts.filter((s) => s.ticketMerge?.state === "pending").length;
   const blocked = attempts.find((s) => s.ticketMerge?.state === "blocked");
   function status(ticket: Ticket): [Status, string] {
@@ -54,6 +63,7 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
     if (merge?.state === "blocked") return ["blocked", labels.mergeStopped];
     if (merge?.state === "pending") return ["attention", labels.pendingMerge];
     if (ticket.resolved && merge?.state === "verified") return ["success", labels.verified];
+    if (paused.has(ticket.number)) return ["blocked", labels.paused];
     if (previous && previous.status !== "finished")
       return ["blocked", t.stints.statuses[previous.status]];
     if (ticket.blocked) return ["stopped", t.stints.blocked];
@@ -82,16 +92,18 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
               .sort((a, b) => a.number - b.number)
               .map((ticket) => {
                 const [tone, label] = status(ticket);
+                const failure = paused.get(ticket.number);
                 const dependencies = ticket.blockedBy.filter(
                   (n) =>
                     !item.tickets.some((t) => t.number === n && t.resolved) ||
+                    paused.has(n) ||
                     latest.get(n)?.ticketMerge?.state === "pending" ||
                     latest.get(n)?.ticketMerge?.state === "blocked",
                 );
                 return (
                   <li
                     key={ticket.path}
-                    className="flex items-center gap-2 py-2"
+                    className="flex flex-wrap items-center gap-2 py-2"
                     data-ticket-number={ticket.number}
                   >
                     <span className="tabular-nums text-muted-foreground">
@@ -106,6 +118,21 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
                       )}
                     </span>
                     <StatusChip status={tone}>{label}</StatusChip>
+                    {failure && (
+                      <RetryTicket
+                        key={failure.id}
+                        stint={failure}
+                        t={t}
+                        disabled={
+                          !!blocked ||
+                          running.length >= ticketStintLimit ||
+                          dependencies.length > 0 ||
+                          !eligible.includes(ticket) ||
+                          item.nextStart?.state === "starting" ||
+                          item.nextStart?.state === "uncertain"
+                        }
+                      />
+                    )}
                   </li>
                 );
               })}
@@ -126,6 +153,9 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
           tone="success"
         />
       </div>
+      {paused.size > 0 && (
+        <span className="text-blocked-foreground">{labels.pausedCount(paused.size)}</span>
+      )}
       {pending > 0 && (
         <span className="text-attention-foreground">
           {labels.pendingMerge} {pending}
@@ -134,6 +164,70 @@ export function TicketProgress({ state: { item, t, stage } }: { state: DrawerSta
       {blocked?.ticket && (
         <span className="text-blocked-foreground">
           {labels.mergeStopped} · {ticketNumber(blocked.ticket)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function RetryTicket({
+  stint,
+  t,
+  disabled,
+}: {
+  stint: StintSummary;
+  t: DrawerState["t"];
+  disabled: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const labels = t.conversation.sequence;
+  if (!stint.ticket) return null;
+  const number = ticketNumber(stint.ticket);
+  const reason = stint.error
+    ? eventError(stint.errorMessage, stint.error, t)
+    : stint.handoffError
+      ? eventError(stint.handoffErrorMessage, stint.handoffError, t)
+      : stint.status === "preparation-failed"
+        ? labels.startFailed(number)
+        : stint.status === "failed"
+          ? labels.failed(number)
+          : labels.unresolvedEnd;
+  async function retry() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await fetch("/api/stints", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          workItem: stint.workItem,
+          ticket: stint.ticket,
+          retryStintId: stint.id,
+          conversational: true,
+        }),
+      });
+      if (response.ok) return;
+      const result = await response.json();
+      setError(
+        result.reason
+          ? eventError(result.reasonMessage, result.reason, t)
+          : t.conversation.nextStart.retryFailed,
+      );
+    } catch {
+      setError(t.conversation.nextStart.retryFailed);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+      <span className="min-w-0 flex-1 wrap-anywhere text-xs text-muted-foreground">{reason}</span>
+      <Button size="xs" variant="outline" disabled={busy || disabled} onClick={() => void retry()}>
+        {labels.retryTicket(number)}
+      </Button>
+      {error && (
+        <span role="alert" className="w-full wrap-anywhere text-xs text-blocked-foreground">
+          {error}
         </span>
       )}
     </div>

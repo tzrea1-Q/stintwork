@@ -92,5 +92,19 @@ export function ticketProgressFixture() {
             : { state: "verified", before: "base", commit: "tip" },
       });
   }
+  item.tickets.push({
+    ...item.tickets[0],
+    number: 8,
+    path: ".scratch/recovery/issues/08-work.md",
+    title: "Ticket 8",
+  });
+  item.stints.push({
+    ...earlier,
+    id: "failed-8",
+    ticket: 8,
+    status: "failed",
+    worktree: { path: "/ticket-8", branch: "stintwork-tickets/recovery/08-failed" },
+    error: "Connection lost",
+  });
   return fixture;
 }

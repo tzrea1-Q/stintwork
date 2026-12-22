@@ -901,6 +901,10 @@ export const en = {
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
+      paused: "Paused",
+      unresolvedEnd: "The stint ended without a resolved ticket.",
+      retryTicket: (number: string) => `Retry ticket ${number}`,
+      pausedCount: (count: number) => `Paused ${count}`,
       progress: "Ticket progress",
       active: "Active",
       verified: "Verified",

@@ -60,6 +60,7 @@ import {
   type PermissionLevel,
   parseReviewDecisions,
   parseReviewDeveloperNotes,
+  pausedTickets,
   pendingStintPermissions,
   pendingStintQuestions,
   questionsFromSchema,
@@ -73,6 +74,7 @@ import {
   type StintProgress,
   type StintRecoveryData,
   selectNextTicket,
+  ticketAttempts,
   ticketStintLimit,
   settingOption,
   stageAgent,
@@ -84,6 +86,7 @@ import {
 import {
   assertBranch,
   createTicketWorktree,
+  mergeTicket,
   ticketBase,
   beginConflictMerge,
   commitStintworkSetup,
@@ -152,9 +155,10 @@ import {
 import { addStintPermissionRoute } from "./stint-permissions.js";
 import { ensureLocalIgnore, writeFirstStintWorkflow } from "./stint-repo-writes.js";
 import {
-  ticketAttempts,
   ticketsForSelection,
+  ticketsForDispatch,
   ticketMergeQueue,
+  verifyRetrySource,
   mergeFinishedTicket,
   outstandingMerge,
   resolvedInWorktree,
@@ -1141,7 +1145,7 @@ export function addStintRoutes(
       const retryPrevious =
         !("scope" in body) && (status.reason === "stint-ended" || status.reason === "stint-failed");
       const selection = selectNextTicket(
-        tickets,
+        retryPrevious || scope.kind === "ticket" ? tickets : ticketsForDispatch(item),
         retryPrevious ? { kind: "ticket", ticket: status.ticket } : scope,
       );
       if (selection.kind !== "ready") return context.json(status, 409);
@@ -1351,7 +1355,22 @@ export function addStintRoutes(
     if (closing || startingIntents.has(slug)) return;
     try {
       const prior = readStartIntent(root, slug);
-      if (prior?.state !== "started" || !parallelTicket(prior)) return;
+      if (!prior || !parallelTicket(prior)) return;
+      // Replace a failed launch only once its own log can explain the pause.
+      // Uncertain ownership and pending source confirmation keep their intent.
+      if (prior.state !== "started" && prior.state !== "superseded") {
+        if (prior.state !== "failed" && prior.state !== "blocked") return;
+        const id = prior.attempts.at(-1)?.id;
+        const failed = id && readStint(stintFiles, id);
+        if (
+          !failed ||
+          failed.workItem !== slug ||
+          failed.ticket !== prior.ticket ||
+          failed.status !== "preparation-failed" ||
+          !approvalCurrent(prior)
+        )
+          return;
+      }
       const project = readProjectFiles();
       const indexed = indexStints(project.files);
       if (indexed.warnings.length) return;
@@ -1537,7 +1556,7 @@ export function addStintRoutes(
         trackerUnavailable(item, snapshot, true) ||
         !item.tickets.some((ticket) => ticket.number === previous.ticket && ticket.resolved)
           ? { kind: "tracker-unavailable" }
-          : selectNextTicket(ticketsForSelection(item), current?.scope);
+          : selectNextTicket(ticketsForDispatch(item), current?.scope);
       appendStintLog(log, {
         type: "event",
         at: new Date().toISOString(),
@@ -3176,9 +3195,8 @@ export function addStintRoutes(
         status === "finished" &&
         checkpointCommit &&
         details.handoff &&
-        (unattendedFinish ||
-          (details.stopReason === "end_turn" &&
-            resolvedInWorktree(worktree.path, workItem, ticket)));
+        (unattendedFinish || details.stopReason === "end_turn") &&
+        resolvedInWorktree(worktree.path, workItem, ticket);
       try {
         const endedAt = new Date().toISOString();
         append({
@@ -3251,6 +3269,7 @@ export function addStintRoutes(
             : undefined;
         if (
           ticket !== null &&
+          (!isolatedTicket || awaitingMerge) &&
           unattendedFinish &&
           status === "finished" &&
           checkpointCommit &&
@@ -4347,6 +4366,7 @@ export function addStintRoutes(
       ("ticket" in body &&
         body.ticket !== null &&
         (!Number.isSafeInteger(body.ticket) || (body.ticket as number) <= 0)) ||
+      ("retryStintId" in body && (typeof body.retryStintId !== "string" || !body.retryStintId)) ||
       ("agent" in body && typeof body.agent !== "string") ||
       ("permissionLevel" in body && !isPermissionLevel(body.permissionLevel)) ||
       (["model", "reasoning_effort", "speed"] as const).some(
@@ -4378,6 +4398,7 @@ export function addStintRoutes(
     return startStint(context, body as StartBody);
   });
   type StartBody = {
+    retryStintId?: string;
     workItem: string;
     ticket?: number | null;
     agent?: string;
@@ -4560,6 +4581,7 @@ export function addStintRoutes(
         ticket && !workItem.github && result.stage.column === "implement"
           ? ticket.number
           : undefined;
+      if (body.retryStintId && !localTicket) return context.json({ code: "invalid-retry" }, 409);
       if (localTicket && !cause && mergeProject.worktreePaths.has(slug)) {
         try {
           checkTicketStart(slug, localTicket, result.stage.id);
@@ -4596,7 +4618,37 @@ export function addStintRoutes(
       };
       try {
         state.releaseOwnership = claimOwner(slug, !!localTicket);
+        if (localTicket) {
+          const { stints, warnings } = indexStints(readProjectFiles().files);
+          const history = stints.filter(
+            (s) => s.workItem === slug && s.stage === result.stage.id && s.ticket === localTicket,
+          );
+          const paused = pausedTickets(history, result.stage.id).get(localTicket);
+          const marker = paused?.recovery?.attempt?.marker;
+          if (
+            warnings.length ||
+            history.some((s) => s.status === "running") ||
+            (body.retryStintId && paused?.id !== body.retryStintId) ||
+            (marker && systemProcesses.read().some((row) => row.command.includes(marker)))
+          )
+            throw new CoreTextError({ code: "brief.retryChanged" });
+          const intent = readStartIntent(root, slug);
+          if (
+            !cause &&
+            intent?.targetStage === result.stage.id &&
+            (intent.state === "uncertain" ||
+              intent.state === "starting" ||
+              (intent.scope && !approvalCurrent(intent)))
+          )
+            throw new CoreTextError({ code: "brief.retryChanged" });
+          if (result.retrySource) {
+            const source = history.find((s) => s.id === result.retrySource);
+            if (!source) throw new CoreTextError({ code: "brief.retryChanged" });
+            verifyRetrySource(root, source);
+          }
+        }
       } catch (error) {
+        state.releaseOwnership?.();
         return context.json(coreTextWire({ reason: errorText(error) }), 409);
       }
       const streaming = !cause && context.req.header("accept") === "application/x-ndjson";
@@ -5112,6 +5164,7 @@ export function addStintRoutes(
             if (
               previous &&
               previous.targetStage === stage.id &&
+              (!localTicket || !previous.ticket || previous.ticket === localTicket) &&
               (previous.state === "blocked" || previous.state === "failed")
             ) {
               writeStartIntent(
@@ -5187,6 +5240,21 @@ export function addStintRoutes(
                   });
                 for (const text of setupMessages) progress(text);
                 if (setupFailed) throw setupError;
+                let retryHead: string | undefined;
+                if (prepared.retrySource) {
+                  const source = readStint(stintFiles, prepared.retrySource);
+                  if (
+                    !source ||
+                    source.workItem !== slug ||
+                    source.ticket !== localTicket ||
+                    source.stage !== stage.id ||
+                    source.status === "running" ||
+                    source.ticketMerge
+                  )
+                    throw new CoreTextError({ code: "brief.ticketNotReady" });
+                  const tip = verifyRetrySource(root, source);
+                  retryHead = await mergeTicket(worktree, source.worktree, tip, baseCommit);
+                }
                 const previous = workItem.stints.find(
                   (entry) =>
                     entry.status !== "preparation-failed" || entry.dependencySetupStarted !== false,
@@ -5205,7 +5273,7 @@ export function addStintRoutes(
                 if (closing) throw new CoreTextError({ code: "server.stopping" });
                 if (worktree !== itemTree) {
                   await ticketBase(itemTree, baseCommit);
-                  await assertBranch(worktree.path, worktree.branch, baseCommit);
+                  await assertBranch(worktree.path, worktree.branch, retryHead ?? baseCommit);
                 }
                 if (cause) {
                   const authorized = readStartIntent(root, workItem.slug);
@@ -5236,6 +5304,7 @@ export function addStintRoutes(
           state.releaseOwnership?.();
           state.releaseOwnership = undefined;
           active.delete(state.id);
+          if (localTicket) fillTicketPlaces(slug);
           return context.json(
             coreTextWire({
               reason:

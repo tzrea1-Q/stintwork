@@ -161,6 +161,12 @@ export const coreTextEnglish = {
   "brief.reviewScope": "Review against this ticket's scope and acceptance criteria",
   "brief.decision": template({ title: "string" }, ({ title }) => `Decision record: ${title}`),
   "brief.noSkill": "This stage has no stint skill.",
+  "brief.retryChanged": "This attempt is no longer paused. Check the latest ticket progress.",
+  "brief.retryUnsafe": template(
+    { path: "string" },
+    ({ path }) =>
+      `Cannot verify the previous checkpoint. Check the branch and uncommitted changes in ${path}.`,
+  ),
   "brief.ticketNotReady": "This ticket must be ready-for-agent to start.",
   "brief.trackerUnavailable": "Cannot read tickets. Repair the ticket files and try again.",
   "brief.ticketResolved": "This ticket is resolved.",

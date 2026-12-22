@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { sequenceStatus } from "@stintwork/core";
+import { pausedTickets, sequenceStatus } from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Button } from "../../ui/Button";
+import { RetryTicket } from "../TicketProgress";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 import {
@@ -26,6 +27,16 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
   const labels = t.conversation.sequence;
   const { order, ticket, numbers, scope } = choice;
+  // With only paused tickets left, another blanket authorization cannot make progress.
+  const paused =
+    item.stage && !item.github ? pausedTickets(item.stints ?? [], item.stage) : undefined;
+  const retry =
+    sequence.state === "paused" &&
+    (sequence.reason === "stint-ended" || sequence.reason === "stint-failed") &&
+    choice.round.length > 0 &&
+    choice.round.every((entry) => paused?.has(entry.number))
+      ? paused?.get(sequence.ticket)
+      : undefined;
   const exhausted =
     sequence.state === "paused" &&
     (sequence.reason === "round-done" || sequence.reason === "ticket-done");
@@ -98,31 +109,43 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
             (exhausted || (sequence.reason === "no-eligible" && sequence.selection !== "ready")) &&
             order.length > 0 && <span>{labels.authorizeNext}</span>}
           {next?.state === "paused" && <span>{labels.withFix(sequenceMessage(next, labels))}</span>}
-          {sequence.state === "paused" && !merging && !blocked && order.length > 0 && (
+          {retry && (
+            <RetryTicket
+              key={retry.id}
+              stint={retry}
+              t={t}
+              disabled={!choice.round.some((entry) => entry.number === retry.ticket)}
+            />
+          )}
+          {!retry && sequence.state === "paused" && !merging && !blocked && order.length > 0 && (
             <TicketScopeChoice choice={choice} local={!item.github} t={t} />
           )}
           {error && <span role="alert">{labels[error]}</span>}
         </ComposerBanner.Content>
         {pager && <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>}
-        {sequence.state === "paused" && !merging && !blocked && next?.state !== "done" && (
-          <ComposerBanner.Actions>
-            <Button
-              variant="primary"
-              size="sm"
-              className="h-auto min-h-7 whitespace-normal"
-              disabled={busy || choice.stale || order.length === 0}
-              onClick={() => void resume()}
-            >
-              {order.length === 0
-                ? labels.resume
-                : scope === "all"
-                  ? labels.continueAll(order.length)
-                  : scope === "round"
-                    ? labels.continueRound(numbers)
-                    : labels.continueTicket(ticketNumber(ticket ?? 0))}
-            </Button>
-          </ComposerBanner.Actions>
-        )}
+        {!retry &&
+          sequence.state === "paused" &&
+          !merging &&
+          !blocked &&
+          next?.state !== "done" && (
+            <ComposerBanner.Actions>
+              <Button
+                variant="primary"
+                size="sm"
+                className="h-auto min-h-7 whitespace-normal"
+                disabled={busy || choice.stale || order.length === 0}
+                onClick={() => void resume()}
+              >
+                {order.length === 0
+                  ? labels.resume
+                  : scope === "all"
+                    ? labels.continueAll(order.length)
+                    : scope === "round"
+                      ? labels.continueRound(numbers)
+                      : labels.continueTicket(ticketNumber(ticket ?? 0))}
+              </Button>
+            </ComposerBanner.Actions>
+          )}
       </ComposerBanner.Row>
     </ComposerBanner.Root>
   );

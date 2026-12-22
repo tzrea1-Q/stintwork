@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  CoreTextError,
   indexWorkItems,
+  pausedTickets,
   type ProjectSnapshot,
   type Stint,
   type StintLogEntry,
-  type StintSummary,
+  ticketAttempts,
 } from "@stintwork/core";
+import { execFileSync } from "node:child_process";
+import { verifyStintWorktree } from "./stint-history.js";
 import { assertBranch, mergeTicket } from "@stintwork/git";
 import { conflictState } from "./conflict-state.js";
 import { createNodeRepoFiles } from "./repo-files.js";
-
-// Stint history is newest first. An earlier verified attempt cannot vouch
-// for a ticket that has since been reopened and started again.
-export function ticketAttempts(stints: readonly StintSummary[], stage: string) {
-  const attempts = new Map<number, StintSummary>();
-  for (const stint of stints) {
-    if (
-      stint.stage === stage &&
-      stint.ticket !== null &&
-      stint.worktree?.branch.startsWith("stintwork-tickets/") &&
-      !attempts.has(stint.ticket)
-    )
-      attempts.set(stint.ticket, stint);
-  }
-  return attempts;
-}
 
 // Keep the tracker status visible, but withhold resolution for scheduling
 // until the ticket branch has been merged and verified.
@@ -42,6 +30,16 @@ export function ticketsForSelection(
       ? { ...ticket, resolved: false }
       : ticket;
   });
+}
+
+// A new authorization for all tickets or a round does not retry a failure.
+export function ticketsForDispatch(item: ProjectSnapshot["workItems"][number], stage = item.stage) {
+  const tickets = ticketsForSelection(item, stage);
+  if (!stage || item.github) return tickets;
+  const paused = pausedTickets(item.stints, stage);
+  return tickets.map((ticket) =>
+    paused.has(ticket.number) ? { ...ticket, status: "paused" } : ticket,
+  );
 }
 
 export function resolvedInWorktree(path: string, slug: string, number: number) {
@@ -74,6 +72,22 @@ export function outstandingMerge<
     outstanding.find((entry) => entry.ticketMerge?.state === "blocked") ??
     outstanding.sort(compareCompletions)[0]
   );
+}
+
+// Read the old branch only. A retry forks from the current work item tip,
+// then merges the pinned checkpoint into its own new worktree.
+export function verifyRetrySource(root: string, stint: Stint) {
+  const path = verifyStintWorktree(root, stint);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
+  if (
+    !stint.checkpointCommit ||
+    git("rev-parse", "HEAD") !== stint.checkpointCommit ||
+    conflictState(path) ||
+    git("status", "--porcelain")
+  )
+    throw new CoreTextError({ code: "brief.retryUnsafe", params: { path } });
+  return stint.checkpointCommit;
 }
 
 export async function mergeFinishedTicket(

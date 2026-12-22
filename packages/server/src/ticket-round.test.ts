@@ -330,6 +330,34 @@ async function graphFixture(root: string) {
   return { main, tree };
 }
 
+function graphRequests(app: ReturnType<typeof createProjectServer>["app"]) {
+  const post = (url: string, body: unknown = {}) =>
+    app.request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const item = async () =>
+    ((await (await app.request("/api/project")).json()) as ProjectSnapshot).workItems[0];
+  const byTicket = async (n: number) => (await item()).stints.find((s) => s.ticket === n);
+  const waiting = async (n: number) => {
+    await expect
+      .poll(async () => activeStints(await item()).find((s) => s.ticket === n)?.waiting)
+      .toBe(true);
+  };
+  const finish = async (n: number) => {
+    await waiting(n);
+    const { id } = required(await byTicket(n));
+    expect(
+      (await post(`/api/stints/${id}/replies`, { id: "finish", text: "Resolve" })).status,
+    ).toBe(202);
+  };
+  const verified = async (n: number) => {
+    await expect.poll(async () => (await byTicket(n))?.ticketMerge?.state).toBe("verified");
+  };
+  return { post, item, byTicket, waiting, finish, verified };
+}
+
 test("a changed blocker invalidates the prepared brief even when both blockers are resolved", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-change-"));
   const root = join(parent, "project");
@@ -421,30 +449,7 @@ test("all tickets start from verified direct blockers without waiting for peers"
       if (message.type === "stint") events.push(message);
     });
     await once(socket, "open");
-    const post = (url: string, body: unknown) =>
-      app.request(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    const item = async () =>
-      ((await (await app.request("/api/project")).json()) as ProjectSnapshot).workItems[0];
-    const byTicket = async (n: number) => (await item()).stints.find((s) => s.ticket === n);
-    const waiting = async (n: number) => {
-      await expect
-        .poll(async () => activeStints(await item()).find((s) => s.ticket === n)?.waiting)
-        .toBe(true);
-    };
-    const finish = async (n: number) => {
-      await waiting(n);
-      const { id } = required(await byTicket(n));
-      expect(
-        (await post(`/api/stints/${id}/replies`, { id: "finish", text: "Resolve" })).status,
-      ).toBe(202);
-    };
-    const verified = async (n: number) => {
-      await expect.poll(async () => (await byTicket(n))?.ticketMerge?.state).toBe("verified");
-    };
+    const { post, item, byTicket, waiting, finish, verified } = graphRequests(app);
     expect(
       (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
     ).toBe(202);
@@ -550,3 +555,273 @@ test("all tickets start from verified direct blockers without waiting for peers"
     await rm(parent, { recursive: true, force: true });
   }
 }, 60000);
+
+test("a failed ticket keeps its work while peers merge and only one retry takes the fifth place", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-retry-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { main, tree } = await graphFixture(root);
+    const launches: number[] = [];
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        const first = !launches.includes(n);
+        launches.push(n);
+        if (n === 1 && first)
+          return createFakeAgentLauncher([
+            { type: "write", path: "original.txt", content: "agent commit" },
+            { type: "commit", message: "First change" },
+            { type: "write", path: "progress.txt", content: "saved edit" },
+            { type: "message", text: "Completed the first change" },
+            { type: "error", message: "Agent failed on 01" },
+          ])(options);
+        const script: FakeAgentStep[] =
+          n === 1
+            ? [
+                { type: "expect-file", path: "original.txt", includes: "agent commit" },
+                { type: "expect-file", path: "progress.txt", includes: "saved edit" },
+                { type: "expect-file", path: issue("first", 7), includes: "resolved" },
+              ]
+            : [];
+        return createFakeAgentLauncher(script, [], {
+          afterTurnRequests: [
+            [{ type: "write", path: issue("first", n), content: graphTicket(n, "resolved") }],
+            [
+              {
+                type: "message",
+                text: `## Where I stopped\nImplemented [${n}]\n## Unresolved\nNone\n## Suggested next\nReview`,
+              },
+            ],
+          ],
+        })(options);
+      },
+    });
+    const { app } = server;
+    const { post, item, byTicket, waiting, finish, verified } = graphRequests(app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+    ).toBe(202);
+    await waiting(7);
+    await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+    const failed = required(await byTicket(1));
+    const checkpoint = required(failed.checkpointCommit);
+    const source = required(failed.worktree);
+    expect(command(source.path, "show", "HEAD:progress.txt")).toBe("saved edit");
+    await finish(7);
+    await waiting(9);
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9]);
+    expect(activeStints(await item())).toHaveLength(4);
+    const retry = (retryStintId = failed.id) =>
+      post("/api/stints", { workItem: "first", ticket: 1, conversational: true, retryStintId });
+    expect((await retry("stale")).status).toBe(409);
+    await writeFile(join(source.path, "progress.txt"), "developer edit");
+    expect((await retry()).status).toBe(409);
+    expect(command(source.path, "diff")).toContain("developer edit");
+    await writeFile(join(source.path, "progress.txt"), "saved edit");
+    const path = join(tree.path, issue("first", 1));
+    await writeFile(path, graphTicket(1, "deferred"));
+    expect((await retry()).status).toBe(409);
+    await writeFile(path, graphTicket(1));
+    const base = command(tree.path, "rev-parse", "HEAD");
+    const results = await Promise.all([retry(), retry(), retry()]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    await waiting(1);
+    expect(activeStints(await item())).toHaveLength(5);
+    expect((await retry()).status).toBe(409);
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9, 1]);
+    const next = required(activeStints(await item()).find((s) => s.ticket === 1));
+    expect(next.id).not.toBe(failed.id);
+    expect(next.baseCommit).toBe(base);
+    expect(next.brief.prompt).toContain("Agent failed on 01");
+    expect(next.brief.prompt).toContain("Completed the first change");
+    expect(next.brief.prompt).toContain(checkpoint);
+    expect(next.brief.prompt.indexOf(checkpoint)).toBeLessThan(
+      next.brief.prompt.indexOf("Read first:"),
+    );
+    expect(next.brief.prompt).not.toContain("Implemented [7]");
+    await finish(2);
+    await verified(2);
+    expect(await byTicket(5)).toBeUndefined();
+    await finish(1);
+    await waiting(5);
+    const fifth = required(activeStints(await item()).find((s) => s.ticket === 5));
+    for (const n of [1, 2]) {
+      const tip = required((await byTicket(n))?.checkpointCommit);
+      expect(fifth.brief.prompt).toContain(tip);
+      expect(fifth.brief.prompt).toContain(`Implemented [${n}]`);
+      command(tree.path, "merge-base", "--is-ancestor", tip, "HEAD");
+    }
+    expect((await item()).stints.filter((s) => s.ticket === 1)).toHaveLength(2);
+    expect((await (await app.request(`/api/stints/${failed.id}`)).json()).stint).toMatchObject({
+      status: "failed",
+      checkpointCommit: checkpoint,
+      worktree: source,
+    });
+    command(tree.path, "merge-base", "--is-ancestor", checkpoint, "HEAD");
+    expect(command(tree.path, "show", "HEAD:progress.txt")).toBe("saved edit");
+    expect(command(root, "rev-parse", "HEAD")).toBe(main);
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("a failed start and an unresolved ending pause separately within the frozen round", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-launch-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const install = vi.spyOn(git, "installWorktreeDependencies");
+  try {
+    const { tree } = await graphFixture(root);
+    await writeFile(join(tree.path, issue("first", 11)), content(11, "ready-for-agent"));
+    command(tree.path, "add", ".");
+    command(tree.path, "commit", "-qm", "Six eligible tickets");
+    install.mockRejectedValueOnce(new Error("Setup failed before launch"));
+    const launches: number[] = [];
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        launches.push(n);
+        if (n === 3)
+          return createFakeAgentLauncher([{ type: "hang" }], [], {
+            afterTurnRequests: [
+              [
+                { type: "expect-prompt", includes: "Continue 03" },
+                { type: "message", text: "Resumed 03" },
+              ],
+            ],
+          })(options);
+        return createFakeAgentLauncher([], [handoff])(options);
+      },
+    });
+    const { app } = server;
+    const { post, item } = graphRequests(app);
+    const byNumber = async (n: number) =>
+      required((await item()).stints.find((s) => s.ticket === n));
+    const scope = { kind: "round", tickets: [1, 2, 3, 4, 7, 11] };
+    expect((await post("/api/work-items/first/sequence/resume", { scope })).status).toBe(202);
+    await expect
+      .poll(async () => activeStints(await item()).filter((s) => s.waiting))
+      .toHaveLength(4);
+    expect(launches).toEqual([2, 3, 4, 7, 11]);
+    const first = await byNumber(1);
+    expect(first).toMatchObject({
+      status: "preparation-failed",
+      error: expect.stringContaining("Setup failed before launch"),
+    });
+    const second = await byNumber(2);
+    const third = await byNumber(3);
+    const retry = (s: typeof first) =>
+      post("/api/stints", {
+        workItem: "first",
+        ticket: s.ticket,
+        retryStintId: s.id,
+        conversational: true,
+      });
+    expect((await post(`/api/stints/${third.id}/interrupt`)).status).toBe(202);
+    await expect
+      .poll(async () => activeStints(await item()).find((s) => s.id === third.id)?.turnStopped)
+      .toBe(true);
+    expect((await retry(first)).status).toBe(409);
+    expect((await post(`/api/stints/${second.id}/finish`)).status).toBe(202);
+    await expect.poll(async () => (await byNumber(2)).status).toBe("finished");
+    expect((await byNumber(2)).ticketMerge).toBeUndefined();
+    expect((await byNumber(2)).checkpointCommit).toBeTruthy();
+    expect((await retry(third)).status).toBe(409);
+    expect(
+      (await post(`/api/stints/${third.id}/replies`, { id: "continue", text: "Continue 03" }))
+        .status,
+    ).toBe(202);
+    await expect
+      .poll(async () =>
+        activeStints(await item())
+          .find((s) => s.id === third.id)
+          ?.events.some((e) => e.type === "message" && e.text === "Resumed 03"),
+      )
+      .toBe(true);
+    expect((await byNumber(3)).checkpointCommit).toBeNull();
+    expect(launches).toEqual([2, 3, 4, 7, 11]);
+    const race = await Promise.all([retry(first), retry(second), retry(first)]);
+    expect(race.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    await expect.poll(async () => activeStints(await item())).toHaveLength(5);
+    const current = await item();
+    expect(current.nextStart?.scope).toEqual({ ...scope, round: 1 });
+    expect(launches).toHaveLength(6);
+    const winner = required(activeStints(current).find((s) => s.ticket === 1 || s.ticket === 2));
+    expect(winner.brief.prompt).toContain(
+      winner.ticket === 1 ? "Setup failed before launch" : "Done",
+    );
+    expect((await retry(winner.ticket === 1 ? second : first)).status).toBe(409);
+  } finally {
+    await server?.stop();
+    install.mockRestore();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("an unresolved ticket remains paused after its last peer merges", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-ended-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { tree } = await graphFixture(root);
+    const launches: number[] = [];
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        launches.push(n);
+        const resolve: FakeAgentStep = {
+          type: "write",
+          path: issue("first", n),
+          content: graphTicket(n, "resolved"),
+        };
+        if (launches.length === 1)
+          return createFakeAgentLauncher(
+            [resolve],
+            [
+              { type: "write", path: issue("first", 1), content: graphTicket(1) },
+              { type: "write", path: "partial.txt", content: "partial work" },
+              handoff,
+            ],
+          )(options);
+        return createFakeAgentLauncher([resolve], [handoff])(options);
+      },
+    });
+    const { app } = server;
+    const { post, item, verified } = graphRequests(app);
+    const resume = "/api/work-items/first/sequence/resume";
+    expect((await post(resume, { scope: { kind: "round" } })).status).toBe(202);
+    await expect
+      .poll(async () => (await item()).stints.filter((s) => s.ticketMerge?.state === "verified"))
+      .toHaveLength(4);
+    expect((await item()).sequence).toEqual({ state: "paused", reason: "stint-ended", ticket: 1 });
+    expect(launches).toEqual([1, 2, 3, 4, 7]);
+    const first = required((await item()).stints.find((s) => s.ticket === 1));
+    expect(first.ticketMerge).toBeUndefined();
+    expect(command(tree.path, "show", `HEAD:${issue("first", 1)}`)).toContain("ready-for-agent");
+    // 09 is eligible, but outside the frozen round. A new round authorizes 09 only for automatic dispatch.
+    expect((await post(resume, { scope: { kind: "round" } })).status).toBe(202);
+    await verified(9);
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9]);
+    expect(
+      (
+        await post("/api/stints", {
+          workItem: "first",
+          ticket: 1,
+          retryStintId: first.id,
+          conversational: true,
+        })
+      ).status,
+    ).toBe(201);
+    await expect
+      .poll(async () => (await item()).sequence)
+      .toEqual({ state: "paused", reason: "round-done", round: 2 });
+    expect(launches).toEqual([1, 2, 3, 4, 7, 9, 1]);
+    expect(command(tree.path, "show", "HEAD:partial.txt")).toBe("partial work");
+    command(tree.path, "merge-base", "--is-ancestor", required(first.checkpointCommit), "HEAD");
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);

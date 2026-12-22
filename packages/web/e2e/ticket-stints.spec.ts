@@ -20,6 +20,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.route("**/api/stints/previous", (route) =>
           route.fulfill({ json: { stint: earlier } }),
         );
+        await page.route("**/api/stints", (route) =>
+          route.fulfill({ status: 409, json: { reason: "Attempt changed" } }),
+        );
         await page.goto("/?view=pipeline&item=recovery");
         const target = page.locator("[data-ticket-target] button").first();
         await expect(target).toContainText(t.stints.briefTicket(1));
@@ -38,6 +41,11 @@ for (const language of ["en", "zh-CN"] as const) {
           t.conversation.sequence.verified,
         );
         await expect(list.locator('[data-ticket-number="7"]')).toContainText(t.stints.blockedBy);
+        const retry = list.getByRole("button", { name: t.conversation.sequence.retryTicket("08") });
+        await retry.focus();
+        await expect(retry).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(list.getByRole("alert")).toHaveText("Attempt changed");
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("progress.png") });
         await page.keyboard.press("Escape");

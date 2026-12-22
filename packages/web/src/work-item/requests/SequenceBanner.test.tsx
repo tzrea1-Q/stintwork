@@ -234,3 +234,39 @@ test("an eligibility update keeps the chosen ticket visible and refuses substitu
     scope: { kind: "ticket", ticket: 2 },
   });
 });
+
+test("when only a failed ticket is eligible, retry keeps the existing authorization", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 201 }));
+  const state = {
+    t: en,
+    item: {
+      slug: "first",
+      stage: "implement",
+      tickets: [{ number: 1, status: "ready-for-agent", blockedBy: [], resolved: false }],
+      stints: [
+        {
+          id: "attempt",
+          workItem: "first",
+          stage: "implement",
+          ticket: 1,
+          status: "failed",
+          worktree: { branch: "stintwork-tickets/first/01-attempt" },
+          error: "Lost connection",
+        },
+      ],
+      sequence: { state: "paused", reason: "stint-failed", ticket: 1 },
+    },
+  } as unknown as DrawerState;
+  render(<SequenceBanner state={state} />);
+  expect(screen.getByText("Lost connection")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Retry ticket 01" }));
+  expect(fetcher.mock.calls[0][0]).toBe("/api/stints");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    workItem: "first",
+    ticket: 1,
+    retryStintId: "attempt",
+    conversational: true,
+  });
+});

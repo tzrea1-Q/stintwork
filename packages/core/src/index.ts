@@ -218,7 +218,9 @@ export {
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
 export {
   eligibleTickets,
+  pausedTickets,
   selectNextTicket,
+  ticketAttempts,
   ticketStintLimit,
   type TicketSelection,
 } from "./ticket-sequence.js";

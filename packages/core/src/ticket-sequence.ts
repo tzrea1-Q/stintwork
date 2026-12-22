@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Ticket } from "./work-items.js";
+import type { StintSummary } from "./stints.js";
 import type { TicketScope } from "./start-intent.js";
 
 export const ticketStintLimit = 5;
@@ -14,6 +15,38 @@ export type TicketSelection =
 function inScope(number: number, scope?: TicketScope) {
   if (!scope || scope.kind === "all") return true;
   return scope.kind === "ticket" ? scope.ticket === number : scope.tickets.includes(number);
+}
+
+// Stint history is newest first. An earlier verified attempt cannot vouch
+// for a ticket that has since been reopened and started again.
+export function ticketAttempts(
+  stints: readonly StintSummary[],
+  stage: string,
+  scope?: TicketScope,
+) {
+  const attempts = new Map<number, StintSummary>();
+  for (const stint of stints) {
+    if (
+      stint.stage === stage &&
+      stint.ticket !== null &&
+      inScope(stint.ticket, scope) &&
+      (stint.status === "preparation-failed" ||
+        stint.worktree?.branch.startsWith("stintwork-tickets/")) &&
+      !attempts.has(stint.ticket)
+    )
+      attempts.set(stint.ticket, stint);
+  }
+  return attempts;
+}
+
+// Stint history is newest first. A newer attempt, even one waiting for a
+// reply or merge, supersedes the pause without hiding the earlier history.
+export function pausedTickets(stints: readonly StintSummary[], stage: string, scope?: TicketScope) {
+  const latest = ticketAttempts(stints, stage, scope);
+  for (const [number, stint] of latest) {
+    if (stint.status === "running" || stint.ticketMerge) latest.delete(number);
+  }
+  return latest;
 }
 
 /** The entire eligible set, independent of how many stints can start at once. */

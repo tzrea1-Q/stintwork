@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { outstandingMerge, ticketsForSelection } from "./ticket-merge.js";
-import { sequenceStatus, type ProjectSnapshot, type Stint } from "@stintwork/core";
+import { pausedTickets, sequenceStatus, type ProjectSnapshot, type Stint } from "@stintwork/core";
 
 export function itemSequence(
   item: ProjectSnapshot["workItems"][number],
@@ -31,6 +31,25 @@ export function itemSequence(
   const intent = item.nextStart?.targetStage === item.stage ? item.nextStart : undefined;
   const unavailable = trackerUnavailable(item, snapshot, history.length > 0);
   if (!item.tickets.length && !history.length && !intent?.ticket && !unavailable) return;
+  // A later successful peer must not hide an earlier failure once all places are free.
+  const paused =
+    !item.github && item.stage
+      ? pausedTickets(item.stints, item.stage, intent?.scope).values().next().value
+      : undefined;
+  if (
+    paused?.ticket &&
+    !unavailable &&
+    !history.some((s) => s.status === "running") &&
+    (!intent || intent.state === "started" || intent.state === "superseded")
+  )
+    return {
+      state: "paused",
+      reason:
+        paused.status === "finished" || paused.status === "stopped"
+          ? "stint-ended"
+          : "stint-failed",
+      ticket: paused.ticket,
+    } as const;
   return sequenceStatus(
     unavailable ? null : ticketsForSelection(item),
     history.map((stint) => ({

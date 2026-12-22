@@ -45,6 +45,7 @@ export type BriefInput = {
   changedPaths?: readonly string[];
   checkpointCommit?: string | null;
   ticketWorktree?: { path: string; branch: string };
+  retry?: { id: string; status: string; reason?: string; progress?: string };
   ticketHandoffSource?: "Tickets" | "Previous ticket";
   directBlockers?: readonly {
     number: number;
@@ -118,6 +119,7 @@ export function compileBrief({
   checkpointCommit = null,
   ticketWorktree,
   ticketHandoffSource,
+  retry,
   directBlockers = [],
   reviewRange,
   github,
@@ -283,8 +285,29 @@ export function compileBrief({
     stage.gate === "tickets" ||
     (stage.gate === "manual" &&
       (stage.column === "clarify" || (stage.column === "implement" && !ticket)));
+  const previousProgress = includeLastHandoff
+    ? [
+        ...(handoff
+          ? [formatHandoff(handoff, "Last handoff")]
+          : retry
+            ? []
+            : ["Last handoff: none — start from the project conventions and work item scope."]),
+        ...(ticketHandoffSource && missing.length
+          ? [`${ticketHandoffSource} ${missing.join(" and ")} unavailable.`]
+          : []),
+        ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
+      ]
+    : [];
   const prompt = [
     ...(stage.skill ? [`${stage.skill} ${ticket?.path ?? `.scratch/${workItem.slug}/`}`] : []),
+    ...(retry
+      ? [
+          `Retry this ticket from the previous attempt (${retry.id}, ${retry.status}). Preserve its work.`,
+          ...(retry.reason ? [`Reason: ${retry.reason}`] : []),
+          ...(retry.progress ? [`Previous progress: ${retry.progress}`] : []),
+          ...previousProgress,
+        ]
+      : []),
     ...(workItem.intent?.trim() ? [`What the developer asked for:\n${workItem.intent}`] : []),
     ...(!ticketScoped
       ? [
@@ -300,17 +323,7 @@ export function compileBrief({
           `Review both Standards and Spec${stage.skill ? ` with ${stage.skill}` : ""}. Do not implement fixes or change project files. Findings will be requested after the handoff.`,
         ]
       : []),
-    ...(includeLastHandoff
-      ? [
-          handoff
-            ? formatHandoff(handoff, "Last handoff")
-            : "Last handoff: none — start from the project conventions and work item scope.",
-          ...(ticketHandoffSource && missing.length
-            ? [`${ticketHandoffSource} ${missing.join(" and ")} unavailable.`]
-            : []),
-          ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
-        ]
-      : []),
+    ...(retry ? [] : previousProgress),
     ...directBlockers.map((blocker) => {
       const label = `Blocker ${formatBlockers([blocker.number], false)}`;
       return [

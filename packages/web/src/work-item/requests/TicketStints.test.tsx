@@ -218,7 +218,7 @@ test("the progress list separates open requests, pending merges and verified tic
   const labels = en.conversation.sequence;
   const trigger = screen.getByRole("button", { name: labels.progress });
   expect(trigger.parentElement).toHaveTextContent("Active 4/5");
-  expect(trigger.parentElement).toHaveTextContent("Verified 1/7");
+  expect(trigger.parentElement).toHaveTextContent("Verified 1/8");
   trigger.focus();
   await user.keyboard("{Enter}");
   const progress = screen.getByRole("dialog", { name: labels.progress });
@@ -231,9 +231,32 @@ test("the progress list separates open requests, pending merges and verified tic
     labels.pendingMerge,
     labels.verified,
     "Blocked by 05",
+    labels.paused,
   ].forEach((text, i) => {
     expect(rows[i]).toHaveTextContent(text);
   });
+  const fetcher = vi.mocked(globalThis.fetch);
+  fetcher.mockResolvedValueOnce(
+    new Response(JSON.stringify({ reason: "Attempt changed" }), { status: 409 }),
+  );
+  const retry = within(progress).getByRole("button", { name: labels.retryTicket("08") });
+  expect(rows[7]).toHaveTextContent("Connection lost");
+  retry.focus();
+  await user.keyboard("{Enter}");
+  expect(await within(progress).findByRole("alert")).toHaveTextContent("Attempt changed");
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        workItem: "recovery",
+        ticket: 8,
+        retryStintId: "failed-8",
+        conversational: true,
+      }),
+    }),
+  );
+  expect(retry).toBeEnabled();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
 });

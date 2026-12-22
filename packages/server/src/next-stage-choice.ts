@@ -7,7 +7,7 @@ import {
   type TicketScope,
   type WorkflowDefinitions,
 } from "@stintwork/core";
-import { ticketsForSelection } from "./ticket-merge.js";
+import { ticketsForDispatch, ticketsForSelection } from "./ticket-merge.js";
 import { trackerUnavailable } from "./sequence-status.js";
 import { chosenModelAgent, type SettingsStint } from "./next-start-settings.js";
 
@@ -27,7 +27,12 @@ export function nextStageChoice(
   if (stage.column === "implement" && trackerUnavailable(item, { warnings }, false))
     return { stage: stage.id, agent: null, willStart: false, reason: "tracker-unavailable" };
   if (stage.column === "implement" && item.tickets.length > 0) {
-    const selection = selectNextTicket(ticketsForSelection(item, stage.id), scope);
+    const selection = selectNextTicket(
+      scope?.kind === "ticket"
+        ? ticketsForSelection(item, stage.id)
+        : ticketsForDispatch(item, stage.id),
+      scope,
+    );
     if (selection.kind !== "ready")
       return { stage: stage.id, agent: null, willStart: false, reason: selection.kind };
     return {
