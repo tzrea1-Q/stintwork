@@ -2222,7 +2222,11 @@ test("approval button keeps move wording when no stint starts", () => {
 
 test.each([
   ["All tickets (3)", "Approve and implement 3 tickets in order · Codex", { kind: "all" }],
-  ["This round (01, 03)", "Approve round · tickets 01, 03 · Codex", { kind: "round" }],
+  [
+    "This round (01, 03)",
+    "Approve round · tickets 01, 03 · Codex",
+    { kind: "round", tickets: [1, 3] },
+  ],
   ["One ticket (01)", "Approve and start ticket 01 · Codex", { kind: "ticket", ticket: 1 }],
 ] as const)("approval sends selected scope %s", async (choice, label, scope) => {
   const fetcher = vi

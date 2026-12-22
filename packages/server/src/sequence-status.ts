@@ -44,7 +44,7 @@ export function githubTrackerUnavailable(item: ProjectSnapshot["workItems"][numb
 
 export function trackerUnavailable(
   item: ProjectSnapshot["workItems"][number],
-  snapshot: ProjectSnapshot,
+  snapshot: Pick<ProjectSnapshot, "warnings">,
   hasHistory: boolean,
 ): boolean {
   return (

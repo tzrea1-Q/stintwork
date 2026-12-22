@@ -545,6 +545,7 @@ export function createProjectServer(
         snapshot.workflows,
         [...agentRegistry.values()],
         sequenceStints.filter((stint) => stint.workItem === item.slug),
+        snapshot.warnings,
       );
       item.sequence = itemSequence(item, snapshot, sequenceStints);
       item.reviewRound = reviewRound(item, snapshot.workflows);

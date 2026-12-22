@@ -7,6 +7,7 @@ import { PreparationDetails } from "../../BriefPreview";
 import { eventError } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
+import { RecordedTicketScope } from "./TicketScopeChoice";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 
@@ -158,6 +159,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
                   ? labels.starting(name, agent)
                   : labels.failed(name, agent)}
           </span>
+          {paused && <RecordedTicketScope state={state} />}
           {paused && !working && (
             <span>
               {t.conversation.sequence.startFailed(String(paused.ticket).padStart(2, "0"))}

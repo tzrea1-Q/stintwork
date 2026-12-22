@@ -65,7 +65,9 @@ export function formatBlockers(blockers: readonly number[], github: boolean) {
 export function briefAvailability(
   workItem: Pick<StagedWorkItem, "type" | "stage"> &
     Partial<Pick<StagedWorkItem, "workflow" | "merged">> & { github?: { number: number } },
-  ticket?: Pick<Ticket, "resolved" | "blocked" | "blockedBy"> | null,
+  ticket?:
+    | (Pick<Ticket, "resolved" | "blocked" | "blockedBy"> & Partial<Pick<Ticket, "status">>)
+    | null,
   workflows: WorkflowDefinitions = builtInWorkflows,
 ) {
   if (workItem.merged) return coreText({ code: "workItem.shipped" });
@@ -84,6 +86,12 @@ export function briefAvailability(
     const tickets = formatBlockers(ticket.blockedBy, !!workItem.github);
     return coreText({ code: "brief.blockedBy", params: { tickets } });
   }
+  if (
+    !workItem.github &&
+    ticket.status !== undefined &&
+    ticket.status.toLowerCase() !== "ready-for-agent"
+  )
+    return coreText({ code: "brief.ticketNotReady" });
   return null;
 }
 

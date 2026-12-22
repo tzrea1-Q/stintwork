@@ -9,6 +9,7 @@ import {
   latestReviewStint,
   type ReviewDecision,
   remainingReview,
+  sequenceStatus,
   unifiedLineDiff,
 } from "@stintwork/core";
 import type { WorkItemDiff } from "@stintwork/git";
@@ -44,8 +45,8 @@ import { ComposerBanner } from "../ComposerBanner";
 import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
 import { ReviewRound } from "./ReviewRound";
-import { TicketScopeChoice } from "./TicketScopeChoice";
-import { ticketOrder } from "./ticket-order";
+import { sequenceMessage } from "./sequence-message";
+import { TicketScopeChoice, useTicketScope } from "./TicketScopeChoice";
 
 type Proposal = {
   path: string;
@@ -286,11 +287,15 @@ export function CloseStageCard({
   const [preview, setPreview] = useState<Preview | null>(null);
   const nextName = next ? stageName(workflow, next, t) : "";
   const nextChoice = preview?.next ?? item.nextStageStart;
-  const [scope, setScope] = useState<"all" | "round" | "ticket">("all");
-  const tickets = item.tickets ?? [];
-  const { order, round } = ticketOrder(tickets);
-  const number = (n: number) => String(n).padStart(2, "0");
-  const numbers = round.map((ticket) => number(ticket.number)).join(", ");
+  const choice = useTicketScope(nextChoice?.ticket !== undefined ? (item.tickets ?? []) : []);
+  const { scope, order, numbers, ticket } = choice;
+  const unreadable = nextChoice?.reason === "tracker-unavailable" && !item.github;
+  const paused =
+    !item.github &&
+    nextChoice?.reason &&
+    ["unknown-blocker", "cycle", "blocked", "tracker-unavailable"].includes(nextChoice.reason)
+      ? sequenceStatus(unreadable ? null : item.tickets, [])
+      : undefined;
   const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
   const defaultTitle = nextAgent
     ? nextChoice?.ticket === undefined
@@ -299,10 +304,7 @@ export function CloseStageCard({
         ? t.conversation.nextStart.approveAll(order.length, agentName(nextAgent, state.agents))
         : scope === "round"
           ? t.conversation.nextStart.approveRound(numbers, agentName(nextAgent, state.agents))
-          : t.conversation.nextStart.approveTicket(
-              nextChoice.ticket,
-              agentName(nextAgent, state.agents),
-            )
+          : t.conversation.nextStart.approveTicket(ticket, agentName(nextAgent, state.agents))
     : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
@@ -326,6 +328,7 @@ export function CloseStageCard({
     checksFailed: t.review.checks.updateError,
     decisionFailed: t.review.diff.updateError,
     changed: labels.changed,
+    eligibilityChanged: t.conversation.sequence.changed,
     noCheckpoint: labels.noCheckpoint,
     failedClose: labels.failedClose,
     memoryFailed: labels.memoryFailed,
@@ -605,12 +608,7 @@ export function CloseStageCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decisions,
-          ...(nextChoice?.ticket === undefined
-            ? {}
-            : {
-                scope:
-                  scope === "ticket" ? { kind: scope, ticket: nextChoice.ticket } : { kind: scope },
-              }),
+          ...(nextChoice?.ticket === undefined ? {} : { scope: choice.request }),
           previewHashes: Object.fromEntries(
             (current.groups ?? current.proposals).map(({ path, hash }) => [path, hash]),
           ),
@@ -671,6 +669,10 @@ export function CloseStageCard({
         return;
       }
       await load().catch(() => {});
+      if (result.code === "invalid-scope" || result.code === "tracker-unavailable") {
+        setError({ key: "eligibilityChanged" });
+        return;
+      }
       if (result.code === "proposals-changed" && Array.isArray(result.proposals)) {
         const proposals = result.proposals as Proposal[];
         setDetailsOpen(true);
@@ -1008,14 +1010,12 @@ export function CloseStageCard({
             )}
           </span>
           {nextChoice?.ticket !== undefined && (
-            <TicketScopeChoice
-              order={order}
-              round={round}
-              ticket={nextChoice.ticket}
-              scope={scope}
-              setScope={setScope}
-              t={t}
-            />
+            <TicketScopeChoice choice={choice} local={!item.github} t={t} />
+          )}
+          {paused?.state === "paused" && (
+            <span role="alert">
+              {t.conversation.sequence.withFix(sequenceMessage(paused, t.conversation.sequence))}
+            </span>
           )}
           {!!remaining && (
             <span className="text-muted-foreground">
@@ -1173,8 +1173,11 @@ export function CloseStageCard({
             <Button
               size="sm"
               variant="primary"
+              className="h-auto min-h-7 whitespace-normal"
               disabled={
                 busy ||
+                unreadable ||
+                (nextChoice?.ticket !== undefined && (!order.length || choice.stale)) ||
                 !preview ||
                 state.githubReadOnly ||
                 (recovery

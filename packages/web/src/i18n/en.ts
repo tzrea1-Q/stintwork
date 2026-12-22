@@ -902,7 +902,17 @@ export const en = {
     settingsApplied: "Applied",
     sequence: {
       pausedTitle: "Ticket sequence paused",
-      continueAll: (count: number) => `Continue ${count} tickets in order`,
+      eligible: "Eligible now",
+      chooseTicket: "Choose an eligible ticket",
+      changed: "Eligibility changed. Review the eligible tickets and choose again.",
+      authorized: "Authorized",
+      all: "All tickets",
+      remaining: "Unresolved tickets",
+      none: "None",
+      missing: "Missing blockers",
+      authorizeNext: "Choose a new scope to continue.",
+      continueAll: (count: number) =>
+        count === 1 ? "Continue all tickets (1)" : `Continue ${count} tickets in order`,
       continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
       continueTicket: (number: string) => `Continue ticket ${number}`,
       roundDone: (round: number) => `Round ${round} done`,
@@ -955,7 +965,9 @@ export const en = {
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
       approveAll: (count: number, agent: string) =>
-        `Approve and implement ${count} tickets in order · ${agent}`,
+        count === 1
+          ? `Approve and implement all tickets (1) · ${agent}`
+          : `Approve and implement ${count} tickets in order · ${agent}`,
       approveRound: (numbers: string, agent: string) =>
         `Approve round · tickets ${numbers} · ${agent}`,
       scopeLabel: "Ticket scope",

@@ -1,54 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SequenceStatus } from "@stintwork/core";
+import { sequenceStatus } from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import type { Catalog } from "../../i18n/en";
 import { Button } from "../../ui/Button";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
-import { type TicketScope, TicketScopeChoice, ticketNumber } from "./TicketScopeChoice";
-import { ticketOrder } from "./ticket-order";
-
-function sequenceMessage(
-  sequence: Extract<SequenceStatus, { state: "waiting" | "paused" }>,
-  labels: Catalog["conversation"]["sequence"],
-) {
-  const number = ticketNumber;
-  const list = (values: string[]) =>
-    values.reduce((result, value) => (result ? labels.join(result, value) : value), "");
-  if (sequence.state === "waiting") return labels.waiting(number(sequence.ticket));
-  if (sequence.reason === "round-done") return labels.roundDone(sequence.round);
-  if (sequence.reason === "ticket-done") return labels.ticketDone(number(sequence.ticket));
-  if (sequence.reason === "tracker-unavailable") return labels.unavailable;
-  if (sequence.reason === "stint-ended") return labels.ended(number(sequence.ticket));
-  if (sequence.reason === "stint-failed") return labels.failed(number(sequence.ticket));
-  if (sequence.reason === "start-failed") return labels.startFailed(number(sequence.ticket));
-  if (sequence.selection === "cycle") return labels.cycle(list(sequence.tickets.map(number)));
-  if (sequence.selection === "unknown-blocker" && sequence.ticket)
-    return labels.unknown(number(sequence.ticket), list(sequence.tickets.map(String)));
-  if (sequence.selection === "blocked" && sequence.ticket)
-    return labels.blocked(number(sequence.ticket), list(sequence.tickets.map(number)));
-  if (sequence.selection === "ready") return labels.ready(sequence.tickets.map(number).join(", "));
-  return labels.noEligible(sequence.tickets.map(number).join(", "));
-}
+import {
+  RecordedTicketScope,
+  TicketScopeChoice,
+  ticketNumber,
+  useTicketScope,
+} from "./TicketScopeChoice";
+import { sequenceMessage } from "./sequence-message";
 
 export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: ReactNode }) {
   const { item, t } = state;
   const [busy, setBusy] = useState(false);
-  const [scope, setScope] = useState<TicketScope>("all");
-  const [error, setError] = useState(false);
+  const unavailable =
+    item.sequence?.state === "paused" && item.sequence.reason === "tracker-unavailable";
+  const choice = useTicketScope(unavailable ? [] : (item.tickets ?? []));
+  const [error, setError] = useState<"changed" | "resumeFailed">();
   const sequence = item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
   const labels = t.conversation.sequence;
-  const { order, round } = ticketOrder(item.tickets ?? []);
-  const ticket = order[0]?.number;
-  const numbers = round.map((entry) => ticketNumber(entry.number)).join(", ");
+  const { order, ticket, numbers, scope } = choice;
+  const exhausted =
+    sequence.state === "paused" &&
+    (sequence.reason === "round-done" || sequence.reason === "ticket-done");
+  const next =
+    sequence.state === "paused" &&
+    (exhausted || sequence.reason === "stint-ended" || sequence.reason === "stint-failed") &&
+    !order.length &&
+    item.tickets?.length
+      ? sequenceStatus(item.tickets, [])
+      : undefined;
   const message = sequenceMessage(sequence, labels);
   async function resume() {
     setBusy(true);
-    setError(false);
+    setError(undefined);
     try {
       const response = await fetch(
         `/api/work-items/${encodeURIComponent(item.slug)}/sequence/resume`,
@@ -56,14 +47,15 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            scope: scope === "ticket" ? { kind: scope, ticket } : { kind: scope },
+            scope: choice.request,
           }),
         },
       );
       if (response.ok) return;
-      setError(true);
+      const result = await response.json();
+      setError(result.code === "invalid-scope" ? "changed" : "resumeFailed");
     } catch {
-      setError(true);
+      setError("resumeFailed");
     }
     setBusy(false);
   }
@@ -84,27 +76,32 @@ export function SequenceBanner({ state, pager }: { state: DrawerState; pager?: R
           </span>
           <span className="text-muted-foreground">
             {sequence.state === "paused" &&
+            !order.length &&
             (sequence.reason === "tracker-unavailable" ||
               (sequence.reason === "no-eligible" && sequence.selection !== "ready"))
               ? labels.withFix(message)
               : message}
           </span>
-          {sequence.state === "paused" && ticket !== undefined && (
-            <TicketScopeChoice
-              order={order}
-              round={round}
-              ticket={ticket}
-              scope={scope}
-              setScope={setScope}
-              t={t}
-            />
+          <RecordedTicketScope state={state} />
+          {sequence.state === "paused" &&
+            (exhausted || (sequence.reason === "no-eligible" && sequence.selection !== "ready")) &&
+            order.length > 0 && <span>{labels.authorizeNext}</span>}
+          {next?.state === "paused" && <span>{labels.withFix(sequenceMessage(next, labels))}</span>}
+          {sequence.state === "paused" && order.length > 0 && (
+            <TicketScopeChoice choice={choice} local={!item.github} t={t} />
           )}
-          {error && <span role="alert">{labels.resumeFailed}</span>}
+          {error && <span role="alert">{labels[error]}</span>}
         </ComposerBanner.Content>
         {pager && <ComposerBanner.Actions>{pager}</ComposerBanner.Actions>}
-        {sequence.state === "paused" && (
+        {sequence.state === "paused" && next?.state !== "done" && (
           <ComposerBanner.Actions>
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => void resume()}>
+            <Button
+              variant="primary"
+              size="sm"
+              className="h-auto min-h-7 whitespace-normal"
+              disabled={busy || choice.stale || order.length === 0}
+              onClick={() => void resume()}
+            >
               {order.length === 0
                 ? labels.resume
                 : scope === "all"

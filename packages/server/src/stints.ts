@@ -45,6 +45,7 @@ import {
   coreTextFields,
   coreTextWire,
   defaultPermissionLevel,
+  eligibleTickets,
   errorText,
   failedChecksForApproval,
   foldStintLog,
@@ -590,6 +591,7 @@ export function addStintRoutes(
           snapshot.workflows,
           [...registry.values()],
           indexedStints.filter((entry) => entry.workItem === slug),
+          [...snapshot.warnings, ...project.warnings],
         ),
         blockers,
         proposals,
@@ -906,6 +908,12 @@ export function addStintRoutes(
       }
     }
     if (!attemptInactive(intent)) return context.json({ code: "attempt-active-or-unknown" }, 409);
+    if (
+      intent.ticket &&
+      !/^github-\d+$/.test(intent.workItem) &&
+      !ticketStillEligible(intent.workItem, intent.ticket, intent.scope)
+    )
+      return context.json({ code: "invalid-scope" }, 409);
     let preparation: unknown;
     if (intent.lastFailure?.code === "agent-not-prepared") {
       let body: unknown;
@@ -983,25 +991,14 @@ export function addStintRoutes(
     const scope = value as Record<string, unknown>;
     if (scope.kind === "all") return { kind: "all" };
     if (!tickets) return null;
-    if (
-      scope.kind === "ticket" &&
-      Number.isSafeInteger(scope.ticket) &&
-      (scope.ticket as number) > 0
-    ) {
-      const ticket = scope.ticket as number;
-      return selectNextTicket(tickets, { kind: "ticket", ticket }).kind === "ready"
-        ? { kind: "ticket", ticket }
-        : null;
-    }
-    if (scope.kind === "round") {
-      const ready = tickets
-        .filter(
-          (ticket) =>
-            selectNextTicket(tickets, { kind: "ticket", ticket: ticket.number }).kind === "ready",
-        )
-        .map((ticket) => ticket.number)
-        .sort((a, b) => a - b);
-      return ready.length ? { kind: "round", tickets: ready, round } : null;
+    const ready = eligibleTickets(tickets).map((ticket) => ticket.number);
+    if (scope.kind === "ticket" && typeof scope.ticket === "number" && ready.includes(scope.ticket))
+      return { kind: "ticket", ticket: scope.ticket };
+    if (scope.kind === "round" && ready.length) {
+      // Older callers request the current round without sending a preview.
+      if (scope.tickets !== undefined && JSON.stringify(scope.tickets) !== JSON.stringify(ready))
+        return null;
+      return { kind: "round", tickets: ready, round };
     }
     return null;
   }
@@ -1039,6 +1036,7 @@ export function addStintRoutes(
       if (expected && status.reason !== "start-failed")
         return context.json({ code: "intent-changed-or-owned" }, 409);
       if (status.reason === "start-failed") {
+        if ("scope" in body) return context.json({ code: "intent-changed-or-owned" }, 409);
         return await app.request(
           new URL(`/api/work-items/${encodeURIComponent(slug)}/next-start/retry`, context.req.url),
           {
@@ -1053,22 +1051,28 @@ export function addStintRoutes(
         );
       }
       if (status.reason === "tracker-unavailable") return context.json(status, 409);
+      if (
+        !item.github &&
+        item.nextStart?.scope &&
+        item.nextStart.scope.kind !== "all" &&
+        !("scope" in body)
+      )
+        return context.json({ code: "scope-required" }, 409);
       const scope = resolveTicketScope(
         (body as Record<string, unknown>).scope,
         item.tickets,
         item.nextStart?.scope?.kind === "round" ? item.nextStart.scope.round + 1 : 1,
       );
       if (!scope) return context.json({ code: "invalid-scope" }, 400);
-      const selection = selectNextTicket(item.tickets, scope);
-      const ticket =
-        status.reason === "stint-ended" || status.reason === "stint-failed"
-          ? status.ticket
-          : selection.kind === "ready"
-            ? selection.ticket
-            : undefined;
-      if (!ticket) return context.json(status, 409);
-      if (!item.tickets.some((entry) => entry.number === ticket && !entry.resolved))
-        return context.json({ code: "ticket-not-unresolved" }, 409);
+      // An unscoped retry targets the ended stint. A new scope always selects for itself.
+      const retryPrevious =
+        !("scope" in body) && (status.reason === "stint-ended" || status.reason === "stint-failed");
+      const selection = selectNextTicket(
+        item.tickets,
+        retryPrevious ? { kind: "ticket", ticket: status.ticket } : scope,
+      );
+      if (selection.kind !== "ready") return context.json(status, 409);
+      const ticket = selection.ticket;
       const worktree = project.worktreePaths.get(slug);
       if (!worktree) return context.json({ code: "worktree-unavailable" }, 409);
       const commit = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -1134,6 +1138,19 @@ export function addStintRoutes(
       })
       .finally(() => checkingIntents.delete(intent.workItem));
     checkingIntents.set(intent.workItem, task);
+  }
+  // Agent preparation and dependency setup can outlive the snapshot that authorized a start.
+  function ticketStillEligible(slug: string, number: number, scope?: StartIntent["scope"]) {
+    const project = readProjectFiles();
+    const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+    snapshot.warnings.push(...project.warnings);
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    return (
+      !!item &&
+      project.worktreePaths.has(slug) &&
+      !trackerUnavailable(item, snapshot, true) &&
+      eligibleTickets(item.tickets, scope).some((ticket) => ticket.number === number)
+    );
   }
   function dispatchStart(reserved: StartIntent, preparation?: unknown) {
     if (startingIntents.has(reserved.workItem)) return;
@@ -1680,6 +1697,21 @@ export function addStintRoutes(
         nextStage: string;
         blockers: string[];
       };
+      const enteringImplement =
+        snapshot.workflows[item.workflow].stages.find((stage) => stage.id === preview.nextStage)
+          ?.column === "implement";
+      let requestedScope = body.scope;
+      if (enteringImplement && !item.github) {
+        if (
+          trackerUnavailable(item, { warnings: [...snapshot.warnings, ...project.warnings] }, false)
+        )
+          return context.json({ code: "tracker-unavailable" }, 409);
+        // Freeze even a legacy round request before a handoff can change the tickets.
+        if (requestedScope !== undefined) {
+          requestedScope = resolveTicketScope(requestedScope, item.tickets, 1);
+          if (!requestedScope) return context.json({ code: "invalid-scope" }, 400);
+        }
+      }
       const requested = body.acceptRemaining as
         | { findings: string[]; riskyPaths: { id: string; blob: string }[] }
         | undefined;
@@ -2080,15 +2112,17 @@ export function addStintRoutes(
               ? {}
               : { failedChecksReason: body.failedChecksReason }),
           };
-      const implementTarget =
-        snapshot.workflows[item.workflow].stages.find((stage) => stage.id === preview.nextStage)
-          ?.column === "implement";
+      if (
+        enteringImplement &&
+        !item.github &&
+        trackerUnavailable(item, { warnings: [...snapshot.warnings, ...project.warnings] }, false)
+      )
+        return context.json({ code: "tracker-unavailable" }, 409);
       const scope =
-        implementTarget && item.tickets.length
-          ? resolveTicketScope(body.scope, item.tickets, 1)
+        enteringImplement && (item.tickets.length || requestedScope !== undefined)
+          ? resolveTicketScope(requestedScope, item.tickets, 1)
           : undefined;
       if (scope === null) return context.json({ code: "invalid-scope" }, 400);
-      const scopedSelection = scope ? selectNextTicket(item.tickets, scope) : undefined;
       const approved = await request(gatePath, gateBody);
       if (!approved.ok) {
         const refusal = (await approved.json().catch(() => ({}))) as {
@@ -2116,6 +2150,8 @@ export function addStintRoutes(
         snapshot.workflows,
         [...registry.values()],
         indexStints(readProjectFiles().files).stints.filter((entry) => entry.workItem === slug),
+        [...snapshot.warnings, ...project.warnings],
+        scope,
       );
       const target = snapshot.workflows[item.workflow].stages.find(
         (stage) => stage.id === choice?.stage,
@@ -2161,9 +2197,7 @@ export function addStintRoutes(
         workItem: slug,
         cause: { stage: progress.stage, commit },
         targetStage: target.id,
-        ...(choice.ticket === undefined
-          ? {}
-          : { ticket: scopedSelection?.kind === "ready" ? scopedSelection.ticket : choice.ticket }),
+        ...(choice.ticket === undefined ? {} : { ticket: choice.ticket }),
         ...(scope ? { scope } : {}),
         agent,
         settings,
@@ -4741,6 +4775,14 @@ export function addStintRoutes(
             )
               throw new Error("approval-stale");
           }
+          function checkTicketStart() {
+            if (!ticket || workItem.github || stage.column !== "implement") return;
+            const intent = readStartIntent(root, workItem.slug);
+            const scope = intent?.targetStage === stage.id ? intent.scope : undefined;
+            if (!ticketStillEligible(workItem.slug, ticket.number, scope))
+              throw new CoreTextError({ code: "brief.ticketNotReady" });
+          }
+          checkTicketStart();
           if (cause?.mergeConflicts && !setupFailed)
             await beginConflictMerge(worktree.path, cause.mergeConflicts.mainCommit);
           const path = join(logs.directory, `${id}.jsonl`);
@@ -4879,6 +4921,7 @@ export function addStintRoutes(
                   state.setupCancellation?.signal,
                 );
                 if (closing) throw new CoreTextError({ code: "server.stopping" });
+                checkTicketStart();
                 if (cause) {
                   const authorized = readStartIntent(root, workItem.slug);
                   if (

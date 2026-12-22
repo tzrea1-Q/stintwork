@@ -35,6 +35,7 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
+import { RecordedTicketScope } from "./requests/TicketScopeChoice";
 import { InspectionPanel } from "./InspectionPanel";
 import { nextStartPreventsManualStart } from "./next-start";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
@@ -484,6 +485,10 @@ function StageVisit({
           ) : (
             stage && <p>{t.conversation.stageOutput[stage.column]}</p>
           )}
+          {current &&
+            stage?.column === "implement" &&
+            state.item.sequence?.state !== "paused" &&
+            state.item.sequence?.state !== "waiting" && <RecordedTicketScope state={state} />}
         </div>
         {history}
       </>

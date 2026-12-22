@@ -40,6 +40,15 @@ test("resume sends the explicit sequence action", async () => {
           t: en,
           item: {
             slug: "first",
+            tickets: [
+              {
+                number: 2,
+                status: "ready-for-agent",
+                blockedBy: [],
+                resolved: false,
+                title: "Second",
+              },
+            ],
             sequence: { state: "paused", reason: "stint-ended", ticket: 2 },
             activeStint: null,
           },
@@ -48,8 +57,12 @@ test("resume sends the explicit sequence action", async () => {
     />,
   );
   expect(screen.getByText("Ticket sequence paused")).toHaveClass("text-base", "font-medium");
-  expect(screen.getByRole("button", { name: "Resume" })).toHaveClass("bg-primary");
-  await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(screen.getByRole("button", { name: en.conversation.sequence.continueAll(1) })).toHaveClass(
+    "bg-primary",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: en.conversation.sequence.continueAll(1) }),
+  );
   expect(fetcher).toHaveBeenCalledWith(
     "/api/work-items/first/sequence/resume",
     expect.objectContaining({ method: "POST" }),
@@ -86,12 +99,12 @@ test.each([
   );
   expect(screen.getByText(`${message}修改工单状态或依赖后继续。`)).toBeVisible();
   expect(screen.getByText("工单序列已暂停")).toBeVisible();
-  expect(screen.getByRole("button", { name: "继续" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "继续" })).toBeDisabled();
 });
 
 test.each([
   ["All tickets (3)", "Continue 3 tickets in order", { kind: "all" }],
-  ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round" }],
+  ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round", tickets: [1, 3] }],
   ["One ticket (01)", "Continue ticket 01", { kind: "ticket", ticket: 1 }],
 ] as const)("continues with %s", async (choice, label, scope) => {
   const fetcher = vi
@@ -174,4 +187,50 @@ test("blocked tickets include instructions in English", () => {
       "Ticket 03 is blocked by ticket 02. Fix the tickets' status or dependencies, then resume.",
     ),
   ).toBeVisible();
+});
+
+test("an eligibility update keeps the chosen ticket visible and refuses substitution", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const state = (deferred: boolean) =>
+    ({
+      t: en,
+      item: {
+        slug: "first",
+        stage: "implement",
+        nextStart: {
+          targetStage: "implement",
+          scope: { kind: "round", round: 1, tickets: [1, 3] },
+        },
+        tickets: [1, 2, 3, 4].map((number) => ({
+          number,
+          title: `Ticket ${number}`,
+          blockedBy: [],
+          resolved: number === 1,
+          status:
+            number === 1 ? "resolved" : deferred && number === 4 ? "deferred" : "ready-for-agent",
+        })),
+        sequence: { state: "paused", reason: "stint-ended", ticket: 3 },
+      },
+    }) as unknown as DrawerState;
+  const view = render(<SequenceBanner state={state(false)} />);
+  expect(screen.getByText("Authorized · This round (01, 03)")).toBeVisible();
+  expect(screen.getByText("Unresolved tickets · 02, 03, 04")).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: "One ticket (02)" }));
+  const picker = screen.getByRole("combobox", { name: en.conversation.sequence.chooseTicket });
+  await user.click(picker);
+  await user.click(screen.getByRole("option", { name: "04 · Ticket 4" }));
+  view.rerender(<SequenceBanner state={state(true)} />);
+  expect(screen.getByText(en.conversation.sequence.changed)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue ticket 04" })).toBeDisabled();
+  expect(fetcher).not.toHaveBeenCalled();
+  await user.click(picker);
+  expect(screen.queryByRole("option", { name: /Ticket 4/ })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "02 · Ticket 2" }));
+  await user.click(screen.getByRole("button", { name: "Continue ticket 02" }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    scope: { kind: "ticket", ticket: 2 },
+  });
 });

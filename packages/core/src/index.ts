@@ -178,7 +178,7 @@ export {
   type StageRecords,
   workflowMerge,
 } from "./stages.js";
-export type { StartIntent } from "./start-intent.js";
+export type { StartIntent, TicketScope } from "./start-intent.js";
 export { pendingStintPermissions } from "./stint-permissions.js";
 export { pendingStintQuestions } from "./stint-questions.js";
 export {
@@ -216,7 +216,7 @@ export {
   summarizeStint,
 } from "./stints.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
-export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+export { eligibleTickets, selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
 export { composeWorkItemFiles } from "./work-item-files.js";
 export {
   createMemoryRepoFiles,

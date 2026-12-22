@@ -24,6 +24,7 @@ import {
   readWorkflow,
   stageAgent,
 } from "@stintwork/core";
+import { trackerUnavailable } from "./sequence-status.js";
 import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
 import { classifyGithubError, type GithubDiscovery, GithubReadError } from "./github-discovery.js";
@@ -253,6 +254,8 @@ export async function prepareStintBrief(
     (workItem.workflow === undefined &&
       workItem.stage !== undefined &&
       ["implement", "fix", "do"].includes(workItem.stage));
+  if (!remote && implementation && ticket && trackerUnavailable(workItem, snapshot, false))
+    return { reason: coreText({ code: "brief.trackerUnavailable" }), status: 409 as const };
   if (remote && ticket?.blocked)
     return {
       reason: ownDetail?.warnings.some(

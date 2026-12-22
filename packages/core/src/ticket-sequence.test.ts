@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
-import { selectNextTicket } from "./ticket-sequence.js";
+import type { TicketScope } from "./start-intent.js";
+import { eligibleTickets, selectNextTicket } from "./ticket-sequence.js";
 import type { Ticket } from "./work-items.js";
 
 function ticket(number: number, status: string, blockedBy: number[] = []): Ticket {
@@ -77,4 +78,50 @@ test("a frozen round does not include tickets unblocked during that round", () =
       ticket: 1,
     }),
   ).toEqual({ kind: "ticket-done", ticket: 1 });
+});
+
+test("eligibility is rechecked within the authorized set, including members beyond five", () => {
+  const tickets = [6, 3, 5, 2, 1, 4].map((n) => ticket(n, "ready-for-agent"));
+  tickets.push(ticket(7, "ready-for-agent", [1]), ticket(8, "deferred"));
+  const numbers = (scope?: TicketScope) => eligibleTickets(tickets, scope).map((t) => t.number);
+  const round = { kind: "round" as const, tickets: numbers(), round: 1 };
+  const single = { kind: "ticket" as const, ticket: 6 };
+  expect(round.tickets).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(numbers(single)).toEqual([6]);
+  tickets.splice(
+    0,
+    tickets.length,
+    ticket(1, "resolved"),
+    ticket(2, "deferred"),
+    ticket(3, "ready-for-agent", [2]),
+    ticket(4, "resolved"),
+    ticket(5, "resolved"),
+    ticket(6, "ready-for-agent"),
+    ticket(7, "ready-for-agent", [1]),
+    ticket(8, "ready-for-agent"),
+  );
+  expect(numbers(round)).toEqual([6]);
+  expect(numbers({ kind: "all" })).toEqual([6, 7, 8]);
+  tickets[5].resolved = true;
+  expect(numbers(single)).toEqual([]);
+  expect(selectNextTicket(tickets, single)).toEqual({ kind: "ticket-done", ticket: 6 });
+  expect(selectNextTicket(tickets, round)).toEqual({ kind: "blocked", tickets: [2] });
+  expect(numbers()).toEqual([7, 8]);
+});
+
+test("a limited pause reports dependencies of the selected tickets only", () => {
+  const tickets = [
+    ticket(1, "deferred"),
+    ticket(2, "ready-for-agent", [99]),
+    ticket(3, "ready-for-agent", [4]),
+    ticket(4, "ready-for-agent", [3]),
+  ];
+  expect(selectNextTicket(tickets, { kind: "round", round: 1, tickets: [1] })).toEqual({
+    kind: "blocked",
+    tickets: [1],
+  });
+  expect(selectNextTicket(tickets, { kind: "ticket", ticket: 4 })).toEqual({
+    kind: "cycle",
+    tickets: [3, 4],
+  });
 });

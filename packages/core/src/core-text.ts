@@ -161,6 +161,8 @@ export const coreTextEnglish = {
   "brief.reviewScope": "Review against this ticket's scope and acceptance criteria",
   "brief.decision": template({ title: "string" }, ({ title }) => `Decision record: ${title}`),
   "brief.noSkill": "This stage has no stint skill.",
+  "brief.ticketNotReady": "This ticket must be ready-for-agent to start.",
+  "brief.trackerUnavailable": "Cannot read tickets. Repair the ticket files and try again.",
   "brief.ticketResolved": "This ticket is resolved.",
   "brief.ticketCancelled": "This ticket is cancelled.",
   "brief.ticketUnknown": "This ticket has an unknown state.",

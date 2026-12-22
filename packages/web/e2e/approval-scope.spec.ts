@@ -30,13 +30,15 @@ for (const language of ["en", "zh-CN"] as const) {
         item.activeStint = stint;
         item.stints = [summarizeStint(stint)];
         item.nextStageStart = { stage: "implement", ticket: 1, agent: "codex", willStart: true };
-        item.tickets = [1, 2, 3, 4, 5].map((number) => ({
+        const members = [1, 2, 3, 4, 5, 6];
+        const numbers = "01, 02, 03, 04, 05, 06";
+        item.tickets = [...members, 7].map((number) => ({
           number,
           slug: `ticket-${number}`,
           title: `Ticket ${number}`,
           status: "ready-for-agent",
           resolved: false,
-          blockedBy: number === 4 ? [1] : number === 5 ? [2] : [],
+          blockedBy: number === 7 ? [1] : [],
           blocked: false,
           comments: [],
           body: "",
@@ -74,35 +76,41 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         await expect.poll(() => !!socket).toBe(true);
         const group = page.getByRole("radiogroup", { name: t.conversation.nextStart.scopeLabel });
+        const eligible = page.getByText(`${t.conversation.sequence.eligible} · ${numbers}`, {
+          exact: true,
+        });
+        await expect(eligible).toBeVisible();
         await expect(group).toBeVisible();
         for (let i = 0; i < 80; i++) {
           await page.keyboard.press("Tab");
           if (
             await group
-              .getByRole("radio", { name: t.conversation.nextStart.scopeAll(5) })
+              .getByRole("radio", { name: t.conversation.nextStart.scopeAll(7) })
               .evaluate((element) => element === document.activeElement)
           )
             break;
         }
         await expect(
-          group.getByRole("radio", { name: t.conversation.nextStart.scopeAll(5) }),
+          group.getByRole("radio", { name: t.conversation.nextStart.scopeAll(7) }),
         ).toBeFocused();
         await page.keyboard.press("ArrowRight");
         // Radix moves roving focus in a timeout; wait before activating.
         await expect(
-          group.getByRole("radio", { name: t.conversation.nextStart.scopeRound("01, 02, 03") }),
+          group.getByRole("radio", { name: t.conversation.nextStart.scopeRound(numbers) }),
         ).toBeFocused();
         await page.keyboard.press("Space");
         await expect(
-          group.getByRole("radio", { name: t.conversation.nextStart.scopeRound("01, 02, 03") }),
+          group.getByRole("radio", { name: t.conversation.nextStart.scopeRound(numbers) }),
         ).toBeChecked();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("six-eligible.png") });
         await page.keyboard.press("Tab");
         await expect(
           page.getByText(t.conversation.nextStart.executionOrder, { exact: true }),
         ).toBeFocused();
         await page.keyboard.press("Enter");
         const keyboardButton = page.getByRole("button", {
-          name: t.conversation.nextStart.approveRound("01, 02, 03", "Codex"),
+          name: t.conversation.nextStart.approveRound(numbers, "Codex"),
         });
         for (let i = 0; i < 80; i++) {
           await page.keyboard.press("Tab");
@@ -110,19 +118,21 @@ for (const language of ["en", "zh-CN"] as const) {
         }
         await expect(keyboardButton).toBeFocused();
         await page.keyboard.press("Enter");
-        await expect.poll(() => (posted as { scope?: unknown })?.scope).toEqual({ kind: "round" });
+        await expect
+          .poll(() => (posted as { scope?: unknown })?.scope)
+          .toEqual({ kind: "round", tickets: members });
         const scopes = [
           {
-            radio: t.conversation.nextStart.scopeAll(5),
-            label: t.conversation.nextStart.approveAll(5, "Codex"),
+            radio: t.conversation.nextStart.scopeAll(7),
+            label: t.conversation.nextStart.approveAll(7, "Codex"),
             body: { kind: "all" },
-            expected: ["01 Ticket 1", "02 Ticket 2", "03 Ticket 3", "04 Ticket 4", "05 Ticket 5"],
+            expected: item.tickets.map((entry) => `0${entry.number} ${entry.title}`),
           },
           {
-            radio: t.conversation.nextStart.scopeRound("01, 02, 03"),
-            label: t.conversation.nextStart.approveRound("01, 02, 03", "Codex"),
-            body: { kind: "round" },
-            expected: ["01 Ticket 1", "02 Ticket 2", "03 Ticket 3"],
+            radio: t.conversation.nextStart.scopeRound(numbers),
+            label: t.conversation.nextStart.approveRound(numbers, "Codex"),
+            body: { kind: "round", tickets: members },
+            expected: members.map((n) => `0${n} Ticket ${n}`),
           },
           {
             radio: t.conversation.nextStart.scopeTicket("01"),
@@ -143,6 +153,24 @@ for (const language of ["en", "zh-CN"] as const) {
           await page.getByRole("button", { name: entry.label }).click();
           await expect.poll(() => (posted as { scope?: unknown })?.scope).toEqual(entry.body);
         }
+        const chooseSix = async () => {
+          const picker = page.getByRole("combobox", { name: t.conversation.sequence.chooseTicket });
+          await picker.focus();
+          await page.keyboard.press("Enter");
+          await expect(page.getByRole("option")).toHaveCount(6);
+          await page.keyboard.press("End");
+          await expect(page.getByRole("option", { name: "06 · Ticket 6" })).toBeFocused();
+          await page.keyboard.press("Enter");
+          await expect(picker).toBeFocused();
+          await expect(picker).toHaveText("06 · Ticket 6");
+        };
+        await chooseSix();
+        await page
+          .getByRole("button", { name: t.conversation.nextStart.approveTicket(6, "Codex") })
+          .click();
+        await expect
+          .poll(() => (posted as { scope?: unknown })?.scope)
+          .toEqual({ kind: "ticket", ticket: 6 });
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("approval-scope.png") });
         item.stage = "implement";
@@ -151,7 +179,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const ended = {
           ...stint,
           stage: "implement",
-          ticket: 1,
+          ticket: 8,
           status: "finished" as const,
           waiting: false,
           endedAt: "2026-10-26T11:00:00Z",
@@ -159,25 +187,61 @@ for (const language of ["en", "zh-CN"] as const) {
         };
         item.stints = [summarizeStint(ended)];
         item.nextStageStart = undefined;
+        item.nextStart = {
+          workItem: item.slug,
+          cause: { stage: "tickets", commit: "abcdef0" },
+          targetStage: "implement",
+          scope: { kind: "round", tickets: [8], round: 1 },
+          agent: "codex",
+          settings: { permissionLevel: "ask" },
+          state: "started",
+          attempts: [],
+          startId: "round-one",
+        };
+        item.tickets.push({
+          ...item.tickets[0],
+          number: 8,
+          status: "resolved",
+          resolved: true,
+          path: "issues/08.md",
+        });
         item.sequence = { state: "paused", reason: "round-done", round: 1 };
         socket?.send(JSON.stringify(snapshot));
         await expect(page.getByText(t.conversation.sequence.roundDone(1))).toBeVisible();
+        await expect(eligible).toBeVisible();
+        await expect(
+          page.getByText(`${t.conversation.sequence.remaining} · ${numbers}, 07`),
+        ).toBeVisible();
         for (const [index, entry] of scopes.entries()) {
           await page.getByRole("radio", { name: entry.radio }).click();
           const label =
             index === 0
-              ? t.conversation.sequence.continueAll(5)
+              ? t.conversation.sequence.continueAll(7)
               : index === 1
-                ? t.conversation.sequence.continueRound("01, 02, 03")
+                ? t.conversation.sequence.continueRound(numbers)
                 : t.conversation.sequence.continueTicket("01");
           await page.getByRole("button", { name: label }).click();
           await expect.poll(() => (posted as { scope?: unknown })?.scope).toEqual(entry.body);
         }
+        await chooseSix();
+        await page
+          .getByRole("button", { name: t.conversation.sequence.continueTicket("06") })
+          .click();
+        await expect
+          .poll(() => (posted as { scope?: unknown })?.scope)
+          .toEqual({ kind: "ticket", ticket: 6 });
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("round-done.png") });
+        item.tickets[0].resolved = true;
+        item.tickets[0].status = "resolved";
+        item.nextStart.scope = { kind: "ticket", ticket: 1 };
         item.sequence = { state: "paused", reason: "ticket-done", ticket: 1 };
         socket?.send(JSON.stringify(snapshot));
         await expect(page.getByText(t.conversation.sequence.ticketDone("01"))).toBeVisible();
+        await expect(
+          page.getByText(`${t.conversation.sequence.eligible} · 02, 03, 04, 05, 06, 07`),
+        ).toBeVisible();
+        await assertLayout(page);
         await page.screenshot({ path: info.outputPath("ticket-done.png") });
       });
     }
