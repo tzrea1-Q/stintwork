@@ -8,6 +8,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  activeStints,
   type MergeRecord,
   pendingStintPermissions,
   pendingStintQuestions,
@@ -71,6 +72,7 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+    stint.ticket === null ? null : state.t.conversation.closeStage.stintLabel(stint.id),
     stint.cause?.automaticFix
       ? state.t.conversation.nextStart.findingCount(stint.findingIds?.length ?? 0)
       : null,
@@ -89,7 +91,7 @@ function Segment({
   review?: ReturnType<typeof reviewRounds>;
 }) {
   const { language } = useLanguage();
-  const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
+  const active = activeStints(state.item).find((entry) => entry.id === stint.id) ?? null;
   const [replay, setReplay] = useState<Stint | null>(null);
   const [error, setError] = useErrorText({
     read: state.t.stints.readHistoryFailed,
@@ -433,6 +435,17 @@ function StageVisit({
   const name = stage ? stageName(workflow, stage, t) : visit.stage;
   const merged = current && state.item.merged;
   const review = stage?.gate === "evidence" ? reviewRounds(stints, current) : null;
+  const [showAll, setShowAll] = useState(false);
+  const selected = state.item.activeStint;
+  const filter =
+    current &&
+    stage?.column === "implement" &&
+    selected?.ticket != null &&
+    !!state.item.additionalActiveStints?.length;
+  const visible =
+    filter && !showAll
+      ? stints.filter((stint) => stint.ticket === selected.ticket || stint.ticket === null)
+      : stints;
   const history = (
     <>
       {reopened && (
@@ -458,7 +471,21 @@ function StageVisit({
         ))
       ) : stints.length ? (
         <ol>
-          {stints.map((stint) => (
+          {filter && selected.ticket !== null && (
+            <li>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-pressed={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                {showAll
+                  ? t.stints.briefTicket(selected.ticket, !!state.item.github)
+                  : t.conversation.allTicketHistory}
+              </Button>
+            </li>
+          )}
+          {visible.map((stint) => (
             <Segment key={stint.id} stint={stint} state={state} />
           ))}
         </ol>
@@ -617,7 +644,10 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
-  const segments = conversationSegments(item.stints, item.activeStint);
+  const segments = conversationSegments(
+    [...item.stints, ...(item.additionalActiveStints ?? [])],
+    item.activeStint,
+  );
   const visits = stageVisits(item, state.workflow, segments);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);

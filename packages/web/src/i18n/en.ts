@@ -1177,6 +1177,7 @@ export const en = {
     rejectedMemory: "Rejected memory proposal",
     approved: "Approved",
     moreOptions: "More options",
+    allTicketHistory: "Show all ticket history",
     requestCount: (position: number, total: number) => `Request ${position} of ${total}`,
     memoryPending: (count: number) => `${count} memory proposal${count === 1 ? "" : "s"} to decide`,
     decideMemoryHere: "Decide them in the requests above",

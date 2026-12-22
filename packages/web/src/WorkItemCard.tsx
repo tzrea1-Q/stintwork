@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  activeStints,
   pendingStintPermissions,
   pendingStintQuestions,
   type AttentionItem,
@@ -94,12 +95,17 @@ export const WorkItemCard = forwardRef<
     item.stints[0]?.status === "stopped" &&
     item.stints[0].stage === item.stage;
   const requestTypes = new Set<keyof typeof requestKinds>();
-  const pendingPermissions = item.activeStint ? pendingStintPermissions(item.activeStint) : [];
+  const runningStints = activeStints(item);
+  const pendingPermissions = runningStints.flatMap(pendingStintPermissions);
   for (const entry of attentionItems) {
     if (entry.kind === "permission")
       requestTypes.add(
-        pendingPermissions.some(
-          (request) => request.requestId === entry.requestId && request.kind === "switch_mode",
+        runningStints.some(
+          (stint) =>
+            stint.id === entry.stintId &&
+            pendingStintPermissions(stint).some(
+              (request) => request.requestId === entry.requestId && request.kind === "switch_mode",
+            ),
         )
           ? "plan"
           : "permission",
@@ -108,7 +114,8 @@ export const WorkItemCard = forwardRef<
     if (entry.kind === "gate-ready") requestTypes.add("close-stage");
   }
   if (item.activeStint) {
-    if (pendingStintQuestions(item.activeStint).length) requestTypes.add("question");
+    if (runningStints.some((stint) => pendingStintQuestions(stint).length))
+      requestTypes.add("question");
     if (pendingPermissions.some((entry) => entry.kind === "switch_mode")) requestTypes.add("plan");
     if (pendingPermissions.some((entry) => entry.kind !== "switch_mode"))
       requestTypes.add("permission");

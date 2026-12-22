@@ -28,7 +28,7 @@ export {
 } from "./github-evidence.js";
 export { githubWorkflowPath } from "./github-workflow-path.js";
 export { remainingReview, riskyPathAccepted } from "./review-evidence.js";
-export { isRiskyPaths, type RiskyPath } from "./stints.js";
+export { activeStints, updateActiveStints, isRiskyPaths, type RiskyPath } from "./stints.js";
 export type Health = {
   ok: true;
   repo: string;

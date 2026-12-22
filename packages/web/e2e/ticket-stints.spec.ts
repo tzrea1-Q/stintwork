@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from "@playwright/test";
+import { en } from "../src/i18n/en";
+import { zhCN } from "../src/i18n/zh-CN";
+import { ticketStintFixture } from "../src/ticket-stint-fixture";
+import { assertLayout } from "./layout-check";
+import { stubLanguagePreference } from "./support/language-preference";
+
+for (const language of ["en", "zh-CN"] as const) {
+  for (const width of [1440, 1024, 768, 390, 360]) {
+    for (const scheme of width === 1440 || width === 390 ? ["light", "dark"] : ["light"]) {
+      test(`ticket stint selection ${language} ${width} ${scheme}`, async ({ page }, info) => {
+        const t = language === "en" ? en : zhCN;
+        const { snapshot, earlier, question, busy } = ticketStintFixture();
+        await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
+        await page.addInitScript((theme) => localStorage.setItem("stintwork.theme", theme), scheme);
+        await stubLanguagePreference(page, language);
+        await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+        await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
+        await page.route("**/api/stints/previous", (route) =>
+          route.fulfill({ json: { stint: earlier } }),
+        );
+        await page.goto("/?view=pipeline&item=recovery");
+        const target = page.locator("[data-ticket-target] button").first();
+        await expect(target).toContainText(t.stints.briefTicket(1));
+        await expect(page.locator("[data-permission-panel]")).toBeInViewport();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("permission.png") });
+        await target.focus();
+        await page.keyboard.press("Enter");
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        await assertLayout(page);
+        await page.keyboard.press("ArrowDown");
+        await expect(menu.getByRole("menuitem").nth(1)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(target).toBeFocused();
+        await expect(target).toContainText(question.id);
+        await expect(page.getByText("Earlier attempt")).toBeVisible();
+        await assertLayout(page);
+        await page.screenshot({ path: info.outputPath("question.png") });
+        await page.getByRole("button", { name: t.conversation.nextRequest }).click();
+        await expect(page.locator("[data-plan-approval]")).toBeVisible();
+        await assertLayout(page);
+        await target.click();
+        await page.getByRole("menuitem").filter({ hasText: busy.id }).click();
+        await expect(page.locator("[data-ticket-target]")).toContainText(
+          `${t.conversation.requests} (3)`,
+        );
+        await expect(page.getByRole("textbox", { name: t.conversation.reply })).toBeInViewport();
+        await assertLayout(page);
+      });
+    }
+  }
+}

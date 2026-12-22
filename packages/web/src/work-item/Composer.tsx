@@ -19,13 +19,13 @@ import {
   stintSettings,
 } from "@stintwork/core";
 import { ArrowUp, LoaderCircle, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CoreTextError, renderCoreText, useErrorText, useLanguage } from "../i18n/language";
 import { Button } from "../ui/Button";
 import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/Tooltip";
 import { ModelPicker, PermissionMenu } from "./ModelPicker";
-import { postReply } from "./reply";
+import { attemptHeaders, postReply } from "./reply";
 import { usePermissionAnswer } from "./timeline/usePermissionAnswer";
 
 export function Composer({
@@ -35,6 +35,7 @@ export function Composer({
   mode = "plain",
   question,
   requestKind,
+  permissionRequest,
   attention = false,
   recoveryBlocked = false,
   onOptimisticReply,
@@ -54,6 +55,7 @@ export function Composer({
       change: (value: string) => void;
     };
   };
+  permissionRequest?: ReturnType<typeof pendingStintPermissions>[number] | null;
   requestKind?: "plan" | "permission" | "question";
   attention?: boolean;
   onOptimisticReply?: (
@@ -97,7 +99,7 @@ export function Composer({
     try {
       const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/settings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...attemptHeaders(stint), "Content-Type": "application/json" },
         body: JSON.stringify({ setting, value }),
       });
       if (!response.ok) throw new Error();
@@ -149,7 +151,7 @@ export function Composer({
     try {
       const response = await fetch(`/api/stints/${encodeURIComponent(stint.id)}/interrupt`, {
         method: "POST",
-        headers: { "Idempotency-Key": stopId.current },
+        headers: { ...attemptHeaders(stint), "Idempotency-Key": stopId.current },
       });
       if (!response.ok) throw new Error();
       if (attempt === stopAttempt.current) stopState("landed");
@@ -166,10 +168,20 @@ export function Composer({
   const permissions = pendingStintPermissions(stint);
   const permission = permissions.length > 0;
   const oldest = permissions[0];
-  const oldestNonPlan = permissions.find(
-    (request) => permissionPlanDetails(request.details) === undefined,
-  );
-  const redirect = oldestNonPlan?.binding !== "reconnecting" ? oldestNonPlan : undefined;
+  const selectedPermission =
+    permissionRequest !== undefined
+      ? (permissionRequest ?? undefined)
+      : permissions.find((request) => permissionPlanDetails(request.details) === undefined);
+  const redirect = selectedPermission?.binding !== "reconnecting" ? selectedPermission : undefined;
+  // Declining and sending are two separate deliveries. A selection change or
+  // process replacement must not send a delayed redirect from an old composer.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const reject =
     redirect?.options.find((option) => option.kind === "reject_once") ??
     redirect?.options.find((option) => option.kind === "reject_always");
@@ -239,9 +251,9 @@ export function Composer({
         {
           method: updatedText === undefined ? "DELETE" : "PATCH",
           ...(updatedText === undefined
-            ? {}
+            ? { headers: attemptHeaders(stint) }
             : {
-                headers: { "Content-Type": "application/json" },
+                headers: { ...attemptHeaders(stint), "Content-Type": "application/json" },
                 body: JSON.stringify({ text: updatedText }),
               }),
         },
@@ -288,7 +300,7 @@ export function Composer({
         return;
       }
       const delivered = await decline.answer(reject.optionId);
-      if (!delivered) {
+      if (!delivered || !mounted.current) {
         sending.current = false;
         setPending(false);
         return;
@@ -314,7 +326,7 @@ export function Composer({
     try {
       const response =
         action === "replies" && key.current
-          ? await postReply(stint.id, key.current)
+          ? await postReply(stint, key.current)
           : await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
               method: "POST",
             });
@@ -346,7 +358,8 @@ export function Composer({
         key.current = undefined;
         saved.current = undefined;
         try {
-          sessionStorage.removeItem(storageKey);
+          if (JSON.parse(sessionStorage.getItem(storageKey) ?? "null")?.id === reply?.id)
+            sessionStorage.removeItem(storageKey);
         } catch {
           /* Storage may be unavailable. */
         }

@@ -42,7 +42,7 @@ export function stageVisits(
     superseded?: boolean;
   }[] = segments.map((stint) => ({
     stage: stint.stage,
-    time: item.activeStint?.id === stint.id ? Infinity : Date.parse(stint.startedAt),
+    time: stint.status === "running" ? Infinity : Date.parse(stint.startedAt),
     stint,
   }));
   for (const { id: stage, gate } of workflow.stages) {

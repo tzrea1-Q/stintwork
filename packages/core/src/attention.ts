@@ -2,7 +2,7 @@
 import { pendingStintPermissions } from "./stint-permissions.js";
 import { riskyPathAccepted } from "./review-evidence.js";
 import type { ProjectSnapshot } from "./project.js";
-import type { CheckpointWarning, StintEvent } from "./stints.js";
+import { activeStints, type CheckpointWarning, type StintEvent } from "./stints.js";
 import { hasUnresolvedHandoff } from "./developer-notes.js";
 import { builtInWorkflows, type StageId, type WorkflowDefinitions } from "./workflows.js";
 import {
@@ -138,7 +138,7 @@ export function deriveAttentionItems(
         details: stint.handoff?.unresolved ?? "",
         raisedAt: stint.endedAt ?? stint.startedAt,
       }));
-    const stint = item.activeStint;
+
     const latestEnded = item.stints.find(
       (entry) => entry.status !== "running" && entry.status !== "preparation-failed",
     );
@@ -189,28 +189,30 @@ export function deriveAttentionItems(
         ]
       : [];
     const proposals = item.memoryProposals ?? [];
-    if (stint?.status !== "running") return [...handoffs, ...checkpoints, ...proposals];
+
     return [
       ...handoffs,
       ...checkpoints,
       ...proposals,
-      ...pendingStintPermissions(stint).map(
-        (request): PermissionAttentionItem => ({
-          kind: "permission",
-          id: `permission:${JSON.stringify([stint.id, request.logicalRequestId ?? request.requestId])}`,
-          workItem: item.slug,
-          ticket: stint.ticket,
-          stintId: stint.id,
-          agent: stint.agent,
-          requestId: request.requestId,
-          ...(request.attemptId ? { attemptId: request.attemptId } : {}),
-          ...(request.binding ? { binding: request.binding } : {}),
-          ...(request.answering ? { answering: true } : {}),
-          title: request.title ?? "Permission requested",
-          details: request.details ?? request.title ?? request.toolCallId,
-          raisedAt: request.raisedAt ?? stint.startedAt,
-          options: request.options,
-        }),
+      ...activeStints(item).flatMap((stint) =>
+        pendingStintPermissions(stint).map(
+          (request): PermissionAttentionItem => ({
+            kind: "permission",
+            id: `permission:${JSON.stringify([stint.id, request.logicalRequestId ?? request.requestId])}`,
+            workItem: item.slug,
+            ticket: stint.ticket,
+            stintId: stint.id,
+            agent: stint.agent,
+            requestId: request.requestId,
+            ...(request.attemptId ? { attemptId: request.attemptId } : {}),
+            ...(request.binding ? { binding: request.binding } : {}),
+            ...(request.answering ? { answering: true } : {}),
+            title: request.title ?? "Permission requested",
+            details: request.details ?? request.title ?? request.toolCallId,
+            raisedAt: request.raisedAt ?? stint.startedAt,
+            options: request.options,
+          }),
+        ),
       ),
     ];
   });

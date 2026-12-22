@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  activeStints,
   type AgentProfile,
   type AttentionItem,
   briefAvailability,
@@ -21,6 +22,7 @@ import { reviewFindings } from "../ReviewFindings";
 import { hadUserInput, isKeyboardInput } from "../ui/input-modality";
 import { useReducedMotionSafe } from "../ui/motion";
 import type { BoardWorkItem } from "../WorkItemCard";
+import { developerRequests } from "./requests/queue";
 
 const maxDetailWidth = () => Math.max(400, Math.floor(window.innerWidth * 0.6));
 export function useDrawerState({
@@ -69,6 +71,25 @@ export function useDrawerState({
   onCustomiseWorkflow?: (id: string) => void;
 }) {
   const { t } = useLanguage();
+  const running = activeStints(item);
+  const [stintId, selectStint] = useState(() => {
+    if (conversation && running.length > 1) {
+      const requests = developerRequests(item, workflows, attentionItems);
+      const requested = new URL(window.location.href).searchParams.get("request");
+      const first = requests.find((request) => request.id === requested) ?? requests[0];
+      if (first && "stint" in first) return first.stint.id;
+    }
+    return item.activeStint?.id;
+  });
+  const target = running.find((entry) => entry.id === stintId) ?? item.activeStint;
+  useEffect(() => selectStint(target?.id), [target?.id]);
+  if (target && target !== item.activeStint) {
+    item = {
+      ...item,
+      activeStint: target,
+      additionalActiveStints: running.filter((entry) => entry.id !== target.id),
+    };
+  }
   const reduced = useReducedMotionSafe();
   const previousTickets = useRef(
     new Map(item.tickets.map((ticket) => [ticket.path, ticket.resolved])),
@@ -356,6 +377,7 @@ export function useDrawerState({
 
   return {
     item,
+    selectStint,
     initialUrlOpen,
     mainBranch,
     hasGithubRemote,

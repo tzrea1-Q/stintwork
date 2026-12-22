@@ -9,6 +9,8 @@ import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/no
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createAgentRegistry, describeAgents } from "@stintwork/agents";
 import {
+  activeStints,
+  updateActiveStints,
   applyStintLogEntry,
   coreText,
   coreTextFields,
@@ -564,12 +566,17 @@ export function createProjectServer(
     snapshot.attentionItems = snapshot.attentionItems.filter(
       (item) => item.kind !== "gate-ready" || !gateWriteActive(item.workItem),
     );
-    for (const item of snapshot.workItems)
-      if (item.activeStint)
-        item.activeStint = projectStintQuestions(
-          projectStintPermissions(item.activeStint, hasPermissionBinding),
-          hasQuestionBinding,
-        );
+    function projectActive(stint: Stint) {
+      return projectStintQuestions(
+        projectStintPermissions(stint, hasPermissionBinding),
+        hasQuestionBinding,
+      );
+    }
+    for (const item of snapshot.workItems) {
+      if (item.activeStint) item.activeStint = projectActive(item.activeStint);
+      if (item.additionalActiveStints)
+        item.additionalActiveStints = item.additionalActiveStints.map(projectActive);
+    }
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
@@ -989,14 +996,7 @@ export function createProjectServer(
       JSON.stringify(before.handoff) !== JSON.stringify(stint.handoff) ||
       JSON.stringify(before.cause) !== JSON.stringify(stint.cause);
     history.set(stint.id, stint);
-    if (stint.status === "running") {
-      if (
-        !item.activeStint ||
-        item.activeStint.id === stint.id ||
-        stint.startedAt > item.activeStint.startedAt
-      )
-        item.activeStint = stint;
-    } else if (item.activeStint?.id === stint.id) item.activeStint = null;
+    Object.assign(item, updateActiveStints(item, stint));
     if (!before || !entry || entry.type !== "event")
       item.stints = [
         summarizeStint(stint),
@@ -1839,7 +1839,9 @@ export function createProjectServer(
       const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
       const oldSequence = JSON.stringify(item?.sequence);
       const oldReviewRound = JSON.stringify(item?.reviewRound);
-      const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
+      const previous = item
+        ? (activeStints(item).find((entry) => entry.id === message.stintId) ?? null)
+        : null;
       const stint = applyStintLogEntry(previous, message.entry);
       if (stint && stint.id === message.stintId)
         updateStint(message.workItem, stint, message.entry);

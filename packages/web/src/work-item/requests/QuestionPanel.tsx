@@ -4,7 +4,7 @@
 
 import { questionContent, type StintEvent } from "@stintwork/core";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLanguage } from "../../i18n/language";
 import { Button } from "../../ui/Button";
 import { Textarea } from "../../ui/Textarea";
@@ -68,7 +68,7 @@ export function QuestionPanel({
     advanceTimer.current = undefined;
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: changing the question or disabling the panel cancels its timer.
-  useEffect(
+  useLayoutEffect(
     () => () => clearTimeout(advanceTimer.current),
     [question?.id, pending, request.requestId, stintId],
   );
@@ -215,7 +215,7 @@ export function QuestionPanel({
       : t.conversation.chooseOption;
   const answerRef = useRef(answer);
   answerRef.current = answer;
-  useEffect(() => {
+  useLayoutEffect(() => {
     onReady?.(answerable && !pending);
     onInput?.({
       value: inputValue,

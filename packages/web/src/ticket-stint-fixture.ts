@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  indexProject,
+  createMemoryRepoFiles,
+  questionsFromSchema,
+  type Stint,
+  type StintEvent,
+} from "@stintwork/core";
+import { claudePlan } from "./plan-test-fixtures";
+import { recoveryPermission, recoveryStint } from "./recovery-test-fixtures";
+
+export function ticketStintFixture() {
+  const schema = {
+    type: "object",
+    required: ["choice"],
+    properties: { choice: { type: "string", title: "Destination" } },
+  };
+  const ticket = (number: number, ...events: StintEvent[]): Stint => ({
+    ...recoveryStint("resumed"),
+    stage: "implement",
+    ticket: number,
+    id: `ticket-${number}-abcdef12-3456-7890-abcd-ef1234567890`,
+    startedAt: `2026-10-26T10:0${number}:00Z`,
+    waiting: false,
+    conversational: true,
+    events: [{ type: "message", id: "message", text: `Progress on ticket ${number}` }, ...events],
+  });
+  const permission = ticket(1, recoveryPermission("live"));
+  const question = ticket(2, {
+    type: "question_request",
+    requestId: "question",
+    message: "Where?",
+    schema,
+    questions: questionsFromSchema(schema),
+  });
+  const plan = ticket(3, {
+    ...claudePlan,
+    requestId: "permission",
+    logicalRequestId: "logical",
+    attemptId: "third",
+  });
+  const busy = ticket(4);
+  const earlier: Stint = {
+    ...ticket(2),
+    id: "previous",
+    status: "stopped",
+    startedAt: "2026-10-26T09:00:00Z",
+    endedAt: "2026-10-26T09:30:00Z",
+    events: [{ type: "message", id: "message", text: "Earlier attempt" }],
+  };
+  const snapshot = indexProject(
+    createMemoryRepoFiles({
+      ".scratch/recovery/workflow.yaml": "workflow: feature\nstage: implement\n",
+      ".scratch/recovery/spec.md": "# Recovery",
+      ...Object.fromEntries(
+        [1, 2, 3, 4].map((number) => [
+          `.scratch/recovery/issues/0${number}-work.md`,
+          `# Ticket ${number}\nStatus: ready-for-agent\nBlocked by: none\n`,
+        ]),
+      ),
+    }),
+    { name: "Recovery fixture" },
+    { stints: [busy, plan, question, permission, earlier], warnings: [] },
+  );
+  const item = snapshot.workItems[0];
+  item.worktreePath = "/worktrees/recovery";
+  return { snapshot, item, permission, question, plan, busy, earlier };
+}

@@ -182,7 +182,9 @@ export type StintServerOptions = {
 };
 
 type ActiveStint = {
-  id?: string;
+  id: string;
+  workItem: string;
+  attemptId?: string;
   handle?: AgentStint;
   startReady?: boolean;
   completion?: Promise<void>;
@@ -492,7 +494,16 @@ export function addStintRoutes(
   const recoverySetupTimeoutMs = options.recoverySetupTimeoutMs ?? 60_000;
   if (!Number.isFinite(recoverySetupTimeoutMs) || recoverySetupTimeoutMs < 0)
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
+  // Actions address a stint. Workflow guards still reserve the entire work item.
   const active = new Map<string, ActiveStint>();
+  const activeFor = (slug: string) => [...active.values()].find((state) => state.workItem === slug);
+  const hasActive = (slug: string) => !!activeFor(slug);
+  function conversationTarget(id: string, attemptId?: string) {
+    const state = active.get(id);
+    if (state?.recoveryBlocked || (attemptId !== undefined && state?.attemptId !== attemptId))
+      return;
+    return state;
+  }
   const stintFiles = createNodeRepoFiles(root);
   app.get("/api/work-items/:slug/next-start", (context) => {
     try {
@@ -547,7 +558,7 @@ export function addStintRoutes(
     if (!stage || !stages[position + 1] || stage.gate === "merge") blockers.push("not-manual-gate");
     if (!stint) blockers.push("no-stage-stint");
     else if (stint.status === "running") {
-      const state = active.get(slug);
+      const state = activeFor(slug);
       if (pendingStintPermissions(stint).length) blockers.push("permission-pending");
       if (pendingStintQuestions(stint).length) blockers.push("question-pending");
       if (
@@ -603,11 +614,11 @@ export function addStintRoutes(
         unresolvedItems,
         groups,
         canClose: blockers.length === 0,
-        ...(active.get(slug)?.cleanupReason && !active.get(slug)?.retryRecovery
-          ? { cleanupReason: active.get(slug)?.cleanupReason }
+        ...(activeFor(slug)?.cleanupReason && !activeFor(slug)?.retryRecovery
+          ? { cleanupReason: activeFor(slug)?.cleanupReason }
           : {}),
-        ...(active.get(slug)?.retryRecovery
-          ? { recoveryCleanupReason: active.get(slug)?.cleanupReason }
+        ...(activeFor(slug)?.retryRecovery
+          ? { recoveryCleanupReason: activeFor(slug)?.cleanupReason }
           : {}),
         requirements,
         ...(progress ? { progress } : {}),
@@ -812,7 +823,7 @@ export function addStintRoutes(
     return true;
   }
   function attemptInactive(intent: StartIntent): boolean {
-    if (active.has(intent.workItem) || startingIntents.has(intent.workItem)) return false;
+    if (hasActive(intent.workItem) || startingIntents.has(intent.workItem)) return false;
     let release: (() => void) | undefined;
     try {
       release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, intent.workItem);
@@ -855,7 +866,7 @@ export function addStintRoutes(
           (current?.state ?? null) !== (replace?.state ?? null)
         )
           throw new Error("Start intent changed while reserving");
-        if (active.has(intent.workItem) || startingIntents.has(intent.workItem))
+        if (hasActive(intent.workItem) || startingIntents.has(intent.workItem))
           throw new Error("A stint is already active");
       } else if (!current || current.startId !== intent.startId || current.state !== expectedState)
         throw new Error("Start intent changed while reserving");
@@ -1032,7 +1043,7 @@ export function addStintRoutes(
       if (indexed.warnings.length) return context.json({ code: "stint-history-unavailable" }, 409);
       const history = indexed.stints;
       const status = itemSequence(item, snapshot, history);
-      if (status?.state !== "paused" || active.has(slug) || startingIntents.has(slug))
+      if (status?.state !== "paused" || hasActive(slug) || startingIntents.has(slug))
         return context.json({ code: "sequence-not-paused" }, 409);
       if (!project.worktreePaths.has(slug))
         return context.json({ state: "paused", reason: "tracker-unavailable" }, 409);
@@ -1206,7 +1217,7 @@ export function addStintRoutes(
               type: "failed",
               code: checkpointMoved(intent) ? "checkpoint-moved" : "approval-stale",
             });
-          else if (active.get(slug)?.recoveryBlocked || active.get(slug)?.cleanupReason)
+          else if (activeFor(slug)?.recoveryBlocked || activeFor(slug)?.cleanupReason)
             intent = transitionStartIntent(intent, {
               type: "uncertain",
               code: "process-ownership-unknown",
@@ -1309,7 +1320,7 @@ export function addStintRoutes(
   }
   async function continueTicketSequence(workItem: string, trackerReady = true) {
     await startingIntents.get(workItem);
-    if (closing || active.has(workItem)) return;
+    if (closing || hasActive(workItem)) return;
     const project = readProjectFiles();
     const indexed = indexStints(project.files);
     if (indexed.warnings.length) return;
@@ -1355,7 +1366,7 @@ export function addStintRoutes(
       const current = readStartIntent(root, workItem);
       const stint = readStint(stintFiles, previous.id);
       if (
-        active.has(workItem) ||
+        hasActive(workItem) ||
         startingIntents.has(workItem) ||
         (current?.startId ?? null) !== (prior?.startId ?? null) ||
         (current?.state ?? null) !== (prior?.state ?? null) ||
@@ -1413,7 +1424,7 @@ export function addStintRoutes(
   function recoverUnrecordedReReview(fix: Stint, history: Stint[]) {
     if (
       !checks ||
-      active.has(fix.workItem) ||
+      hasActive(fix.workItem) ||
       fix.kind !== "fix" ||
       fix.status !== "finished" ||
       !fix.error?.startsWith("re-review-unrecorded:") ||
@@ -1460,7 +1471,7 @@ export function addStintRoutes(
       if (
         current?.startId !== previous.startId ||
         current.state !== previous.state ||
-        active.has(fix.workItem)
+        hasActive(fix.workItem)
       )
         return;
       writeStartIntent(root, intent);
@@ -1818,7 +1829,7 @@ export function addStintRoutes(
       let stint = selected.find((entry) => entry.status === "running") ?? selected.at(-1);
       if (!stint) return context.json({ code: "no-stage-stint" }, 409);
       const inFinish =
-        stint.status === "running" && (stint.finishing || active.get(slug)?.finishing);
+        stint.status === "running" && (stint.finishing || activeFor(slug)?.finishing);
       const blocker =
         ["permission-pending", "question-pending", "reply-queued", "agent-working"].find(
           (code) => preview.blockers.includes(code) && !(code === "agent-working" && inFinish),
@@ -1871,7 +1882,7 @@ export function addStintRoutes(
       if (progress.steps.find((step) => step.id === "checkpoint")?.status !== "done")
         mark("checkpoint", "pending");
       if (stint.status === "running") {
-        const running = active.get(slug);
+        const running = activeFor(slug);
         const completion = running?.completion;
         if (!completion) return fail("handoff", inFinish ? "finish-in-progress" : "agent-working");
         if (running?.cleanupReason) {
@@ -1985,7 +1996,7 @@ export function addStintRoutes(
         }
       }
       if (memoryDecisions.length) {
-        if (item.activeStint || active.has(slug) || workflowWrites.has(slug))
+        if (item.activeStint || hasActive(slug) || workflowWrites.has(slug))
           return fail("memory", "memory-failed");
         workflowWrites.add(slug);
         try {
@@ -2274,7 +2285,7 @@ export function addStintRoutes(
     root,
     registry,
     refresh,
-    (slug) => active.has(slug),
+    (slug) => hasActive(slug),
     workflowWrites,
     githubSource?.getSnapshot,
     githubSource?.getGithub,
@@ -2284,7 +2295,7 @@ export function addStintRoutes(
     readProjectFiles,
     root,
     refresh,
-    (slug) => active.has(slug) || isChecking(slug),
+    (slug) => hasActive(slug) || isChecking(slug),
     workflowWrites,
     readReviewEvidence,
     githubSource?.getSnapshot,
@@ -2378,7 +2389,7 @@ export function addStintRoutes(
           if (!merge || !worktree) return context.json({ code: "merge-not-in-progress" }, 409);
           const indexed = indexStints(project.files);
           if (
-            active.has(slug) ||
+            hasActive(slug) ||
             startingIntents.has(slug) ||
             indexed.stints.some((stint) => stint.workItem === slug && stint.status === "running")
           )
@@ -2436,7 +2447,7 @@ export function addStintRoutes(
     app,
     readProjectFiles,
     refresh,
-    (slug) => active.has(slug),
+    (slug) => hasActive(slug),
     workflowWrites,
     isChecking,
     readReviewEvidence,
@@ -2450,7 +2461,7 @@ export function addStintRoutes(
     root,
     readProjectFiles,
     refresh,
-    (slug) => active.has(slug),
+    (slug) => hasActive(slug),
     workflowWrites,
     githubSource?.getSnapshot,
   );
@@ -2549,7 +2560,7 @@ export function addStintRoutes(
     root,
     readProjectFiles,
     refresh,
-    (slug) => active.has(slug),
+    (slug) => hasActive(slug),
     workflowWrites,
     githubSource?.getSnapshot,
   );
@@ -2558,7 +2569,7 @@ export function addStintRoutes(
     root,
     readProjectFiles,
     refresh,
-    (slug) => active.has(slug),
+    (slug) => hasActive(slug),
     workflowWrites,
     isChecking,
     readReviewEvidence,
@@ -3040,7 +3051,7 @@ export function addStintRoutes(
       } finally {
         state.releaseOwnership?.();
         state.releaseOwnership = undefined;
-        active.delete(workItem);
+        active.delete(state.id);
         refresh();
         if (reReview && status === "finished") startReReview(reReview);
         if (automaticFix && status === "finished") {
@@ -3400,6 +3411,7 @@ export function addStintRoutes(
           if (state.ending || state.suspending) return;
           recordRecovery({ kind: "attempt", attempt: processAttempt });
           attempt = processAttempt;
+          state.attemptId = attempt.id;
         },
         onCleanup: (attemptId) => {
           if (state.ending || state.recoveryBlocked) return;
@@ -3703,7 +3715,7 @@ export function addStintRoutes(
     const body: unknown = await context.req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body))
       return context.json({ code: "invalid-recovery-retry" }, 400);
-    const state = [...active.values()].find((entry) => entry.id === context.req.param("stintId"));
+    const state = active.get(context.req.param("stintId"));
     if (!state?.retryRecovery || state.recoveryRetrying || closing)
       return context.json({ code: "recovery-not-retryable" }, 409);
     state.recoveryRetrying = true;
@@ -3739,7 +3751,7 @@ export function addStintRoutes(
       githubSource?.getSnapshot,
     ).workItems.find((entry) => entry.slug === slug);
     if (!item) return context.json({ code: "work-item-not-found" }, 404);
-    if (item.merged || item.activeStint || active.has(slug) || startingIntents.has(slug))
+    if (item.merged || item.activeStint || hasActive(slug) || startingIntents.has(slug))
       return context.json({ code: "start-in-progress" }, 409);
     const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
     try {
@@ -3789,7 +3801,7 @@ export function addStintRoutes(
       return context.json({ code: "invalid-settings" }, 400);
     const id = context.req.param("stintId");
     const stint = readStint(stintFiles, id);
-    const state = [...active.values()].find((entry) => entry.id === id);
+    const state = conversationTarget(id, context.req.header("x-stint-attempt"));
     if (
       !stint ||
       !state?.handle?.queueSetting ||
@@ -3797,7 +3809,7 @@ export function addStintRoutes(
       state.ending ||
       state.finishing ||
       state.suspending ||
-      state.recoveryBlocked
+      state.stopRequested
     )
       return context.json({ code: "ended" }, 409);
     if (body.setting === "permissionLevel" && !isPermissionLevel(body.value))
@@ -3819,7 +3831,7 @@ export function addStintRoutes(
     state.appendConversation({
       type: "other",
       kind: cancel ? "settings_cancelled" : "settings_requested",
-      update: { setting: body.setting, value: body.value },
+      update: { setting: body.setting, value: body.value, requestedAt: new Date().toISOString() },
     });
     state.handle.queueSetting(body.setting, cancel ? undefined : body.value);
     refresh();
@@ -3850,7 +3862,7 @@ export function addStintRoutes(
     }
     const id = context.req.param("stintId");
     const replyId = context.req.param("replyId");
-    const state = [...active.values()].find((entry) => entry.id === id);
+    const state = conversationTarget(id, context.req.header("x-stint-attempt"));
     const index = state?.queue?.findIndex((reply) => reply.id === replyId) ?? -1;
     if (
       index < 0 ||
@@ -3879,7 +3891,7 @@ export function addStintRoutes(
         return context.json({ code: "origin-mismatch" }, 403);
       const id = context.req.param("stintId");
       const stint = readStint(stintFiles, id);
-      const state = [...active.values()].find((entry) => entry.id === id);
+      const state = conversationTarget(id, context.req.header("x-stint-attempt"));
       let reply: { id: string; text: string } | undefined;
       if (action === "replies") {
         if (
@@ -3934,6 +3946,8 @@ export function addStintRoutes(
       )
         return context.json({ code: "ended" }, 409);
       if (state.finishing) return context.json({ code: "finishing" }, 409);
+      if (state !== conversationTarget(id, context.req.header("x-stint-attempt")))
+        return context.json({ code: "ended" }, 409);
       if (reply) {
         state.appendConversation?.({ type: "developer_message", ...reply, delivery: "queued" });
         state.accepted ??= new Map();
@@ -3983,7 +3997,7 @@ export function addStintRoutes(
     )
       return context.json({ code: "invalid-plan-answer" }, 400);
     const id = context.req.param("stintId");
-    const state = [...active.values()].find((candidate) => candidate.id === id);
+    const state = active.get(id);
     if (!state || state.ending || state.stopRequested || state.suspending)
       return context.json({ code: "ended" }, 409);
     if (state.finishing) return context.json({ code: "finishing" }, 409);
@@ -4051,7 +4065,7 @@ export function addStintRoutes(
     if (origin && origin !== new URL(context.req.url).origin)
       return context.json({ code: "origin-mismatch" }, 403);
     const id = context.req.param("stintId");
-    const state = [...active.values()].find((entry) => entry.id === id);
+    const state = conversationTarget(id, context.req.header("x-stint-attempt"));
     const requestId = context.req.header("idempotency-key");
     if (requestId !== undefined && (!requestId.trim() || requestId.length > 200))
       return context.json({ code: "invalid-interrupt-id" }, 400);
@@ -4099,9 +4113,7 @@ export function addStintRoutes(
         coreTextWire({ reason: coreText({ code: "server.originMismatch" }) }),
         403,
       );
-    const state = [...active.values()].find(
-      (candidate) => candidate.id === context.req.param("stintId"),
-    );
+    const state = active.get(context.req.param("stintId"));
     if (!state?.confirmSource || state.stopRequested)
       return context.json(coreTextWire({ reason: coreText({ code: "stint.notRunning" }) }), 409);
     state.confirmSource();
@@ -4115,7 +4127,7 @@ export function addStintRoutes(
         403,
       );
     const id = context.req.param("stintId");
-    const state = [...active.values()].find((candidate) => candidate.id === id);
+    const state = active.get(id);
     if (
       !state ||
       state.ending ||
@@ -4247,7 +4259,7 @@ export function addStintRoutes(
     if (!cause && (startingIntents.has(slug) || checkingIntents.has(slug)))
       return context.json(coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }), 409);
     const githubStart = /^github-\d+$/.test(slug);
-    if (githubStart && active.has(slug))
+    if (githubStart && hasActive(slug))
       return context.json(coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }), 409);
     if (githubStart && workflowWrites.has(slug))
       return context.json(coreTextWire({ reason: coreText({ code: "gate.activeWrite" }) }), 409);
@@ -4360,7 +4372,7 @@ export function addStintRoutes(
           coreTextWire({ reason: coreText({ code: "stint.checksActive" }) }),
           409,
         );
-      if (active.has(workItem.slug) || (!githubStart && workflowWrites.has(workItem.slug)))
+      if (hasActive(workItem.slug) || (!githubStart && workflowWrites.has(workItem.slug)))
         return context.json(
           coreTextWire({ reason: coreText({ code: "stint.alreadyActive" }) }),
           409,
@@ -4378,6 +4390,7 @@ export function addStintRoutes(
         return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
       const state: ActiveStint = {
         id: startId ?? randomUUID(),
+        workItem: workItem.slug,
         setupCancellation: new AbortController(),
         conversational: "conversational" in body && body.conversational === true,
       };
@@ -4403,7 +4416,7 @@ export function addStintRoutes(
       function progress(event: AgentPreparationProgress) {
         send({ type: "preparation", stintId: state.id, progress: event });
       }
-      active.set(workItem.slug, state);
+      active.set(state.id, state);
       const initialStage = result.stage;
       const initialBrief = result.brief;
       const initialAgent = agent;
@@ -4419,7 +4432,7 @@ export function addStintRoutes(
           type: "started",
           at,
           stint: {
-            id: state.id as string,
+            id: state.id,
             workItem: workItem.slug,
             stage: initialStage.id,
             ...(fixBrief
@@ -4720,7 +4733,7 @@ export function addStintRoutes(
             ),
             agent: agent.id,
           };
-          const id = state.id as string;
+          const id = state.id;
           const logs = prepareLogs(root);
           const setupMessages: CoreText[] = [];
           const setupFiles: string[] = [];
@@ -5032,7 +5045,7 @@ export function addStintRoutes(
           }
           state.releaseOwnership?.();
           state.releaseOwnership = undefined;
-          active.delete(workItem.slug);
+          active.delete(state.id);
           return context.json(
             coreTextWire({
               reason:
@@ -5107,8 +5120,8 @@ export function addStintRoutes(
           coreText({ code: "recovery.blocked", params: { detail: message } }),
         ),
       });
-    if (active.has(stint.workItem)) {
-      const previous = active.get(stint.workItem);
+    if (hasActive(stint.workItem)) {
+      const previous = activeFor(stint.workItem);
       if (previous) {
         previous.recoveryBlocked = true;
         previous.cleanupReason = undefined;
@@ -5125,6 +5138,7 @@ export function addStintRoutes(
     const setupCancellation = new AbortController();
     const state: ActiveStint = {
       id: stint.id,
+      workItem: stint.workItem,
       setupCancellation,
       conversational: stint.conversational,
     };
@@ -5159,7 +5173,7 @@ export function addStintRoutes(
       });
       state.stopRecorded = true;
     };
-    active.set(stint.workItem, state);
+    active.set(state.id, state);
     if (activeStintIds.has(stint.id)) {
       state.recoveryBlocked = true;
       warning(
@@ -5477,8 +5491,8 @@ export function addStintRoutes(
     {
       agentForModel,
       refreshForApproval: refresh,
-      isActive: (slug: string) => active.has(slug) || workflowWrites.has(slug),
-      hasCleanupBlock: (slug: string) => !!active.get(slug)?.startupCleanupBlocked,
+      isActive: (slug: string) => hasActive(slug) || workflowWrites.has(slug),
+      hasCleanupBlock: (slug: string) => !!activeFor(slug)?.startupCleanupBlocked,
       workflowWrites,
       hasPermissionBinding: permissions.has,
       hasQuestionBinding: (stintId: string, requestId: string) =>

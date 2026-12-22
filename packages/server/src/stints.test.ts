@@ -22,6 +22,8 @@ import { createFakeAgentLauncher, sourceNodeArgs } from "@stintwork/agents/testi
 import {
   type Brief,
   foldStintLog,
+  pendingStintQuestions,
+  pendingStintPermissions,
   isStintLogEntry,
   type ProjectSnapshot,
   type Stint,
@@ -2789,4 +2791,172 @@ test("a non-conversational stint sends a plan revision and then finishes normall
     )
     .toBe("yes");
   await finished(project, stint.id);
+});
+
+test("conversation targets reach only their own ACP process across simultaneous waits", async () => {
+  const first = createFakeAgentLauncher(
+    [
+      {
+        type: "question",
+        mode: "form",
+        expected: { action: "accept", content: { choice: "one" } },
+      },
+      { type: "message", text: "First answered" },
+      { type: "hang" },
+    ],
+    [],
+    {
+      settingsControls: true,
+      afterTurnRequests: [
+        [
+          { type: "expect-prompt", includes: "First queued" },
+          { type: "expect-setting", setting: "model", value: "model-b" },
+          { type: "expect-setting", setting: "reasoning_effort", value: "high" },
+          { type: "expect-mode", mode: "workspace-write" },
+          { type: "message", text: "First received" },
+        ],
+        [
+          { type: "expect-prompt", includes: "First continued" },
+          { type: "message", text: "First continued" },
+        ],
+      ],
+    },
+  );
+  const second = createFakeAgentLauncher(
+    [
+      {
+        type: "permission",
+        toolCall: { toolCallId: "tool", kind: "execute" },
+        options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
+        expectedOptionId: "yes",
+      },
+      {
+        type: "permission",
+        toolCall: { toolCallId: "plan", kind: "switch_mode", rawInput: { plan: "# Plan" } },
+        options: [{ optionId: "plan-once", name: "Implement", kind: "allow_once" }],
+        expectedOptionId: "plan-once",
+      },
+      { type: "expect-setting", setting: "model", value: "model-a" },
+      { type: "expect-setting", setting: "reasoning_effort", value: "low" },
+      { type: "expect-mode", mode: "read-only" },
+      { type: "message", text: "Second received" },
+    ],
+    [],
+    { settingsControls: true },
+  );
+  // Scheduling is still serial per work item. Exercise two real receivers in one server.
+  let launches = 0;
+  const { root, project } = await fixture((options) =>
+    (++launches === 1 ? first : second)(options),
+  );
+  await mkdir(join(root, ".scratch/second/issues"), { recursive: true });
+  await writeFile(
+    join(root, ".scratch/second/workflow.yaml"),
+    "workflow: feature\nstage: implement\n",
+  );
+  await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
+  await writeFile(
+    join(root, ".scratch/second/issues/02-second.md"),
+    "# Second\nStatus: ready-for-agent\nBlocked by: none",
+  );
+  execFileSync("git", ["add", ".scratch/second"], { cwd: root });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit", "-qm", "Second"],
+    { cwd: root },
+  );
+  const post = (path: string, body: unknown, attempt?: string) =>
+    project.app.request(`/api/stints${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(attempt ? { "X-Stint-Attempt": attempt } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  async function launch(workItem: string, ticket: number) {
+    const response = await post("", {
+      workItem,
+      ticket,
+      agent: "codex",
+      conversational: true,
+      permissionLevel: "ask",
+    });
+    const data = await response.json();
+    expect(response.status, JSON.stringify(data)).toBe(201);
+    return data.stint.id as string;
+  }
+  const read = async (id: string): Promise<Stint> =>
+    (await (await project.app.request(`/api/stints/${id}`)).json()).stint;
+  const received = async (id: string, text: string) =>
+    expect
+      .poll(async () =>
+        (await read(id)).events.some((event) => event.type === "message" && event.text === text),
+      )
+      .toBe(true);
+  const a = await launch("first", 1);
+  const b = await launch("second", 2);
+  const question = async () => pendingStintQuestions(await read(a))[0];
+  const permission = async () => pendingStintPermissions(await read(b))[0];
+  await expect.poll(question).toBeDefined();
+  await expect.poll(permission).toBeDefined();
+  const q = await question();
+  const p = await permission();
+  const attempt = (await read(a)).recovery?.attempt?.id;
+  expect(attempt).toBeTruthy();
+  expect(
+    (await post(`/${b}/questions/${q.requestId}`, { answers: { choice: "one" } })).status,
+  ).toBe(409);
+  expect(
+    (await post(`/${b}/permissions/${p.requestId}`, { attemptId: "stale", optionId: "yes" }))
+      .status,
+  ).toBe(409);
+  for (const [action, body] of Object.entries({
+    settings: { setting: "permissionLevel", value: "autonomous" },
+    replies: { id: "stale", text: "Never deliver" },
+    interrupt: {},
+  }))
+    expect((await post(`/${a}/${action}`, body, "stale")).status).toBe(409);
+  expect(await question()).toEqual(q);
+  expect((await read(a)).events.some((event) => event.type === "developer_message")).toBe(false);
+  for (const [setting, value] of Object.entries({
+    model: "model-b",
+    reasoning_effort: "high",
+    permissionLevel: "edit-freely",
+  }))
+    expect((await post(`/${a}/settings`, { setting, value }, attempt)).status).toBe(202);
+  expect(
+    (await post(`/${a}/replies`, { id: "queued", text: "First queued" }, attempt)).status,
+  ).toBe(202);
+  expect((await read(a)).events).toContainEqual(
+    expect.objectContaining({ type: "developer_message", delivery: "queued" }),
+  );
+  expect(
+    (await post(`/${a}/questions/${q.requestId}`, { answers: { choice: "one" } })).status,
+  ).toBe(200);
+  await received(a, "First answered");
+  expect((await post(`/${a}/interrupt`, {}, attempt)).status).toBe(202);
+  await received(a, "First received");
+  await expect.poll(async () => (await read(a)).waiting).toBe(true);
+  expect(await read(a)).toMatchObject({ status: "running", checkpointCommit: null });
+  expect(await permission()).toEqual(p);
+  expect(
+    (await post(`/${b}/permissions/${p.requestId}`, { attemptId: p.attemptId, optionId: "yes" }))
+      .status,
+  ).toBe(200);
+  await expect.poll(async () => (await permission())?.toolCallId).toBe("plan");
+  const plan = await permission();
+  const decision = { action: "implement", attemptId: plan.attemptId, optionId: "plan-once" };
+  expect((await post(`/${a}/plans/${plan.requestId}`, decision)).status).toBe(409);
+  expect(
+    (await post(`/${b}/plans/${plan.requestId}`, { ...decision, attemptId: "stale" })).status,
+  ).toBe(409);
+  expect(
+    (await post(`/${a}/replies`, { id: "continue", text: "First continued" }, attempt)).status,
+  ).toBe(202);
+  await received(a, "First continued");
+  expect(await permission()).toEqual(plan);
+  expect((await post(`/${b}/plans/${plan.requestId}`, decision)).ok).toBe(true);
+  await received(b, "Second received");
+  expect(launches).toBe(2);
 });

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  activeStints,
+  updateActiveStints,
   applyStintLogEntry,
   deriveAttentionItems,
   isBriefHandoff,
@@ -26,6 +28,28 @@ export type Connection = "connecting" | "live" | "reconnecting";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function validActiveStints(item: Record<string, unknown>) {
+  const { activeStint, additionalActiveStints = [] } = item;
+  if (!Array.isArray(additionalActiveStints)) return false;
+  if (activeStint === null) return additionalActiveStints.length === 0;
+  const ids = new Set<string>();
+  for (const stint of [activeStint, ...additionalActiveStints]) {
+    if (
+      !isRecord(stint) ||
+      !isStintSummary(stint) ||
+      stint.status !== "running" ||
+      stint.workItem !== item.slug ||
+      typeof stint.id !== "string" ||
+      ids.has(stint.id) ||
+      !Array.isArray(stint.events) ||
+      !stint.events.every(isStintEvent)
+    )
+      return false;
+    ids.add(stint.id);
+  }
+  return true;
 }
 
 function isNextStart(value: unknown) {
@@ -305,12 +329,7 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
             ))) &&
         Array.isArray(item.stints) &&
         item.stints.every(isStintSummary) &&
-        (item.activeStint === null ||
-          (isRecord(item.activeStint) &&
-            isStintSummary(item.activeStint) &&
-            item.activeStint.status === "running" &&
-            Array.isArray(item.activeStint.events) &&
-            item.activeStint.events.every(isStintEvent))) &&
+        validActiveStints(item) &&
         (item.spec === null ||
           (isRecord(item.spec) &&
             typeof item.spec.path === "string" &&
@@ -496,14 +515,14 @@ export function useProjectSnapshot() {
                   workItems: current.workItems.map((item) => {
                     if (item.slug !== message.workItem) return item;
                     const previous =
-                      item.activeStint?.id === message.stintId ? item.activeStint : null;
+                      activeStints(item).find((entry) => entry.id === message.stintId) ?? null;
                     const stint = applyStintLogEntry(previous, entry);
                     if (!stint || stint.id !== message.stintId) return item;
                     const summary = summarizeStint(stint);
                     return {
                       ...item,
                       ...(entry.type === "ended" ? { riskyPaths: undefined } : {}),
-                      activeStint: stint.status === "running" ? stint : null,
+                      ...updateActiveStints(item, stint),
                       stints: [
                         summary,
                         ...item.stints.filter((existing) => existing.id !== stint.id),

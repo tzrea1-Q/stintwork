@@ -83,10 +83,10 @@ export function Header({
   const inspectPending = useRef(false);
   const shippedPending = useRef(false);
   const [shippedOpen, setShippedOpen] = useState(false);
-  const [endOpen, setEndOpen] = useState(false);
+  const [endTarget, setEndTarget] = useState<string>();
   const [ending, setEnding] = useState(false);
   const [endError, setEndError] = useState(false);
-  const endPending = useRef(false);
+  const endPending = useRef<string>();
   const canMarkShipped =
     state.localTracker &&
     !item.github &&
@@ -204,9 +204,9 @@ export function Header({
                   setShippedOpen(true);
                 }
                 if (endPending.current) {
-                  endPending.current = false;
                   event.preventDefault();
-                  setEndOpen(true);
+                  setEndTarget(endPending.current);
+                  endPending.current = undefined;
                 }
                 if (reviewPending.current) {
                   reviewPending.current = false;
@@ -250,7 +250,7 @@ export function Header({
               {item.activeStint?.status === "running" && (
                 <DropdownMenuItem
                   onSelect={() => {
-                    endPending.current = true;
+                    endPending.current = item.activeStint?.id;
                   }}
                 >
                   {t.conversation.endWithoutApproving}
@@ -334,9 +334,9 @@ export function Header({
         returnFocus={moreButton}
       />
       <AlertDialog
-        open={endOpen}
+        open={!!endTarget && endTarget === item.activeStint?.id}
         onOpenChange={(open) => {
-          if (!ending) setEndOpen(open);
+          if (!ending && !open) setEndTarget(undefined);
         }}
       >
         <AlertDialogContent
@@ -359,7 +359,7 @@ export function Header({
               variant="danger"
               disabled={ending}
               onClick={() => {
-                if (ending || !item.activeStint) return;
+                if (ending || !item.activeStint || item.activeStint.id !== endTarget) return;
                 setEnding(true);
                 setEndError(false);
                 void fetch(`/api/stints/${encodeURIComponent(item.activeStint.id)}/stop`, {
@@ -368,7 +368,7 @@ export function Header({
                   .then((response) => {
                     if (!response.ok) throw new Error();
                     toast.success(t.actionToast.stintStopped);
-                    setEndOpen(false);
+                    setEndTarget(undefined);
                   })
                   .catch(() => {
                     toast.error(t.actionToast.failed);

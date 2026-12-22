@@ -496,6 +496,23 @@ export function reconstructReplies(entries: StintLogEntry[], progress?: StintPro
   };
 }
 
+/** Keep the primary stint for single-stint consumers without duplicating event logs. */
+type ActiveStints = { activeStint: Stint | null; additionalActiveStints?: Stint[] };
+
+export function activeStints(item: ActiveStints): Stint[] {
+  return item.activeStint ? [item.activeStint, ...(item.additionalActiveStints ?? [])] : [];
+}
+
+export function updateActiveStints(item: ActiveStints, stint: Stint): ActiveStints {
+  const running = activeStints(item).filter((entry) => entry.id !== stint.id);
+  if (stint.status === "running") running.push(stint);
+  running.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+  return {
+    activeStint: running[0] ?? null,
+    additionalActiveStints: running.length > 1 ? running.slice(1) : undefined,
+  };
+}
+
 export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): Stint | null {
   if (entry.type === "started") {
     return (

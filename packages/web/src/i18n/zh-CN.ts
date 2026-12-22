@@ -1149,6 +1149,7 @@ export const zhCN: Catalog = {
     rejectedMemory: "已拒绝记忆提案",
     approved: "已批准",
     moreOptions: "更多选项",
+    allTicketHistory: "显示所有工单历史",
     requestCount: (position: number, total: number) => `第 ${position} 个请求，共 ${total} 个`,
     memoryPending: (count: number) => `${count} 项记忆提案待决定`,
     decideMemoryHere: "请在上方的请求中处理",

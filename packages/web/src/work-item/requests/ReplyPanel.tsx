@@ -22,7 +22,7 @@ export function ReplyPanel({
 }: {
   state: DrawerState;
   stint: Stint;
-  onApprove: () => void;
+  onApprove?: () => void;
   pager?: React.ReactNode;
 }) {
   const { item, t } = state;
@@ -57,20 +57,22 @@ export function ReplyPanel({
           {missing && ` · ${missing}`}
         </p>
         {pager}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline">
-              {t.conversation.replyMore}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top">
-            <DropdownMenuItem onSelect={onApprove}>
-              {t.conversation.closeStage.title(
-                nextStage ? stageName(state.workflow, nextStage, t) : "",
-              )}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {onApprove && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline">
+                {t.conversation.replyMore}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top">
+              <DropdownMenuItem onSelect={onApprove}>
+                {t.conversation.closeStage.title(
+                  nextStage ? stageName(state.workflow, nextStage, t) : "",
+                )}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
       {excerpt && (
         <blockquote

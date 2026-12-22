@@ -122,3 +122,27 @@ test("a recorded start fallback does not replace the developer's model choice", 
   ]);
   expect(nextStartSettings([previous, later], [], "codex", "ask", catalog).model).toBe("local");
 });
+
+test("choices on an earlier ticket override older choices on a later ticket for future starts", () => {
+  const choices = (requestedAt: string, model: string, effort: string, permission: string) =>
+    Object.entries({ model, reasoning_effort: effort, permissionLevel: permission }).map(
+      ([setting, value]) => ({
+        type: "other" as const,
+        kind: "settings_requested",
+        update: { setting, value, requestedAt },
+      }),
+    );
+  const first = stint("codex", "2026-01-01", "ask", choices("2026-01-04", "local", "high", "ask"));
+  const second = stint(
+    "other",
+    "2026-01-02",
+    "autonomous",
+    choices("2026-01-03", "project", "low", "autonomous"),
+  );
+  expect(chosenModelAgent([first, second])).toBe("codex");
+  expect(nextStartSettings([second, first], [], "codex", "autonomous", catalog)).toEqual({
+    model: "local",
+    reasoning_effort: "high",
+    permissionLevel: "ask",
+  });
+});
