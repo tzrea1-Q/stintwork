@@ -9,6 +9,8 @@ import { createAdaptorServer, type ServerType, upgradeWebSocket } from "@hono/no
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createAgentRegistry, describeAgents } from "@stintwork/agents";
 import {
+  activeStints,
+  updateActiveStints,
   applyStintLogEntry,
   coreText,
   coreTextFields,
@@ -32,7 +34,11 @@ import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availab
 import { projectLocalApprovals } from "./approval-head.js";
 import { addBriefPreviewRoute } from "./brief-preview.js";
 import { addCheckRoutes, createChecks } from "./checks.js";
-import { readCloseProgress } from "./close-stage-progress.js";
+import {
+  discardCloseProgress,
+  readCloseProgress,
+  staleCloseProgress,
+} from "./close-stage-progress.js";
 import { addWorkItemCreationRoutes } from "./create-work-item.js";
 import { addWorkflowCustomisationRoutes } from "./customise-workflow.js";
 import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
@@ -68,6 +74,8 @@ import { createNodeRepoFiles } from "./repo-files.js";
 import { createReviewEvidenceReader } from "./review-evidence.js";
 import { reviewRound } from "./review-round.js";
 import { addRoadmapRoute } from "./roadmap.js";
+import { readImplementGate } from "./implement-gate.js";
+import { outstandingMerge } from "./ticket-merge.js";
 import { itemSequence } from "./sequence-status.js";
 import { addSetupRoutes } from "./setup.js";
 import { measureSnapshot } from "./snapshot-metrics.js";
@@ -107,6 +115,7 @@ export function createProjectServer(
   repoRoot: string,
   webRoot = fileURLToPath(new URL("../../web/dist/", import.meta.url)),
   options: StintServerOptions & {
+    refreshPath?: () => Promise<string | undefined>;
     githubViewerIntervalMs?: number;
     githubViewerTtlMs?: number;
     githubViewerRefreshLeadMs?: number;
@@ -136,10 +145,12 @@ export function createProjectServer(
       }
     },
     () => refresh(),
+    options.refreshPath,
   );
   const readReviewEvidence = createReviewEvidenceReader(root, checks);
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;
   let hasQuestionBinding = (_stintId: string, _requestId: string) => false;
+  let isClosingStage = (_slug: string) => false;
   let gateWriteActive = (_slug: string) => false;
   let watchedPaths = new Set<string>();
   let scannedScopes = new Set<string>();
@@ -465,6 +476,13 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot, indexedStints.stints);
     snapshot.warnings.push(...project.warnings);
     const sequenceStints = indexedStints.stints;
+    for (const item of snapshot.workItems)
+      readImplementGate(
+        item,
+        snapshot.workflows,
+        project.worktreePaths.get(item.slug),
+        sequenceStints,
+      );
     stintHistory = new Map();
     for (const stint of sequenceStints) {
       if (!stintHistory.has(stint.workItem)) stintHistory.set(stint.workItem, new Map());
@@ -487,7 +505,7 @@ export function createProjectServer(
       }
     }
     for (const item of snapshot.workItems) {
-      if (!item.worktreePath) continue;
+      if (!item.worktreePath || outstandingMerge(item.stints, item.slug)) continue;
       try {
         const dotGit = join(item.worktreePath, ".git");
         let gitDir = dotGit;
@@ -545,15 +563,24 @@ export function createProjectServer(
         snapshot.workflows,
         [...agentRegistry.values()],
         sequenceStints.filter((stint) => stint.workItem === item.slug),
+        snapshot.warnings,
       );
       item.sequence = itemSequence(item, snapshot, sequenceStints);
       item.reviewRound = reviewRound(item, snapshot.workflows);
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
+        let progress = readCloseProgress(root, item.slug);
+        if (
+          progress &&
+          !isClosingStage(item.slug) &&
+          staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages)
+        ) {
+          discardCloseProgress(root, item.slug);
+          progress = undefined;
+        }
         item.hasCloseStageProgress =
-          !!item.stage &&
-          (hasCleanupBlock(item.slug) || readCloseProgress(root, item.slug)?.stage === item.stage);
+          !!item.stage && (hasCleanupBlock(item.slug) || progress?.stage === item.stage);
       } catch {
         // Keep damaged progress reachable so the close card can show its error and retry.
         item.hasCloseStageProgress = !!item.stage;
@@ -562,12 +589,17 @@ export function createProjectServer(
     snapshot.attentionItems = snapshot.attentionItems.filter(
       (item) => item.kind !== "gate-ready" || !gateWriteActive(item.workItem),
     );
-    for (const item of snapshot.workItems)
-      if (item.activeStint)
-        item.activeStint = projectStintQuestions(
-          projectStintPermissions(item.activeStint, hasPermissionBinding),
-          hasQuestionBinding,
-        );
+    function projectActive(stint: Stint) {
+      return projectStintQuestions(
+        projectStintPermissions(stint, hasPermissionBinding),
+        hasQuestionBinding,
+      );
+    }
+    for (const item of snapshot.workItems) {
+      if (item.activeStint) item.activeStint = projectActive(item.activeStint);
+      if (item.additionalActiveStints)
+        item.additionalActiveStints = item.additionalActiveStints.map(projectActive);
+    }
     for (const item of snapshot.attentionItems)
       if (
         item.kind === "permission" &&
@@ -968,6 +1000,8 @@ export function createProjectServer(
         before.stage !== stint.stage ||
         before.startedAt !== stint.startedAt ||
         before.status !== stint.status ||
+        entry?.type === "ticket_merge" ||
+        before.ticketMerge?.state !== stint.ticketMerge?.state ||
         before.waiting !== stint.waiting ||
         before.turnStopped !== stint.turnStopped ||
         ((!entry ||
@@ -986,14 +1020,7 @@ export function createProjectServer(
       JSON.stringify(before.handoff) !== JSON.stringify(stint.handoff) ||
       JSON.stringify(before.cause) !== JSON.stringify(stint.cause);
     history.set(stint.id, stint);
-    if (stint.status === "running") {
-      if (
-        !item.activeStint ||
-        item.activeStint.id === stint.id ||
-        stint.startedAt > item.activeStint.startedAt
-      )
-        item.activeStint = stint;
-    } else if (item.activeStint?.id === stint.id) item.activeStint = null;
+    Object.assign(item, updateActiveStints(item, stint));
     if (!before || !entry || entry.type !== "event")
       item.stints = [
         summarizeStint(stint),
@@ -1431,6 +1458,7 @@ export function createProjectServer(
           },
           (warning) => recoveryWarnings.push(warning),
         );
+        return stopStints.recoverTicketRounds();
       });
       initialization = Promise.all([
         Promise.resolve().then(() => checks.recover()),
@@ -1836,7 +1864,9 @@ export function createProjectServer(
       const item = snapshot.workItems.find((entry) => entry.slug === message.workItem);
       const oldSequence = JSON.stringify(item?.sequence);
       const oldReviewRound = JSON.stringify(item?.reviewRound);
-      const previous = item?.activeStint?.id === message.stintId ? item.activeStint : null;
+      const previous = item
+        ? (activeStints(item).find((entry) => entry.id === message.stintId) ?? null)
+        : null;
       const stint = applyStintLogEntry(previous, message.entry);
       if (stint && stint.id === message.stintId)
         updateStint(message.workItem, stint, message.entry);
@@ -1875,6 +1905,7 @@ export function createProjectServer(
     stopStints.agentForModel,
   );
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
+  isClosingStage = (slug) => stopStints.isClosingStage(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);
   addHandoffAnswerRoute(
     app,

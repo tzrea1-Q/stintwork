@@ -124,10 +124,32 @@ for (const language of ["en", "zh-CN"] as const) {
           await assertLayout(page);
           await page.screenshot({ path: info.outputPath(`${name}.png`) });
         }
-        const button = page.getByRole("button", {
-          name: t.conversation.sequence.resume,
-          exact: true,
-        });
+        await expect(
+          page.getByRole("button", { name: t.conversation.sequence.resume, exact: true }),
+        ).toBeDisabled();
+        item.tickets = [
+          {
+            number: 1,
+            slug: "one",
+            title: "One",
+            status: "ready-for-agent",
+            resolved: false,
+            blocked: false,
+            blockedBy: [],
+            comments: [],
+            path: "issues/01-one.md",
+            body: "",
+          },
+        ];
+        item.sequence = {
+          state: "paused",
+          reason: "no-eligible",
+          selection: "ready",
+          tickets: [1],
+        };
+        socket?.send(JSON.stringify(snapshot));
+        const button = page.getByRole("button", { name: t.conversation.sequence.continueAll(1) });
+        await expect(button).toBeEnabled();
         await button.focus();
         await page.keyboard.press("Enter");
         await expect.poll(() => resumes).toBe(1);

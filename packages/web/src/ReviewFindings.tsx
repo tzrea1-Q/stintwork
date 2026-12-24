@@ -4,6 +4,7 @@ import {
   type EvidenceContext,
   evidenceStale,
   latestReviewStint,
+  reviewStanding,
   type ReviewDecision,
   type ReviewFinding,
   type ReviewFindings,
@@ -47,6 +48,8 @@ export function reviewFindings(
   stageId = "review",
 ) {
   const latest = latestReviewStint(stints, stageId);
+  const standing = reviewStanding(stints, decisions, stageId);
+  const standingIds = new Set([...standing.open, ...standing.followUps].map(({ id }) => id));
   const reports = stints.flatMap((stint) =>
     stint.kind !== "fix" && stint.findings
       ? [
@@ -68,7 +71,7 @@ export function reviewFindings(
         status: decision?.status ?? "open",
         reason: decision?.reason ?? "",
         stale: report.stale,
-        historical: report.historical,
+        historical: report.historical && !standingIds.has(finding.id),
       };
     }),
   );
@@ -173,11 +176,11 @@ export function FindingCard({
                 <Button
                   size="sm"
                   type="button"
-                  aria-label={t.review.findings.sendBack(finding.title)}
+                  aria-label={t.review.findings.fixOnly(finding.title)}
                   disabled={saving}
                   onClick={() => void onSendBack(finding.id)}
                 >
-                  {t.review.diff.sendBack}
+                  {t.review.findings.fixOnlyLabel}
                 </Button>
               )}
               {finding.status !== "open" && (

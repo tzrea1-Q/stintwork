@@ -1,0 +1,68 @@
+title: Parallel ticket rounds
+workflow: feature
+stage: ship
+intent: "Implement a round of independent tickets in parallel. Each ticket runs
+  in its own stint, worktree and branch, based on the work item branch. A
+  finished ticket merges back into the work item branch, and the next round
+  starts as soon as its tickets' blockers are resolved. Exit: the 10-ticket
+  conversation-timeline graph runs with at most 5 stints at once and merges
+  cleanly or stops clearly on a conflict, and the maintainer accepts the
+  walkthrough."
+stages:
+  clarify:
+    agent: codex
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T09:21:15.224Z
+      commit: 768680209a228b4d84649da3ead111a3a52349ab
+  spec:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T09:53:53.457Z
+      commit: f5c4a142bedc9fc2a9e554cbbbd8806c4ba2b36d
+  tickets:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-21T10:05:57.869Z
+      commit: 6ae56050244b3463a86c5db18d76378a04faa7af
+      ticketCounts:
+        total: 12
+        resolved: 0
+  implement:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-22T06:42:16.093Z
+      commit: 4c77c64dbb349abfd59b8ba4046bd71a07f7b2e6
+      ticketCounts:
+        total: 12
+        resolved: 12
+  review:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-24T09:22:28.787Z
+      commit: 37433768c19939d3aa1aff946ee6f6a3b3013041
+      failedChecks:
+        reason: 四项检查因提交变化未执行，已在 8520988 上单独验证通过；test 仅一条性能测试超时，单独重跑 3 次通过
+        checks:
+          - name: test
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: lint
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: typecheck
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: build
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: format:check
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+    reopened:
+      by: tzrea1-Q
+      at: 2026-12-24T03:47:42.516Z
+      commit: 7c17c71abe0f1d5b642068fa6cb9b7460ca4afc7
+    superseded:
+      - approved:
+          by: tzrea1-Q
+          at: 2026-12-24T03:47:14.511Z
+          commit: bc4fa441e6069dc2cbd6c3abf583d04ce117f5a3
+merged:
+  at: 2026-12-24T09:22:31.923Z
+  commit: c2541bb750e6d2b126a6d42d8c4340e20212ddd1

@@ -68,6 +68,8 @@ test("every registered write route has an identity classification", async () => 
       "/api/stints/:stintId/replies",
       "/api/stints/:stintId/settings",
       "/api/stints/:stintId/recovery/retry",
+      "/api/stints/:stintId/ticket-merge/retry",
+      "/api/stints/:stintId/ticket-merge/verify",
       "/api/stints/:stintId/plans/:requestId",
       "/api/stints/:stintId/finish",
       "/api/github/items/:number/gates/approve",
@@ -81,6 +83,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/work-items/:slug/memory-proposals/decision",
       "/api/work-items/:slug/memory-proposals/group-decision",
       "/api/work-items/:slug/next-start/retry",
+      "/api/work-items/:slug/review-current",
       "/api/work-items/:slug/permission-level",
       "/api/work-items/:slug/sequence/resume",
       "/api/work-items/:slug/close-stage",
@@ -130,6 +133,7 @@ test.each([
     { path: "GLOSSARY.md", hash: "hash", status: "accepted" },
   ],
   ["retry next start", "/api/work-items/github-1/next-start/retry", {}],
+  ["review the current commit", "/api/work-items/github-1/review-current", {}],
   [
     "change work item permission",
     "/api/work-items/github-1/permission-level",
@@ -149,6 +153,8 @@ test.each([
   ["resolve handoff", "/api/stints/s1/resolve-handoff", {}],
   ["answer handoff", "/api/stints/s1/handoff-answer", {}],
   ["reply to stint", "/api/stints/s1/replies", { id: "reply", text: "Hello" }],
+  ["retry ticket merge", "/api/stints/s1/ticket-merge/retry", { resolutionId: "attempt" }],
+  ["verify ticket merge", "/api/stints/s1/ticket-merge/verify", {}],
   ["retry recovery", "/api/stints/s1/recovery/retry", {}],
   [
     "change stint settings",

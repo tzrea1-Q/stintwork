@@ -21,13 +21,28 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
-import { useProjectSnapshot } from "./useProjectSnapshot";
+import { readSnapshot, useProjectSnapshot } from "./useProjectSnapshot";
 import { Board } from "./Board";
 import { motionBoardSnapshot, moveMotionCard } from "../e2e/motion-board.fixture";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const snapshot = indexProject(createMemoryRepoFiles({ ".scratch/board/spec.md": "# Pipeline" }), {
   name: "Stintwork",
+});
+
+test("validates review round counts and fix-limit reason", () => {
+  const value = structuredClone(snapshot);
+  value.workItems[0].reviewRound = {
+    phase: "waiting",
+    automatic: true,
+    reason: "fix-limit",
+    findings: 2,
+    followUps: 1,
+    automaticFixes: 3,
+  };
+  expect(readSnapshot(value).workItems[0].reviewRound).toEqual(value.workItems[0].reviewRound);
+  value.workItems[0].reviewRound.automaticFixes = -1;
+  expect(() => readSnapshot(value)).toThrow();
 });
 
 test.each([
@@ -1266,4 +1281,76 @@ test("snapshot rejects malformed next-start status instead of rendering it", asy
   const damaged = structuredClone(snapshot) as ProjectSnapshot;
   damaged.workItems[0].nextStart = { state: "starting" } as never;
   expect(() => readSnapshot(damaged)).toThrow();
+});
+
+test("a peer update, reconnect and primary stint ending retain the other ticket requests", async () => {
+  const { ticketStintFixture } = await import("./ticket-stint-fixture");
+  const { snapshot: next, permission, question, plan, busy } = ticketStintFixture();
+  vi.mocked(fetch).mockImplementation(async () => response(next));
+  const { result } = renderHook(useProjectSnapshot);
+  await waitFor(() => expect(result.current.snapshot).toEqual(next));
+  act(() => TestSocket.instances[0].sendSnapshot(next));
+  const send = (stintId: string, entry: StintLogEntry) =>
+    act(() =>
+      TestSocket.instances.at(-1)?.onmessage?.({
+        data: JSON.stringify({
+          type: "stint",
+          stintId,
+          workItem: "recovery",
+          sequence: 20,
+          entry,
+        }),
+      }),
+    );
+  const at = "2026-10-26T10:20:00Z";
+  send(question.id, {
+    type: "event",
+    at,
+    event: { type: "message_delta", id: "more", text: "Second only" },
+  });
+  const updated = result.current.snapshot;
+  if (!updated) throw new Error("Missing project");
+  const item = updated.workItems[0];
+  expect(item.activeStint?.id).toEqual(busy.id);
+  expect(
+    item.additionalActiveStints?.find((entry) => entry.id === question.id)?.events.at(-1),
+  ).toMatchObject({ text: "Second only" });
+  expect(updated.attentionItems.map((entry) => entry.stintId).sort()).toEqual([
+    permission.id,
+    plan.id,
+  ]);
+  vi.mocked(fetch).mockImplementation(async () => response(updated));
+  vi.useFakeTimers();
+  act(() => TestSocket.instances[0].onclose?.());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  act(() => TestSocket.instances.at(-1)?.sendSnapshot(updated));
+  send(busy.id, { type: "ended", at, status: "stopped" });
+  expect(result.current.connection).toBe("live");
+  expect(result.current.snapshot?.workItems[0].activeStint?.id).toBe(plan.id);
+  expect(
+    result.current.snapshot?.workItems[0].additionalActiveStints?.map((entry) => entry.id),
+  ).toEqual([question.id, permission.id]);
+  expect(result.current.snapshot?.attentionItems).toEqual(updated.attentionItems);
+});
+
+test.each(["duplicate", "different work item"])(
+  "rejects a snapshot with a %s stint target",
+  async (kind) => {
+    const { ticketStintFixture } = await import("./ticket-stint-fixture");
+    const { snapshot: next, permission, busy } = ticketStintFixture();
+    const { result } = renderHook(useProjectSnapshot);
+    await waitFor(() => expect(result.current.snapshot).toEqual(snapshot));
+    if (kind === "duplicate") permission.id = busy.id;
+    else permission.workItem = "unrelated";
+    act(() => TestSocket.instances[0].sendSnapshot(next));
+    expect(result.current.connection).toBe("reconnecting");
+    expect(result.current.snapshot).toEqual(snapshot);
+  },
+);
+
+test("snapshot accepts a recovered ticket tracker", async () => {
+  const { readSnapshot } = await import("./useProjectSnapshot");
+  const recovered = structuredClone(snapshot) as ProjectSnapshot;
+  recovered.workItems[0].sequence = { state: "paused", reason: "tracker-recovered" };
+  expect(readSnapshot(recovered).workItems[0].sequence).toEqual(recovered.workItems[0].sequence);
 });

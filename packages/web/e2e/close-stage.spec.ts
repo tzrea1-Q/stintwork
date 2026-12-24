@@ -47,6 +47,11 @@ for (const language of ["en", "zh-CN"] as const) {
           summarizeStint({
             ...active,
             id: `ticket-${ticket}`,
+            worktree: {
+              branch: `stintwork-tickets/fixture/0${ticket}-result`,
+              path: "/worktrees/ticket",
+            },
+            ticketMerge: { state: "verified", before: "b".repeat(40), commit: "c".repeat(40) },
             stage: "implement",
             ticket,
             status: "finished",
@@ -64,6 +69,29 @@ for (const language of ["en", "zh-CN"] as const) {
             },
           }),
         );
+        const resolverId = "resolver-abcdef12-3456-7890-abcd-ef1234567890";
+        item.stints.unshift({
+          ...item.stints[1],
+          id: resolverId,
+          ticketMerge: undefined,
+          worktree: active.worktree,
+          cause: {
+            stage: "implement",
+            commit: "b".repeat(40),
+            ticketResolution: { stintId: "ticket-2", tip: "a".repeat(40) },
+          },
+          status: "failed",
+          checkpointCommit: null,
+          startedAt: "2026-10-04T00:00:00Z",
+          endedAt: "2026-10-04T01:00:00Z",
+          handoff: {
+            stint: resolverId,
+            agent: active.agent,
+            stoppedAt: "Resolution paused",
+            unresolved: "Which version?",
+            nextStep: "Review the combined result",
+          },
+        });
         snapshot.attentionItems = [];
         const longChange = `Final ${"long change ".repeat(80)}`;
         const proposals = [1, 2].map((ticket) => ({
@@ -88,7 +116,12 @@ for (const language of ["en", "zh-CN"] as const) {
           stintId: `ticket-${ticket}`,
           unresolved: `Question ${ticket}`,
         }));
+        unresolvedItems.push({ stintId: resolverId, unresolved: "Which version?" });
         let posted: unknown;
+        await page.route("**/api/stints/*", (route) => {
+          const stint = item.stints.find((entry) => route.request().url().endsWith(`/${entry.id}`));
+          return route.fulfill({ json: { stint: { ...active, ...stint, events: [] } } });
+        });
         await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
         await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));
         await page.route("**/api/work-items/*/close-stage", (route) => {
@@ -115,7 +148,13 @@ for (const language of ["en", "zh-CN"] as const) {
           name: t.conversation.closeStage.implementationReady,
         });
         await expect(ready).toBeVisible();
-        await ready.click();
+        await expect(
+          page.getByText(t.conversation.nextStart.cause(t.workflows.feature.stages.implement), {
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        await ready.focus();
+        await page.keyboard.press("Enter");
         const card = area.getByRole("region", {
           name: t.conversation.closeStage.title(t.workflows.feature.stages.review),
         });
@@ -128,6 +167,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const stint = card.getByRole("button", {
           name: new RegExp(t.conversation.closeStage.ticketLabel("02")),
         });
+        await expect(stint).toContainText(t.conversation.closeStage.stintLabel("ticket-2"));
         await expect(stint).toHaveAttribute("aria-expanded", "false");
         await stint.click();
         await expect(stint).toHaveAttribute("aria-expanded", "true");
@@ -136,6 +176,10 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(await nestedDiff.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
         await expect(card.getByText("Question 1")).toBeVisible();
         await expect(card.getByText("Question 2")).toBeVisible();
+        const resolver = card.getByText(new RegExp(resolverId));
+        await expect(resolver).toContainText(t.conversation.sequence.resolving);
+        await resolver.scrollIntoViewIfNeeded();
+        await expect(resolver).toBeInViewport();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("ticket-stints-approval.png") });
         await card.getByRole("button", { name: t.conversation.closeStage.confirmApprove }).click();

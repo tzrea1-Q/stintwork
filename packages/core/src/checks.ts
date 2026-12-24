@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CheckCommand } from "./project-config.js";
 
-export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled";
+export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled" | "not-run";
 export type CheckResult = CheckCommand & {
   executionId?: string;
   outputLength?: number;
   status: CheckStatus;
+  notRun?: "worktree-changed" | "command-missing";
+  missingCommand?: string;
   commit: string;
   durationMs: number;
   outputExcerpt: string;
@@ -27,6 +29,19 @@ export type WorkItemChecks = {
   checks: CheckResult[];
   checkExecution: CheckExecution | null;
 };
+
+export function failureLine(result: CheckResult): string | undefined {
+  const lines = (result.outputExcerpt ?? "")
+    // ANSI escape sequences are control characters by definition.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal styling
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^Command exited with status\b/.test(line));
+  return (
+    lines.find((line) => /^(?:FAIL\b|✗|×|●|not ok\b)|Error:|error TS/.test(line)) ?? lines.at(-1)
+  )?.slice(0, 200);
+}
 
 export function isCheckExecution(value: unknown): value is CheckExecution {
   if (!value || typeof value !== "object") return false;
@@ -50,7 +65,13 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
         result &&
         typeof result.name === "string" &&
         typeof result.command === "string" &&
-        ["pending", "running", "passed", "failed", "cancelled"].includes(result.status) &&
+        ["pending", "running", "passed", "failed", "cancelled", "not-run"].includes(
+          result.status,
+        ) &&
+        (result.notRun === undefined ||
+          result.notRun === "worktree-changed" ||
+          result.notRun === "command-missing") &&
+        (result.missingCommand === undefined || typeof result.missingCommand === "string") &&
         result.commit === execution.commit &&
         (result.executionId === undefined || result.executionId === execution.id) &&
         (result.outputLength === undefined ||

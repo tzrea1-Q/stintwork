@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 export {
+  prepareTicketResolution,
+  ticketMergeIndex,
   readConflictMerge,
   readConflictMergeSync,
   beginConflictMerge,
@@ -122,3 +124,14 @@ async function ensureWorktreeLocked(
   return { path, branch };
 }
 export { cleanupMergedWorkItem, updateMainAfterPullRequest } from "./local-merge.js";
+export {
+  assertBranch,
+  assertTicketOwner,
+  createTicketWorktree,
+  cleanupMergedTicket,
+  ticketBase,
+  mergeTicket,
+  TicketMergeError,
+  verifyTicketMerge,
+  ticketWorktree,
+} from "./ticket-worktree.js";

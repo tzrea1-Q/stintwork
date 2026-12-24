@@ -111,6 +111,7 @@ export function addMarkShippedRoute(
               item.workflow,
             ),
           `Record outside merge of ${slug}`,
+          true,
         );
         return merged;
       });

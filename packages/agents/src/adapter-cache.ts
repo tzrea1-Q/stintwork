@@ -69,6 +69,7 @@ export type AgentPreparationOptions = {
   stallTimeoutMs?: number;
   onProgress?: (event: AgentPreparationEvent) => void;
   beforePrepare?: (event: AgentPreparationEvent, signal: AbortSignal) => Promise<void>;
+  beforeUseCached?: (event: AgentPreparationEvent, signal: AbortSignal) => Promise<void>;
   onConfigOptions?: (options: unknown[]) => void;
   onModelOptionsProbe?: (model: string, options: unknown[]) => void;
 };
@@ -859,6 +860,22 @@ export async function prepareAgent(
         throw new Error(
           "Selected executable identity/version changed or does not match its pinned profile. Retry preparation.",
         );
+      if (!staging) {
+        await options.beforeUseCached?.(
+          {
+            agent,
+            source,
+            reason,
+            phase: "selected",
+            adapterVersion: adapterPins[agent].version,
+            cacheKey,
+            lockDigest: profile.lockDigest,
+            executable,
+          },
+          signal,
+        );
+        signal.throwIfAborted();
+      }
       await smokeAdapter(
         verified.adapterEntry,
         preparedAgentEnvironment({ agent, executable }, env),

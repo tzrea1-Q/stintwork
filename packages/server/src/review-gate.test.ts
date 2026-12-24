@@ -119,7 +119,22 @@ async function fixture(
     handoffTimeoutMs: 3000,
     launchAgent: (options: AgentStintOptions) => {
       const isReview = options.prompt.includes("/code-review");
-      const reply = isReview ? (replies[reviewCount++] ?? "No findings") : "No findings";
+      let reply = isReview ? (replies[reviewCount++] ?? "No findings") : "No findings";
+      const reReviewPrompt = options.afterTurnRequests?.find(
+        (request) => request.resultField === "reReviewFindings",
+      )?.prompt;
+      if (
+        (reply === "No findings" || reply === "NOT FIXED" || reply.startsWith("## Finding")) &&
+        reReviewPrompt
+      ) {
+        const notFixed = reply === "NOT FIXED";
+        if (notFixed) reply = "No findings";
+        const ids =
+          /For each of these finding IDs, report exactly one earlier finding: ([^\n]+)/
+            .exec(reReviewPrompt)?.[1]
+            .split(", ") ?? [];
+        reply = `${ids.map((id) => `## Earlier finding\nFinding: ${id}\nStatus: ${notFixed ? "not fixed" : "fixed"}\nNote: ${notFixed ? "Still broken." : "Fixed."}`).join("\n\n")}\n\n${reply}`;
+      }
       return createFakeAgentLauncher(
         isReview
           ? reviewCount === 1 || (allReviewWork && reviewCount === 2)
@@ -376,8 +391,217 @@ test("an automatic fix runs checks and one re-review before waiting at the gate"
     expect.objectContaining({ status: "passed", commit: fix?.checkpointCommit }),
   );
   expect(rereview?.findings).toMatchObject({ commit: fix?.checkpointCommit, findings: [] });
+  const brief = (await (await project.app.request(`/api/stints/${rereview?.id}`)).json()).stint
+    .brief.prompt;
+  const firstReport = snapshot.stints.find(
+    (entry) => entry.id === fix?.cause?.automaticFix?.reviewStintId,
+  );
+  expect(brief).toContain(`${firstReport?.findings?.commit}..${rereview?.findings?.commit}`);
+  expect(brief).toContain("context only");
+  expect(brief).toContain("src/example.ts:1");
+  expect(brief).toContain("major");
+  expect(brief).toContain("## Re-review");
+  expect(brief).toContain("Missing limit");
+  expect(brief).toContain("## Already decided");
+  expect(brief).toContain("## Earlier finding");
   expect(snapshot.reviewRound).toMatchObject({ phase: "waiting", automatic: true, findings: 0 });
 });
+
+test.each([false, true])(
+  "a new major starts another automatic fix and a new nit waits as a follow-up (failed checks: %s)",
+  async (failed) => {
+    const nit = findingReply
+      .replace("Severity: major", "Severity: nit")
+      .replace("Missing limit", "Nit");
+    const major = findingReply.replace("Missing limit", "New major");
+    const { project, root, restart } = await fixture([`${findingReply}\n\n${nit}`, major, nit]);
+    const response = await post(project, "/api/stints", {
+      workItem: "first",
+      conversational: true,
+    });
+    expect(response.status).toBe(201);
+    await expect
+      .poll(
+        async () => {
+          const snapshot = await item(project);
+          return snapshot.stints.filter(
+            (entry) => entry.kind !== "fix" && entry.status === "finished",
+          ).length;
+        },
+        { timeout: 30000 },
+      )
+      .toBe(3);
+    const snapshot = await item(project);
+    const fixes = snapshot.stints
+      .filter((entry) => entry.kind === "fix")
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    expect(fixes).toHaveLength(2);
+    expect(fixes[0].findingIds).toHaveLength(2);
+    expect(fixes[1].findingIds).toHaveLength(1);
+    expect(snapshot.reviewRound).toMatchObject({
+      phase: "waiting",
+      findings: 0,
+      followUps: 1,
+      automaticFixes: 2,
+    });
+    expect(gateReadiness(snapshot).conditions).toContainEqual(
+      expect.objectContaining({ id: "findings", ready: true }),
+    );
+    if (failed) {
+      await write(
+        root,
+        ".stintwork/config",
+        "checks:\n  - name: Test\n    command: node -e 'process.exit(1)'\n",
+      );
+      expect((await post(project, `${endpoint}/checks`)).status).toBe(202);
+      await expect.poll(async () => (await item(project)).checks?.[0]?.status).toBe("failed");
+      await expect.poll(async () => (await item(project)).checkExecution).toBeNull();
+    }
+    const approved = await post(
+      project,
+      `${endpoint}/gates/review/approve`,
+      failed ? { failedChecksReason: "known failure" } : {},
+    );
+    expect(approved.status, await approved.text()).toBe(200);
+    if (failed) {
+      const worktree = join(dirname(root), "project-worktrees", "first");
+      const message = git(worktree, "log", "-1", "--format=%B");
+      expect(message).toContain("Failed checks:");
+      expect(message).toContain('Reason: "known failure"');
+      expect(git(worktree, "show", "--format=", "--name-only", "HEAD")).toContain(
+        ".scratch/first/review.yaml",
+      );
+      expect(git(worktree, "show", "--format=", "--name-only", "HEAD")).toContain(
+        ".scratch/first/workflow.yaml",
+      );
+    }
+    expect((await item(project)).reviewDecisions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "finding",
+          status: "follow-up",
+          by: "Stintwork",
+          reason: "",
+        }),
+      ]),
+    );
+    const afterRestart = await item(await restart());
+    expect(core.remainingReview(afterRestart).findings).toEqual([]);
+    expect(core.remainingReview(afterRestart).followUps).toEqual([]);
+  },
+);
+
+test("an earlier unresolved finding and its re-review note reach the next fix brief", async () => {
+  const { project } = await fixture([findingReply, "NOT FIXED", "No findings"]);
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).stints.filter((entry) => entry.kind === "fix").length, {
+      timeout: 30000,
+    })
+    .toBe(2);
+  const snapshot = await item(project);
+  const fixes = snapshot.stints
+    .filter((entry) => entry.kind === "fix")
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  expect(fixes[1].findingIds).toEqual(fixes[0].findingIds);
+  const second = (await (await project.app.request(`/api/stints/${fixes[1].id}`)).json()).stint;
+  expect(second.brief.prompt).toContain("Missing limit");
+  expect(second.brief.prompt).toContain("Re-review: Still broken.");
+});
+
+test("a developer starts an independent review with its own automatic fix", async () => {
+  const { project } = await fixture([findingReply, "No findings", findingReply, "No findings"]);
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).reviewRound?.phase, { timeout: 30000 })
+    .toBe("waiting");
+  const start = await post(project, "/api/stints", { workItem: "first", conversational: true });
+  expect(start.status).toBe(201);
+  const review = (await start.json()).stint;
+  await expect
+    .poll(async () => (await item(project)).stints.filter((entry) => entry.kind === "fix").length, {
+      timeout: 30000,
+    })
+    .toBe(2);
+  const fix = (await item(project)).stints.find(
+    (entry) => entry.cause?.automaticFix?.reviewStintId === review.id,
+  );
+  expect(fix?.findingIds).toEqual([`${review.id}:1`]);
+});
+
+test("three automatic fixes stop the round at the fix limit", async () => {
+  const { project } = await fixture([
+    findingReply,
+    findingReply,
+    findingReply,
+    findingReply,
+    findingReply,
+    "No findings",
+  ]);
+  const response = await post(project, "/api/stints", { workItem: "first", conversational: true });
+  expect(response.status).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).reviewRound?.reason, { timeout: 30000 })
+    .toBe("fix-limit");
+  const snapshot = await item(project);
+  expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(3);
+  expect(snapshot.reviewRound).toMatchObject({ findings: 1, followUps: 0, automaticFixes: 3 });
+  const sentBack = await post(project, `${endpoint}/findings/send-back`);
+  expect(sentBack.status, await sentBack.text()).toBe(200);
+  await expect
+    .poll(
+      async () => {
+        const current = await item(project);
+        return current.stints.filter((entry) => entry.kind === "fix").length;
+      },
+      { timeout: 30000 },
+    )
+    .toBe(5);
+  await expect
+    .poll(async () => (await item(project)).reviewRound, { timeout: 30000 })
+    .toMatchObject({ phase: "waiting", findings: 0, automaticFixes: 1 });
+}, 90_000);
+
+test("close-stage records accepted findings and follow-ups together", async () => {
+  const nit = findingReply
+    .replace("Severity: major", "Severity: nit")
+    .replace("Missing limit", "Follow up");
+  const { project, restart } = await fixture([
+    findingReply,
+    findingReply,
+    findingReply,
+    `${findingReply}\n\n${nit}`,
+  ]);
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).reviewRound?.reason, { timeout: 30000 })
+    .toBe("fix-limit");
+  const standing = core.remainingReview(await item(project));
+  expect(standing.findings).toHaveLength(1);
+  expect(standing.followUps).toHaveLength(1);
+  const approved = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+    acceptRemaining: { findings: standing.findings.map(({ id }) => id), riskyPaths: [] },
+  });
+  expect(approved.status, await approved.text()).toBe(200);
+  const refreshed = await item(await restart());
+  expect(refreshed.reviewDecisions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: standing.findings[0].id, status: "accepted" }),
+      expect.objectContaining({ id: standing.followUps[0].id, status: "follow-up" }),
+    ]),
+  );
+  expect(core.remainingReview(refreshed).findings).toEqual([]);
+  expect(core.remainingReview(refreshed).followUps).toEqual([]);
+}, 60000);
 
 test("a same-commit rerun leaves the fix's check result and output intact after restart", async () => {
   const { project, root, restart } = await fixture();
@@ -645,6 +869,10 @@ test.each(["unresolved", "failed", "none"] as const)(
     if (scenario === "unresolved") {
       expect(snapshot.stints.filter((entry) => entry.kind !== "fix")).toHaveLength(1);
       expect(snapshot.checks ?? []).toHaveLength(0);
+      await expect.poll(async () => (await item(project)).activeStint).toBeFalsy();
+      await expect
+        .poll(async () => (await post(project, `${endpoint}/findings/send-back`)).status)
+        .toBe(200);
     } else if (scenario === "failed") {
       expect(snapshot.checks).toContainEqual(expect.objectContaining({ status: "failed" }));
       expect(gateReadiness(snapshot).conditions).toContainEqual(
@@ -655,7 +883,8 @@ test.each(["unresolved", "failed", "none"] as const)(
 );
 
 test("developer send-back after re-review runs checks and another re-review", async () => {
-  const { project } = await fixture([findingReply, findingReply, "No findings"]);
+  const followUp = findingReply.replace("Severity: major", "Severity: nit");
+  const { project } = await fixture([findingReply, followUp, "No findings"]);
   expect(
     (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
   ).toBe(201);
@@ -681,6 +910,21 @@ test("developer send-back after re-review runs checks and another re-review", as
     .toBe(3);
   const snapshot = await item(project);
   expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(2);
+  const rereview = latestReviewStint(snapshot.stints, "review");
+  const brief = (await (await project.app.request(`/api/stints/${rereview?.id}`)).json()).stint
+    .brief.prompt;
+  const fix = snapshot.stints.find((entry) => entry.id === rereview?.cause?.reReview?.fixStintId);
+  const prior = snapshot.stints
+    .slice(snapshot.stints.findIndex((entry) => entry.id === fix?.id) + 1)
+    .find((entry) => entry.findings?.findings);
+  expect(brief).toContain(`${prior?.findings?.commit}..${rereview?.findings?.commit}`);
+  expect(brief).toContain("context only");
+  expect(brief).toContain("Missing limit");
+  expect(brief).toContain("nit");
+  expect(brief).toContain("src/example.ts:1");
+  expect(brief).toContain("## Already decided");
+  expect(brief).toContain("## Re-review");
+  expect(brief).toContain("## Earlier finding");
   expect(snapshot.checks).toContainEqual(expect.objectContaining({ status: "passed" }));
   expect(snapshot.reviewRound).toMatchObject({ phase: "waiting", findings: 0 });
 });
@@ -817,7 +1061,7 @@ test("a moved fix checkpoint stops re-review, refuses retry and allows a manual 
     [],
     "codex",
     handoff,
-    "checks:\n  - name: Move\n    command: git commit --allow-empty -m moved\n",
+    "checks:\n  - name: Move\n    command: echo moved > source-change.txt && git add source-change.txt && git commit -m moved\n",
   );
   expect(
     (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
@@ -863,6 +1107,92 @@ test("a moved fix checkpoint stops re-review, refuses retry and allows a manual 
   });
 });
 
+test.each([false, true])(
+  "review-current checks the current commit (restart: %s)",
+  async (restartDuringChecks) => {
+    const { project, root, restart } = await fixture(
+      [findingReply, "No findings"],
+      [],
+      false,
+      false,
+      [],
+      [],
+      "codex",
+      handoff,
+      "checks:\n  - name: Move\n    command: echo moved > source-change.txt && git add source-change.txt && git commit -m moved\n",
+    );
+    expect(
+      (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+    ).toBe(201);
+    await expect
+      .poll(
+        async () =>
+          (await (await project.app.request(`${endpoint}/next-start`)).json())?.lastFailure?.code,
+        { timeout: 20000 },
+      )
+      .toBe("checkpoint-moved");
+    const intent = await (await project.app.request(`${endpoint}/next-start`)).json();
+    const fix = (
+      await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
+    ).stint;
+    await writeFile(join(fix.worktree.path, "dirty.txt"), "dirty");
+    expect((await post(project, `${endpoint}/review-current`)).status).toBe(409);
+    await rm(join(fix.worktree.path, "dirty.txt"));
+    await writeFile(
+      join(root, ".stintwork/config"),
+      "checks:\n  - name: Test\n    command: node -e 'setTimeout(() => {}, 2000)'\n",
+    );
+    const head = git(fix.worktree.path, "rev-parse", "HEAD").trim();
+    const responses = await Promise.all([
+      post(project, `${endpoint}/review-current`),
+      post(project, `${endpoint}/review-current`),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+    await expect
+      .poll(async () => (await item(project)).checkExecution?.results[0]?.status, {
+        timeout: 10000,
+      })
+      .toBe("running");
+    const server = restartDuringChecks ? await restart() : project;
+    await expect
+      .poll(
+        async () =>
+          (await item(server)).stints.filter(
+            (entry) => entry.kind !== "fix" && entry.status === "finished",
+          ).length,
+        { timeout: 20000 },
+      )
+      .toBe(2);
+    const current = await (await server.app.request(`${endpoint}/next-start`)).json();
+    expect((await item(server)).reviewChecks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ commit: head, fixStintId: fix.id })]),
+    );
+    expect(current.cause).toMatchObject({
+      commit: head,
+      reReview: { fixStintId: fix.id, movedFrom: fix.checkpointCommit },
+    });
+    const history = (await item(server)).stints;
+    const initial = history.find((entry) => entry.id === fix.cause.automaticFix.reviewStintId);
+    const rereview = history.find(
+      (entry) => entry.cause?.reReview?.movedFrom === fix.checkpointCommit,
+    );
+    const prompt = (await (await server.app.request(`/api/stints/${rereview?.id}`)).json()).stint
+      .brief.prompt;
+    expect(prompt).toContain(`${initial?.findings?.commit}..${head}`);
+    expect(prompt).toContain("## Re-review");
+  },
+);
+
+test("review-current refuses a running stint", async () => {
+  const { project } = await fixture([findingReply], [{ type: "hang" }]);
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  const result = await post(project, `${endpoint}/review-current`);
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ code: "work-item-busy" });
+});
+
 test("restart marks a pending re-review failed if its checkpoint moved while the server was stopped", async () => {
   const { project, restart, root } = await fixture([findingReply, "No findings"]);
   expect(
@@ -883,7 +1213,9 @@ test("restart marks a pending re-review failed if its checkpoint moved while the
     await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
   ).stint;
   await project.stop();
-  git(fix.worktree.path, "commit", "--allow-empty", "-m", "Move after shutdown");
+  await writeFile(join(fix.worktree.path, "source-change.txt"), "moved");
+  git(fix.worktree.path, "add", "source-change.txt");
+  git(fix.worktree.path, "commit", "-m", "Move after shutdown");
   await rm(checksPath);
   const server = await restart();
   await expect
@@ -919,7 +1251,9 @@ test("retrying a blocked re-review after its checkpoint moves records the termin
     await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
   ).stint;
   await project.stop();
-  git(fix.worktree.path, "commit", "--allow-empty", "-m", "Move after shutdown");
+  await writeFile(join(fix.worktree.path, "source-change.txt"), "moved");
+  git(fix.worktree.path, "add", "source-change.txt");
+  git(fix.worktree.path, "commit", "-m", "Move after shutdown");
   await rm(checksPath);
   writeStartIntent(root, { ...intent, state: "blocked", lastFailure: { code: "login-required" } });
   const server = await restart();
@@ -1009,9 +1343,9 @@ test("restart after an automatic fix starts does not start another", async () =>
   expect((await item(server)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
 });
 
-test("findings in a Review after a fix do not start a second automatic fix", async () => {
+test("findings in a Review after a fix start a second automatic fix", async () => {
   const { project } = await fixture([findingReply, findingReply]);
-  await stint(project);
+  const initial = await stint(project);
   await expect
     .poll(
       async () =>
@@ -1023,13 +1357,22 @@ test("findings in a Review after a fix do not start a second automatic fix", asy
       },
     )
     .toBe(2);
-  const intent = await (await project.app.request(`${endpoint}/next-start`)).json();
-  const rereview = latestReviewStint((await item(project)).stints, "review");
-  expect(rereview?.findings?.findings).toHaveLength(1);
-  expect((await item(project)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
-  expect(intent.cause.reReview.fixStintId).toBe(
-    (await item(project)).stints.find((entry) => entry.kind === "fix")?.id,
+  await expect
+    .poll(async () => (await item(project)).stints.filter((entry) => entry.kind === "fix").length, {
+      timeout: 10000,
+    })
+    .toBe(2);
+  const stints = (await item(project)).stints;
+  const firstFix = stints.find(
+    (entry) => entry.kind === "fix" && entry.cause?.automaticFix?.reviewStintId === initial.id,
   );
+  const rereview = stints.find((entry) => entry.cause?.reReview?.fixStintId === firstFix?.id);
+  expect(rereview?.findings?.findings).toHaveLength(1);
+  expect(
+    stints.find(
+      (entry) => entry.kind === "fix" && entry.cause?.automaticFix?.reviewStintId === rereview?.id,
+    ),
+  ).toBeDefined();
 });
 
 test("the first Review after re-entering Review can start an automatic fix", async () => {
@@ -1152,7 +1495,7 @@ test("a conversational Review with no findings finishes unattended at the gate",
 });
 
 test("a conversational Review collects its findings as the latest report", async () => {
-  const { project } = await fixture(["No findings", findingReply]);
+  const { project } = await fixture(["No findings", findingReply], [], true);
   await stint(project);
   const response = await post(project, "/api/stints", { workItem: "first", conversational: true });
   expect(response.status).toBe(201);
@@ -1419,7 +1762,7 @@ test("historical sent-back records do not authorize a start across restart; the 
 });
 
 test("an old finding decision does not decide a finding in a new Review report", async () => {
-  const { project } = await fixture(["No findings", findingReply, findingReply]);
+  const { project } = await fixture(["No findings", findingReply, findingReply], [], true);
   await stint(project);
   const first = await stint(project);
   const firstId = first.findings?.findings?.[0].id;
@@ -1512,7 +1855,6 @@ test.each(["queued", "stop"] as const)(
     ]);
     await stint(project);
     await stint(project);
-    expect((await post(project, `${endpoint}/findings/send-back`)).status).toBe(200);
     await expect
       .poll(async () => (await (await project.app.request(`${endpoint}/next-start`)).json())?.state)
       .toBe("started");
@@ -1560,7 +1902,6 @@ test.each(["permission", "question"] as const)(
     const { project } = await fixture(["No findings", findingReply], [], false, false, [step]);
     await stint(project);
     await stint(project);
-    expect((await post(project, `${endpoint}/findings/send-back`)).status).toBe(200);
     await expect
       .poll(async () => (await (await project.app.request(`${endpoint}/next-start`)).json())?.state)
       .toBe("started");
@@ -1704,7 +2045,7 @@ test.each(["reason", "findings", "stale", "accepted", "close-stage", "bulk"] as 
 );
 
 test("close-stage exposes Review evidence and approves only after findings and checks are settled", async () => {
-  const { project } = await fixture(["No findings", findingReply]);
+  const { project } = await fixture(["No findings", findingReply], [], true);
   await stint(project);
   const review = await stint(project);
   const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
@@ -1739,7 +2080,7 @@ test("close-stage exposes Review evidence and approves only after findings and c
 
 test("close-stage accepts the remaining findings together and keeps evidence fresh", async () => {
   const second = findingReply.replace("Missing limit", "Another limit");
-  const setup = await fixture(["No findings", `${findingReply}\n\n${second}`]);
+  const setup = await fixture(["No findings", `${findingReply}\n\n${second}`], [], true);
   let project = setup.project;
   await stint(project);
   const review = await stint(project);
@@ -2119,10 +2460,13 @@ test("server refuses missing evidence, keeps decisions and gate-agent commits fr
 }, 30_000); // Long multi-step scenario; slow under heavy machine load.
 
 test("sent-back findings are not decided evidence; a new Review after a fix replaces their history", async () => {
-  const { project } = await fixture(["No findings", findingReply, findingReply]);
+  const followUp = findingReply.replace("Severity: major", "Severity: nit");
+  const { project } = await fixture(["No findings", findingReply, followUp, followUp]);
   await stint(project);
   await stint(project);
-  await checks(project);
+  await expect
+    .poll(async () => (await item(project)).reviewRound, { timeout: 20000 })
+    .toMatchObject({ phase: "waiting", followUps: 1 });
   const sentBack = await post(project, `${endpoint}/findings/send-back`);
   expect(sentBack.status).toBe(200);
   expect((await item(project)).stage).toBe("review");
@@ -2134,15 +2478,13 @@ test("sent-back findings are not decided evidence; a new Review after a fix repl
         ).length,
       { timeout: 20000 },
     )
-    .toBe(3);
+    .toBe(4);
   const fix = (await item(project)).stints.find((entry) => entry.kind === "fix");
   expect(fix).toMatchObject({ kind: "fix", stage: "review", status: "finished" });
   expect(fix?.findings).toBeUndefined();
   const previous = await item(project);
   expect(previous.reviewDecisions?.[0].status).toBe("sent-back");
-  expect((await refused(project)).conditions).toContainEqual(
-    expect.objectContaining({ id: "findings", ready: false }),
-  );
+  expect(core.remainingReview(previous).followUps).toHaveLength(1);
   const rereview = latestReviewStint((await item(project)).stints, "review");
   expect(
     (
@@ -2229,4 +2571,44 @@ test("invalid review bookkeeping fails closed instead of losing decisions or pro
   await checks(project);
   await write(review.worktree.path, ".scratch/first/review.yaml", "decisions: [");
   expect((await refused(project)).reason).toContain("Cannot read Review evidence");
+});
+
+test("a memory decision during fix checks keeps re-review moving", async () => {
+  const { project } = await fixture(
+    [findingReply, "No findings"],
+    [{ type: "write", path: "GLOSSARY.md", content: "A proposed change\n" }],
+    false,
+    false,
+    [],
+    [],
+    "codex",
+    handoff,
+    "checks:\n  - name: Slow\n    command: node -e 'setTimeout(() => {}, 2500)'\n",
+  );
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).checkExecution?.results[0]?.status, { timeout: 20000 })
+    .toBe("running");
+  const proposal = (await item(project)).memoryProposals?.[0];
+  expect(proposal).toBeDefined();
+  expect(
+    (
+      await post(project, `${endpoint}/memory-proposals/decision`, {
+        id: proposal?.id,
+        status: "accepted",
+      })
+    ).status,
+  ).toBe(200);
+  await expect
+    .poll(
+      async () =>
+        (await item(project)).stints.filter(
+          (entry) => entry.kind !== "fix" && entry.status === "finished",
+        ).length,
+      { timeout: 20000 },
+    )
+    .toBe(2);
+  expect((await item(project)).checks?.[0].status).toBe("passed");
 });

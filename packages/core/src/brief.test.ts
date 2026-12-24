@@ -5,6 +5,7 @@ import {
   briefAvailability,
   builtInWorkflows,
   compileBrief,
+  reReviewBriefSection,
   createMemoryRepoFiles,
   indexProject,
   stageAgent,
@@ -317,7 +318,7 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n\nChanged since the last handoff:\n- none\nWhere the handoff and the files disagree, the files win." +
       "\n\nWorking instructions:" +
       "\n- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff." +
-      "\n- Work in the work item worktree on its branch, stintwork/first-stint." +
+      "\n- Stintwork will assign the ticket branch and working directory at start." +
       `\n- Finish this ticket only: ${ticketPath}.` +
       "\n- Run the checks that cover your change (tests for changed modules, plus typecheck and lint when fast), and record what you ran. Stintwork runs the configured checks before re-review and at the Review gate; do not run the full test suite unless the ticket asks for it." +
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +
@@ -606,4 +607,25 @@ test("local spec and tickets briefs replace skill confirmation", () => {
   expect(compileBrief(input()).prompt).not.toContain(
     "This approval gate replaces any confirmation in the skill",
   );
+});
+
+test("re-review identifies the fix, its findings and prior decisions", () => {
+  const section = reReviewBriefSection(
+    "base..head",
+    [{ id: "r:1", severity: "major", title: "Missing limit", path: "src/a.ts", line: 4 }],
+    [
+      "- Accepted risk: Known tradeoff",
+      "- Resolved defect: Fixed separately",
+      "- Polish: Follow-up after re-review",
+    ],
+  );
+  expect(section).toContain("base..head) is context only");
+  expect(section).toContain("r:1 | major | Missing limit | src/a.ts:4");
+  expect(section).toContain("whether it is fixed");
+  expect(section).toContain("if the fix introduced it");
+  expect(section).toContain("loses data, crashes or blocks the workflow in ordinary use");
+  expect(section).toContain("Do not report these again");
+  expect(section).toContain("Accepted risk: Known tradeoff");
+  expect(section).toContain("Resolved defect: Fixed separately");
+  expect(section).toContain("Polish: Follow-up after re-review");
 });

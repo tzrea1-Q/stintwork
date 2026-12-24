@@ -600,6 +600,46 @@ export const en = {
     },
     findings: {
       sendBack: (title: string) => `Send back ${title}`,
+      fixOnly: (title: string) => `Fix only this one: ${title}`,
+      fixOnlyLabel: "Fix only this one",
+      sendAll: (count: number, agent: string) => `Send all ${count} back to ${agent}`,
+      sendSelected: (count: number, agent: string) => `Send ${count} back to ${agent}`,
+      selectedCount: (selected: number, total: number) => `Selected ${selected} / ${total}`,
+      limitCount: (count: number) =>
+        `Three fixes in a row left ${count} ${count === 1 ? "finding" : "findings"}. Fix ${count === 1 ? "it" : "them"} once more, or accept ${count === 1 ? "it" : "them"}.`,
+      sendRecommendation: (agent: string, count: number) =>
+        `Send ${count === 1 ? "it" : "them"} back to ${agent}.`,
+      selectAll: "Select all",
+      selectNone: "Select none",
+      acceptSelected: "Accept selected…",
+      acceptCount: (count: number) => `Accept ${count} ${count === 1 ? "finding" : "findings"}`,
+      approvalWarning: (findings: number, risks: number) =>
+        `Approving everything accepts ${[findings ? `these ${findings} open ${findings === 1 ? "finding" : "findings"}` : "", risks ? `${risks} risky ${risks === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" and ")}.`,
+      noteForCodex: "Note for Codex",
+      addNote: "Add a note",
+      selectReason: "Select at least one finding to send back.",
+      findingDetails: (title: string) => `Show details for ${title}`,
+      followUps: (count: number) => `Follow-ups · ${count}`,
+      followUpsDescription:
+        "Smaller findings that first appeared after a fix. They are recorded with the approval and do not hold it up.",
+      earlier: (fixed: number, notFixed: number) =>
+        `Earlier findings · ${[fixed ? `${fixed} fixed` : "", notFixed ? `${notFixed} not fixed` : ""].filter(Boolean).join(", ")}`,
+      fixed: "Fixed",
+      notFixed: "Not fixed",
+      fixOpen: (fixed: number, open: number) =>
+        `The fix resolved ${fixed} ${fixed === 1 ? "finding" : "findings"}, and ${open} ${open === 1 ? "is" : "are"} open after the re-review.`,
+      reviewFound: (count: number) =>
+        `The review found ${count} ${count === 1 ? "problem" : "problems"}.`,
+      fixResult: (fixed: number, total: number, added: number) =>
+        `The fix resolved ${fixed} of ${total} ${total === 1 ? "finding" : "findings"}. The re-review found ${added} new ${added === 1 ? "one" : "ones"}.`,
+      fixLimit:
+        "3 automatic fixes were made in a row. These findings remain, so the decision is yours.",
+      recommendFix: "Fix the findings.",
+      recommendReview: "Review the current commit.",
+      recommendChecks: "Run the checks again.",
+      recommendApprove: "Nothing is open. You can approve and move to Ship.",
+      runAgain: "Run the checks again",
+      runChecks: "Run checks",
       resolve: "Resolve",
       accept: "Accept with reason",
       reopen: "Reopen",
@@ -638,6 +678,7 @@ export const en = {
         resolved: "resolved",
         accepted: "accepted",
         "sent-back": "sent-back",
+        "follow-up": "follow-up",
         rejected: "rejected",
       },
     },
@@ -663,6 +704,18 @@ export const en = {
       notConfigured: "No checks configured.",
       noEvidence: "No check evidence yet.",
       latest: "Latest checks",
+      line: "Checks",
+      linePassed: (passed: number, total: number) => `${passed} of ${total} passed`,
+      lineCancelled: (count: number) => `${count} cancelled`,
+      lineNotRun: (count: number) => `${count} not run`,
+      checkStartFailed: "Could not start this check. See its output for the reason.",
+      commandMissing: (command: string) =>
+        `Could not run: ${command} was not found. Install it, then run the checks again.`,
+      notRunReason: "The code changed while the checks were running.",
+      lineFailed: (count: number) => `${count} failed`,
+      lineRunning: (done: number, total: number, name: string) =>
+        `${done} of ${total}${name ? ` · running ${name}` : ""}`,
+      lineOutdated: "outdated",
       whenShipped: "Checks when shipped",
       stale: "Stale",
       current: "Current",
@@ -683,6 +736,7 @@ export const en = {
       fullOutput: (name: string) => `Full output: ${name}`,
       output: (name: string) => `Output: ${name}`,
       statuses: {
+        "not-run": "not run",
         notRun: "Not yet run",
         pending: "pending",
         running: "running",
@@ -871,6 +925,7 @@ export const en = {
   conversation: {
     next: "Next",
     event: {
+      retryConflict: "Resolving a conflict with work that has merged since:",
       started: "Started",
       settingUnavailable: "Setting unavailable",
       notice: "System notice",
@@ -902,21 +957,105 @@ export const en = {
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
+      paused: "Paused",
+      unresolvedEnd: "The stint ended without a resolved ticket.",
+      retryTicket: (number: string) => `Retry ticket ${number}`,
+      pausedCount: (count: number) => `Paused ${count}`,
+      progress: "Ticket progress",
+      active: "Active",
+      verified: "Verified",
+      keptWorktree: "Ticket worktree and branch kept",
+      keptBranch: "Ticket branch kept",
+      retention: {
+        ownership: "Stintwork could not confirm ownership of this worktree and branch.",
+        merge: "The verified merge could not be confirmed again before cleanup.",
+        moved: "The ticket branch has moved since the checkpoint.",
+        dirty: "The worktree has changes or files Git cannot reliably check.",
+        untracked: "The worktree contains untracked files.",
+        ignored: "The worktree contains ignored files.",
+        operation: "The worktree is locked or a Git operation is in progress.",
+        remove: "Git could not safely remove the worktree.",
+        branch: "The worktree was removed. Git could not safely delete the branch.",
+      },
+      pendingMerge: "Awaiting merge",
+      mergeStopped: "Merge blocked",
+      resolving: "Resolving merge",
+      resolution: {
+        waiting: "Waiting for a free place to resolve this merge.",
+        running: "An agent is resolving this merge in the work item worktree.",
+        failed: "The agent could not complete the merge. Its work has been kept.",
+        abandoned: "The resolution stint stopped. Its work has been kept.",
+        unverified: "The agent finished, but the merge could not be verified.",
+      },
+      retryResolution: "Retry with agent",
+      retryResolutionFailed: "Cannot retry this merge. Check the current attempt and merge state.",
+      mergeDetails: "Merge details",
+      manualLanding: "Merge the ticket commit into the work item branch, then verify the result.",
+      manualMerge:
+        "Resolve and commit the merge in the work item worktree. New starts and merges pause until verification passes. Stintwork checks automatically, or you can check now.",
+      verifyMerge: "Verify merge now",
+      verifyFailed: "Could not check this merge. Refresh the project and try again.",
+      stillPaused: "Checked. The merge is still blocked.",
+      mergeProblems: {
+        confirmation:
+          "The agent stopped after the merge landed. Inspect the result and verify it to continue.",
+        unfinished: "The merge is still open. Stage the resolved files and finish the merge.",
+        missingWorkItem:
+          "The original work item commit is missing from the work item branch. Merge that commit back in.",
+        missingTicket:
+          "The original ticket commit is missing from the work item branch. Merge that commit back in.",
+        dirty:
+          "The work item worktree has uncommitted changes. Save them and leave the worktree clean.",
+        unresolved: "Mark the ticket resolved in the work item worktree and commit the change.",
+        unavailable: "Cannot verify the work item branch. Check the worktree and its Git history.",
+      },
+      planWait: "Waiting for plan",
+      replyWait: "Waiting for reply",
+      permissionWait: "Waiting for permission",
+      outsideRound: "Outside round",
+      mergeTitle: "Verifying ticket merge",
+      awaitingMerge: (ticket: string) => `Ticket ${ticket} finished and is awaiting merge.`,
+      mergeBlocked: (ticket: string) =>
+        `The merge for ticket ${ticket} could not be verified. Dependent tickets are waiting.`,
+      retryConflict: (ticket: string, paths: string, path: string) =>
+        `Ticket ${ticket} still has conflicts in ${paths}. Retry, or resolve and commit in ${path}, then retry.`,
+      mergeConflict: (ticket: string) =>
+        `Merge conflict on ticket ${ticket}. Both branches have been kept.`,
+      ticketPaused: "Ticket paused",
+      unverified: "Merge not verified",
       pausedTitle: "Ticket sequence paused",
-      continueAll: (count: number) => `Continue ${count} tickets in order`,
+      eligible: "Eligible now",
+      chooseTicket: "Choose an eligible ticket",
+      changed: "Eligibility changed. Review the eligible tickets and choose again.",
+      authorized: "Authorized",
+      all: "All tickets",
+      remaining: "Unresolved tickets",
+      none: "None",
+      missing: "Missing blockers",
+      authorizeNext: "Choose a new scope to continue.",
+      continueAll: (count: number, github = false) =>
+        github && count > 1
+          ? `Continue ${count} tickets in order`
+          : `Continue all tickets (${count})`,
       continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
       continueTicket: (number: string) => `Continue ticket ${number}`,
       roundDone: (round: number) => `Round ${round} done`,
       ticketDone: (ticket: string) => `Ticket ${ticket} done`,
+      acceptTicket: (ticket: string) => `Accept and resolve ticket ${ticket}`,
+      acceptReply: (ticket: string) =>
+        `I accept the result. Please record my acceptance in ticket ${ticket}, resolve it, and finish with a handoff.`,
       waitingTitle: "Waiting for your reply",
       withFix: (reason: string) =>
         `${reason} Fix the tickets' status or dependencies, then resume.`,
       resume: "Resume",
-      waiting: (ticket: string) => `Ticket ${ticket} is waiting. Reply to continue this stint.`,
+      waiting: (ticket: string) =>
+        `Ticket ${ticket} is not resolved yet. Reply below to continue this stint.`,
       ended: (ticket: string) => `Ticket ${ticket} ended without approval.`,
       failed: (ticket: string) => `Ticket ${ticket} failed.`,
       startFailed: (ticket: string) => `Ticket ${ticket} could not start.`,
       unavailable: "Cannot read tickets.",
+      trackerRecovered:
+        "The ticket files could not be read, so the sequence stopped. They can be read again. Continue when you are ready.",
       blocked: (ticket: string, blockers: string) =>
         `Ticket ${ticket} is blocked by ticket ${blockers}.`,
       join: (first: string, second: string) => `${first} and ${second}`,
@@ -955,8 +1094,10 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
-      approveAll: (count: number, agent: string) =>
-        `Approve and implement ${count} tickets in order · ${agent}`,
+      approveAll: (count: number, agent: string, github = false) =>
+        github && count > 1
+          ? `Approve and implement ${count} tickets in order · ${agent}`
+          : `Approve and implement all tickets (${count}) · ${agent}`,
       approveRound: (numbers: string, agent: string) =>
         `Approve round · tickets ${numbers} · ${agent}`,
       scopeLabel: "Ticket scope",
@@ -964,6 +1105,10 @@ export const en = {
       scopeRound: (numbers: string) => `This round (${numbers})`,
       scopeTicket: (number: string) => `One ticket (${number})`,
       executionOrder: "Execution order",
+      included: "Included tickets",
+      parallelAll:
+        "Up to five tickets run at once. Others start as their blockers merge and places open.",
+      parallelRound: "Up to five tickets run at once. Only tickets eligible now are included.",
       startingFix: (count: number, agent: string) =>
         `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
       failedFix: (count: number, agent: string) =>
@@ -982,8 +1127,11 @@ export const en = {
       preparationFailed: "Agent preparation failed.",
       startFailed: "The stint could not be started.",
       stale: "The approval was reopened or the stage changed.",
-      checkpointMoved:
-        "The fix checkpoint changed. Start a new Review to review the current commit.",
+      checkpointMoved: "The code changed after the fix, so it has not been reviewed yet.",
+      reviewCurrent: "Review the current commit",
+      reviewingCurrent: "Starting review…",
+      reviewCurrentFailed:
+        "The review could not start. Wait for running work to end, then try again.",
       uncertain: "Stintwork cannot tell whether the previous attempt is still running.",
       retry: "Retry",
       retryActive: "The previous attempt may still be running. Try again when it has stopped.",
@@ -1016,11 +1164,16 @@ export const en = {
       viewSpec: "View full spec",
     },
     closeStage: {
+      nothingApproved: "Nothing was approved. Refresh and try again.",
       individualDecisions: "You can also decide them one by one in Review.",
       approveAll: (stage: string) => `Approve all and enter ${stage}`,
       acceptsRemaining: (findings: number, risks: number) =>
         `Accepts ${[findings ? `${findings} open ${findings === 1 ? "finding" : "findings"}` : "", risks ? `${risks} risky ${risks === 1 ? "path" : "paths"}` : ""].filter(Boolean).join(" and ")}`,
       reviewChanged: "Review changed. Check the updated list and approve again.",
+      failedCheckSummary: (count: number, names: string) =>
+        `${count} ${count === 1 ? "check" : "checks"} failed: ${names}. Run the checks again first.`,
+      checksNotRunSummary: "The checks have not run yet. Run them first.",
+      checksAlsoFailed: (names: string) => `Checks also failed: ${names}.`,
       checksRunning: "Checks are in progress. Wait for the results.",
       staleChecks: "Checks are out of date. Run them again on the current commit.",
       staleReview: "The review is out of date. Start a new Review on the current commit.",
@@ -1036,6 +1189,26 @@ export const en = {
       approveFailedConfirm: "Approve with failed checks",
       approveFailedDescription: "Record why you are approving despite the failed checks.",
       failedReason: "Reason",
+      failedTitle: "Approve although checks failed?",
+      failedSummary: (failed: number, total: number, names: string) =>
+        `${failed} of ${total} checks failed: ${names}.`,
+      notRunCount: (count: number) =>
+        `${count} ${count === 1 ? "check did" : "checks did"} not run. Run the checks again.`,
+      failedWhy: "Why is that all right?",
+      failedReasons: [
+        "The failure has nothing to do with this work",
+        "I verified it another way",
+        "Known problem, to be fixed later",
+        "Another reason",
+      ],
+      failedDetails: "Details (optional)",
+      failedOtherDetails: "Write the reason",
+      failedEffect: (count: number) =>
+        count
+          ? `Approving accepts ${count} open ${count === 1 ? "finding" : "findings"} and keeps this reason with the approval.`
+          : "Approving keeps this reason with the approval.",
+      approveAnyway: "Approve anyway",
+      approvingAnyway: "Recording approval…",
       metConditions: (count: number) => `${count} ${count === 1 ? "condition" : "conditions"} met`,
       reviewEvidence: "Review evidence",
       checksMissing: "Checks have not run.",
@@ -1167,6 +1340,7 @@ export const en = {
     rejectedMemory: "Rejected memory proposal",
     approved: "Approved",
     moreOptions: "More options",
+    allTicketHistory: "Show all ticket history",
     requestCount: (position: number, total: number) => `Request ${position} of ${total}`,
     memoryPending: (count: number) => `${count} memory proposal${count === 1 ? "" : "s"} to decide`,
     decideMemoryHere: "Decide them in the requests above",

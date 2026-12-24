@@ -86,7 +86,12 @@ async function fixture(script: FakeAgentStep[] = [], withWorktree = false) {
   );
   const worktree = withWorktree ? await ensureWorktree(root, "first") : undefined;
   const project = createProjectServer(root, join(root, "web"), {
-    launchAgent: createFakeAgentLauncher(script),
+    launchAgent: createFakeAgentLauncher(script, [
+      {
+        type: "message",
+        text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
+      },
+    ]),
   });
   const tracked = { parent, project, socket: undefined as WebSocket | undefined };
   fixtures.push(tracked);
@@ -146,9 +151,17 @@ test("a fake ACP stint resolves ticket 01 and unblocks 02 in the snapshot withou
     { type: "write", path: ticketPath, content: ticket("resolved") },
   ]);
   const stint = await start(project);
+  await expect
+    .poll(
+      async () =>
+        (await snapshot(project)).workItems.find((item) => item.slug === "first")?.stints[0]
+          ?.ticketMerge?.state,
+    )
+    .toBe("verified");
   const value = await snapshot(project);
+  expect(stint.worktree.path).not.toBe((await ensureWorktree(root, "first")).path);
   expect(value.workItems.find((item) => item.slug === "first")).toMatchObject({
-    worktreePath: stint.worktree.path,
+    worktreePath: (await ensureWorktree(root, "first")).path,
     tickets: [
       { number: 1, resolved: true },
       { number: 2, blocked: false },
@@ -162,8 +175,8 @@ test("a fake ACP stint resolves ticket 01 and unblocks 02 in the snapshot withou
 
 test("the next brief compares the worktree spec with the last checkpoint, not main", async () => {
   const { root, project } = await fixture();
-  const stint = await start(project);
-  await write(stint.worktree.path, specPath, "# Updated worktree spec");
+  await start(project);
+  await write((await ensureWorktree(root, "first")).path, specPath, "# Updated worktree spec");
   await write(root, ticketPath, ticket("resolved"));
   const response = await project.app.request("/api/work-items/first/tickets/01/brief-preview");
   expect(response.status).toBe(200);
@@ -175,19 +188,20 @@ test("the next brief compares the worktree spec with the last checkpoint, not ma
 
 test("server restart uses existing worktrees and warns about main edits against the creation base", async () => {
   const { root, project, tracked } = await fixture();
-  const stint = await start(project);
-  await write(stint.worktree.path, specPath, "# Agent changes");
+  await start(project);
+  const worktree = await ensureWorktree(root, "first");
+  await write(worktree.path, specPath, "# Agent changes");
   await write(root, specPath, "# Wrong checkout");
   await project.stop();
   tracked.project = createProjectServer(root, join(root, "web"));
   const value = await snapshot(tracked.project);
   expect(value.workItems.find((item) => item.slug === "first")).toMatchObject({
     spec: { text: "# Agent changes" },
-    worktreePath: stint.worktree.path,
+    worktreePath: worktree.path,
   });
   expect(value.warnings).toContainEqual({
     path: ".scratch/first/",
-    message: expect.stringContaining(join(stint.worktree.path, ".scratch/first")),
+    message: expect.stringContaining(join(worktree.path, ".scratch/first")),
   });
 });
 
@@ -713,6 +727,32 @@ test("asynchronously seeded discovery and Review evidence match synchronous rebu
     const rebuilt = indexProject(fresh.files, { name: "Fixture" });
     createReviewEvidenceReader(root, checks)(fresh, rebuilt);
     expect(seeded).toEqual(rebuilt);
+    const again = await traceGit(root, () => {
+      const project = read([]);
+      evidence(project, indexProject(project.files, { name: "Fixture" }));
+    });
+    expect(again.filter((call) => call.argv.includes("log"))).toEqual([]);
+    await write(worktree.path, ".env.secret", "changed");
+    execFileSync("git", ["add", ".env.secret"], { cwd: worktree.path });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "Change risk",
+      ],
+      { cwd: worktree.path },
+    );
+    const changed = await traceGit(root, () => {
+      const project = read([]);
+      evidence(project, indexProject(project.files, { name: "Fixture" }));
+    });
+    expect(changed.some((call) => call.argv.includes("log"))).toBe(true);
   } finally {
     await checks.stop();
   }

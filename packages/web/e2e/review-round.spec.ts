@@ -5,6 +5,7 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 import { largeRequestFixture } from "./requests.fixture";
+import { checksLine, openChecksLine } from "./support/checks-line";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
@@ -183,6 +184,7 @@ for (const language of ["en", "zh-CN"] as const)
         item.checks = [
           {
             name: "Tests",
+            executionId: "failed",
             command: "test",
             status: "failed",
             commit,
@@ -190,6 +192,14 @@ for (const language of ["en", "zh-CN"] as const)
             outputExcerpt: "Failed",
           },
         ];
+        item.latestCheckExecution = {
+          id: "failed",
+          workItem: item.slug,
+          commit,
+          startedAt: "2026-10-26T12:10:00Z",
+          endedAt: "2026-10-26T12:11:00Z",
+          results: item.checks,
+        };
         socket?.send(JSON.stringify(snapshot));
         await expect(area.getByText(t.conversation.reviewRound.unresolved)).toBeVisible();
         await expect(area.getByText("Needs follow-up")).toBeVisible();
@@ -199,7 +209,9 @@ for (const language of ["en", "zh-CN"] as const)
         });
         await open.focus();
         await page.keyboard.press("Enter");
-        await expect(area.getByText(t.conversation.closeStage.checksFailed)).toBeVisible();
+        await expect(
+          area.getByText(t.conversation.closeStage.failedCheckSummary(1, "Tests")),
+        ).toBeVisible();
         await expect(
           area.getByRole("button", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
@@ -218,14 +230,10 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(
           area.getByRole("button", { name: t.conversation.nextStart.retry, exact: true }),
         ).toHaveCount(0);
-        await expect(startReview).toHaveCount(1);
-        await expect(startReview).toBeVisible();
+        await expect(startReview).toHaveCount(0);
         await expect(
-          area.getByRole("button", {
-            name: t.conversation.startStage(t.workflows.feature.stages.review),
-            exact: true,
-          }),
-        ).toHaveCount(0);
+          area.getByRole("button", { name: t.conversation.nextStart.reviewCurrent }),
+        ).toBeVisible();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("checkpoint-moved.png") });
 
@@ -363,8 +371,15 @@ for (const language of ["en", "zh-CN"] as const)
           },
         ];
         const checks = t.review.checks;
-        const original = first.getByRole("list", { name: copy.checks });
-        const latest = conversation.getByRole("list", { name: checks.latest });
+        item.checks = [{ ...failure, executionId: "initial-latest" }];
+        item.latestCheckExecution = {
+          ...item.reviewChecks[0],
+          id: "initial-latest",
+          fixStintId: undefined,
+          startedAt: "2026-10-26T20:00:00Z",
+          endedAt: "2026-10-26T20:01:00Z",
+          results: item.checks,
+        };
         await page.route("**/checks/output?*", (route) =>
           route.fulfill({
             body:
@@ -374,6 +389,8 @@ for (const language of ["en", "zh-CN"] as const)
           }),
         );
         socket?.send(JSON.stringify(snapshot));
+        const original = await openChecksLine(first, checks.line);
+        const latest = await openChecksLine(conversation, checks.latest);
         await expect(original).toContainText("first failure");
         await expect(latest).toContainText("first failure");
         const reason = "  Known failure 原文\nFollow up tomorrow.  ";
@@ -407,9 +424,19 @@ for (const language of ["en", "zh-CN"] as const)
             outputLength: "rerun passed".length,
           },
         ];
+        item.latestCheckExecution = {
+          ...item.reviewChecks[0],
+          fixStintId: undefined,
+          startedAt: "2026-10-26T20:00:00Z",
+          endedAt: "2026-10-26T20:01:00Z",
+          id: "b".repeat(36),
+          results: item.checks,
+        };
         socket?.send(JSON.stringify(snapshot));
         for (const replay of [false, true]) {
           if (replay) await page.reload();
+          // The rerun belongs to Ship, so its row is new there and starts collapsed.
+          await openChecksLine(conversation, checks.latest);
           await expect(latest.getByText(checks.statuses.passed)).toBeVisible();
           await expect(row.getByRole("img", { name: t.conversation.event.warning })).toBeVisible();
           await expect(row).toHaveAttribute("aria-expanded", "false");
@@ -418,6 +445,7 @@ for (const language of ["en", "zh-CN"] as const)
           if (replay) await page.screenshot({ path: info.outputPath("override.png") });
           await row.focus();
           await page.keyboard.press("Enter");
+          await openChecksLine(first, checks.line);
           const record = conversation.getByRole("region", { name: warning, exact: true });
           for (const name of ["Tests", "Lint"])
             await expect(record.getByText(`${name} · ${commit}`)).toBeVisible();
@@ -428,7 +456,7 @@ for (const language of ["en", "zh-CN"] as const)
           if (replay) await page.screenshot({ path: info.outputPath("override-expanded.png") });
           await expect(original.getByText(checks.statuses.failed)).toBeVisible();
           await expect(original).toContainText("first failure");
-          await expect(second.getByRole("list", { name: copy.checks })).toHaveCount(0);
+          await expect(checksLine(second)).toHaveCount(0);
           await original.getByRole("button", { name: checks.commandOutput(command.name) }).focus();
           await page.keyboard.press("Enter");
           const log = original.getByRole("log", { name: checks.output(command.name) });

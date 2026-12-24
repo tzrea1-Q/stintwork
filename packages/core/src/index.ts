@@ -12,6 +12,7 @@ export {
   isCoreTextMessage,
   readCoreTextWire,
 } from "./core-text.js";
+export { reviewStanding } from "./review-standing.js";
 export {
   deriveWorkItemSlug,
   prepareWorkItemCreation,
@@ -28,7 +29,7 @@ export {
 } from "./github-evidence.js";
 export { githubWorkflowPath } from "./github-workflow-path.js";
 export { remainingReview, riskyPathAccepted } from "./review-evidence.js";
-export { isRiskyPaths, type RiskyPath } from "./stints.js";
+export { activeStints, updateActiveStints, isRiskyPaths, type RiskyPath } from "./stints.js";
 export type Health = {
   ok: true;
   repo: string;
@@ -67,6 +68,7 @@ export {
   languageInstruction,
   stageCloseInstruction,
   waitingMessageInstruction,
+  reReviewBriefSection,
 } from "./brief.js";
 export { bundledWorkflowYaml as builtInWorkflowYaml } from "./bundled-workflows.js";
 export {
@@ -74,6 +76,7 @@ export {
   type CheckLiveMessage,
   type CheckResult,
   type CheckStatus,
+  failureLine,
   isCheckExecution,
   latestCheckResults,
   type WorkItemChecks,
@@ -100,6 +103,7 @@ export {
   type GateWorkItem,
   gateReadiness,
   gateStints,
+  implementTicketGate,
   gateUnresolvedItems,
   githubGateIncludesTickets,
   workflowGate,
@@ -143,6 +147,7 @@ export {
   configuredChecks,
   type EvidenceContext,
   evidenceStale,
+  isOwnRecordPath,
   failedChecksApproval,
   failedChecksForApproval,
   latestReviewStint,
@@ -181,7 +186,7 @@ export {
   type StageRecords,
   workflowMerge,
 } from "./stages.js";
-export type { StartIntent } from "./start-intent.js";
+export { isTicketScope, type StartIntent, type TicketScope } from "./start-intent.js";
 export { pendingStintPermissions } from "./stint-permissions.js";
 export { pendingStintQuestions } from "./stint-questions.js";
 export {
@@ -217,10 +222,25 @@ export {
   type StintRecoveryEntry,
   type StintStatus,
   type StintSummary,
+  type TicketConflict,
+  type TicketRetention,
+  isTicketConflict,
   summarizeStint,
 } from "./stints.js";
 export { questionsFromSchema, type StructuredQuestion } from "./structured-questions.js";
-export { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+export {
+  eligibleTickets,
+  pausedTickets,
+  selectNextTicket,
+  ticketBranchPrefix,
+  isTicketWorktree,
+  ticketBaseline,
+  ticketsForSelection,
+  stageHistory,
+  ticketAttempts,
+  ticketStintLimit,
+  type TicketSelection,
+} from "./ticket-sequence.js";
 export { composeWorkItemFiles } from "./work-item-files.js";
 export {
   createMemoryRepoFiles,
@@ -246,3 +266,5 @@ export {
   type WorkflowIndex,
   type WorkflowStage,
 } from "./workflows.js";
+
+export type { TicketRoundReason } from "./ticket-round-reason.js";

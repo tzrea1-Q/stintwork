@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile, execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { commitWorkItemReview, withRepoLock } from "@stintwork/git";
 import { promisify } from "node:util";
 import type { ProjectSnapshot } from "@stintwork/core";
 import {
+  approvalReopenState,
   coreText,
   coreTextWire,
   errorText,
   failedChecksApproval,
   type GateRecord,
   gateReadiness,
+  indexStints,
+  recordReviewDecision,
+  remainingReview,
+  parseReviewDecisions,
   workflowGate,
 } from "@stintwork/core";
 import type { Hono } from "hono";
-import { gateClosingSet } from "./close-stage-proposals.js";
+import { confirmsUnresolvedItems, gateClosingSet } from "./close-stage-proposals.js";
+import { readImplementGate } from "./implement-gate.js";
+import { outstandingMerge } from "./ticket-merge.js";
 import { conflictState } from "./conflict-state.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
-import { saveWorkItemWorkflow } from "./workflow-writes.js";
+import { assertWorkflowUnchanged, saveWorkItemWorkflow } from "./workflow-writes.js";
 
 const execute = promisify(execFile);
 
@@ -63,7 +73,8 @@ export function addGateRoutes(
       const discoveryFailure = project.warnings.find(({ path }) => path === ".git");
       if (discoveryFailure)
         return context.json(coreTextWire({ reason: discoveryFailure.message }), 503);
-      const snapshot = resolveProjectSnapshot(project, getSnapshot);
+      const indexed = indexStints(project.files);
+      const snapshot = resolveProjectSnapshot(project, getSnapshot, indexed);
       if (snapshot.setup.tracker === "github-issues" && /^github-[1-9]\d*$/.test(slug))
         return context.json(
           {
@@ -78,9 +89,17 @@ export function addGateRoutes(
           coreTextWire({ reason: coreText({ code: "server.workItemNotFound" }) }),
           404,
         );
-      if (action === "approve" && conflictState(project.worktreePaths.get(slug)))
+      const pending = outstandingMerge(item.stints, slug);
+      if (action === "reopen" && pending)
         return context.json(
-          coreTextWire({ reason: coreText({ code: "ship.mergeInProgress" }) }),
+          coreTextWire({ reason: coreText({ code: "gate.ticketMergePending" }) }),
+          409,
+        );
+      if (action === "approve" && (pending || conflictState(project.worktreePaths.get(slug))))
+        return context.json(
+          coreTextWire({
+            reason: coreText({ code: pending ? "gate.ticketEvidence" : "ship.mergeInProgress" }),
+          }),
           409,
         );
       if (item.merged)
@@ -110,6 +129,15 @@ export function addGateRoutes(
         readReviewEvidence?.(project, snapshot);
       else if (action === "approve" && stage.column === "clarify")
         readMemoryProposals(project.files, snapshot);
+      const verifiedHead =
+        action === "approve"
+          ? readImplementGate(
+              item,
+              snapshot.workflows,
+              project.worktreePaths.get(slug),
+              indexed.stints,
+            )
+          : undefined;
       const gate = gateReadiness(item, snapshot.workflows);
       const exception =
         action === "approve" && stage.gate === "evidence" && "failedChecksReason" in body
@@ -128,12 +156,31 @@ export function addGateRoutes(
           409,
         );
       }
+      const closing = action === "approve" ? gateClosingSet(item, snapshot.workflows) : undefined;
       const unresolved =
-        action === "approve"
-          ? gateClosingSet(item, snapshot.workflows)
-              .unresolvedItems.map((entry) => entry.unresolved)
-              .join("\n") || undefined
-          : undefined;
+        closing?.unresolvedItems.map((entry) => entry.unresolved).join("\n") || undefined;
+      if (closing && verifiedHead) {
+        const ids = new Set(closing.stints.map((entry) => entry.id));
+        readMemoryProposals(
+          project.files,
+          snapshot,
+          indexed.stints.filter((stint) => ids.has(stint.id)),
+        );
+        if (item.memoryProposalError || item.memoryProposals?.length)
+          return context.json(
+            coreTextWire({ reason: coreText({ code: "gate.decideMemory" }) }),
+            409,
+          );
+        const confirmed = "confirmedUnresolvedItems" in body && body.confirmedUnresolvedItems;
+        if (unresolved && !confirmsUnresolvedItems(closing.unresolvedItems, confirmed))
+          return context.json(
+            {
+              reasonCode: "unresolved-confirmation-required",
+              unresolvedItems: closing.unresolvedItems,
+            },
+            409,
+          );
+      }
       if (
         unresolved &&
         !(
@@ -150,7 +197,8 @@ export function addGateRoutes(
       if (
         action === "reopen" &&
         (position >= stages.findIndex(({ id }) => id === item.stage) ||
-          !item.stages[stage.id]?.approved)
+          !item.stages[stage.id]?.approved ||
+          approvalReopenState(item.stages, stages, stage.id) !== "current")
       )
         return context.json(
           coreTextWire({ reason: coreText({ code: "gate.reopenEarlier" }) }),
@@ -166,7 +214,7 @@ export function addGateRoutes(
             encoding: "utf8",
           })
         ).stdout.trim();
-        if (exception && item.headCommit !== commit)
+        if ((exception && item.headCommit !== commit) || (verifiedHead && verifiedHead !== commit))
           return context.json({ code: "evidence-stale", conditions: gate.conditions }, 409);
         let by = "Developer";
         try {
@@ -186,26 +234,67 @@ export function addGateRoutes(
           ...(unresolved ? { unresolvedConfirmed: true } : {}),
           ...(exception && "checks" in exception ? { failedChecks: exception } : {}),
         };
-        const workflowCommit = await saveWorkItemWorkflow(
-          directory,
-          slug,
-          (text) => {
-            if (
-              exception &&
-              execFileSync("git", ["rev-parse", "HEAD"], {
-                cwd: directory,
-                encoding: "utf8",
-              }).trim() !== commit
-            )
-              throw new Error("evidence-stale");
-            return workflowGate(text, item, stage.id, action, record, snapshot.workflows);
-          },
-          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
-            exception && "checks" in exception
-              ? `\n\nFailed checks: ${JSON.stringify(exception.checks)}\nReason: ${JSON.stringify(exception.reason)}`
-              : ""
-          }`,
-        );
+        const updateWorkflow = (text: string | undefined) => {
+          if (
+            (exception || verifiedHead) &&
+            execFileSync("git", ["rev-parse", "HEAD"], {
+              cwd: directory,
+              encoding: "utf8",
+            }).trim() !== commit
+          )
+            throw new Error("evidence-stale");
+          return workflowGate(text, item, stage.id, action, record, snapshot.workflows);
+        };
+        const followUps =
+          action === "approve" && stage.gate === "evidence" ? remainingReview(item).followUps : [];
+        if (followUps.length && !worktree)
+          return context.json({ code: "review-worktree-required" }, 409);
+        const workflowPath = join(directory, ".scratch", slug, "workflow.yaml");
+        const reviewPath = join(directory, ".scratch", slug, "review.yaml");
+        const message = `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
+          exception && "checks" in exception
+            ? `\n\nFailed checks: ${JSON.stringify(exception.checks)}\nReason: ${JSON.stringify(exception.reason)}`
+            : ""
+        }`;
+        const workflowCommit =
+          followUps.length && worktree
+            ? await withRepoLock(directory, async () => {
+                await assertWorkflowUnchanged(directory, `.scratch/${slug}/workflow.yaml`);
+                let reviewText = existsSync(reviewPath)
+                  ? readFileSync(reviewPath, "utf8")
+                  : undefined;
+                const current = parseReviewDecisions(reviewText);
+                for (const finding of followUps) {
+                  if (
+                    current.some(
+                      (entry) =>
+                        entry.kind === "finding" &&
+                        entry.id === finding.id &&
+                        entry.status !== "open",
+                    )
+                  )
+                    throw new Error("evidence-stale");
+                  reviewText = recordReviewDecision(reviewText, {
+                    id: finding.id,
+                    kind: "finding",
+                    status: "follow-up",
+                    reason: "",
+                    by: "Stintwork",
+                    at: record.at,
+                  });
+                }
+                return commitWorkItemReview(
+                  directory,
+                  slug,
+                  reviewText ?? "decisions: []\n",
+                  message,
+                  undefined,
+                  updateWorkflow(
+                    existsSync(workflowPath) ? readFileSync(workflowPath, "utf8") : undefined,
+                  ),
+                );
+              })
+            : await saveWorkItemWorkflow(directory, slug, updateWorkflow, message);
         const headChanged =
           action === "approve" &&
           workflowCommit !== null &&

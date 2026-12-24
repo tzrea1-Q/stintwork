@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { selectNextTicket, type TicketSelection } from "./ticket-sequence.js";
+import type { TicketConflict } from "./stints.js";
 import type { Ticket } from "./work-items.js";
 import type { TicketScope } from "./start-intent.js";
 
@@ -8,10 +9,23 @@ export type SequenceStatus =
   | { state: "waiting"; ticket: number }
   | { state: "stopped-turn"; ticket: number }
   | { state: "done" }
+  | { state: "paused"; reason: "awaiting-merge"; ticket: number }
+  | {
+      state: "paused";
+      reason: "merge-blocked";
+      ticket: number;
+      branch: string;
+      target: string;
+      conflict?: TicketConflict & { before: string; stintId: string };
+      verification?: TicketConflict & { before: string; stintId: string };
+      paths: string[];
+      error: string;
+    }
   | { state: "paused"; reason: "stint-ended"; ticket: number }
   | { state: "paused"; reason: "stint-failed"; ticket: number }
   | { state: "paused"; reason: "start-failed"; ticket: number; failure?: string }
   | { state: "paused"; reason: "tracker-unavailable" }
+  | { state: "paused"; reason: "tracker-recovered" }
   | { state: "paused"; reason: "round-done"; round: number }
   | { state: "paused"; reason: "ticket-done"; ticket: number }
   | {

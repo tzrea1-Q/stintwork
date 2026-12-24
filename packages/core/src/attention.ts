@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { pendingStintPermissions } from "./stint-permissions.js";
+import { isTicketWorktree } from "./ticket-sequence.js";
 import { riskyPathAccepted } from "./review-evidence.js";
 import type { ProjectSnapshot } from "./project.js";
-import type { CheckpointWarning, StintEvent } from "./stints.js";
+import { activeStints, type CheckpointWarning, type StintEvent } from "./stints.js";
 import { hasUnresolvedHandoff } from "./developer-notes.js";
 import { builtInWorkflows, type StageId, type WorkflowDefinitions } from "./workflows.js";
 import {
@@ -138,10 +139,14 @@ export function deriveAttentionItems(
         details: stint.handoff?.unresolved ?? "",
         raisedAt: stint.endedAt ?? stint.startedAt,
       }));
-    const stint = item.activeStint;
+
     const latestEnded = item.stints.find(
       (entry) => entry.status !== "running" && entry.status !== "preparation-failed",
     );
+    // Only name a stint if it accounts for every warning on the card.
+    const sources = new Set<typeof latestEnded>();
+    if (item.riskyPaths === undefined || latestEnded?.checkpointWarnings?.some((w) => w.excluded))
+      sources.add(latestEnded);
     const warnings: CheckpointWarning[] = [
       ...(latestEnded?.checkpointWarnings?.filter((warning) => warning.excluded) ?? []),
       ...(item.riskyPaths === undefined
@@ -153,12 +158,26 @@ export function deriveAttentionItems(
                 ...new Set(
                   item.stints.flatMap(
                     (stint) =>
-                      stint.checkpointWarnings?.flatMap((warning) =>
-                        !warning.excluded && warning.path === risk.path ? warning.commits : [],
-                      ) ?? [],
+                      stint.checkpointWarnings?.flatMap((warning) => {
+                        if (
+                          warning.excluded ||
+                          warning.path !== risk.path ||
+                          !item.riskyPathCommits?.[risk.path] ||
+                          !warning.commits.includes(item.riskyPathCommits[risk.path]!)
+                        )
+                          return [];
+                        if (warning.commits.length) {
+                          const landed =
+                            !isTicketWorktree(stint.worktree) ||
+                            stint.ticketMerge?.state === "verified";
+                          sources.add(landed ? stint : undefined);
+                        }
+                        return warning.commits;
+                      }) ?? [],
                   ),
                 ),
               ];
+              if (!commits.length) sources.add(undefined);
               return {
                 path: risk.path,
                 reasons: risk.reasons,
@@ -168,49 +187,52 @@ export function deriveAttentionItems(
               };
             })),
     ];
+    const source = sources.size === 1 ? sources.values().next().value : undefined;
     const checkpoints: CheckpointWarningAttentionItem[] = warnings.length
       ? [
           {
             kind: "checkpoint-warning",
-            id: `checkpoint-warning:${latestEnded?.id ?? item.slug}`,
+            id: `checkpoint-warning:${source?.id ?? item.slug}`,
             workItem: item.slug,
-            ticket: latestEnded?.ticket ?? null,
-            stintId: latestEnded?.id ?? `branch:${item.slug}`,
-            agent: latestEnded?.agent ?? "Developer",
+            ticket: source?.ticket ?? null,
+            stintId: source?.id ?? `branch:${item.slug}`,
+            agent: source?.agent ?? "Developer",
             title: warnings.some((warning) => !warning.excluded)
               ? "Risky files committed on the branch"
               : "Risky files excluded from checkpoint",
             details: warnings.some((warning) => !warning.excluded)
               ? "Remove these files in a follow-up commit and add them to .gitignore, or deliberately Accept each path with a reason in Review. Risky files block shipping. Rotate real secrets and clean Git history before publishing."
               : "Remove these files or deliberately ignore them, then start another stint. Checks and Merge locally require a clean worktree.",
-            raisedAt: latestEnded?.endedAt ?? latestEnded?.startedAt ?? "1970-01-01T00:00:00.000Z",
+            raisedAt: source?.endedAt ?? source?.startedAt ?? "1970-01-01T00:00:00.000Z",
             warnings,
           },
         ]
       : [];
     const proposals = item.memoryProposals ?? [];
-    if (stint?.status !== "running") return [...handoffs, ...checkpoints, ...proposals];
+
     return [
       ...handoffs,
       ...checkpoints,
       ...proposals,
-      ...pendingStintPermissions(stint).map(
-        (request): PermissionAttentionItem => ({
-          kind: "permission",
-          id: `permission:${JSON.stringify([stint.id, request.logicalRequestId ?? request.requestId])}`,
-          workItem: item.slug,
-          ticket: stint.ticket,
-          stintId: stint.id,
-          agent: stint.agent,
-          requestId: request.requestId,
-          ...(request.attemptId ? { attemptId: request.attemptId } : {}),
-          ...(request.binding ? { binding: request.binding } : {}),
-          ...(request.answering ? { answering: true } : {}),
-          title: request.title ?? "Permission requested",
-          details: request.details ?? request.title ?? request.toolCallId,
-          raisedAt: request.raisedAt ?? stint.startedAt,
-          options: request.options,
-        }),
+      ...activeStints(item).flatMap((stint) =>
+        pendingStintPermissions(stint).map(
+          (request): PermissionAttentionItem => ({
+            kind: "permission",
+            id: `permission:${JSON.stringify([stint.id, request.logicalRequestId ?? request.requestId])}`,
+            workItem: item.slug,
+            ticket: stint.ticket,
+            stintId: stint.id,
+            agent: stint.agent,
+            requestId: request.requestId,
+            ...(request.attemptId ? { attemptId: request.attemptId } : {}),
+            ...(request.binding ? { binding: request.binding } : {}),
+            ...(request.answering ? { answering: true } : {}),
+            title: request.title ?? "Permission requested",
+            details: request.details ?? request.title ?? request.toolCallId,
+            raisedAt: request.raisedAt ?? stint.startedAt,
+            options: request.options,
+          }),
+        ),
       ),
     ];
   });

@@ -706,6 +706,29 @@ export function ReviewOverlay({
               ))}
             <section aria-label={t.review.diff.findings} data-review-target="findings">
               <h3>{t.review.diff.findings}</h3>
+              {item.sendBackReason !== "no-implementation-stage" &&
+                evidence.findings.some(
+                  (finding) => !finding.historical && finding.status === "open",
+                ) && (
+                  <Button
+                    size="sm"
+                    disabled={saving || stintActive}
+                    onClick={() =>
+                      void act("send-back", {
+                        ids: evidence.findings
+                          .filter((finding) => !finding.historical && finding.status === "open")
+                          .map((finding) => finding.id),
+                      })
+                    }
+                  >
+                    {t.review.findings.sendAll(
+                      evidence.findings.filter(
+                        (finding) => !finding.historical && finding.status === "open",
+                      ).length,
+                      fixAgent ?? t.review.diff.implementationAgent,
+                    )}
+                  </Button>
+                )}
               {findings ?? (
                 <FindingsRail
                   {...evidence}

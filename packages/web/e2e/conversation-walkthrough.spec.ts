@@ -5,6 +5,7 @@ import { en } from "../src/i18n/en";
 import { zhCN } from "../src/i18n/zh-CN";
 import { assertLayout } from "./layout-check";
 import { readingtime } from "./readingtime.fixture";
+import { checksLine, openChecksLine } from "./support/checks-line";
 import { stubLanguagePreference } from "./support/language-preference";
 import { stubModelCatalog } from "./support/model-catalog";
 
@@ -91,12 +92,11 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(logs).toHaveCount(4);
         await expect(
           requests.getByText(
-            t.conversation.closeStage.approvalBlocked(
-              [
-                t.coreText["gate.findingsUndecided"]({ count: "1" }),
-                t.coreText["gate.checksFailedNames"]({ names: "test" }),
-              ].join(", "),
-            ),
+            [
+              t.review.findings.reviewFound(1),
+              t.review.findings.sendRecommendation("Codex", 1),
+              t.conversation.closeStage.checksAlsoFailed("test"),
+            ].join(language === "en" ? " " : ""),
           ),
         ).toBeInViewport();
         await expect(page.locator("[data-composer-footer]")).toBeInViewport();
@@ -144,11 +144,11 @@ for (const language of ["en", "zh-CN"] as const)
           second.getByText("Punctuation counts as a word", { exact: true }),
         ).toBeVisible();
         await expect(second.getByText(round.failed)).toHaveCount(0);
-        const original = first.getByRole("list", { name: round.checks });
-        const rerun = history.getByRole("list", { name: checks.latest });
+        const original = await openChecksLine(first, checks.line);
+        const rerun = await openChecksLine(history, checks.latest);
         await expect(original).toContainText(historical);
         await expect(rerun).toContainText(latest);
-        await expect(second.getByRole("list", { name: round.checks })).toHaveCount(0);
+        await expect(checksLine(second)).toHaveCount(0);
         const inspect = { name: checks.commandOutput("test") };
         await original.getByRole("button", inspect).press("Enter");
         await expect(original.getByRole("log")).toContainText(checks.unavailable);

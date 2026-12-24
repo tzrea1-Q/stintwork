@@ -7,6 +7,7 @@ import { PreparationDetails } from "../../BriefPreview";
 import { eventError } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
 import { Button } from "../../ui/Button";
+import { RecordedTicketScope } from "./TicketScopeChoice";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 
@@ -80,7 +81,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
     setDetail("");
     try {
       const response = await fetch(
-        `/api/work-items/${encodeURIComponent(item.slug)}/${paused ? "sequence/resume" : "next-start/retry"}`,
+        `/api/work-items/${encodeURIComponent(item.slug)}/${paused && !item.activeStint ? "sequence/resume" : "next-start/retry"}`,
         {
           method: "POST",
           headers: {
@@ -149,7 +150,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
         <ComposerBanner.Content className="flex-col items-start gap-1">
           <span className="text-base font-medium text-foreground">
             {paused && !working
-              ? `${t.conversation.sequence.pausedTitle} · ${agent}`
+              ? `${item.activeStint ? t.conversation.sequence.ticketPaused : t.conversation.sequence.pausedTitle} · ${agent}`
               : intent.kind === "fix"
                 ? working
                   ? labels.startingFix(intent.findingIds?.length ?? 0, agent)
@@ -158,6 +159,7 @@ export function NextStartBanner({ state }: { state: DrawerState }) {
                   ? labels.starting(name, agent)
                   : labels.failed(name, agent)}
           </span>
+          {paused && <RecordedTicketScope state={state} />}
           {paused && !working && (
             <span>
               {t.conversation.sequence.startFailed(String(paused.ticket).padStart(2, "0"))}

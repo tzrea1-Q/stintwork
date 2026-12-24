@@ -14,6 +14,7 @@ import {
   defaultCheckCommands,
   errorText,
   isCheckExecution,
+  isOwnRecordPath,
   latestCheckResults,
   readProjectConfig,
   type WorkItemChecks,
@@ -22,7 +23,7 @@ import {
 import type { Hono } from "hono";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { createNodeRepoFiles } from "./repo-files.js";
-import { readEvidenceChangedPaths } from "./review-evidence.js";
+import { readEvidenceChangedPaths, sameWork } from "./review-evidence.js";
 import { ensureLocalIgnore } from "./stint-repo-writes.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 
@@ -80,6 +81,7 @@ export function createChecks(
   root: string,
   broadcast: (message: CheckLiveMessage) => void,
   refresh: () => void,
+  refreshPath?: () => Promise<string | undefined>,
 ) {
   const files = createNodeRepoFiles(root);
   const active = new Map<
@@ -87,6 +89,7 @@ export function createChecks(
     { execution: CheckExecution; cancel: () => void; completion: Promise<void> }
   >();
   let closing = false;
+  let knownPath = process.env.PATH;
 
   function history() {
     // ponytail: scan local logs per read; index them if long histories make refreshes slow.
@@ -115,7 +118,11 @@ export function createChecks(
       if (index >= 0) executions[index] = current;
       else executions.push(current);
     }
-    const latest = { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    const latest = {
+      checks: latestCheckResults(executions),
+      checkExecution: current ?? null,
+      latestCheckExecution: current ?? executions.at(-1) ?? null,
+    };
     if (!item) return latest;
     const fixes = new Map(
       item.stints
@@ -130,7 +137,18 @@ export function createChecks(
         (entry.id === intent?.startId && entry.commit === intent.cause.commit
           ? intent.cause.reReview?.fixStintId
           : undefined);
-      return entry.endedAt && fixStintId && fixes.get(fixStintId) === entry.commit
+      const movedFrom =
+        entry.id === intent?.startId && entry.commit === intent.cause.commit
+          ? intent.cause.reReview?.movedFrom
+          : item.stints.find(
+              (stint) =>
+                stint.cause?.commit === entry.commit &&
+                stint.cause.reReview?.fixStintId === fixStintId,
+            )?.cause?.reReview?.movedFrom;
+      return entry.endedAt &&
+        fixStintId &&
+        (fixes.get(fixStintId) === entry.commit ||
+          (movedFrom !== undefined && fixes.get(fixStintId) === movedFrom))
         ? [{ ...entry, fixStintId }]
         : [];
     });
@@ -191,18 +209,39 @@ export function createChecks(
     slug: string,
     worktree: string,
     resume?: { id: string; commit: string; fixStintId?: string },
+    github?: { repository: string; number: number },
   ): CheckExecution {
     if (closing) throw new CoreTextError({ code: "server.stopping" });
     if (active.has(slug)) throw new CoreTextError({ code: "checks.alreadyActive" });
     if (git(worktree, "symbolic-ref", "--short", "HEAD") !== `stintwork/${slug}`)
       throw new CoreTextError({ code: "checks.worktreeBranch" });
-    if (git(worktree, "status", "--porcelain", "--untracked-files=all"))
-      throw new CoreTextError({ code: "checks.commitChanges" });
+    const item = { slug, github };
+    function dirty() {
+      const entries = execFileSync(
+        "git",
+        ["status", "--porcelain", "-z", "--untracked-files=all"],
+        { cwd: worktree, encoding: "utf8" },
+      ).split("\0");
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!entry) continue;
+        if (!isOwnRecordPath(item, entry.slice(3))) return true;
+        if (entry[0] === "R" || entry[1] === "R" || entry[0] === "C" || entry[1] === "C") {
+          if (!isOwnRecordPath(item, entries[++i] ?? "")) return true;
+        }
+      }
+      return false;
+    }
+    if (dirty()) throw new CoreTextError({ code: "checks.commitChanges" });
     const configured = commands(root);
     if (!configured.length) throw new CoreTextError({ code: "checks.noneConfigured" });
-    const commit = git(worktree, "rev-parse", "HEAD");
-    if (resume && resume.commit !== commit)
+    const head = git(worktree, "rev-parse", "HEAD");
+    const commit = resume?.commit ?? head;
+    if (resume && !sameWork(worktree, item, commit, head))
       throw new CoreTextError({ code: "checks.worktreeChanged" });
+    const lastExecution = history()
+      .filter((entry) => entry.workItem === slug)
+      .at(-1);
     const previous = resume && history().find((entry) => entry.id === resume.id);
     if (
       previous &&
@@ -238,8 +277,14 @@ export function createChecks(
     if (previous) {
       execution.endedAt = null;
       for (const result of execution.results)
-        if (result.status === "cancelled" || result.status === "running") {
+        if (
+          result.status === "cancelled" ||
+          result.status === "running" ||
+          result.status === "not-run"
+        ) {
           result.status = "pending";
+          delete result.notRun;
+          delete result.missingCommand;
           result.durationMs = 0;
           result.outputExcerpt = "";
           result.outputLength = 0;
@@ -273,26 +318,43 @@ export function createChecks(
       broadcast({ type: "checks", execution });
     }
     function unchanged() {
-      if (
-        git(worktree, "rev-parse", "HEAD") !== commit ||
-        git(worktree, "status", "--porcelain", "--untracked-files=all")
-      )
-        throw new CoreTextError({ code: "checks.worktreeChanged" });
+      try {
+        return sameWork(worktree, item, commit, git(worktree, "rev-parse", "HEAD")) && !dirty();
+      } catch {
+        return false;
+      }
     }
     async function executeChecks() {
+      let changed = false;
+      if (lastExecution?.results.some((result) => result.notRun === "command-missing")) {
+        try {
+          knownPath = (await refreshPath?.()) ?? knownPath;
+        } catch {
+          // Keep the last usable PATH when refresh fails.
+        }
+      }
       for (const result of execution.results) {
         if (result.status === "passed" || result.status === "failed") continue;
         if (cancelled) {
           result.status = "cancelled";
           continue;
         }
+        if (changed || !unchanged()) {
+          changed = true;
+          result.status = "not-run";
+          result.notRun = "worktree-changed";
+          result.durationMs = 0;
+          publish();
+          continue;
+        }
         const started = performance.now();
+        let spawnFailed = false;
         try {
-          unchanged();
           result.status = "running";
           publish();
           child = spawn(result.command, {
             cwd: worktree,
+            env: { ...process.env, PATH: knownPath },
             shell: true,
             detached: process.platform !== "win32",
             stdio: ["ignore", "pipe", "pipe"],
@@ -315,17 +377,50 @@ export function createChecks(
           child.stdout?.setEncoding("utf8").on("data", output);
           child.stderr?.setEncoding("utf8").on("data", output);
           const code = await new Promise<number | null>((resolve, reject) => {
-            child?.once("error", reject);
+            child?.once("error", (error) => {
+              spawnFailed = !child?.pid;
+              reject(error);
+            });
             child?.once("close", resolve);
           });
           if (outputError) throw outputError;
           if (!cancelled) {
-            unchanged();
+            if (!unchanged()) {
+              changed = true;
+              result.status = "cancelled";
+              result.outputExcerpt =
+                `${result.outputExcerpt}\n${new CoreTextError({ code: "checks.worktreeChanged" }).message}`.slice(
+                  -excerptLimit,
+                );
+              continue;
+            }
+            const first = result.command.trim().match(/^[^\s;&|<>]+/)?.[0];
+            const lines = result.outputExcerpt.replace(/\r?\n$/, "").split(/\r?\n/);
+            const escaped = first?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            if (
+              code === 127 &&
+              result.outputLength === result.outputExcerpt.length &&
+              first &&
+              escaped &&
+              lines.length === 1 &&
+              new RegExp(
+                `^(?:(?:[^:]+):\\s*(?:(?:line )?\\d+:\\s*)?)?(?:${escaped}: command not found|${escaped}: not found|command not found: ${escaped})$`,
+              ).test(lines[0])
+            ) {
+              result.status = "not-run";
+              result.notRun = "command-missing";
+              result.missingCommand = first;
+              continue;
+            }
             if (code !== 0) throw new Error(`Command exited with status ${code ?? "signal"}.`);
           }
           result.status = cancelled ? "cancelled" : "passed";
         } catch (error) {
           result.status = cancelled ? "cancelled" : "failed";
+          if (!cancelled && spawnFailed) {
+            result.status = "not-run";
+            result.notRun = "command-missing";
+          }
           result.outputExcerpt =
             `${result.outputExcerpt}\n${error instanceof Error ? error.message : String(error)}`.slice(
               -excerptLimit,
@@ -416,7 +511,7 @@ export function addCheckRoutes(
     if (item.merged) return { merged: item.merged };
     const worktree = project.worktreePaths.get(slug);
     return worktree
-      ? { worktree }
+      ? { worktree, item }
       : { reason: coreText({ code: "checks.worktreeMissing" }), status: 409 as const };
   }
   app.get("/api/work-items/:slug/checks", (context) => {
@@ -476,7 +571,12 @@ export function addCheckRoutes(
     if (isStintActive(slug))
       return context.json(coreTextWire({ reason: coreText({ code: "checks.activeStint" }) }), 409);
     try {
-      return context.json(coreTextWire({ execution: checks.start(slug, located.worktree) }), 202);
+      return context.json(
+        coreTextWire({
+          execution: checks.start(slug, located.worktree, undefined, located.item.github),
+        }),
+        202,
+      );
     } catch (error) {
       return context.json(coreTextWire({ reason: errorText(error, true) }), 409);
     }

@@ -7,6 +7,7 @@ import { StrictMode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { en } from "../../i18n/en";
 import { zhCN } from "../../i18n/zh-CN";
+import { LanguageProvider } from "../../i18n/language";
 import type { DrawerState } from "../useDrawerState";
 import { CloseStageCard } from "./CloseStageCard";
 
@@ -23,6 +24,164 @@ const preview = {
 };
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("selects findings and sends a note in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const findings = ["one", "two"].map((id) => ({
+    id,
+    axis: "Spec",
+    severity: "major",
+    path: "src/a.ts",
+    line: 1,
+    title: id,
+    body: "Details",
+  }));
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    stages: {},
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    stints: [
+      { id: "review", stage: "review", status: "finished", findings: { commit: "abc", findings } },
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) =>
+    options?.method === "POST"
+      ? response({ decisions: [] })
+      : response({
+          blockers: [],
+          proposals: [],
+          unresolved: null,
+          requirements: [
+            {
+              id: "findings",
+              ready: false,
+              label: { text: "Findings" },
+              action: { text: "Decide" },
+            },
+          ],
+        }),
+  );
+  const user = userEvent.setup();
+  render(
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          {
+            ...state,
+            item,
+            t,
+            workflows: builtInWorkflows,
+            agents: [],
+            showStageAction: true,
+          } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>,
+  );
+  const all = await screen.findByRole("button", { name: t.review.findings.sendAll(2, "Codex") });
+  expect(all).toBeEnabled();
+  expect(document.querySelector("[data-request-actions] .brief-action")).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: t.stints.reviewFindings }));
+  expect(
+    screen.getByRole("button", { name: t.review.findings.sendSelected(0, "Codex") }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: "one" }));
+  await user.click(screen.getByRole("button", { name: t.review.findings.addNote }));
+  expect(screen.getByRole("textbox", { name: t.review.findings.noteForCodex })).toHaveFocus();
+  await user.type(screen.getByRole("textbox", { name: t.review.findings.noteForCodex }), "Note");
+  await user.click(
+    screen.getByRole("button", { name: t.review.findings.sendSelected(1, "Codex") }),
+  );
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("findings/send-back"),
+    expect.objectContaining({ body: JSON.stringify({ ids: ["one"], reason: "Note" }) }),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([en, zhCN])("places the manual start in the gate action row", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+  );
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    activeStint: null,
+    stints: [],
+    stages: {},
+    tickets: [],
+  };
+  const view = render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item,
+          t,
+          workflows: builtInWorkflows,
+          agents: [],
+          showStageAction: true,
+        } as unknown as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      view.container.querySelector("[data-request-actions] .brief-action button"),
+    ).not.toBeNull(),
+  );
+});
+
+test.each([en, zhCN])("offers review of the current commit and shows a refusal", async (t) => {
+  let finish!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) =>
+    options?.method === "POST"
+      ? new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(
+          response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+        ),
+  );
+  const item = {
+    ...state.item,
+    stage: "review",
+    activeStint: null,
+    stints: [],
+    reviewRound: { phase: "waiting", automatic: true, reason: "checkpoint-moved" },
+  };
+  render(
+    <CloseStageCard
+      state={{ ...state, item, t, workflows: builtInWorkflows } as unknown as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  const button = await screen.findByRole("button", {
+    name: t.conversation.nextStart.reviewCurrent,
+  });
+  expect(screen.getByText(t.conversation.nextStart.checkpointMoved)).toBeVisible();
+  await userEvent.click(button);
+  expect(
+    screen.getByRole("button", { name: t.conversation.nextStart.reviewingCurrent }),
+  ).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/first/review-current",
+    expect.objectContaining({ method: "POST" }),
+  );
+  await act(async () => finish(response({ code: "worktree-dirty" }, 409)));
+  expect(await screen.findByRole("alert")).toHaveTextContent(t.coreText["checks.commitChanges"]);
+});
 
 test.each([en, zhCN])(
   "accepts remaining review items in one click ($conversation.closeStage.reviewChanged)",
@@ -94,7 +253,7 @@ test.each([en, zhCN])(
     const label = t.conversation.closeStage.approveAll(t === en ? "Ship" : "交付");
     const button = await screen.findByRole("button", { name: label });
     await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.getByText(t.conversation.closeStage.acceptsRemaining(2, 1))).toBeVisible();
+    expect(screen.getByText(t.review.findings.approvalWarning(2, 1))).toBeVisible();
     await userEvent.click(button);
     const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
     expect(JSON.parse(String(call?.[1]?.body)).acceptRemaining).toEqual({
@@ -158,7 +317,7 @@ test("a changed review refreshes the list and requires another click", async () 
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   expect(await screen.findByText(en.conversation.closeStage.reviewChanged)).toBeVisible();
-  expect(await screen.findByText("second")).toBeVisible();
+  expect((await screen.findAllByText("second"))[0]).toBeVisible();
   expect(fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
 });
 
@@ -215,13 +374,16 @@ test("bulk approval with failed checks asks for a reason and names the acceptanc
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("Accepts 1 open finding")).toBeVisible();
+  expect(within(dialog).getByText(en.conversation.closeStage.failedEffect(1))).toBeVisible();
+  await userEvent.click(
+    within(dialog).getByRole("radio", { name: en.conversation.closeStage.failedReasons[3] }),
+  );
   await userEvent.type(
-    within(dialog).getByLabelText(en.conversation.closeStage.failedReason),
+    within(dialog).getByLabelText(en.conversation.closeStage.failedOtherDetails),
     "Known failure",
   );
   await userEvent.click(
-    within(dialog).getByRole("button", { name: en.conversation.closeStage.approveFailedConfirm }),
+    within(dialog).getByRole("button", { name: en.conversation.closeStage.approveAnyway }),
   );
   const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
   expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
@@ -279,17 +441,11 @@ test("Review shows every unmet condition before collapsed met evidence", async (
   expect(await screen.findByText("2 findings need your decision")).toBeVisible();
   expect(screen.getByText("Checks failed: Test")).toBeVisible();
   expect(screen.getByRole("button", { name: "Open review" })).toHaveClass("border");
-  expect(screen.getByRole("button", { name: "Run checks" })).toHaveClass("border");
+  expect(screen.getByRole("button", { name: "Run the checks again" })).toBeVisible();
   expect(
     within(
       screen.getByText("2 findings need your decision").closest("li") as HTMLElement,
     ).getByRole("button", { name: "Open review" }),
-  ).toBeVisible();
-  expect(
-    within(screen.getByText("Checks failed: Test").closest("li") as HTMLElement).getByRole(
-      "button",
-      { name: "Run checks" },
-    ),
   ).toBeVisible();
   expect(screen.getByText("Review complete")).not.toBeVisible();
   expect(screen.getByRole("button", { name: "Approve and move to Ship" })).toBeDisabled();
@@ -339,7 +495,9 @@ test("failed-check approval requires a reason and sends it with close-stage", as
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Approve with failed checks…" }));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: "Approve with failed checks" })).toBeVisible();
+  expect(
+    within(dialog).getByRole("heading", { name: en.conversation.closeStage.failedTitle }),
+  ).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
@@ -349,14 +507,17 @@ test("failed-check approval requires a reason and sends it with close-stage", as
   expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Approve with failed checks…" }));
   const reopened = screen.getByRole("dialog");
-  const confirm = within(reopened).getByRole("button", { name: "Approve with failed checks" });
+  const confirm = within(reopened).getByRole("button", {
+    name: en.conversation.closeStage.approveAnyway,
+  });
   expect(confirm).toBeDisabled();
-  expect(within(reopened).getByRole("list", { name: "Checks failed" })).toHaveTextContent(
-    "Test · abc1234",
+  expect(within(reopened).getByText("Test")).toBeVisible();
+  await user.click(
+    within(reopened).getByRole("radio", { name: en.conversation.closeStage.failedReasons[3] }),
   );
-  const reason = within(reopened).getByRole("textbox", { name: "Reason" });
-  await user.type(reason, "  ");
-  expect(confirm).toBeDisabled();
+  const reason = within(reopened).getByRole("textbox", {
+    name: en.conversation.closeStage.failedOtherDetails,
+  });
   await user.type(reason, "Known failure");
   await user.click(confirm);
   await waitFor(() =>
@@ -365,7 +526,7 @@ test("failed-check approval requires a reason and sends it with close-stage", as
         ([url, options]) =>
           String(url).endsWith("/close-stage") &&
           options?.method === "POST" &&
-          JSON.parse(String(options.body)).failedChecksReason === "  Known failure",
+          JSON.parse(String(options.body)).failedChecksReason === "Known failure",
       ),
     ).toBe(true),
   );
@@ -458,6 +619,7 @@ test("decides and sends back individual findings from the Review gate card", asy
     activeStint: null,
     slug: "first",
     headCommit: "abc",
+    stages: { implement: { agent: "claude" } },
     reviewDecisions: [],
     stints: [
       {
@@ -476,11 +638,21 @@ test("decides and sends back individual findings from the Review gate card", asy
     />,
   );
   const user = userEvent.setup();
-  const first = await screen.findByRole("article", { name: "first" });
+  const first = (await screen.findByRole("checkbox", { name: "first" })).closest(
+    "article",
+  ) as HTMLElement;
+  const primary = screen.getByRole("button", { name: "Send all 2 back to Claude" });
+  expect(primary).toBeEnabled();
+  const card = first.closest("[data-gate-card]") as HTMLElement;
+  const scroll = first.closest(".overflow-y-auto") as HTMLElement;
+  expect(scroll).toHaveClass("min-h-0", "flex-1", "overscroll-contain");
+  expect(card.querySelectorAll(".overflow-y-auto")).toHaveLength(1);
+  expect(scroll).not.toContainElement(primary);
   expect(within(first).getByText("src/a.ts:1")).toBeVisible();
   expect(within(first).getByText("major")).toBeVisible();
   expect(within(first).queryByText("Details")).not.toBeInTheDocument();
-  await user.click(within(first).getByRole("button", { name: "Accept with reason" }));
+  await user.click(screen.getByRole("checkbox", { name: "second" }));
+  await user.click(screen.getByRole("button", { name: "Accept selected…" }));
   const acceptance = screen.getByRole("dialog");
   await user.type(within(acceptance).getByRole("textbox"), "Known");
   await user.click(within(acceptance).getByRole("button", { name: "Save acceptance" }));
@@ -489,20 +661,27 @@ test("decides and sends back individual findings from the Review gate card", asy
       fetcher.mock.calls.some(
         ([url, options]) =>
           String(url).endsWith("/findings/decision") &&
-          JSON.parse(String(options?.body)).id === "first",
+          JSON.stringify(JSON.parse(String(options?.body)).ids) === JSON.stringify(["first"]),
       ),
     ).toBe(true),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  const second = screen.getByRole("article", { name: "second" });
+  const second = screen.getByRole("checkbox", { name: "second" }).closest("article") as HTMLElement;
   expect(within(second).getByText("nit")).toHaveClass("bg-stopped-soft");
-  await user.click(within(second).getByRole("button", { name: /Send back/ }));
+  await user.click(screen.getByRole("checkbox", { name: "second" }));
+  await user.click(screen.getByRole("button", { name: "Add a note" }));
+  await user.type(
+    screen.getByRole("textbox", { name: "Note for Codex" }),
+    "Please preserve compatibility",
+  );
+  await user.click(screen.getByRole("button", { name: /Send 1 back/ }));
   await waitFor(() =>
     expect(
       fetcher.mock.calls.some(
         ([url, options]) =>
           String(url).endsWith("/findings/send-back") &&
-          JSON.stringify(JSON.parse(String(options?.body)).ids) === JSON.stringify(["second"]),
+          JSON.stringify(JSON.parse(String(options?.body)).ids) === JSON.stringify(["second"]) &&
+          JSON.parse(String(options?.body)).reason === "Please preserve compatibility",
       ),
     ).toBe(true),
   );
@@ -826,7 +1005,7 @@ test("interrupted checks explain recovery and can be run again", async () => {
   expect(
     await screen.findByText("Checks were cancelled or interrupted. Run checks again."),
   ).toBeVisible();
-  await userEvent.setup().click(screen.getByRole("button", { name: "Run checks" }));
+  await userEvent.setup().click(screen.getByRole("button", { name: "Run the checks again" }));
   expect(fetcher).toHaveBeenCalledWith("/api/work-items/first/checks", { method: "POST" });
 });
 
@@ -2221,8 +2400,12 @@ test("approval button keeps move wording when no stint starts", () => {
 });
 
 test.each([
-  ["All tickets (3)", "Approve and implement 3 tickets in order · Codex", { kind: "all" }],
-  ["This round (01, 03)", "Approve round · tickets 01, 03 · Codex", { kind: "round" }],
+  ["All tickets (3)", "Approve and implement all tickets (3) · Codex", { kind: "all" }],
+  [
+    "This round (01, 03)",
+    "Approve round · tickets 01, 03 · Codex",
+    { kind: "round", tickets: [1, 3] },
+  ],
   ["One ticket (01)", "Approve and start ticket 01 · Codex", { kind: "ticket", ticket: 1 }],
 ] as const)("approval sends selected scope %s", async (choice, label, scope) => {
   const fetcher = vi
@@ -2257,8 +2440,8 @@ test.each([
   } as unknown as DrawerState;
   render(<CloseStageCard state={target} onJump={() => {}} />);
   await userEvent.click(screen.getByRole("radio", { name: choice }));
-  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
-  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  expect(screen.getByRole("button", { name: "Included tickets" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
@@ -2323,9 +2506,13 @@ test.each([en, zhCN])(
     expect(screen.queryByRole("checkbox", { name: proposal.path })).toBeNull();
     expect(override()).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: labels.confirm }));
-    expect(screen.getByText(labels.failedWarning)).toBeVisible();
+    expect(screen.queryByText(labels.failedWarning)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: labels.approveFailed }));
-    await user.type(screen.getByRole("textbox", { name: labels.failedReason }), "Original reason");
+    await user.click(screen.getByRole("radio", { name: labels.failedReasons[3] }));
+    await user.type(
+      screen.getByRole("textbox", { name: labels.failedOtherDetails }),
+      "Original reason",
+    );
     view.rerender(
       card({
         ...review,
@@ -2396,3 +2583,527 @@ test.each(["memory-file-conflict", "proposals-changed", "other"])(
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   },
 );
+
+test("one pending question names its isolated ticket stint and confirms that exact source", async () => {
+  const unresolvedItems = [{ stintId: "attempt-1", unresolved: "Which option?" }];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({ blockers: [], proposals: [], unresolved: "Which option?", unresolvedItems }),
+    )
+    .mockResolvedValueOnce(response({ stage: "review" }));
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "attempt-1", stage: "implement", ticket: 1, ticketMerge: { state: "verified" } },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByText("Ticket 01 · Stint attempt-1")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body)).confirmedUnresolvedItems).toEqual(
+    unresolvedItems,
+  );
+});
+
+test.each([
+  [en, "Approve and move to Spec"],
+  [zhCN, "批准并进入规格"],
+] as const)("keeps the card when approval did not advance (%s)", async (t, title) => {
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, proposals: [] }))
+    .mockResolvedValueOnce(response({ stage: "clarify" }));
+  render(<CloseStageCard state={{ ...state, t } as DrawerState} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: title });
+  const button = within(card).getByRole("button", { name: title });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  expect(await within(card).findByRole("alert")).toHaveTextContent(
+    t.conversation.closeStage.nothingApproved,
+  );
+  expect(card).toBeVisible();
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("the fix limit and a workflow without implementation in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        { id: "findings", ready: false, label: { text: "Findings" }, action: { text: "Decide" } },
+      ],
+    }),
+  );
+  const finding = {
+    id: "one",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a.ts",
+    line: 1,
+    title: "one",
+    body: "Details",
+  };
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    stages: {},
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    reviewRound: { phase: "waiting", automatic: false, reason: "fix-limit", automaticFixes: 3 },
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: [finding] },
+      },
+    ],
+  };
+  const props = {
+    state: { ...state, item, t, workflows: builtInWorkflows, agents: [] } as unknown as DrawerState,
+    openRequest: true,
+    onJump: () => {},
+  };
+  const view = render(
+    <LanguageProvider>
+      <CloseStageCard {...props} />
+    </LanguageProvider>,
+  );
+  expect(await screen.findByText(t.review.findings.limitCount(1))).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: t.review.findings.sendSelected(1, "Codex") }),
+  ).toBeEnabled();
+  view.rerender(
+    <LanguageProvider>
+      <CloseStageCard
+        {...props}
+        state={{
+          ...props.state,
+          item: { ...props.state.item, sendBackReason: "no-implementation-stage" },
+        }}
+      />
+    </LanguageProvider>,
+  );
+  expect(
+    screen.queryByRole("button", { name: t.review.findings.sendSelected(1, "Codex") }),
+  ).not.toBeInTheDocument();
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("accepts several findings with one reason in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const findings = ["one", "two"].map((id) => ({
+    id,
+    axis: "Spec",
+    severity: "major",
+    path: "src/a.ts",
+    line: 1,
+    title: id,
+    body: "Details",
+  }));
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    stages: {},
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    stints: [
+      { id: "review", stage: "review", status: "finished", findings: { commit: "abc", findings } },
+    ],
+  };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) =>
+    options?.method === "POST"
+      ? response({ decisions: [] })
+      : response({
+          blockers: [],
+          proposals: [],
+          unresolved: null,
+          requirements: [
+            {
+              id: "findings",
+              ready: false,
+              label: { text: "Findings" },
+              action: { text: "Decide" },
+            },
+          ],
+        }),
+  );
+  const user = userEvent.setup();
+  render(
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          { ...state, item, t, workflows: builtInWorkflows, agents: [] } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: t.review.findings.acceptSelected }));
+  const dialog = screen.getByRole("dialog");
+  await user.type(within(dialog).getByRole("textbox"), "Known");
+  await user.click(within(dialog).getByRole("button", { name: t.review.findings.save }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("findings/decision"),
+    expect.objectContaining({
+      body: JSON.stringify({ ids: ["one", "two"], status: "accepted", reason: "Known" }),
+    }),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([en, zhCN])("explains a missing check command at the Review gate", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "checks",
+          ready: false,
+          label: { text: "Checks have not passed", code: "gate.checksMissing" },
+          action: { text: "Run checks", code: "gate.runChecks" },
+        },
+      ],
+    }),
+  );
+  const check = {
+    name: "test",
+    command: "pnpm test",
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    missingCommand: "pnpm",
+    commit: "a".repeat(40),
+    durationMs: 0,
+    outputExcerpt: "",
+  };
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [check],
+            checkCommands: [{ name: check.name, command: check.command }],
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText(t.review.checks.commandMissing("pnpm"))).toBeVisible();
+});
+
+test.each([en, zhCN])("explains a check start failure at the Review gate", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "checks",
+          ready: false,
+          label: { text: "Checks have not passed", code: "gate.checksMissing" },
+          action: { text: "Run checks", code: "gate.runChecks" },
+        },
+      ],
+    }),
+  );
+  const check = {
+    name: "test",
+    command: "test",
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    commit: "a".repeat(40),
+    durationMs: 0,
+    outputExcerpt: "shell unavailable",
+  };
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [check],
+            checkCommands: [{ name: check.name, command: check.command }],
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText(t.review.checks.checkStartFailed)).toBeVisible();
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("accepts a follow-up-only selection in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const major = {
+    id: "major",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: "Major",
+    body: "Details",
+  };
+  const follow = { ...major, id: "follow", severity: "minor", title: "Follow-up" };
+  const base = {
+    id: "r",
+    stage: "review",
+    status: "finished",
+    startedAt: "2026-01-01T00:00:00Z",
+    checkpointCommit: "x",
+    findings: { commit: "x", findings: [major] },
+  };
+  const fix = {
+    ...base,
+    id: "f",
+    kind: "fix",
+    startedAt: "2026-01-01T00:02:00Z",
+    findings: undefined,
+    findingIds: ["major"],
+    cause: {
+      stage: "review",
+      commit: "x",
+      automaticFix: { reviewStintId: "r", reportCommit: "x", reportDigest: "a".repeat(64) },
+    },
+  };
+  const review = {
+    ...base,
+    id: "r2",
+    startedAt: "2026-01-01T00:03:00Z",
+    cause: { stage: "review", commit: "x", reReview: { fixStintId: "f" } },
+    findings: {
+      commit: "x",
+      findings: [follow],
+      earlier: [{ id: "major", status: "fixed", note: "Fixed" }],
+    },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, options) =>
+      options?.method === "POST"
+        ? response({ decisions: [] })
+        : response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+    );
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    activeStint: null,
+    headCommit: "x",
+    stages: {},
+    reviewDecisions: [],
+    stints: [review, fix, base],
+  };
+  render(
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          { ...state, item, t, workflows: builtInWorkflows, agents: [] } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: t.review.findings.followUps(1) }));
+  await user.click(screen.getByRole("checkbox", { name: "Follow-up" }));
+  await user.click(screen.getByRole("button", { name: t.review.findings.acceptSelected }));
+  const dialog = screen.getByRole("dialog");
+  expect(
+    within(dialog).getByRole("heading", { name: t.review.findings.acceptCount(1) }),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("listitem")).toHaveTextContent("Follow-up");
+  await user.type(within(dialog).getByRole("textbox"), "Reason");
+  await user.click(within(dialog).getByRole("button", { name: t.review.findings.save }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("findings/decision"),
+    expect.objectContaining({
+      body: JSON.stringify({ ids: ["follow"], status: "accepted", reason: "Reason" }),
+    }),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("labels checks for the current commit in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        { id: "checks", ready: false, label: { text: "Checks" }, action: { text: "Run" } },
+      ],
+    }),
+  );
+  const item = { ...state.item, stage: "review", activeStint: null, headCommit: "abc", checks: [] };
+  const make = (value: typeof item) => (
+    <LanguageProvider>
+      <CloseStageCard
+        state={{ ...state, item: value, t } as unknown as DrawerState}
+        onJump={() => {}}
+      />
+    </LanguageProvider>
+  );
+  const view = render(make(item));
+  expect(await screen.findByRole("button", { name: t.review.findings.runChecks })).toBeVisible();
+  view.rerender(
+    make({ ...item, checks: [{ name: "Test", status: "failed", commit: "abc" }] as never[] }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: t.review.findings.runAgain })).toBeVisible(),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("Review check summaries in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const requirement = {
+    id: "checks",
+    ready: false,
+    label: { text: "Checks", code: "gate.checksMissing" },
+    action: { text: "Run checks" },
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    response({ blockers: [], proposals: [], unresolved: null, requirements: [requirement] }),
+  );
+  const baseCheck = { command: "test", commit: "abc", durationMs: 1, outputExcerpt: "" };
+  const baseItem = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    stages: {},
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: [] },
+      },
+    ],
+  };
+  const renderState = (
+    checks: unknown[],
+    commands: { name: string; command: string }[],
+    extra: object = {},
+  ) => (
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          {
+            ...state,
+            t,
+            item: { ...baseItem, checks, checkCommands: commands, ...extra },
+            workflows: builtInWorkflows,
+            agents: [],
+          } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>
+  );
+  const commands = [
+    { name: "Test", command: "test" },
+    { name: "Lint", command: "test" },
+  ];
+  const view = render(
+    renderState(
+      commands.map(({ name }) => ({ ...baseCheck, name, status: "failed" })),
+      commands,
+    ),
+  );
+  expect(
+    await screen.findByText(t.conversation.closeStage.failedCheckSummary(2, "Test, Lint")),
+  ).toBeVisible();
+  view.rerender(renderState([], commands));
+  expect(await screen.findByText(t.conversation.closeStage.checksNotRunSummary)).toBeVisible();
+  view.rerender(renderState([{ ...baseCheck, name: "Test", status: "running" }], [commands[0]]));
+  expect(await screen.findByText(t.conversation.closeStage.checksRunning)).toBeVisible();
+  view.rerender(
+    renderState(
+      [
+        {
+          ...baseCheck,
+          name: "Test",
+          status: "not-run",
+          notRun: "command-missing",
+          missingCommand: "pnpm",
+        },
+      ],
+      [commands[0]],
+    ),
+  );
+  expect(await screen.findByText(t.review.checks.commandMissing("pnpm"))).toBeVisible();
+  view.rerender(
+    renderState(
+      [{ ...baseCheck, name: "Test", status: "not-run", notRun: "command-missing" }],
+      [commands[0]],
+    ),
+  );
+  expect(await screen.findByText(t.review.checks.checkStartFailed)).toBeVisible();
+  const finding = {
+    id: "f",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: "Finding",
+    body: "Details",
+  };
+  view.rerender(
+    renderState([{ ...baseCheck, name: "Test", status: "failed" }], [commands[0]], {
+      stints: [
+        {
+          id: "review",
+          stage: "review",
+          status: "finished",
+          findings: { commit: "abc", findings: [finding] },
+        },
+      ],
+    }),
+  );
+  expect(
+    await screen.findByText(t.conversation.closeStage.checksAlsoFailed("Test"), { exact: false }),
+  ).toBeVisible();
+  localStorage.removeItem("stintwork.language");
+});

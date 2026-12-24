@@ -48,6 +48,14 @@ export type BriefInput = {
   developerNotes?: readonly DeveloperNote[];
   changedPaths?: readonly string[];
   checkpointCommit?: string | null;
+  ticketWorktree?: { path: string; branch: string };
+  retry?: { id: string; status: string; reason?: string; progress?: string };
+  ticketHandoffSource?: "Tickets" | "Previous ticket";
+  directBlockers?: readonly {
+    number: number;
+    handoff?: BriefHandoff | null;
+    checkpointCommit?: string | null;
+  }[];
   reviewRange?: { mergeBase: string; headCommit: string };
   github?: {
     repository: string;
@@ -69,7 +77,9 @@ export function formatBlockers(blockers: readonly number[], github: boolean) {
 export function briefAvailability(
   workItem: Pick<StagedWorkItem, "type" | "stage"> &
     Partial<Pick<StagedWorkItem, "workflow" | "merged">> & { github?: { number: number } },
-  ticket?: Pick<Ticket, "resolved" | "blocked" | "blockedBy"> | null,
+  ticket?:
+    | (Pick<Ticket, "resolved" | "blocked" | "blockedBy"> & Partial<Pick<Ticket, "status">>)
+    | null,
   workflows: WorkflowDefinitions = builtInWorkflows,
 ) {
   if (workItem.merged) return coreText({ code: "workItem.shipped" });
@@ -88,7 +98,17 @@ export function briefAvailability(
     const tickets = formatBlockers(ticket.blockedBy, !!workItem.github);
     return coreText({ code: "brief.blockedBy", params: { tickets } });
   }
+  if (
+    !workItem.github &&
+    ticket.status !== undefined &&
+    ticket.status.toLowerCase() !== "ready-for-agent"
+  )
+    return coreText({ code: "brief.ticketNotReady" });
   return null;
+}
+
+function formatHandoff(handoff: BriefHandoff, title: string) {
+  return `${title} (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`;
 }
 
 export function compileBrief({
@@ -101,6 +121,10 @@ export function compileBrief({
   developerNotes = [],
   changedPaths = [],
   checkpointCommit = null,
+  ticketWorktree,
+  ticketHandoffSource,
+  retry,
+  directBlockers = [],
   reviewRange,
   github,
 }: BriefInput): Brief {
@@ -171,7 +195,7 @@ export function compileBrief({
           ]
         : []),
       handoff
-        ? `Last handoff (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`
+        ? formatHandoff(handoff, "Last handoff")
         : "Last handoff: none — start from the project conventions and work item scope.",
       ...developerNotes.map(
         (note) =>
@@ -259,14 +283,37 @@ export function compileBrief({
 
   const changed = [...new Set(changedPaths)].sort();
   const handoff = lastHandoff ? { ...lastHandoff } : null;
+  const includeLastHandoff = !directBlockers.length || ticketHandoffSource === "Previous ticket";
+  const missing = [!handoff && "handoff", !checkpointCommit && "checkpoint"].filter(Boolean);
   const ticketScoped = ticket && stage.column === "implement";
   const planningOutput =
     stage.gate === "spec" ||
     stage.gate === "tickets" ||
     (stage.gate === "manual" &&
       (stage.column === "clarify" || (stage.column === "implement" && !ticket)));
+  const previousProgress = includeLastHandoff
+    ? [
+        ...(handoff
+          ? [formatHandoff(handoff, "Last handoff")]
+          : retry
+            ? []
+            : ["Last handoff: none — start from the project conventions and work item scope."]),
+        ...(ticketHandoffSource && missing.length
+          ? [`${ticketHandoffSource} ${missing.join(" and ")} unavailable.`]
+          : []),
+        ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
+      ]
+    : [];
   const prompt = [
     ...(stage.skill ? [`${stage.skill} ${ticket?.path ?? `.scratch/${workItem.slug}/`}`] : []),
+    ...(retry
+      ? [
+          `Retry this ticket from the previous attempt (${retry.id}, ${retry.status}). Preserve its work.`,
+          ...(retry.reason ? [`Reason: ${retry.reason}`] : []),
+          ...(retry.progress ? [`Previous progress: ${retry.progress}`] : []),
+          ...previousProgress,
+        ]
+      : []),
     ...(workItem.intent?.trim() ? [`What the developer asked for:\n${workItem.intent}`] : []),
     ...(!ticketScoped
       ? [
@@ -282,23 +329,37 @@ export function compileBrief({
           `Review both Standards and Spec${stage.skill ? ` with ${stage.skill}` : ""}. Do not implement fixes or change project files. Findings will be requested after the handoff.`,
         ]
       : []),
-    handoff
-      ? `Last handoff (${handoff.stint}, ${handoff.agent}):\n\n### Where it stopped\n${handoff.stoppedAt}\n\n### What is unresolved\n${handoff.unresolved}\n\n### Suggested next step\n${handoff.nextStep}`
-      : "Last handoff: none — start from the project conventions and work item scope.",
+    ...(retry ? [] : previousProgress),
+    ...directBlockers.map((blocker) => {
+      const label = `Blocker ${formatBlockers([blocker.number], false)}`;
+      return [
+        blocker.handoff
+          ? formatHandoff(blocker.handoff, `${label} handoff`)
+          : `${label} handoff unavailable.`,
+        blocker.checkpointCommit
+          ? `Checkpoint commit: ${blocker.checkpointCommit}`
+          : `${label} checkpoint unavailable.`,
+      ].join("\n");
+    }),
     ...developerNotes.map(
       (note) =>
         `${note.source === "review" ? "Review" : "Developer"} note (${note.at}):\n${note.text}`,
     ),
-    ...(checkpointCommit ? [`Checkpoint commit: ${checkpointCommit}`] : []),
     [
-      "Changed since the last handoff:",
+      directBlockers.length && checkpointCommit
+        ? `Changed since checkpoint ${checkpointCommit}:`
+        : "Changed since the last handoff:",
       ...(changed.length ? changed.map((path) => `- ${path}`) : ["- none"]),
       "Where the handoff and the files disagree, the files win.",
     ].join("\n"),
     [
       "Working instructions:",
       "- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff.",
-      `- Work in the work item worktree on its branch, stintwork/${workItem.slug}.`,
+      ticketWorktree
+        ? `- Work and run checks in the ticket worktree at ${ticketWorktree.path} on branch ${ticketWorktree.branch}. Stintwork will merge the ticket. Do not merge it yourself.`
+        : ticketScoped
+          ? "- Stintwork will assign the ticket branch and working directory at start."
+          : `- Work in the work item worktree on its branch, stintwork/${workItem.slug}.`,
       ...(planningOutput
         ? [
             // Only the stage that owns an output is told to write it; a real Clarify stint
@@ -353,4 +414,13 @@ export function compileBrief({
     checkpointCommit,
     prompt,
   };
+}
+
+/** Add the scope and recorded decisions to a re-review brief. */
+export function reReviewBriefSection(
+  branchRange: string,
+  sent: readonly { id: string; severity: string; title: string; path: string; line: number }[],
+  decided: readonly string[],
+): string {
+  return `\n\n## Re-review\nReview the fix in this range. The whole branch (${branchRange}) is context only. For each finding sent to the fix, say whether it is fixed:\n${sent.map((finding) => `- ${finding.id} | ${finding.severity} | ${finding.title} | ${finding.path}:${finding.line}`).join("\n") || "- None"}\nReport a new finding only if the fix introduced it, or if it loses data, crashes or blocks the workflow in ordinary use.\n\n## Already decided\nDo not report these again:\n${decided.join("\n") || "- None"}`;
 }

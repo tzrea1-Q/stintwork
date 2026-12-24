@@ -54,11 +54,11 @@ afterEach(async () => {
   }
   vi.unstubAllEnvs();
 });
-async function begin(project: ReturnType<typeof createProjectServer>) {
+async function begin(project: ReturnType<typeof createProjectServer>, ticket: number | null = 1) {
   const response = await project.app.request("/api/stints", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ workItem: "first", ticket: 1, agent: "codex" }),
+    body: JSON.stringify({ workItem: "first", ticket, agent: "codex" }),
   });
   expect(response.status).toBe(201);
   const { stint }: { stint: Stint } = await response.json();
@@ -79,8 +79,12 @@ async function ended(
   expect(stint.status, stint.error).toBe(status);
   return stint;
 }
-async function start(project: ReturnType<typeof createProjectServer>, status = "finished") {
-  return ended(project, (await begin(project)).id, status);
+// These checkpoint tests stage edits across stints in the same work item worktree.
+async function startWorkItem(project: ReturnType<typeof createProjectServer>, status = "finished") {
+  return ended(project, (await begin(project, null)).id, status);
+}
+async function start(project: ReturnType<typeof createProjectServer>) {
+  return ended(project, (await begin(project)).id);
 }
 
 async function checks(project: ReturnType<typeof createProjectServer>) {
@@ -103,7 +107,7 @@ test("an agent's own commit still warns about .env and build output", async () =
   ]);
   await mkdir(join(root, ".scratch/second"), { recursive: true });
   await writeFile(join(root, ".scratch/second/spec.md"), "# Second");
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   const commit = git(stint.worktree.path, "rev-parse", "HEAD");
   expect(git(stint.worktree.path, "status", "--porcelain")).toBe("");
   expect(stint.checkpointWarnings).toEqual([
@@ -162,7 +166,7 @@ test("each commit is inspected even when a later commit deletes or shrinks a ris
   ]);
   const worktree = await ensureWorktree(root, "first");
   await writeFile(join(worktree.path, "large.dat"), "x".repeat(1024 * 1024 + 1));
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   const commits = git(
     stint.worktree.path,
     "rev-list",
@@ -192,7 +196,7 @@ test("each commit is inspected even when a later commit deletes or shrinks a ris
 
 test("manual commits require per-path, blob-scoped acceptance recorded in review.yaml", async () => {
   const { root, project } = await fixture();
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   await writeFile(join(stint.worktree.path, ".env.fixture"), "API_TOKEN=dummy\n");
   git(stint.worktree.path, "add", ".env.fixture");
   git(stint.worktree.path, "commit", "--quiet", "-m", "Deliberate fixture by hand");
@@ -266,7 +270,7 @@ test("check logs ignore themselves before any stint or guided setup", async () =
 
 test("a first stint leaves the main ignore file untouched and can merge without setup", async () => {
   const { root, project } = await fixture([{ type: "write", path: "code.txt", content: "Work\n" }]);
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   let refusal: unknown;
   try {
     await mergeLocalWorkItem(root, "first", async () => {});
@@ -324,7 +328,7 @@ test("a checkpoint excludes a stray .env and records a metadata-only warning", a
 
 test("checkpoints exclude staged secrets, oversized files and nested generated output without losing ordinary work", async () => {
   const { root, project } = await fixture();
-  const first = await start(project);
+  const first = await startWorkItem(project);
   const worktree = first.worktree.path;
   const risky: CheckpointWarning[] = [
     ...[
@@ -369,7 +373,7 @@ test("checkpoints exclude staged secrets, oversized files and nested generated o
   await writeFile(join(worktree, "boundary.bin"), Buffer.alloc(1024 * 1024));
   await writeFile(join(worktree, "ordinary file\n[1].txt"), "Keep\n");
   git(worktree, "add", "--", ".env.local", "large.bin", "boundary.bin");
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   expect(stint.checkpointWarnings).toEqual(
     risky.sort((first, second) => (first.path < second.path ? -1 : 1)),
   );
@@ -546,13 +550,13 @@ test.each(["local", "ignore"])(
 
 test("staged secret versions survive exclusion even without a working copy", async () => {
   const { project } = await fixture();
-  const first = await start(project);
+  const first = await startWorkItem(project);
   const worktree = first.worktree.path;
   await writeFile(join(worktree, ".env"), "Private\n");
   git(worktree, "add", ".env");
   const staged = git(worktree, "rev-parse", ":.env");
   await rm(join(worktree, ".env"));
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   expect(stint.checkpointCommit).toBe(first.checkpointCommit);
   expect(stint.checkpointWarnings).toEqual([
     { path: ".env", reasons: ["likely-secret"], excluded: true },
@@ -563,7 +567,7 @@ test("staged secret versions survive exclusion even without a working copy", asy
 
 test("a tracked secret edit stays uncommitted with its staged version intact, but deleting it can be checkpointed", async () => {
   const { project } = await fixture();
-  const first = await start(project);
+  const first = await startWorkItem(project);
   const worktree = first.worktree.path;
   await writeFile(join(worktree, ".env"), "Old fixture\n");
   git(worktree, "add", ".env");
@@ -574,25 +578,25 @@ test("a tracked secret edit stays uncommitted with its staged version intact, bu
   const staged = git(worktree, "rev-parse", ":.env");
   await writeFile(join(worktree, ".env"), "Working fixture\n");
   await writeFile(join(worktree, "ordinary.txt"), "Keep\n");
-  const stint = await start(project);
+  const stint = await startWorkItem(project);
   expect(stint.checkpointWarnings).toHaveLength(1);
   expect(git(worktree, "rev-parse", "HEAD:.env")).toBe(original);
   expect(git(worktree, "rev-parse", ":.env")).toBe(staged);
   expect(await readFile(join(worktree, ".env"), "utf8")).toBe("Working fixture\n");
   await rm(join(worktree, ".env"));
   git(worktree, "add", ".env");
-  const deleted = await start(project);
+  const deleted = await startWorkItem(project);
   expect(deleted.checkpointWarnings).toBeUndefined();
   expect(git(worktree, "ls-tree", "--name-only", "HEAD").split("\n")).not.toContain(".env");
 });
 
 test("checkpoint warnings are recorded even when the safe commit fails", async () => {
   const { root, project } = await fixture();
-  const first = await start(project);
+  const first = await startWorkItem(project);
   await writeFile(join(first.worktree.path, ".env"), "Private\n");
   await writeFile(join(first.worktree.path, "ordinary.txt"), "Keep\n");
   await writeFile(join(root, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const stint = await start(project, "failed");
+  const stint = await startWorkItem(project, "failed");
   expect(stint.error).toContain("Checkpoint failed");
   expect(stint.checkpointWarnings).toEqual([
     { path: ".env", reasons: ["likely-secret"], excluded: true },
@@ -622,4 +626,24 @@ test("handoff answers repair the local ignore file before appending local data",
   expect(response.status).toBe(200);
   expect(await readFile(join(root, ".stintwork/local/.gitignore"), "utf8")).toBe("*\n");
   expect(git(root, "status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+
+test("a later branch edit removes the stint attribution of a risky file", async () => {
+  const { project } = await fixture([
+    { type: "write", path: ".env", content: "API_TOKEN=dummy\n" },
+    { type: "commit", message: "Add risky file" },
+  ]);
+  const stint = await startWorkItem(project);
+  await writeFile(join(stint.worktree.path, ".env"), "API_TOKEN=changed\n");
+  git(stint.worktree.path, "add", ".env");
+  git(stint.worktree.path, "commit", "-m", "Change risky file");
+  await checks(project);
+  await expect
+    .poll(async () => {
+      const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+      return snapshot.attentionItems.find(
+        (entry) => entry.kind === "checkpoint-warning" && entry.workItem === "first",
+      )?.stintId;
+    })
+    .toBe("branch:first");
 });

@@ -9,7 +9,12 @@ import {
   type FakeAgentStep,
   fakeAgentProfiles,
 } from "@stintwork/agents/testing";
-import type { ProjectSnapshot, Stint, WorkItemChecks } from "@stintwork/core";
+import {
+  remainingReview,
+  type ProjectSnapshot,
+  type Stint,
+  type WorkItemChecks,
+} from "@stintwork/core";
 import * as gitOperations from "@stintwork/git";
 import {
   createCheckpoint,
@@ -37,7 +42,7 @@ async function write(root: string, path: string, text: string) {
   await mkdir(dirname(join(root, path)), { recursive: true });
   await writeFile(join(root, path), text);
 }
-async function fixture(script: readonly FakeAgentStep[] = []) {
+async function fixture(script: readonly FakeAgentStep[] = [], manualReview = false) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-ship-"));
   const root = join(parent, "project");
   git(parent, "init", "--quiet", "--initial-branch=main", root);
@@ -52,8 +57,18 @@ async function fixture(script: readonly FakeAgentStep[] = []) {
     "check.cjs": "console.log('passed');\n",
     ".scratch/first/spec.md": "# First\nShip locally.",
     ".scratch/first/issues/01-first.md": "# First ticket\nStatus: resolved\nBlocked by: none",
-    ".scratch/first/workflow.yaml":
-      "workflow: feature\nstage: review\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: base}\n",
+    // These tests decide findings directly. An Implement stage would dispatch
+    // an automatic fix before that decision and race the Review approval.
+    ...(manualReview
+      ? {
+          ".stintwork/workflows/feature.yaml":
+            "id: feature\nname: Feature\ndefaultAgent: codex\nstages:\n  - { id: review, name: Review, column: review, skill: /code-review, gate: evidence }\n  - { id: ship, name: Ship, column: ship, skill: null, gate: merge }\n",
+          ".scratch/first/workflow.yaml": "workflow: feature\nstage: review\n",
+        }
+      : {
+          ".scratch/first/workflow.yaml":
+            "workflow: feature\nstage: review\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: base}\n",
+        }),
     "code.txt": "base\n",
     "unrelated.txt": "base\n",
   }))
@@ -69,12 +84,24 @@ async function fixture(script: readonly FakeAgentStep[] = []) {
       { ...fakeAgentProfiles.codex, launch: createFakeAgentLauncher([]) },
     ]),
     handoffTimeoutMs: 3000,
-    launchAgent: createFakeAgentLauncher(script, [], {
-      afterTurnRequests: [
-        [{ type: "message", text: handoff }],
-        [{ type: "message", text: finding }],
-      ],
-    }),
+    launchAgent: (options) => {
+      const prompt = options.afterTurnRequests?.find(
+        (request) => request.resultField === "reReviewFindings",
+      )?.prompt;
+      const ids =
+        /For each of these finding IDs, report exactly one earlier finding: ([^\n]+)/
+          .exec(prompt ?? "")?.[1]
+          .split(", ") ?? [];
+      const report = ids.length
+        ? `${ids.map((id) => `## Earlier finding\nFinding: ${id}\nStatus: fixed\nNote: Fixed.`).join("\n\n")}\n\n${finding}`
+        : finding;
+      return createFakeAgentLauncher(script, [], {
+        afterTurnRequests: [
+          [{ type: "message", text: handoff }],
+          [{ type: "message", text: report }],
+        ],
+      })(options);
+    },
   });
   fixtures.push({ parent, project });
   return { root, worktree, project };
@@ -107,6 +134,9 @@ async function review(project: ReturnType<typeof createProjectServer>) {
     })
     .toBe("finished");
   return stint as Stint;
+}
+function manualReviewFixture(script: readonly FakeAgentStep[] = []) {
+  return fixture(script, true);
 }
 async function ready(project: ReturnType<typeof createProjectServer>) {
   const stint = await review(project);
@@ -147,7 +177,7 @@ test("Review refuses an agent's committed risks until every path is explicitly a
     { type: "write", path: "dist/bundle.js", content: "dummy fixture\n" },
     { type: "commit", message: "Resolve .scratch/first/issues/01-first.md" },
   ];
-  const { project } = await fixture(script);
+  const { project } = await manualReviewFixture(script);
   const stint = await review(project);
   expect(stint.checkpointWarnings?.every((warning) => !warning.excluded)).toBe(true);
   expect(
@@ -195,7 +225,7 @@ test("Review refuses an agent's committed risks until every path is explicitly a
 test.each(["merge-local", "merge-pr"])(
   "%s reinspects manual commits after Review approval",
   async (action) => {
-    const { root, worktree, project } = await fixture();
+    const { root, worktree, project } = await manualReviewFixture();
     await ready(project);
     const main = git(root, "rev-parse", "HEAD");
     await write(worktree.path, ".env", "API_TOKEN=dummy\n");
@@ -211,7 +241,7 @@ test.each(["merge-local", "merge-pr"])(
 test.each([false, true])(
   "local shipping (%s divergence) records its own main commit and retains history, findings and checks after cleanup and restart",
   async (diverged) => {
-    const { root, worktree, project } = await fixture();
+    const { root, worktree, project } = await manualReviewFixture();
     const stint = await ready(project);
     const branchHead = git(worktree.path, "rev-parse", "HEAD");
     if (diverged) {
@@ -286,7 +316,7 @@ test.each([false, true])(
 );
 
 test("open memory proposals refuse shipping", async () => {
-  const { root, worktree, project } = await fixture([
+  const { root, worktree, project } = await manualReviewFixture([
     { type: "write", path: "GLOSSARY.md", content: "Proposed memory\n" },
   ]);
   await review(project);
@@ -458,3 +488,116 @@ test("shipping excludes simultaneous checks, gate writes and another shipping ac
     expect(response.status, await response.clone().text()).toBe(200);
   }
 });
+
+test("send back permits closing Review again after a new review", async () => {
+  const { root, worktree, project } = await fixture();
+  await ready(project);
+  await write(root, "code.txt", "main change\n");
+  git(root, "add", "code.txt");
+  git(root, "commit", "-qm", "main conflict");
+  const sent = await post(project, `${endpoint}/ship/send-back`);
+  expect(sent.status, await sent.clone().text()).toBe(200);
+  const implement = await post(project, `${endpoint}/gates/implement/approve`);
+  expect(implement.status, await implement.clone().text()).toBe(200);
+  await review(project);
+  await expect
+    .poll(
+      async () => {
+        const item = (await snapshot(project)).workItems[0];
+        return (
+          !item.activeStint &&
+          !item.gateWriteActive &&
+          item.stints.some((s) => s.kind === "fix" && s.status === "finished") &&
+          item.stints.filter((s) => s.stage === "review" && s.status === "finished").length >= 3
+        );
+      },
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  expect((await post(project, `${endpoint}/checks`)).status).toBe(202);
+  await expect
+    .poll(
+      async () => (await (await project.app.request(`${endpoint}/checks`)).json()).checkExecution,
+    )
+    .toBeNull();
+  await expect
+    .poll(async () => (await (await project.app.request(`${endpoint}/next-start`)).json())?.state, {
+      timeout: 15000,
+    })
+    .not.toBe("starting");
+  await expect
+    .poll(async () => !(await snapshot(project)).workItems[0].activeStint, { timeout: 15000 })
+    .toBe(true);
+  const current = (await snapshot(project)).workItems[0];
+  const findingIds = remainingReview(current).followUps.map((f) => f.id);
+  expect(findingIds).toHaveLength(1);
+  const before = git(worktree.path, "rev-parse", "HEAD");
+  const close = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: true,
+    acceptRemaining: { findings: [], riskyPaths: [] },
+  });
+  expect(close.status, await close.clone().text()).toBe(200);
+  const item = (await snapshot(project)).workItems[0];
+  expect(item.stage).toBe("ship");
+  expect(item.reviewDecisions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: findingIds[0], status: "follow-up" })]),
+  );
+  expect(Date.parse((item.stages.review.approved as { at: string }).at)).toBeGreaterThan(
+    Date.parse((item.stages.implement.reopened as { at: string }).at),
+  );
+  expect(git(worktree.path, "rev-parse", "HEAD")).not.toBe(before);
+}, 40000);
+
+test("conflict resolution permits closing an actually approved Review again", async () => {
+  const script: FakeAgentStep[] = [];
+  const { root, worktree, project } = await manualReviewFixture(script);
+  await ready(project);
+  script.push({ type: "write", path: "code.txt", content: "resolved\n" });
+  await write(root, "code.txt", "main change\n");
+  git(root, "add", "code.txt");
+  git(root, "commit", "-qm", "main conflict");
+  const resolved = await post(project, `${endpoint}/ship/resolve-conflicts`);
+  expect(resolved.status, await resolved.clone().text()).toBe(200);
+  await expect
+    .poll(
+      async () => {
+        const item = (await snapshot(project)).workItems[0];
+        return (
+          !item.activeStint &&
+          item.stints.some((s) => s.kind === "fix" && s.status === "finished") &&
+          item.stints.filter(
+            (s) => s.stage === "review" && s.kind !== "fix" && s.status === "finished",
+          ).length >= 2
+        );
+      },
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  await expect
+    .poll(
+      async () => (await (await project.app.request(`${endpoint}/checks`)).json()).checkExecution,
+    )
+    .toBeNull();
+  const item = (await snapshot(project)).workItems[0];
+  const findings = remainingReview(item).followUps.map((f) => f.id);
+  expect(findings).toHaveLength(1);
+  const before = git(worktree.path, "rev-parse", "HEAD");
+  const close = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: true,
+    acceptRemaining: { findings: [], riskyPaths: [] },
+  });
+  expect(close.status, await close.clone().text()).toBe(200);
+  const approved = (await snapshot(project)).workItems[0];
+  expect(approved.stage).toBe("ship");
+  expect(approved.reviewDecisions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: findings[0], status: "follow-up" })]),
+  );
+  expect(Date.parse((approved.stages.review.approved as { at: string }).at)).toBeGreaterThan(
+    Date.parse((approved.stages.review.reopened as { at: string }).at),
+  );
+  expect(git(worktree.path, "rev-parse", "HEAD")).not.toBe(before);
+}, 40000);

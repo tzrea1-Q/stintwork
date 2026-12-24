@@ -42,7 +42,7 @@ const projects = projectRegistry<BrowserWindow>({
         : join(runtime, "server.mjs");
     const child = spawn(helperExecutable(process.execPath, existsSync), [entry, root], {
       env: { ...process.env, PATH: desktopPath, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     const ready = new Promise<string>((resolve, reject) => {
       let output = "";

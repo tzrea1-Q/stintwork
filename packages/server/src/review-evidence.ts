@@ -1,12 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
-import { deriveAttentionItems, type ProjectSnapshot, type Stint } from "@stintwork/core";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  isOwnRecordPath,
+  deriveAttentionItems,
+  type ProjectSnapshot,
+  type Stint,
+} from "@stintwork/core";
 import { branchRiskyPaths, branchRiskyPathsAsync, checkpointChangedPaths } from "@stintwork/git";
 import type { createChecks } from "./checks.js";
 import { headIdentity, refIdentities } from "./git-identity.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import { readPullRequestChecks } from "./pull-requests.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
+
+export function sameWork(
+  worktree: string,
+  item: { slug: string; github?: { repository: string; number: number } },
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return true;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", from, to], {
+      cwd: worktree,
+      stdio: "ignore",
+    });
+    return checkpointChangedPaths(worktree, from, to).every((path) => isOwnRecordPath(item, path));
+  } catch {
+    return false;
+  }
+}
 
 const changedPathsCache = new Map<string, string[]>();
 
@@ -40,7 +64,45 @@ export function readEvidenceChangedPaths(
 
 export function createReviewEvidenceReader(root: string, checks: ReturnType<typeof createChecks>) {
   const readMemoryProposals = createMemoryProposalReader(root);
-  const riskyCache = new Map<string, { key: string; paths: ReturnType<typeof branchRiskyPaths> }>();
+  const riskyCache = new Map<
+    string,
+    {
+      key: string;
+      paths: ReturnType<typeof branchRiskyPaths>;
+      commits: Record<string, string | null>;
+    }
+  >();
+  function commitForPath(branch: string, path: string) {
+    try {
+      return (
+        execFileSync("git", ["log", "-1", "--format=%H", branch, "--", path], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }).trim() || null
+      );
+    } catch {
+      return null;
+    }
+  }
+  async function commitsForPaths(branch: string, paths: ReturnType<typeof branchRiskyPaths>) {
+    return Object.fromEntries(
+      await Promise.all(
+        paths.map(async ({ path }) => {
+          try {
+            const { stdout } = await promisify(execFile)(
+              "git",
+              ["log", "-1", "--format=%H", branch, "--", path],
+              { cwd: root },
+            );
+            return [path, stdout.trim() || null];
+          } catch {
+            return [path, null];
+          }
+        }),
+      ),
+    );
+  }
   async function seed(slug: string) {
     const refs = refIdentities(root, ["refs/heads/main", `refs/heads/stintwork/${slug}`]);
     const main = refs.get("refs/heads/main");
@@ -49,12 +111,13 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
     const key = `${main}:${branch}`;
     if (riskyCache.get(slug)?.key === key) return;
     const paths = main === branch ? [] : await branchRiskyPathsAsync(root, slug);
+    const commits = await commitsForPaths(branch, paths);
     const latest = refIdentities(root, ["refs/heads/main", `refs/heads/stintwork/${slug}`]);
     if (
       latest.get("refs/heads/main") === main &&
       latest.get(`refs/heads/stintwork/${slug}`) === branch
     )
-      riskyCache.set(slug, { key, paths });
+      riskyCache.set(slug, { key, paths, commits });
   }
   function read(
     project: ReturnType<ProjectFilesReader>,
@@ -94,7 +157,21 @@ export function createReviewEvidenceReader(root: string, checks: ReturnType<type
               : key && cached?.key === key
                 ? cached.paths
                 : branchRiskyPaths(root, item.slug, main && branch ? { main, branch } : undefined);
-          if (!item.merged && key) riskyCache.set(item.slug, { key, paths: item.riskyPaths });
+          item.riskyPathCommits =
+            key && cached?.key === key
+              ? cached.commits
+              : Object.fromEntries(
+                  item.riskyPaths.map(({ path }) => [
+                    path,
+                    commitForPath(branch ?? `refs/heads/stintwork/${item.slug}`, path),
+                  ]),
+                );
+          if (!item.merged && key)
+            riskyCache.set(item.slug, {
+              key,
+              paths: item.riskyPaths,
+              commits: item.riskyPathCommits,
+            });
           item.headCommit =
             item.merged?.commit ??
             (path ? headIdentity(path) : undefined) ??

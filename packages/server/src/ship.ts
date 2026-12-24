@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  approvalReopenState,
   coreText,
   coreTextWire,
   createMemoryRepoFiles,
@@ -295,6 +296,7 @@ export function addShipRoutes(
               if (
                 !approval.ok ||
                 !projected ||
+                approvalReopenState(initial.item.stages, stages, stage.id) !== "current" ||
                 typeof projected !== "object" ||
                 !("remoteState" in projected) ||
                 projected.remoteState !== "current"
@@ -340,7 +342,7 @@ export function addShipRoutes(
                 message,
                 directory === root,
               )
-            : saveWorkItemWorkflow(directory, slug, update, message);
+            : saveWorkItemWorkflow(directory, slug, update, message, directory === root);
         if (action === "pr-checks") {
           const { item } = locate();
           if (!item.pullRequest) throw new LocalMergeRefusal({ code: "ship.prMissing" });
@@ -371,6 +373,12 @@ export function addShipRoutes(
                 : undefined;
             if (
               !approvedCommit ||
+              (reviewStage &&
+                approvalReopenState(
+                  item.stages,
+                  workflows[item.workflow].stages,
+                  reviewStage.id,
+                ) !== "current") ||
               evidenceStale(
                 {
                   slug,

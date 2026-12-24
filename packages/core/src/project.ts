@@ -96,6 +96,7 @@ export type ProjectSnapshot = {
     milestone?: string;
     stints: StintSummary[];
     activeStint: Stint | null;
+    additionalActiveStints?: Stint[];
     permissionLevel?: PermissionLevel;
     nextStart?: StartIntent;
     sendBackReason?: "no-implementation-stage";
@@ -108,12 +109,16 @@ export type ProjectSnapshot = {
         | "automatic-fix-unrecorded"
         | "no-implementation-stage"
         | "report-invalid"
+        | "fix-limit"
         | "checkpoint-moved";
       mergeConflicts?: { mainBranch: string; files: string[] };
       findings?: number;
+      followUps?: number;
+      automaticFixes?: number;
       unresolved?: string;
     };
     sequence?: SequenceStatus;
+    ticketEvidenceMissing?: boolean;
     nextStageStart?: {
       stage: string;
       agent: string | null;
@@ -136,10 +141,12 @@ export type ProjectSnapshot = {
     reviewChecks?: CheckExecution[];
     pullRequestChecks?: PullRequestChecks;
     checkExecution?: CheckExecution | null;
+    latestCheckExecution?: CheckExecution | null;
     checkCommands?: CheckCommand[];
     evidenceChangedPaths?: Record<string, string[] | null>;
     reviewEvidenceError?: string;
     riskyPaths?: RiskyPath[];
+    riskyPathCommits?: Record<string, string | null>;
     github?: {
       repository: string;
       repositoryId: string;
@@ -293,7 +300,9 @@ export function indexProject(
           warnings.push({ path: reviewPath, message: String(error) });
         }
       }
-      const activeStint = stints.find((stint) => stint.status === "running") ?? null;
+      const [activeStint = null, ...additionalActiveStints] = stints.filter(
+        (stint) => stint.status === "running",
+      );
       return {
         ...item,
         ...(loaded.workflows[item.workflow]?.stages.find((stage) => stage.id === item.stage)
@@ -344,6 +353,7 @@ export function indexProject(
         ...(milestone === undefined ? {} : { milestone }),
         stints: stints.map(summarizeStint),
         activeStint,
+        ...(additionalActiveStints.length ? { additionalActiveStints } : {}),
         reviewDecisions,
         memoryProposals: [],
         outputWarnings:

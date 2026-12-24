@@ -199,11 +199,11 @@ test.each([
 );
 
 test("preview and start rebuild the resume brief from the same ticket's handoff and worktree changes", async () => {
-  const { project } = await fixture();
+  const { project, root } = await fixture();
   const first = await start(project);
   const previous = await ended(project, first.id);
   await writeFile(
-    join(first.worktree.path, spec),
+    join(`${root}-worktrees/first`, spec),
     "# First\nA requirement changed without a commit.",
   );
   const brief: Brief = await (await project.app.request(preview)).json();
@@ -215,7 +215,7 @@ test("preview and start rebuild the resume brief from the same ticket's handoff 
   expect(brief.prompt).toContain(`Changed since the last handoff:\n- ${spec}`);
   expect(brief.prompt).toContain("Where the handoff and the files disagree, the files win.");
   await writeFile(
-    join(first.worktree.path, ticket),
+    join(`${root}-worktrees/first`, ticket),
     "# Checkpoint\nStatus: ready-for-agent\nBlocked by: none\nNew comment.",
   );
   const next = await start(project);
@@ -239,22 +239,23 @@ test("a crashed work turn ends failed but still checkpoints its edits and record
   );
 });
 
-test("a ticket's first brief resumes from the work item's last stint", async () => {
-  const { project } = await fixture();
+test("a missing Tickets handoff never falls back to another ticket", async () => {
+  const { project, root } = await fixture();
   const first = await start(project);
-  const finished = await ended(project, first.id);
+  await ended(project, first.id);
   await writeFile(
-    join(first.worktree.path, ".scratch/first/issues/05-other.md"),
+    join(`${root}-worktrees/first`, ".scratch/first/issues/05-other.md"),
     "# Other\nStatus: ready-for-agent\nBlocked by: none",
   );
   const response = await project.app.request("/api/work-items/first/tickets/5/brief-preview");
   expect(response.status).toBe(200);
   const brief = await response.json();
   expect(brief).toMatchObject({
-    lastHandoff: { stint: first.id },
-    checkpointCommit: finished.checkpointCommit,
+    lastHandoff: null,
+    checkpointCommit: null,
   });
-  expect(brief.changedPaths).toContain(".scratch/first/issues/05-other.md");
+  expect(brief.prompt).toContain("Tickets handoff and checkpoint unavailable");
+  expect(brief.prompt).not.toContain(first.id);
 });
 
 test("checkpoint errors remain visible and do not report an unrecorded state as a checkpoint", async () => {

@@ -2,7 +2,28 @@
 import { expect, test } from "vitest";
 import { defaultCheckCommands, readProjectConfig } from "./project-config.js";
 import { projectPermissionLevel, updateProjectPermissionLevel } from "./permission-levels.js";
-import { isCheckExecution, latestCheckResults, type CheckExecution } from "./checks.js";
+import {
+  failureLine,
+  isCheckExecution,
+  latestCheckResults,
+  type CheckExecution,
+  type CheckResult,
+} from "./checks.js";
+
+test.each([
+  [
+    "\u001b[31m FAIL tests/example.test.ts\u001b[0m\nCommand exited with status 1",
+    "FAIL tests/example.test.ts",
+  ],
+  ["src/a.ts(1,1): error TS2322: bad", "src/a.ts(1,1): error TS2322: bad"],
+  ["not ok 1 - example\nother", "not ok 1 - example"],
+  ["output\nlast line\nCommand exited with status 1", "last line"],
+  ["Command exited with status 1", undefined],
+  ["", undefined],
+  ["x".repeat(220), "x".repeat(200)],
+])("extracts useful failure line", (outputExcerpt, expected) => {
+  expect(failureLine({ outputExcerpt } as CheckResult)).toBe(expected);
+});
 
 test("project checks extend the permission reader, and permission edits preserve commands", () => {
   const text =
@@ -88,6 +109,18 @@ test("latest evidence replaces a name without losing other checks or hiding stal
   };
   expect(latestCheckResults([execution, next])).toEqual([next.results[0], execution.results[1]]);
   expect(isCheckExecution(execution)).toBe(true);
+  expect(
+    isCheckExecution({
+      ...execution,
+      results: [{ ...execution.results[0], status: "not-run", notRun: "worktree-changed" }],
+    }),
+  ).toBe(true);
+  expect(
+    isCheckExecution({
+      ...execution,
+      results: [{ ...execution.results[0], status: "not-run", notRun: "unknown" }],
+    }),
+  ).toBe(false);
   for (const invalid of [
     null,
     {},

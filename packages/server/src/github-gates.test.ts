@@ -196,7 +196,9 @@ async function setup(
         item.reviewEvidenceError = "Evidence changed";
         return;
       }
-      const commit = git("rev-parse", "HEAD");
+      const commit = withWorktree
+        ? execFileSync("git", ["-C", worktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+        : git("rev-parse", "HEAD");
       item.headCommit = commit;
       item.riskyPaths = [];
       item.memoryProposals = [];
@@ -282,6 +284,52 @@ async function setup(
   };
 }
 const path = ".stintwork/github/example/project/1/workflow.yaml";
+
+test("GitHub Review approval records follow-ups", async () => {
+  const { request, reviewedHead, reviewedDigest, snapshot, worktree } = await setup(
+    {},
+    "review",
+    true,
+    "",
+    "",
+    true,
+  );
+  const item = snapshot.workItems[0];
+  item.stints.push({
+    ...item.stints[0],
+    id: "rereview",
+    startedAt: "2099-01-01T00:02:00Z",
+    cause: { stage: "review", commit: reviewedHead, reReview: { fixStintId: "fix" } },
+    findings: {
+      commit: reviewedHead,
+      findings: [
+        {
+          id: "rereview:1",
+          axis: "Spec",
+          severity: "nit",
+          path: "src/a",
+          line: 1,
+          title: "Follow up",
+          body: "Later",
+        },
+      ],
+    },
+  });
+  const response = await request({
+    stage: "review",
+    reviewedHead,
+    reviewedDigest,
+    failedChecksReason: "Known failure",
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const review = execFileSync(
+    "git",
+    ["-C", worktree, "show", "HEAD:.scratch/github-1/review.yaml"],
+    { encoding: "utf8" },
+  );
+  expect(review).toContain("status: follow-up");
+  expect(review).toContain("rereview:1");
+});
 
 test("GitHub Review approval records failed checks with a reason", async () => {
   const { request, git, reviewedHead, reviewedDigest } = await setup(

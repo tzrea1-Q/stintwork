@@ -54,10 +54,13 @@ function buildProjectSnapshot(
         checks: cached.checks,
         pullRequestChecks: cached.pullRequestChecks,
         checkExecution: cached.checkExecution,
+        latestCheckExecution: cached.latestCheckExecution,
+        reviewChecks: cached.reviewChecks,
         checkCommands: cached.checkCommands,
         evidenceChangedPaths: cached.evidenceChangedPaths,
         reviewEvidenceError: cached.reviewEvidenceError,
         riskyPaths: cached.riskyPaths,
+        riskyPathCommits: cached.riskyPathCommits,
       });
   }
   projectGithubGates(snapshot, project.root ?? process.cwd(), project);

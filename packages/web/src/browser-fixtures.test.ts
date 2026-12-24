@@ -64,7 +64,11 @@ test("request browser snapshots are accepted in live and completed states", () =
 
 test("drawer fixture built from a server snapshot passes the reader", () => {
   const snapshot = attentionSnapshot();
-  snapshot.workItems[0].slug = "long-title";
+  const item = snapshot.workItems[0];
+  item.slug = "long-title";
+  expect(() => readSnapshot(structuredClone(snapshot))).toThrow();
+  for (const stint of item.stints) stint.workItem = item.slug;
+  if (item.activeStint) item.activeStint.workItem = item.slug;
   prepareDrawerFixture(snapshot);
   valid(snapshot);
 });

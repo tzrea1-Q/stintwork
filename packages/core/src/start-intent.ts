@@ -6,6 +6,22 @@ export type TicketScope =
   | { kind: "round"; tickets: number[]; round: number }
   | { kind: "ticket"; ticket: number };
 
+export function isTicketScope(value: unknown): value is TicketScope {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const scope = value as Record<string, unknown>;
+  const positive = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  return (
+    scope.kind === "all" ||
+    (scope.kind === "ticket" && positive(scope.ticket)) ||
+    (scope.kind === "round" &&
+      positive(scope.round) &&
+      Array.isArray(scope.tickets) &&
+      scope.tickets.length > 0 &&
+      scope.tickets.every(positive) &&
+      new Set(scope.tickets).size === scope.tickets.length)
+  );
+}
+
 export type StartIntent = {
   workItem: string;
   cause: {
@@ -17,13 +33,15 @@ export type StartIntent = {
     reviewNote?: string;
     mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
-    reReview?: { fixStintId: string };
+    reReview?: { fixStintId: string; movedFrom?: string };
   };
   targetStage: string;
   kind?: "fix";
   findingIds?: string[];
   ticket?: number;
   scope?: TicketScope;
+  resolvedBeforeImplement?: number[];
+  ticketTrackerPaused?: true;
   agent: string;
   settings: {
     permissionLevel: PermissionLevel;

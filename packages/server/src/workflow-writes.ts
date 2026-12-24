@@ -4,7 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commitStintworkSetup, withRepoLock } from "@stintwork/git";
+import { commitStintworkSetup, commitWorkItemReview, withRepoLock } from "@stintwork/git";
 import { stringify } from "yaml";
 import {
   GithubReadError,
@@ -76,6 +76,7 @@ export async function saveGithubWorkflow(
   update?: (text: string) => string,
   message?: string,
   alreadyLocked = false,
+  reviewUpdate?: (existing: string | undefined) => string,
 ) {
   const relative = `.stintwork/github/${discovery.repository.toLowerCase()}/${item.number}/workflow.yaml`;
   if (
@@ -127,6 +128,23 @@ export async function saveGithubWorkflow(
     validate(text);
     if (text === existing) return null;
     if (!stat && indexEntry) throw new CoreTextError({ code: "workflow.resolveIndexConflict" });
+    if (reviewUpdate) {
+      const slug = `github-${item.number}`;
+      const reviewPath = join(root, ".scratch", slug, "review.yaml");
+      const reviewStat = lstatSync(reviewPath, { throwIfNoEntry: false });
+      if (reviewStat && (!reviewStat.isFile() || reviewStat.isSymbolicLink()))
+        throw new CoreTextError({ code: "git.reviewFiles" });
+      const review = reviewUpdate(reviewStat ? readFileSync(reviewPath, "utf8") : undefined);
+      return commitWorkItemReview(
+        root,
+        slug,
+        review,
+        message ?? `Approve ${stage}`,
+        undefined,
+        text,
+        relative,
+      );
+    }
     writeFileSync(path, text, { flag: stat ? "w" : "wx" });
     try {
       const commit = await commitStintworkSetup(root, `github-${item.number}`, [relative], message);
@@ -177,32 +195,36 @@ export async function saveWorkItemWorkflow(
   slug: string,
   update: (existing: string | undefined) => string,
   message: string,
+  alreadyLocked = false,
 ) {
-  const relative = `.scratch/${slug}/workflow.yaml`;
-  const path = join(root, relative);
-  let existing: string | undefined;
-  let written = "";
-  const indexEntry = await assertWorkflowUnchanged(root, relative);
-  const changed = writeWorkItemWorkflow(root, slug, (text) => {
-    existing = text;
-    written = update(text);
-    return written;
-  });
-  try {
-    const commit = await commitStintworkSetup(root, slug, [relative], message);
-    if (changed && commit === null) throw new CoreTextError({ code: "workflow.commitIgnored" });
-    return commit;
-  } catch (error) {
-    if (changed && readFileSync(path, "utf8") === written) {
-      if (existing === undefined) rmSync(path);
-      else writeFileSync(path, existing);
+  const write = async () => {
+    const relative = `.scratch/${slug}/workflow.yaml`;
+    const path = join(root, relative);
+    let existing: string | undefined;
+    let written = "";
+    const indexEntry = await assertWorkflowUnchanged(root, relative);
+    const changed = writeWorkItemWorkflow(root, slug, (text) => {
+      existing = text;
+      written = update(text);
+      return written;
+    });
+    try {
+      const commit = await commitStintworkSetup(root, slug, [relative], message);
+      if (changed && commit === null) throw new CoreTextError({ code: "workflow.commitIgnored" });
+      return commit;
+    } catch (error) {
+      if (changed && readFileSync(path, "utf8") === written) {
+        if (existing === undefined) rmSync(path);
+        else writeFileSync(path, existing);
+      }
+      if (indexEntry) {
+        const [mode, hash] = indexEntry.split(" ");
+        execFileSync("git", ["update-index", "--cacheinfo", `${mode},${hash},${relative}`], {
+          cwd: root,
+        });
+      } else execFileSync("git", ["update-index", "--force-remove", "--", relative], { cwd: root });
+      throw error;
     }
-    if (indexEntry) {
-      const [mode, hash] = indexEntry.split(" ");
-      execFileSync("git", ["update-index", "--cacheinfo", `${mode},${hash},${relative}`], {
-        cwd: root,
-      });
-    } else execFileSync("git", ["update-index", "--force-remove", "--", relative], { cwd: root });
-    throw error;
-  }
+  };
+  return alreadyLocked ? write() : withRepoLock(root, write);
 }

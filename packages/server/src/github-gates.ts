@@ -19,6 +19,9 @@ import {
   orderTickets,
   type ProjectSnapshot,
   readWorkflow,
+  recordReviewDecision,
+  parseReviewDecisions,
+  remainingReview,
   workflowGate,
 } from "@stintwork/core";
 import { checkpointChangedPaths } from "@stintwork/git";
@@ -318,12 +321,16 @@ export function addGithubGateRoutes(
           | { reason: string; checks: { name: string; commit: string }[] }
           | undefined;
         let evidenceHead: string | undefined;
+        let followUps: ReturnType<typeof remainingReview>["followUps"] = [];
         if (action === "approve") {
           const snapshot = getSnapshot();
           const workItem = snapshot.workItems.find((entry) => entry.slug === slug);
           if (stage.gate === "evidence") readReviewEvidence?.(project, snapshot);
           else if (stage.column === "clarify") readMemoryProposals(project.files, snapshot);
           if (!workItem || workItem.stage !== stage.id) return refuse("gate.notCurrentStage");
+          if (stage.gate === "evidence") followUps = remainingReview(workItem).followUps;
+          if (followUps.length && !worktree)
+            return context.json({ code: "review-worktree-required" }, 409);
           const gate = gateReadiness({ ...workItem, gateWriteActive: false }, workflows);
           const exception =
             stage.gate === "evidence" && "failedChecksReason" in body
@@ -533,6 +540,33 @@ export function addGithubGateRoutes(
               ? `\n\nFailed checks: ${JSON.stringify(failedChecks.checks)}\nReason: ${JSON.stringify(failedChecks.reason)}`
               : ""
           }`,
+          false,
+          followUps.length
+            ? (existing) => {
+                let review = existing;
+                const current = parseReviewDecisions(existing);
+                for (const finding of followUps) {
+                  if (
+                    current.some(
+                      (entry) =>
+                        entry.kind === "finding" &&
+                        entry.id === finding.id &&
+                        entry.status !== "open",
+                    )
+                  )
+                    throw new Error("gate-head-changed");
+                  review = recordReviewDecision(review, {
+                    id: finding.id,
+                    kind: "finding",
+                    status: "follow-up",
+                    reason: "",
+                    by: "Stintwork",
+                    at: record.at,
+                  });
+                }
+                return review ?? "decisions: []\n";
+              }
+            : undefined,
         );
         const parent = execFileSync("git", ["rev-parse", `${workflowCommit}^`], {
           cwd: directory,

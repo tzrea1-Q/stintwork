@@ -4,6 +4,7 @@ import { type CoreText, coreText } from "./core-text.js";
 import type { ProjectSnapshot } from "./project.js";
 
 import type { ReviewDecision } from "./review-decisions.js";
+import { reviewStanding } from "./review-standing.js";
 import type { RiskyPath, StintSummary } from "./stints.js";
 
 export function riskyPathAccepted(risk: RiskyPath, decisions: readonly ReviewDecision[] = []) {
@@ -43,18 +44,25 @@ export function remainingReview(item: {
   riskyPaths?: readonly RiskyPath[];
 }) {
   const decisions = item.reviewDecisions ?? [];
+  const standing = reviewStanding(item.stints ?? [], decisions, item.stage);
   return {
-    findings: (latestReviewStint(item.stints ?? [], item.stage)?.findings?.findings ?? []).filter(
-      ({ id }) =>
-        !decisions.some(
-          (decision) =>
-            decision.kind === "finding" &&
-            decision.id === id &&
-            (decision.status === "resolved" || decision.status === "accepted"),
-        ),
-    ),
+    findings: standing.open,
+    followUps: standing.followUps,
     risks: (item.riskyPaths ?? []).filter((risk) => !riskyPathAccepted(risk, decisions)),
   };
+}
+
+export function isOwnRecordPath(
+  item: { slug: string; github?: { repository: string; number: number } },
+  path: string,
+): boolean {
+  return (
+    path === `.scratch/${item.slug}/workflow.yaml` ||
+    path === `.scratch/${item.slug}/review.yaml` ||
+    (!!item.github &&
+      path ===
+        `.stintwork/github/${item.github.repository.toLowerCase()}/${item.github.number}/workflow.yaml`)
+  );
 }
 
 /** Unknown comparisons fail closed. Only this work item's bookkeeping is exempt. */
@@ -63,17 +71,7 @@ export function evidenceStale(item: EvidenceContext, commit: string): boolean {
   if (!item.headCommit) return true;
   if (item.headCommit === commit) return false;
   const paths = item.evidenceChangedPaths?.[commit];
-  return (
-    !paths ||
-    paths.some(
-      (path) =>
-        path !== `.scratch/${item.slug}/workflow.yaml` &&
-        path !== `.scratch/${item.slug}/review.yaml` &&
-        (!item.github ||
-          path !==
-            `.stintwork/github/${item.github.repository.toLowerCase()}/${item.github.number}/workflow.yaml`),
-    )
-  );
+  return !paths || paths.some((path) => !isOwnRecordPath(item, path));
 }
 
 export type ReviewGateCondition = {
@@ -131,15 +129,8 @@ export function reviewGateConditions(
 ): ReviewGateCondition[] {
   const report = latestReviewStint(item.stints, stageId)?.findings;
   const checks = configuredChecks(item);
-  const undecided = report?.findings?.filter(
-    (finding) =>
-      !item.reviewDecisions?.some(
-        (decision) =>
-          decision.kind === "finding" &&
-          decision.id === finding.id &&
-          (decision.status === "resolved" || decision.status === "accepted"),
-      ),
-  );
+  const undecided =
+    report?.findings && reviewStanding(item.stints, item.reviewDecisions ?? [], stageId).open;
   const failedChecks = checks.filter((result) => result?.status === "failed");
   // ponytail: recognise common test summaries only; use structured reporter output when available.
   const failedCount =

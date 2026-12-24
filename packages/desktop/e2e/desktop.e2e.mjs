@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cleanupProcesses } from "./processes.mjs";
 import { once } from "node:events";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, stop } from "esbuild";
 import { _electron as electron } from "playwright";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const root = join(desktop, "../..");
 const resources = join(desktop, "release/mac-arm64/Stintwork.app/Contents/Resources");
 const temp = await realpath(await mkdtemp(join(tmpdir(), "stintwork-desktop-e2e-")));
+const run = randomUUID();
+process.env.STINTWORK_E2E_RUN = run;
+process.env.HOME = temp;
+const pidFile = join(temp, "server-pids");
 const userData = join(temp, "user-data");
 const cache = join(temp, "cache");
 const projectA = join(temp, "project-a");
@@ -53,7 +59,13 @@ async function fixture(path, slug, title) {
   await writeFile(join(path, ".gitignore"), ".stintwork/local/\n");
   const git = (...args) =>
     execFileSync("git", ["-C", path, ...args], {
-      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+      env: {
+        ...process.env,
+        HOME: temp,
+        STINTWORK_E2E_RUN: run,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
     });
   git("init", "-q", "--initial-branch=main");
   git("config", "user.name", "Desktop test");
@@ -76,6 +88,9 @@ function launchOptions(answers) {
       ...process.env,
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
       HOME: temp,
+      STINTWORK_E2E_RUN: run,
+      STINTWORK_E2E_PIDS: pidFile,
+      STINTWORK_E2E_PORT: "24317",
       STINTWORK_AGENT_CACHE: cache,
       STINTWORK_SKIP_AGENT_DETECTION: "1",
       STINTWORK_DESKTOP_SERVER: join(temp, "server.mjs"),
@@ -139,6 +154,41 @@ async function killElectron(child) {
   const exited = once(child, "exit");
   if (child.kill("SIGKILL")) console.log(`Killed Electron process ${child.pid}.`);
   await exited;
+}
+let cleanupPromise;
+function cleanup() {
+  if (cleanupPromise) return cleanupPromise;
+  cleanupPromise = (async () => {
+    await close().catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+    try {
+      stop();
+      await Promise.all([...processes].map(killElectron));
+      const pids = new Set(
+        (await readFile(pidFile, "utf8").catch(() => "")).split(/\s+/).filter(Boolean).map(Number),
+      );
+      const remaining = await cleanupProcesses(pids, temp, run);
+      if (remaining.length) {
+        console.error("Processes still alive after 5 seconds:", remaining);
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      console.error(error);
+      process.exitCode = 1;
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  })();
+  return cleanupPromise;
+}
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    console.error(`Interrupted by ${signal}`);
+    process.exitCode = 1;
+    void cleanup().finally(() => process.exit(1));
+  });
 }
 try {
   await Promise.all([
@@ -253,7 +303,28 @@ try {
   await windowFor("project-b");
   assert.equal((await state()).chooser, 0);
   console.log("Passed relaunch and cancellation: B reopened and preferences unchanged.");
+  // A hard crash must close its project server through the IPC disconnect.
+  const beforeCrash = new Set((await readFile(pidFile, "utf8")).trim().split(/\s+/).map(Number));
   await close();
+  app = await launch([]);
+  await windowFor("project-b");
+  const crashPids = (await readFile(pidFile, "utf8"))
+    .trim()
+    .split(/\s+/)
+    .map(Number)
+    .filter((pid) => !beforeCrash.has(pid));
+  assert.equal(crashPids.length, 1);
+  const crashed = app.process();
+  app = undefined;
+  await killElectron(crashed);
+  await waitFor(async () => {
+    const entries = (await readFile(join(temp, "exits.jsonl"), "utf8").catch(() => ""))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(JSON.parse);
+    return entries.some((entry) => entry.pid === crashPids[0] && entry.code === 0);
+  }, "server exits after Electron is killed");
   const missing = join(temp, "deleted");
   const missingPreferences = JSON.stringify({ lastProject: missing });
   await writeFile(prefs, missingPreferences);
@@ -560,17 +631,7 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await close().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
-  try {
-    await Promise.all([...processes].map(killElectron));
-    await rm(temp, { recursive: true, force: true });
-  } catch (error) {
-    console.error(error);
-    process.exitCode = 1;
-  }
+  await cleanup();
 }
 if (process.exitCode) process.exit(1);
 process.exit(0);

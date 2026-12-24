@@ -1,7 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
 import { collectAfterTurnRequests } from "./after-turn.js";
-import { explainFindings, findingsFormat, findingsRequest, parseFindings } from "./findings.js";
+import {
+  explainFindings,
+  findingsFormat,
+  findingsRequest,
+  parseFindings,
+  reReviewFindingsRequest,
+} from "./findings.js";
+
+test("a re-review with no sent findings accepts an empty findings report", () => {
+  expect(reReviewFindingsRequest([]).parse("No findings")).toEqual({ findings: [], earlier: [] });
+});
+
+test("re-review requires exactly one status for each requested finding", () => {
+  const request = reReviewFindingsRequest(["a", "b"]);
+  const earlier = (id: string) =>
+    `## Earlier finding\nFinding: ${id}\nStatus: not fixed\nNote: Still present\n`;
+  expect(request.parse(`${earlier("a")}\n${earlier("b")}\nNo findings`)).toEqual({
+    earlier: [
+      { id: "a", status: "not-fixed", note: "Still present" },
+      { id: "b", status: "not-fixed", note: "Still present" },
+    ],
+    findings: [],
+  });
+  expect(request.parse(`${earlier("a")}\nNo findings`)).toBeNull();
+  expect(request.parse(`${earlier("a")}\n${earlier("a")}\nNo findings`)).toBeNull();
+  expect(request.parse(`${earlier("a")}\n${earlier("c")}\nNo findings`)).toBeNull();
+  expect(request.repair?.("bad")).toContain("Finding: <id>");
+});
 
 const block = `## Finding
 Axis: Standards

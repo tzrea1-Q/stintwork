@@ -128,7 +128,7 @@ for (const language of ["en", "zh-CN"] as const)
             await expect(area.getByText(t.conversation.closeStage.checksMissing)).toBeVisible();
             await assertLayout(page);
             await page.screenshot({ path: info.outputPath("review-inline-blocked.png") });
-            const run = area.getByRole("button", { name: t.review.checks.run });
+            const run = area.getByRole("button", { name: t.review.findings.runChecks });
             await run.focus();
             await page.keyboard.press("Enter");
             await expect.poll(() => checkRuns).toBe(1);
@@ -146,12 +146,12 @@ for (const language of ["en", "zh-CN"] as const)
           const card = area.getByRole("region", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
-          await expect(card.getByText(t.conversation.closeStage.reviewEvidence)).toBeVisible();
+          await expect(card).toBeVisible();
           if (scenario === "blocker") {
             await expect(card.getByText(t.conversation.closeStage.checksMissing)).toBeVisible();
             await assertLayout(page);
             await page.screenshot({ path: info.outputPath(`review-${scenario}.png`) });
-            await card.getByRole("button", { name: t.review.checks.run }).click();
+            await card.getByRole("button", { name: t.review.findings.runChecks }).click();
             await expect.poll(() => checkRuns).toBe(1);
             await expect(card.getByText(t.conversation.closeStage.checksMissing)).toBeHidden();
           }

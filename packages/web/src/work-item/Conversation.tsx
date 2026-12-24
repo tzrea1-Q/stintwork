@@ -8,6 +8,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  activeStints,
   type MergeRecord,
   pendingStintPermissions,
   pendingStintQuestions,
@@ -15,7 +16,7 @@ import {
   type StintSummary,
 } from "@stintwork/core";
 import type { RefObject, UIEvent } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
@@ -28,13 +29,15 @@ import {
   useLanguage,
 } from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
-import { LatestChecks } from "../LatestChecks";
+import { ChecksLine, LatestChecks } from "../LatestChecks";
 import { StintStream } from "../StintStream";
 import { shortHash } from "../short-id";
 import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
+import { RetainedTicket, TicketProgress } from "./TicketProgress";
+import { RecordedTicketScope } from "./requests/TicketScopeChoice";
 import { InspectionPanel } from "./InspectionPanel";
 import { nextStartPreventsManualStart } from "./next-start";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
@@ -70,6 +73,7 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+    stint.ticket === null ? null : state.t.conversation.closeStage.stintLabel(stint.id),
     stint.cause?.automaticFix
       ? state.t.conversation.nextStart.findingCount(stint.findingIds?.length ?? 0)
       : null,
@@ -88,7 +92,7 @@ function Segment({
   review?: ReturnType<typeof reviewRounds>;
 }) {
   const { language } = useLanguage();
-  const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
+  const active = activeStints(state.item).find((entry) => entry.id === stint.id) ?? null;
   const [replay, setReplay] = useState<Stint | null>(null);
   const [error, setError] = useErrorText({
     read: state.t.stints.readHistoryFailed,
@@ -137,21 +141,23 @@ function Segment({
   const failed = stint.status === "preparation-failed";
   const reason =
     cause &&
-    (cause.create
-      ? state.t.conversation.nextStart.createCause
-      : cause.automaticFix
-        ? state.t.conversation.nextStart.automaticFixCause
-        : cause.reReview
-          ? state.t.conversation.nextStart.reReviewCause
-          : cause.reviewNote
-            ? state.t.conversation.nextStart.sendBackCause
-            : cause.resume && stint.ticket !== null
-              ? state.t.conversation.nextStart.resumeCause(stint.ticket)
-              : cause.ticket === undefined
-                ? state.t.conversation.nextStart.cause(
-                    causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
-                  )
-                : state.t.conversation.nextStart.ticketCause(cause.ticket));
+    (cause.ticketResolution
+      ? t.conversation.sequence.resolving
+      : cause.create
+        ? state.t.conversation.nextStart.createCause
+        : cause.automaticFix
+          ? state.t.conversation.nextStart.automaticFixCause
+          : cause.reReview
+            ? state.t.conversation.nextStart.reReviewCause
+            : cause.reviewNote
+              ? state.t.conversation.nextStart.sendBackCause
+              : cause.resume && stint.ticket !== null
+                ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                : cause.ticket === undefined
+                  ? state.t.conversation.nextStart.cause(
+                      causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                    )
+                  : state.t.conversation.nextStart.ticketCause(cause.ticket));
   const fallback =
     cause?.modelFallback &&
     cause.model &&
@@ -297,6 +303,7 @@ function Segment({
       {!failed && (!active || handoff || stint.handoff || stint.error) && (
         <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
       )}
+      <RetainedTicket stint={stint} t={t} />
       {findings.length > 0 && (!review || !stint.findings || stint.kind === "fix") && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
           <CodeBlock>{findings.join("")}</CodeBlock>
@@ -417,10 +424,12 @@ function StageVisit({
   visit,
   state,
   current,
+  checks,
 }: {
   visit: ReturnType<typeof stageVisits>[number];
   state: DrawerState;
   current: boolean;
+  checks?: NonNullable<DrawerState["item"]["latestCheckExecution"]>;
 }) {
   const { t, workflow } = state;
   const { language } = useLanguage();
@@ -432,6 +441,17 @@ function StageVisit({
   const name = stage ? stageName(workflow, stage, t) : visit.stage;
   const merged = current && state.item.merged;
   const review = stage?.gate === "evidence" ? reviewRounds(stints, current) : null;
+  const [showAll, setShowAll] = useState(false);
+  const selected = state.item.activeStint;
+  const filter =
+    current &&
+    stage?.column === "implement" &&
+    selected?.ticket != null &&
+    !!state.item.additionalActiveStints?.length;
+  const visible =
+    filter && !showAll
+      ? stints.filter((stint) => stint.ticket === selected.ticket || stint.ticket === null)
+      : stints;
   const history = (
     <>
       {reopened && (
@@ -442,25 +462,70 @@ function StageVisit({
         </SystemEvent>
       )}
       {review && stints.length ? (
-        review.rounds.map((round) => (
-          <ReviewCard
-            key={round.stints[0].id}
-            round={round}
-            references={review.references}
-            state={state}
-            current={current && round.stints.at(-1) === stints.at(-1)}
-          >
-            {round.stints.map((stint) => (
-              <Segment key={stint.id} stint={stint} state={state} review={review} />
-            ))}
-          </ReviewCard>
+        review.rounds.map((round, index) => (
+          <Fragment key={round.stints[0].id}>
+            {checks && index === 0 && round.stints[0].startedAt > checks.startedAt && (
+              <ChecksLine item={state.item} execution={checks} />
+            )}
+            <ReviewCard
+              key={round.stints[0].id}
+              round={round}
+              references={review.references}
+              state={state}
+              current={current && round.stints.at(-1) === stints.at(-1)}
+            >
+              {round.stints.map((stint, stintIndex) => (
+                <Fragment key={stint.id}>
+                  {checks &&
+                    stintIndex > 0 &&
+                    round.stints[stintIndex - 1].startedAt <= checks.startedAt &&
+                    stint.startedAt > checks.startedAt && (
+                      <ChecksLine item={state.item} execution={checks} />
+                    )}
+                  <Segment stint={stint} state={state} review={review} />
+                </Fragment>
+              ))}
+            </ReviewCard>
+            {checks &&
+              round.stints[round.stints.length - 1].startedAt <= checks.startedAt &&
+              (index === review.rounds.length - 1 ||
+                review.rounds[index + 1].stints[0].startedAt > checks.startedAt) && (
+                <ChecksLine item={state.item} execution={checks} />
+              )}
+          </Fragment>
         ))
       ) : stints.length ? (
         <ol>
-          {stints.map((stint) => (
-            <Segment key={stint.id} stint={stint} state={state} />
+          {filter && selected.ticket !== null && (
+            <li>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-pressed={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                {showAll
+                  ? t.stints.briefTicket(selected.ticket, !!state.item.github)
+                  : t.conversation.allTicketHistory}
+              </Button>
+            </li>
+          )}
+          {visible.map((stint, index) => (
+            <Fragment key={stint.id}>
+              {checks &&
+                stint.startedAt > checks.startedAt &&
+                (index === 0 || visible[index - 1].startedAt <= checks.startedAt) && (
+                  <ChecksLine item={state.item} execution={checks} />
+                )}
+              <Segment key={stint.id} stint={stint} state={state} />
+              {checks && index === visible.length - 1 && stint.startedAt <= checks.startedAt && (
+                <ChecksLine item={state.item} execution={checks} />
+              )}
+            </Fragment>
           ))}
         </ol>
+      ) : checks ? (
+        <ChecksLine item={state.item} execution={checks} />
       ) : (
         !current && <p className="py-2 text-sm text-muted-foreground">{copy.noHistory}</p>
       )}
@@ -484,6 +549,11 @@ function StageVisit({
           ) : (
             stage && <p>{t.conversation.stageOutput[stage.column]}</p>
           )}
+          {current &&
+            stage?.column === "implement" &&
+            state.item.sequence?.state !== "paused" &&
+            (state.item.sequence?.state !== "waiting" ||
+              !!state.item.additionalActiveStints?.length) && <RecordedTicketScope state={state} />}
         </div>
         {history}
       </>
@@ -612,8 +682,33 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
-  const segments = conversationSegments(item.stints, item.activeStint);
+  const segments = conversationSegments(
+    [...item.stints, ...(item.additionalActiveStints ?? [])],
+    item.activeStint,
+  );
   const visits = stageVisits(item, state.workflow, segments);
+  const execution = item.checkExecution ?? item.latestCheckExecution;
+  const checkVisit =
+    execution &&
+    !item.merged &&
+    !execution.fixStintId &&
+    !(item.nextStart?.startId === execution.id && item.nextStart.cause.reReview?.fixStintId) &&
+    !item.reviewChecks?.some((entry) => entry.id === execution.id)
+      ? Math.max(
+          0,
+          visits.reduce(
+            (last, visit, index) =>
+              visit.stints.some((stint) => stint.startedAt <= execution.startedAt) ||
+              (visit.reopened?.at && visit.reopened.at <= execution.startedAt) ||
+              (index > 0 &&
+                visits[index - 1].approved?.at &&
+                visits[index - 1].approved!.at <= execution.startedAt)
+                ? index
+                : last,
+            -1,
+          ),
+        )
+      : -1;
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -782,7 +877,8 @@ export function Conversation({
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <TicketProgress state={state} />
         <section
           ref={viewport}
           onScroll={onScroll}
@@ -893,11 +989,10 @@ export function Conversation({
                 state={state}
                 visit={visit}
                 current={index === visits.length - 1 && visit.stage === item.stage}
+                checks={index === checkVisit ? (execution ?? undefined) : undefined}
               />
             ))}
-            {(!!item.checks?.length || state.stage?.gate === "evidence") && (
-              <LatestChecks item={item} />
-            )}
+            {item.merged && <LatestChecks item={item} />}
             {!segments.length && !item.merged && (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>

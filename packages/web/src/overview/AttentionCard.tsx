@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { sourceLabel } from "../source-label";
 import { kinds } from "../attention-kinds";
 import { Button } from "../ui/Button";
 import { Card, CardContent, CardHeader, CardTitle, Eyebrow } from "../ui/Card";
@@ -35,9 +36,19 @@ export function AttentionCard({ data, snapshot, t, language, onNeedsYou }: CardP
                 name,
                 attentionStageName(item, snapshot, t),
               );
-              const workTitle = snapshot.workItems.find(
-                (entry) => entry.slug === item.workItem,
-              )?.title;
+              const workItem = snapshot.workItems.find((entry) => entry.slug === item.workItem);
+              const workTitle = workItem?.title;
+              const source =
+                item.ticket != null && item.stintId
+                  ? sourceLabel(
+                      t,
+                      item.ticket,
+                      item.stintId,
+                      !!workItem?.github,
+                      !!workItem?.stints.find((stint) => stint.id === item.stintId)?.cause
+                        ?.ticketResolution,
+                    )
+                  : undefined;
               const rowTitle =
                 workTitle && !title.includes(workTitle) ? `${title} · ${workTitle}` : title;
               const presentation = kinds[item.kind];
@@ -55,6 +66,15 @@ export function AttentionCard({ data, snapshot, t, language, onNeedsYou }: CardP
                       <span className="truncate" data-truncate title={rowTitle}>
                         {rowTitle}
                       </span>
+                      {source && (
+                        <span
+                          className="truncate text-xs text-muted-foreground"
+                          data-truncate
+                          title={source}
+                        >
+                          {source}
+                        </span>
+                      )}
                     </ItemContent>
                   </button>
                 </Item>

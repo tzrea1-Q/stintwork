@@ -3,7 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type AgentLauncher, createAgentRegistry } from "@stintwork/agents";
+import {
+  type AgentLauncher,
+  createAgentRegistry,
+  readExecutableIdentity,
+  type AgentPreparationOptions,
+} from "@stintwork/agents";
 import {
   createFakeAgentLauncher,
   type FakeAgentStep,
@@ -13,6 +18,7 @@ import type { ProjectSnapshot, Stint } from "@stintwork/core";
 import { createCheckpoint, ensureWorktree } from "@stintwork/git";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
+import { writeCloseProgress, type CloseProgress } from "./close-stage-progress.js";
 
 const fixtures: { parent: string; project: ReturnType<typeof createProjectServer> }[] = [];
 const endpoint = "/api/work-items/first";
@@ -35,6 +41,7 @@ async function fixture(
   script: readonly FakeAgentStep[] = [],
   handoffText = handoff,
   launcher?: AgentLauncher,
+  extra?: Parameters<typeof createProjectServer>[2],
 ) {
   const parent = await mkdtemp(join(tmpdir(), "stintwork-ship-"));
   const root = join(parent, "project");
@@ -79,10 +86,79 @@ async function fixture(
           [{ type: "message", text: finding }],
         ],
       }),
+    ...extra,
   });
   fixtures.push({ parent, project });
   return { root, worktree, project };
 }
+
+test("a warm agent without a record starts a conflict fix after relaunch", async () => {
+  const selection = {
+    agent: "codex" as const,
+    source: "installed" as const,
+    reason: "compatible" as const,
+    adapterVersion: "1",
+    cacheKey: "a".repeat(64),
+    lockDigest: "b".repeat(64),
+    executable: {
+      path: process.execPath,
+      identity: readExecutableIdentity(process.execPath)?.identity ?? "test",
+      version: "1",
+    },
+    adapterEntry: "/fixture/adapter.js",
+  };
+  const prepareAgent = async (options: AgentPreparationOptions) => {
+    await options.beforeUseCached?.(
+      { ...selection, phase: "selected" },
+      options.signal ?? new AbortController().signal,
+    );
+    return selection;
+  };
+  const { root, worktree, project } = await fixture(
+    [{ type: "write", path: "code.txt", content: "resolved\n" }],
+    handoff,
+    undefined,
+    { prepareAgent },
+  );
+  await forceShip(worktree);
+  await write(root, "code.txt", "main change\n");
+  git(root, "add", "code.txt");
+  git(root, "commit", "-qm", "main change");
+  await project.stop();
+  const tracked = fixtures[fixtures.length - 1];
+  const restarted = createProjectServer(root, join(root, "web"), {
+    sourceConfirmationDirectory: join(tracked.parent, "confirmations"),
+    modelCatalogPath: join(tracked.parent, "models.json"),
+    prepareAgent,
+    agentRegistry: createAgentRegistry([
+      {
+        ...fakeAgentProfiles.codex,
+        availability: { available: false, canStart: true, kind: "not-prepared" },
+        launch: createFakeAgentLauncher([]),
+      },
+    ]),
+    // The fixture's adapter does not exist; run the fake agent in its place.
+    launchAgent: (options) =>
+      createFakeAgentLauncher([{ type: "write", path: "code.txt", content: "resolved\n" }])({
+        ...options,
+        preparedAgent: undefined,
+      }),
+  });
+  tracked.project = restarted;
+  const response = await post(restarted, `${endpoint}/ship/resolve-conflicts`);
+  expect(response.status, await response.clone().text()).toBe(200);
+  await expect
+    .poll(
+      async () => (await (await restarted.app.request(`${endpoint}/next-start`)).json())?.state,
+      { timeout: 15000 },
+    )
+    .toBe("started");
+  expect(
+    JSON.parse(
+      await readFile(join(tracked.parent, "confirmations/source-confirmations.json"), "utf8"),
+    ),
+  ).toHaveLength(1);
+});
 afterEach(async () => {
   for (const { parent, project } of fixtures.splice(0)) {
     await project.stop();
@@ -99,12 +175,12 @@ function post(project: ReturnType<typeof createProjectServer>, path: string, bod
 async function snapshot(project: ReturnType<typeof createProjectServer>): Promise<ProjectSnapshot> {
   return (await project.app.request("/api/project")).json();
 }
-async function forceShip(worktree: { path: string }) {
+async function forceShip(worktree: { path: string }, reviewApproved = false) {
   const head = git(worktree.path, "rev-parse", "HEAD");
   await write(
     worktree.path,
     ".scratch/first/workflow.yaml",
-    `workflow: feature\nstage: ship\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: ${head}}\n`,
+    `workflow: feature\nstage: ship\nstages:\n  implement:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: ${head}}\n${reviewApproved ? `  review:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: ${head}}\n` : ""}`,
   );
   await createCheckpoint(worktree.path, {
     id: "fixture",
@@ -118,7 +194,7 @@ test("resolve conflicts starts a merge fix stint", async () => {
   const { root, worktree, project } = await fixture([
     { type: "write", path: "code.txt", content: "resolved\n" },
   ]);
-  await forceShip(worktree);
+  await forceShip(worktree, true);
   await write(root, "code.txt", "main change\n");
   git(root, "add", "code.txt");
   git(root, "commit", "-qm", "main change");
@@ -166,14 +242,57 @@ test("resolve conflicts starts a merge fix stint", async () => {
   expect(fixRecord.brief.prompt).not.toContain("main extra 0");
   expect(reviewRecord.brief.prompt).toContain(`merge of main at ${main}`);
   const findingId = reviewStint?.findings?.findings?.[0].id;
-  const decision = await post(project, `${endpoint}/findings/decision`, {
-    id: findingId,
-    status: "accepted",
-    reason: "Reviewed",
+  const stale: CloseProgress = {
+    workItem: "first",
+    stage: "review",
+    stintId: reviewStint?.id ?? "",
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: false,
+    steps: (["handoff", "checkpoint", "memory", "approval"] as const).map((id) => ({
+      id,
+      status: "done" as const,
+    })),
+    startedAt: "2020-01-01T00:00:00Z",
+    updatedAt: "2020-01-01T00:00:00Z",
+  };
+  writeCloseProgress(root, stale);
+  expect(
+    (await (await project.app.request(`${endpoint}/close-stage`)).json()).progress,
+  ).toBeUndefined();
+  writeCloseProgress(root, stale);
+  expect((await snapshot(project)).workItems[0].hasCloseStageProgress).toBe(false);
+  writeCloseProgress(root, stale);
+  const beforeApproval = git(worktree.path, "rev-parse", "HEAD");
+  const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
+  const approval = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: Object.fromEntries(
+      preview.proposals.map((p: { path: string; hash: string }) => [p.path, p.hash]),
+    ),
+    unresolvedConfirmed: true,
+    confirmedUnresolvedItems: preview.unresolvedItems,
+    acceptRemaining: { findings: [findingId], riskyPaths: [] },
   });
-  expect(decision.status, await decision.clone().text()).toBe(200);
-  const approval = await post(project, `${endpoint}/gates/review/approve`);
   expect(approval.status, await approval.clone().text()).toBe(200);
+  const approved = (await snapshot(project)).workItems[0];
+  expect(approved.stage).toBe("ship");
+  expect(approved.reviewDecisions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: findingId, status: "follow-up" })]),
+  );
+  expect(Date.parse((approved.stages.review.approved as { at: string }).at)).toBeGreaterThan(
+    Date.parse((approved.stages.review.reopened as { at: string }).at),
+  );
+  expect(git(worktree.path, "rev-parse", "HEAD")).not.toBe(beforeApproval);
+  const afterApproval = git(worktree.path, "rev-parse", "HEAD");
+  const repeat = await post(project, `${endpoint}/close-stage`, {
+    decisions: {},
+    previewHashes: {},
+    unresolvedConfirmed: true,
+  });
+  expect(git(worktree.path, "rev-parse", "HEAD")).toBe(afterApproval);
+  expect((await snapshot(project)).workItems[0].stage).toBe("ship");
+  expect([200, 409]).toContain(repeat.status);
   const merged = await post(project, `${endpoint}/ship/merge-local`);
   expect(merged.status, await merged.clone().text()).toBe(200);
   expect(git(root, "show", "HEAD:code.txt")).toBe("resolved");
@@ -654,6 +773,56 @@ test("fake agent resolves one conflict per stint and the re-review can ship", as
   const { root, worktree, project } = await fixture([], handoff, (options) =>
     ++launches === 1 ? first(options) : launches === 2 ? second(options) : review(options),
   );
+  const reviewed = git(worktree.path, "rev-parse", "HEAD");
+  const priorFinding = {
+    id: "prior:1",
+    axis: "Spec",
+    severity: "major",
+    path: "code.txt",
+    line: 1,
+    title: "Old concern",
+    body: "Recorded.",
+  };
+  await write(
+    root,
+    ".stintwork/local/stints/prior.jsonl",
+    [
+      {
+        type: "started",
+        at: "2020-01-01T00:00:00Z",
+        stint: {
+          id: "prior",
+          workItem: "first",
+          stage: "review",
+          ticket: null,
+          agent: "codex",
+          worktree,
+          baseCommit: reviewed,
+          brief: {
+            skill: null,
+            pointers: [],
+            lastHandoff: null,
+            changedPaths: [],
+            prompt: "Review",
+          },
+        },
+      },
+      {
+        type: "ended",
+        at: "2020-01-01T00:01:00Z",
+        status: "finished",
+        checkpointCommit: reviewed,
+        findings: { commit: reviewed, findings: [priorFinding] },
+      },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join("\n") + "\n",
+  );
+  await write(
+    worktree.path,
+    ".scratch/first/review.yaml",
+    "decisions:\n  - id: 'prior:1'\n    kind: finding\n    status: accepted\n    reason: Accepted tradeoff\n    by: You\n    at: '2020-01-01T00:01:00Z'\n",
+  );
   await forceShip(worktree);
   await write(root, "code.txt", "main one\n");
   await write(root, "code2.txt", "main two\n");
@@ -685,6 +854,17 @@ test("fake agent resolves one conflict per stint and the re-review can ship", as
     .toBe(true);
   const item = (await snapshot(project)).workItems[0];
   const fix = item.stints.find((s) => s.kind === "fix" && s.status === "finished");
+  const reReview = item.stints.find((s) => s.cause?.reReview?.fixStintId === fix?.id);
+  const brief = (await (await project.app.request(`/api/stints/${reReview?.id}`)).json()).stint
+    .brief.prompt;
+  expect(brief).toContain("## Re-review");
+  expect(brief).toContain(`${reviewed}..${reReview?.findings?.commit}`);
+  expect(brief).toContain("context only");
+  expect(brief).toContain("Old concern: Accepted tradeoff");
+  expect(brief).toContain("Do not report these again");
+  expect(brief).toContain("how the merged code works together");
+  expect(brief).toContain("## Already decided");
+  expect(brief).toContain("## Earlier finding");
   expect(
     git(worktree.path, "show", "-s", "--format=%P", fix?.checkpointCommit ?? "HEAD").split(" ")[1],
   ).toBe(main);

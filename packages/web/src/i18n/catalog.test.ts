@@ -1,7 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
+import { coreText, coreTextFields } from "@stintwork/core";
+import { renderCoreText } from "./language";
 import { en } from "./en";
 import { joinChinese, zhCN } from "./zh-CN";
+
+test("parallel ticket warnings translate the instructions and preserve the diagnostic", () => {
+  const detail = "Error: /projects/工程/ticket-01";
+  for (const [message, expected] of [
+    [
+      coreText({ code: "server.ticketRecoveryBlocked", params: { slug: "first", detail } }),
+      "请先检查记录的工作树和日志",
+    ],
+    [coreText({ code: "server.ticketMergeFailed", params: { detail } }), "无法验证工单合并结果"],
+    [coreText({ code: "server.ticketStartFailed", params: { detail } }), "无法启动符合条件的工单"],
+  ] as const) {
+    const warning = coreTextFields("message", message);
+    expect(renderCoreText(warning.messageMessage, warning.message, en)).toBe(message.text);
+    const translated = renderCoreText(warning.messageMessage, warning.message, zhCN);
+    expect(translated).toContain(expected);
+    expect(translated).toContain(detail);
+  }
+});
+
+test("known ticket recovery reasons use the selected language", () => {
+  const message = coreText({
+    code: "server.ticketRecoveryKnown",
+    params: {
+      slug: "first",
+      reason: "unconfirmed-recorded-merge",
+      detail: "Cannot confirm the recorded merge of ticket 7 in /work",
+      arg0: "7",
+      arg1: "/work",
+    },
+  });
+  expect(renderCoreText(message, message.text, en)).toContain("recorded merge of ticket 7");
+  const translated = renderCoreText(message, message.text, zhCN);
+  expect(translated).toContain("工单 7");
+  expect(translated).toContain("/work");
+  expect(translated).not.toContain("Cannot confirm");
+});
 
 const unchanged = new Set([
   "Stintwork",
@@ -14,6 +52,17 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.closeStage.failedCheckSummary": [[2, "Test, Lint"]],
+  "conversation.closeStage.checksAlsoFailed": [["Test"]],
+  "conversation.closeStage.failedSummary": [[1, 5, "test"]],
+  "conversation.closeStage.notRunCount": [[4]],
+  "conversation.closeStage.failedEffect": [[0], [2]],
+  "review.checks.commandMissing": [["pnpm"]],
+  "review.checks.linePassed": [[2, 5]],
+  "review.checks.lineCancelled": [[3]],
+  "review.checks.lineFailed": [[1]],
+  "review.checks.lineNotRun": [[1]],
+  "review.checks.lineRunning": [[2, 5, "test"]],
   "review.ship.conflictRemainingCount": [[2]],
   "review.ship.resolveConflicts": [["Codex"]],
   "review.ship.conflictExplanation": [["main"]],
@@ -29,6 +78,27 @@ const samples: Record<string, unknown[][]> = {
   ],
   "conversation.visit.stints": [[1], [2]],
   "review.findings.sendBack": [["Finding"]],
+  "review.findings.fixOnly": [["Finding"]],
+  "review.findings.findingDetails": [["Finding"]],
+  "review.findings.sendAll": [[7, "Codex"]],
+  "review.findings.sendSelected": [[2, "Codex"]],
+  "review.findings.acceptCount": [[1], [3]],
+  "review.findings.approvalWarning": [
+    [1, 0],
+    [0, 1],
+    [2, 2],
+  ],
+  "review.findings.selectedCount": [[1, 2]],
+  "review.findings.limitCount": [[1], [2]],
+  "review.findings.sendRecommendation": [
+    ["Codex", 1],
+    ["Codex", 2],
+  ],
+  "review.findings.followUps": [[3]],
+  "review.findings.earlier": [[3, 1]],
+  "review.findings.fixOpen": [[1, 5]],
+  "review.findings.reviewFound": [[5]],
+  "review.findings.fixResult": [[3, 4, 1]],
   "review.checks.exited": [["7"]],
   "review.checks.fullOutput": [["Test"]],
   "conversation.gateOutput.blockedBy": [["01"], ["01, 02"]],
@@ -104,7 +174,16 @@ const samples: Record<string, unknown[][]> = {
     [2, 3],
   ],
   "conversation.memoryPending": [[1], [2]],
+  "conversation.sequence.retryTicket": [["01"]],
+  "conversation.sequence.pausedCount": [[2]],
+  "coreText.brief.retryUnsafe": [[{ path: "/ticket" }]],
+  "conversation.sequence.awaitingMerge": [["01"]],
+  "conversation.sequence.retryConflict": [["01", "shared.txt", "/worktree"]],
+  "conversation.sequence.mergeConflict": [["02"]],
+  "conversation.sequence.mergeBlocked": [["02"]],
   "conversation.sequence.waiting": [["01"]],
+  "conversation.sequence.acceptTicket": [["12"]],
+  "conversation.sequence.acceptReply": [["12"]],
   "conversation.sequence.continueAll": [[3]],
   "conversation.sequence.continueRound": [["01, 03"]],
   "conversation.sequence.continueTicket": [["01"]],
@@ -330,6 +409,20 @@ const samples: Record<string, unknown[][]> = {
   "coreText.server.diffFailed": [[{ detail: "git 原文" }]],
   "coreText.server.reviewDiffFailed": [[{ detail: "git 原文" }]],
   "coreText.server.checkpointCompareFailed": [[{ detail: "git 原文" }]],
+  "coreText.server.ticketRecoveryBlocked": [[{ slug: "example", detail: "Error: 原文" }]],
+  "coreText.server.ticketRecoveryKnown": [
+    [
+      {
+        slug: "example",
+        reason: "missing-authorized-ticket",
+        detail: "Missing authorized ticket",
+        arg0: "",
+        arg1: "",
+      },
+    ],
+  ],
+  "coreText.server.ticketMergeFailed": [[{ detail: "Error: 原文" }]],
+  "coreText.server.ticketStartFailed": [[{ detail: "Error: 原文" }]],
   "coreText.server.recoveryFailed": [[{ detail: "Error: 原文" }]],
 };
 

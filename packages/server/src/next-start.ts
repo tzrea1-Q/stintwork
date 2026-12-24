@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isMergeConflicts, isPermissionLevel, type PermissionLevel } from "@stintwork/core";
+import {
+  isMergeConflicts,
+  isTicketScope,
+  isPermissionLevel,
+  type PermissionLevel,
+} from "@stintwork/core";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -137,6 +142,9 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     (value.cause.reReview !== undefined &&
       (!record(value.cause.reReview) ||
         !string(value.cause.reReview.fixStintId) ||
+        (value.cause.reReview.movedFrom !== undefined &&
+          (typeof value.cause.reReview.movedFrom !== "string" ||
+            !/^[a-f\d]{40}([a-f\d]{24})?$/i.test(value.cause.reReview.movedFrom))) ||
         value.kind !== undefined ||
         typeof value.startId !== "string" ||
         !/^[a-f\d-]{36}$/i.test(value.startId))) ||
@@ -172,25 +180,11 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     !string(value.targetStage) ||
     (value.ticket !== undefined &&
       (!Number.isSafeInteger(value.ticket) || (value.ticket as number) < 1)) ||
-    (value.scope !== undefined &&
-      (!record(value.scope) ||
-        (value.scope.kind !== "all" &&
-          !(
-            value.scope.kind === "ticket" &&
-            Number.isSafeInteger(value.scope.ticket) &&
-            (value.scope.ticket as number) > 0
-          ) &&
-          !(
-            value.scope.kind === "round" &&
-            Number.isSafeInteger(value.scope.round) &&
-            (value.scope.round as number) > 0 &&
-            Array.isArray(value.scope.tickets) &&
-            value.scope.tickets.length > 0 &&
-            value.scope.tickets.every(
-              (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0,
-            ) &&
-            new Set(value.scope.tickets).size === value.scope.tickets.length
-          )))) ||
+    (value.scope !== undefined && !isTicketScope(value.scope)) ||
+    (value.ticketTrackerPaused !== undefined && value.ticketTrackerPaused !== true) ||
+    (value.resolvedBeforeImplement !== undefined &&
+      (!Array.isArray(value.resolvedBeforeImplement) ||
+        !value.resolvedBeforeImplement.every(Number.isSafeInteger))) ||
     !string(value.agent) ||
     !record(value.settings) ||
     !isPermissionLevel(value.settings.permissionLevel) ||

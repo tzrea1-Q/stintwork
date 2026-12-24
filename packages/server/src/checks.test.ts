@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createChecks } from "./checks.js";
 import { once } from "node:events";
 import {
   appendFile,
@@ -105,6 +107,14 @@ test("defaults execute sequentially in the worktree, record the commit and survi
   const execution = await start(tracked.project);
   expect(execution.commit).toBe(commit);
   const evidence = await finished(tracked.project);
+  const finishedSnapshot: ProjectSnapshot = await (
+    await tracked.project.app.request("/api/project")
+  ).json();
+  expect(finishedSnapshot.workItems[0].latestCheckExecution).toMatchObject({
+    id: execution.id,
+    startedAt: execution.startedAt,
+    endedAt: expect.any(String),
+  });
   expect(evidence.commands.map(({ name }) => name)).toEqual([
     "test",
     "lint",
@@ -235,7 +245,7 @@ test("default discovery honours the root package manager and only the root's pre
 
 test("a commit made during checks cannot turn old evidence into proof for the new head", async () => {
   const { worktree, tracked } = await fixture(
-    "checks:\n  - name: Wait\n    command: node -e \"console.log('ready'); setTimeout(() => {}, 500)\"\n",
+    "checks:\n  - name: Wait\n    command: node -e \"console.log('ready'); setTimeout(() => {}, 500)\"\n  - name: Next\n    command: node -e \"console.log('next')\"\n",
   );
   const execution = await start(tracked.project);
   const snapshot: ProjectSnapshot = await (
@@ -245,13 +255,21 @@ test("a commit made during checks cannot turn old evidence into proof for the ne
   await expect
     .poll(async () => (await state(tracked.project)).checks[0].outputExcerpt)
     .toContain("ready");
-  git(worktree, "commit", "--allow-empty", "--quiet", "-m", "Concurrent commit");
+  await write(worktree, "source.txt", "changed");
+  git(worktree, "add", "source.txt");
+  git(worktree, "commit", "--quiet", "-m", "Concurrent commit");
   const evidence = await finished(tracked.project);
   expect(evidence.headCommit).not.toBe(execution.commit);
   expect(evidence.checks[0]).toMatchObject({
-    status: "failed",
+    status: "cancelled",
     commit: execution.commit,
     outputExcerpt: expect.stringContaining("changed during checks"),
+  });
+  expect(evidence.checks[1]).toMatchObject({
+    status: "not-run",
+    notRun: "worktree-changed",
+    durationMs: 0,
+    outputExcerpt: "",
   });
 });
 
@@ -322,7 +340,7 @@ test("dirty worktrees and changes during a check cannot yield passing commit evi
   await rm(join(worktree, "dirty.txt"));
   await start(tracked.project);
   expect((await finished(tracked.project)).checks[0]).toMatchObject({
-    status: "failed",
+    status: "cancelled",
     outputExcerpt: expect.stringContaining("changed during checks"),
   });
 });
@@ -448,4 +466,161 @@ test("output is streamed over the existing WebSocket before the check completes"
         ],
       },
     });
+});
+
+test("a review record committed during checks keeps both checks on the original work", async () => {
+  const { worktree, tracked } = await fixture(
+    "checks:\n  - name: Wait\n    command: node -e \"console.log('ready'); setTimeout(() => {}, 500)\"\n  - name: Next\n    command: node -e \"console.log('next')\"\n",
+  );
+  const execution = await start(tracked.project);
+  await expect
+    .poll(async () => (await state(tracked.project)).checks[0].outputExcerpt)
+    .toContain("ready");
+  await write(worktree, ".scratch/first/review.yaml", "decisions: []\n");
+  git(worktree, "add", ".scratch/first/review.yaml");
+  git(worktree, "commit", "--quiet", "-m", "Decision");
+  const evidence = await finished(tracked.project);
+  expect(evidence.checks.map((check) => check.status)).toEqual(["passed", "passed"]);
+  expect(evidence.checks.every((check) => check.commit === execution.commit)).toBe(true);
+});
+
+test.each(["record", "source"] as const)(
+  "a %s commit between checks is classified correctly",
+  async (kind) => {
+    const { root, worktree } = await fixture(
+      'checks:\n  - name: First\n    command: node -e "process.exit(0)"\n  - name: Second\n    command: node -e "process.exit(0)"\n',
+    );
+    let changed = false;
+    const runner = createChecks(
+      root,
+      ({ execution }) => {
+        if (
+          changed ||
+          execution.results[0].status !== "passed" ||
+          execution.results[1].status !== "pending"
+        )
+          return;
+        changed = true;
+        const path = kind === "record" ? ".scratch/first/review.yaml" : "source.txt";
+        writeFileSync(join(worktree, path), "changed\n");
+        git(worktree, "add", path);
+        git(worktree, "commit", "-qm", "between checks");
+      },
+      () => {},
+    );
+    const execution = runner.start("first", worktree);
+    await runner.wait("first");
+    expect(execution.results.map((result) => result.status)).toEqual(
+      kind === "record" ? ["passed", "passed"] : ["passed", "not-run"],
+    );
+    if (kind === "source")
+      expect(execution.results[1]).toMatchObject({
+        notRun: "worktree-changed",
+        outputExcerpt: "",
+        durationMs: 0,
+      });
+  },
+);
+
+test("resume by id continues after a review record commit", async () => {
+  const { root, worktree } = await fixture(
+    'checks:\n  - name: First\n    command: node -e "process.exit(0)"\n  - name: Second\n    command: node -e "process.exit(0)"\n',
+  );
+  let stopped = false;
+  const runner = createChecks(
+    root,
+    ({ execution }) => {
+      if (
+        !stopped &&
+        execution.results[0].status === "passed" &&
+        execution.results[1].status === "pending"
+      ) {
+        stopped = true;
+        runner.cancel("first");
+      }
+    },
+    () => {},
+  );
+  const first = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(first.results[1].status).toBe("cancelled");
+  first.results[1].status = "not-run";
+  first.results[1].notRun = "worktree-changed";
+  appendFileSync(
+    join(root, ".stintwork/local/checks", `${first.id}.jsonl`),
+    `${JSON.stringify(first)}\n`,
+  );
+  writeFileSync(join(worktree, ".scratch/first/review.yaml"), "decisions: []\n");
+  git(worktree, "add", ".scratch/first/review.yaml");
+  git(worktree, "commit", "-qm", "decision");
+  const resumed = runner.start("first", worktree, { id: first.id, commit: first.commit });
+  await runner.wait("first");
+  expect(resumed.results.map((result) => result.status)).toEqual(["passed", "passed"]);
+  expect(resumed.commit).toBe(first.commit);
+});
+
+test("missing commands are distinguished from scripts exiting 127 and PATH is refreshed", async () => {
+  const missing = "stintwork_missing_command_51";
+  const commands = [
+    missing,
+    "sh -c 'echo started; exit 127'",
+    "sh -c 'echo started; stintwork_other_missing_51'",
+  ];
+  const config = `checks:\n${commands.map((command, i) => `  - name: check${i}\n    command: ${JSON.stringify(command)}\n`).join("")}`;
+  const { root, worktree } = await fixture(config);
+  const bin = join(root, "tools");
+  let refreshes = 0;
+  const runner = createChecks(
+    root,
+    () => {},
+    () => {},
+    async () => {
+      refreshes++;
+      return `${bin}:${process.env.PATH}`;
+    },
+  );
+  const first = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(first.results.map((r) => r.status)).toEqual(["not-run", "failed", "failed"]);
+  expect(first.results[0]).toMatchObject({ notRun: "command-missing", missingCommand: missing });
+  expect(first.results[1].outputExcerpt).toContain("started");
+  expect(first.results[2].outputExcerpt).toContain("started");
+  expect(runner.history().at(-1)?.results[0].notRun).toBe("command-missing");
+  await mkdir(bin);
+  await writeFile(join(bin, missing), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const second = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(refreshes).toBe(1);
+  expect(second.results[0].status).toBe("passed");
+  const third = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(third.results[0].status).toBe("passed");
+  expect(refreshes).toBe(1);
+  const otherTree = (await ensureWorktree(root, "second")).path;
+  const other = runner.start("second", otherTree);
+  await runner.wait("second");
+  expect(other.results[0].status).toBe("passed");
+  expect(refreshes).toBe(1);
+});
+
+test("a failed PATH refresh keeps the known PATH and runs checks", async () => {
+  const { root, worktree } = await fixture(
+    "checks:\n  - name: missing\n    command: stintwork_missing_command_51\n",
+  );
+  let refreshes = 0;
+  const runner = createChecks(
+    root,
+    () => {},
+    () => {},
+    async () => {
+      refreshes++;
+      throw new Error("refresh failed");
+    },
+  );
+  runner.start("first", worktree);
+  await runner.wait("first");
+  const second = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(refreshes).toBe(1);
+  expect(second.results[0].notRun).toBe("command-missing");
 });

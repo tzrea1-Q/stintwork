@@ -4,6 +4,7 @@ import { builtInWorkflows, type StartIntent } from "@stintwork/core";
 import { render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { en } from "../i18n/en";
+import { zhCN } from "../i18n/zh-CN";
 import { Footer, showStartCard } from "./Footer";
 import type { DrawerState } from "./useDrawerState";
 
@@ -12,14 +13,29 @@ vi.mock("@stintwork/core", async (importOriginal) => ({
   briefAvailability: () => null,
   stageAgent: () => "codex",
 }));
+const availability = vi.hoisted(() => ({ reason: "" }));
 vi.mock("../BriefPreview", () => ({
-  StageBriefPreview: () => <button type="button">Manual stage start</button>,
+  StageBriefPreview: () => (
+    <div>
+      <button type="button" disabled={!!availability.reason}>
+        Manual stage start
+      </button>
+      {availability.reason && <p>{availability.reason}</p>}
+    </div>
+  ),
   TicketBriefPreview: () => null,
   useBriefPreviewStarting: () => false,
 }));
 const requests = vi.hoisted(() => ({ pending: false }));
 vi.mock("./requests/queue", () => ({ developerRequests: () => (requests.pending ? [{}] : []) }));
-vi.mock("./requests/RequestArea", () => ({ RequestArea: () => <div>Request area</div> }));
+vi.mock("./requests/RequestArea", () => ({
+  RequestArea: () => (
+    <div>
+      <div>Request area</div>
+      <textarea aria-label="Message" />
+    </div>
+  ),
+}));
 
 const intent: StartIntent = {
   workItem: "first",
@@ -44,13 +60,24 @@ const state = {
   gateAction: {},
 } as unknown as DrawerState;
 
+test.each([en, zhCN])("unavailable start remains in the start card", (t) => {
+  availability.reason = t.stints.alreadyActive;
+  const view = render(
+    <Footer conversation state={{ ...state, t, item: { ...state.item, nextStart: undefined } }} />,
+  );
+  expect(view.container.querySelector("[data-start-card]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Manual stage start" })).toBeDisabled();
+  expect(screen.getByText(t.stints.alreadyActive)).toBeVisible();
+  availability.reason = "";
+});
+
 test.each([
   ["close-pending", false],
   ["ready", false],
   ["starting", false],
   ["uncertain", false],
-  ["failed", true],
-  ["blocked", true],
+  ["failed", false],
+  ["blocked", false],
   ["started", true],
 ] as const)("manual stage start for %s: %s", (nextState, visible) => {
   render(
@@ -61,6 +88,21 @@ test.each([
   );
   expect(!!screen.queryByRole("button", { name: "Manual stage start" })).toBe(visible);
 });
+
+test.each(["failed", "blocked"] as const)(
+  "no stage start is rendered after the message for %s",
+  (status) => {
+    const view = render(
+      <Footer
+        conversation
+        state={{ ...state, item: { ...state.item, nextStart: { ...intent, state: status } } }}
+      />,
+    );
+    const message = screen.getByRole("textbox", { name: "Message" });
+    for (const button of view.container.querySelectorAll("button"))
+      expect(message.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(0);
+  },
+);
 
 test.each([
   ["fixing", false],
@@ -92,7 +134,6 @@ test.each([
   ],
   ["start in progress", { starting: true }, false],
   ["gate message or error", { message: true }, false],
-  ["start unavailable", { available: false }, false],
 ] as const)("start card: %s", (_label, override, expected) => {
   expect(
     showStartCard({
@@ -102,7 +143,6 @@ test.each([
       requests: false,
       starting: false,
       message: false,
-      available: true,
       ...override,
     }),
   ).toBe(expected);
@@ -142,7 +182,7 @@ test.each([
   expect(!!view.container.querySelector("[data-start-card]")).toBe(
     scenario === "stage" || scenario === "ticket",
   );
-  expect(!!screen.queryByText("Request area")).toBe(scenario !== "stage" && scenario !== "ticket");
+  expect(screen.getByText("Request area")).toBeVisible();
   requests.pending = false;
 });
 

@@ -118,17 +118,83 @@ export function readConflictMergeSync(worktree: string, originalPaths: readonly 
   }
   return { mainCommit, unresolved: unresolved.sort() };
 }
-export async function readConflictMerge(worktree: string, originalPaths: readonly string[] = []) {
+// A ticket merge is already open. Capture the unmerged files before the
+// agent edits them, without restarting the merge or writing Ship metadata.
+export type TicketResolution = Saved & { index: string; branch: string };
+// Pin the automatically staged portion at conflict time. Neither waiting for
+// capacity nor an explicit retry authorizes sweeping in other staged edits.
+export async function ticketMergeIndex(worktree: string, paths: string[]) {
+  const git = gitAt(worktree);
+  const entries = (
+    await git(["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", "HEAD", "--"])
+  ).split("\0");
+  const conflicts = new Set(paths);
+  const hash = createHash("sha256");
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    if (!conflicts.has(entries[i + 1]))
+      hash
+        .update(entries[i])
+        .update("\0")
+        .update(entries[i + 1])
+        .update("\0");
+  }
+  return hash.digest("hex");
+}
+export async function prepareTicketResolution(
+  worktree: string,
+  branch: string,
+  headCommit: string,
+  mainCommit: string,
+  paths: string[],
+  index: string,
+): Promise<TicketResolution> {
+  const git = gitAt(worktree);
+  const files: Saved["files"] = Object.create(null);
+  const active = new Set(await unmerged(git));
+  for (const path of paths) {
+    if (path.startsWith("/") || path.split("/").includes(".."))
+      throw new Error("Invalid conflict path");
+    const data = active.has(path) ? await contents(worktree, path) : undefined;
+    files[path] = data ? digest(data) : null;
+  }
+  const resolution = {
+    branch,
+    headCommit,
+    mainCommit,
+    files,
+    index,
+  };
+  await assertTicketResolution(worktree, resolution);
+  return resolution;
+}
+export async function assertTicketResolution(worktree: string, expected: TicketResolution) {
+  const git = gitAt(worktree);
+  if (
+    (await git(["symbolic-ref", "HEAD"])).trim() !== `refs/heads/${expected.branch}` ||
+    (await git(["rev-parse", "HEAD"])).trim() !== expected.headCommit ||
+    (await head(git)) !== expected.mainCommit ||
+    (await ticketMergeIndex(worktree, Object.keys(expected.files))) !== expected.index
+  )
+    throw new CoreTextError({ code: "git.ticketMergeChanged" });
+}
+
+export async function readConflictMerge(
+  worktree: string,
+  originalPaths: readonly string[] = [],
+  resolution?: TicketResolution,
+) {
   const git = gitAt(worktree);
   const mainCommit = await head(git);
   if (!mainCommit) return undefined;
-  const saved: Saved | undefined = await readFile(await metadataPath(git), "utf8").then(
-    JSON.parse,
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    },
-  );
+  const saved: Saved | undefined =
+    resolution ??
+    (await readFile(await metadataPath(git), "utf8").then(
+      JSON.parse,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      },
+    ));
   const active = new Set(await unmerged(git));
   const paths = new Set([
     ...active,

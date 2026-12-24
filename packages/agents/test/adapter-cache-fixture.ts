@@ -103,7 +103,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\\n');
 }`;
 
-export async function adapterCacheFixture(agent: "claude" | "codex" = "codex") {
+export async function adapterCacheFixture(
+  agent: "claude" | "codex" = "codex",
+  adapterSource = fakeAdapter,
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "stintwork-cache-test-")));
   const cwd = join(root, "project");
   await mkdir(cwd);
@@ -179,7 +182,7 @@ else {
   if (process.env.TEST_NPM === 'escape') fs.symlinkSync(process.env.TEST_ESCAPE,'escaped');
   const entry = 'node_modules/${adapterPins[agent].adapter}/dist/index.js';
   fs.mkdirSync(path.dirname(entry),{recursive:true});
-  fs.writeFileSync(entry,${JSON.stringify(fakeAdapter)});
+  fs.writeFileSync(entry,${JSON.stringify(adapterSource)});
   const native = 'node_modules/${nativePackage(agent, host).name}';
   if (fs.existsSync(native)) {
     const target = '${host.arch === "arm64" ? "aarch64" : "x86_64"}-${host.os === "darwin" ? "apple-darwin" : host.os === "win32" ? "pc-windows-msvc" : "unknown-linux-musl"}';

@@ -1269,6 +1269,64 @@ test("a start-failed sequence shows one recovery banner", () => {
   window.history.replaceState(null, "", "/");
 });
 
+test("a conflict fix recovery card starts after one source confirmation", async () => {
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.column = "implement";
+  item.activeStint = null;
+  item.nextStart = {
+    workItem: item.slug,
+    cause: {
+      stage: "implement",
+      commit: "abc",
+      mergeConflicts: { mainBranch: "main", mainCommit: "abc", paths: ["code.txt"] },
+    },
+    targetStage: "implement",
+    kind: "fix",
+    findingIds: [],
+    agent: "codex",
+    settings: { permissionLevel: "ask" },
+    startId: "start",
+    state: "blocked",
+    attempts: [],
+    lastFailure: { code: "agent-not-prepared" },
+  };
+  const preparation = {
+    agent: "codex",
+    source: "installed",
+    reason: "compatible",
+    phase: "selected",
+    adapterVersion: "2.1.1",
+  };
+  let retries = 0;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url).endsWith("/next-start/retry") && ++retries === 1)
+      return new Response(JSON.stringify({ code: "agent-not-prepared", preparation }), {
+        status: 409,
+      });
+    return new Response("{}", { status: 202 });
+  });
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const user = userEvent.setup();
+  const area = screen.getByRole("region", { name: "Requests" });
+  await user.click(within(area).getByRole("button", { name: "Prepare and start" }));
+  expect(await within(area).findByText(/2\.1\.1/)).toBeVisible();
+  await user.click(within(area).getByRole("button", { name: "Prepare and start" }));
+  expect(retries).toBe(2);
+  const calls = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/next-start/retry"));
+  expect(JSON.parse(calls[1][1]?.body as string)).toEqual({
+    confirm: true,
+    preparation,
+  });
+  expect(within(area).getByText(/Starting a fix/)).toBeVisible();
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});
+
 test("only a newly arriving permission takes idle focus", async () => {
   sessionStorage.clear();
   const stint = {

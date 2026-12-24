@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentRegistry, type AgentStintOptions } from "@stintwork/agents";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
+import { pendingStintQuestions } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { fakeGh } from "../test/fake-gh.js";
 import { createProjectServer } from "./index.js";
@@ -15,6 +16,11 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
   let server: ReturnType<typeof createProjectServer> | undefined;
+  // Hold 12's completion until the tracker becomes unavailable.
+  let releaseSecond!: () => void;
+  const holdSecond = new Promise<void>((resolve) => {
+    releaseSecond = resolve;
+  });
   try {
     git("init", "-q", "--initial-branch=main");
     git("config", "user.name", "Test");
@@ -52,7 +58,7 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
       labels: [],
       comments: 0,
       sub_issues_summary: { total: n === 10 ? 3 : 0 },
-      issue_dependencies_summary: { total_blocked_by: n === 11 ? 0 : 1 },
+      issue_dependencies_summary: { total_blocked_by: n === 13 ? 1 : 0 },
     });
     const parent = issue(10);
     const children = [issue(11), issue(12), issue(13)];
@@ -149,8 +155,7 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
           [
             `${path(child.number)}/dependencies/blocked_by?per_page=100&page=1`,
             {
-              stdout:
-                index === 0 || (mode === "ambiguous" && index === 2) ? [] : [children[index - 1]],
+              stdout: index < 2 || mode === "ambiguous" ? [] : [children[index - 1]],
             },
           ],
         ]),
@@ -160,10 +165,9 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
     const launched: AgentStintOptions[] = [];
     const launch = (entry: AgentStintOptions) => {
       launched.push(entry);
-      return createFakeAgentLauncher(
-        [{ type: "delay", milliseconds: 20000 }],
+      const agent = createFakeAgentLauncher(
+        [{ type: "question", mode: "form", expected: { action: "decline" } }],
         [
-          { type: "delay", milliseconds: 15000 },
           {
             type: "message",
             text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
@@ -171,6 +175,14 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
         ],
         { settingsControls: true },
       )(entry);
+      if (launched.length !== 2) return agent;
+      return {
+        ...agent,
+        done: agent.done.then(async (result) => {
+          await holdSecond;
+          return result;
+        }),
+      };
     };
     const options = {
       handoffTimeoutMs: 30000,
@@ -234,11 +246,33 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
     const first = (await start.json()).stint;
     await expect.poll(() => launched.length, { timeout: 10000 }).toBe(1);
     expect(launched[0].prompt).toContain(url(11));
+    // Tickets 11 and 12 are independent, but GitHub Issues still has one writer.
+    const question = async (id: string) =>
+      pendingStintQuestions(
+        (await (await project.app.request(`/api/stints/${id}`)).json()).stint,
+      )[0];
+    const answer = async (id: string) => {
+      await expect.poll(() => question(id)).toBeDefined();
+      const request = await question(id);
+      expect(
+        (await post(`/api/stints/${id}/questions/${request.requestId}`, { decline: true })).status,
+      ).toBe(200);
+    };
+    await expect.poll(() => question(first.id)).toBeDefined();
+    const concurrent = await post("/api/stints", {
+      workItem: "github-10",
+      ticket: 12,
+      agent: "codex",
+      conversational: true,
+    });
+    expect(concurrent.status).toBe(409);
     children[0].state = "closed";
     children[0].state_reason = "completed";
     await gh.script(replies());
     await refresh();
     await safe();
+    expect(launched).toHaveLength(1);
+    await answer(first.id);
     await expect.poll(() => launched.length, { timeout: 55000 }).toBe(2);
     expect(launched[1].prompt).toContain(url(12));
     const finishedFirst = (await (await project.app.request(`/api/stints/${first.id}`)).json())
@@ -261,6 +295,7 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
     const second = (await get()).workItems[0].stints.find(
       (entry: { ticket: number }) => entry.ticket === 12,
     );
+    await answer(second.id);
     await expect
       .poll(
         async () =>
@@ -274,6 +309,7 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
     mode = "stale";
     await gh.script(replies());
     await refresh(503);
+    releaseSecond();
     await expect
       .poll(async () => (await get()).workItems[0].sequence?.reason, { timeout: 30000 })
       .toBe("tracker-unavailable");
@@ -324,6 +360,7 @@ test("GitHub ticket sequence pauses on unavailable dependencies and resumes from
     expect(launched[2].prompt).toContain(url(13));
     await safe();
   } finally {
+    releaseSecond();
     await server?.stop();
     process.env.PATH = oldPath;
     rmSync(root, { recursive: true, force: true });

@@ -15,24 +15,39 @@ export type SettingsStint = Pick<Stint, "agent" | "startedAt" | "events"> & {
   brief: { permissionLevel?: PermissionLevel };
 };
 
+// A later choice can come from an earlier ticket. Older logs only have start order.
+function choices(stints: SettingsStint[]) {
+  return stints
+    .flatMap((stint) =>
+      stint.events.flatMap((event) => {
+        if (
+          event.type !== "other" ||
+          !["settings_requested", "settings_cancelled"].includes(event.kind) ||
+          event.update.source === "start"
+        )
+          return [];
+        const { setting, value, requestedAt } = event.update;
+        if (typeof value !== "string" || !value) return [];
+        return [
+          {
+            agent: stint.agent,
+            setting,
+            value,
+            at: typeof requestedAt === "string" ? requestedAt : stint.startedAt,
+          },
+        ];
+      }),
+    )
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
 export function chosenModelChoice(
   stints: SettingsStint[],
 ): { agent: string; model: string } | undefined {
-  let choice: { agent: string; model: string } | undefined;
-  for (const stint of [...stints].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
-    for (const event of stint.events) {
-      if (
-        event.type === "other" &&
-        ["settings_requested", "settings_cancelled"].includes(event.kind) &&
-        event.update.setting === "model" &&
-        event.update.source !== "start" &&
-        typeof event.update.value === "string" &&
-        event.update.value
-      )
-        choice = { agent: stint.agent, model: event.update.value };
-    }
-  }
-  return choice;
+  const choice = choices(stints)
+    .reverse()
+    .find((entry) => entry.setting === "model");
+  return choice && { agent: choice.agent, model: choice.value };
 }
 
 export function chosenModelAgent(stints: SettingsStint[]): string | undefined {
@@ -50,25 +65,14 @@ export function nextStartSettings(
     [...stints].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const own = latest(workItem);
   const chosen: StintSettings = {};
-  for (const stint of [...workItem].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
-    for (const event of stint.events) {
-      if (
-        event.type !== "other" ||
-        !["settings_requested", "settings_cancelled"].includes(event.kind) ||
-        event.update.source === "start"
-      )
-        continue;
-      const { setting, value } = event.update;
-      if (
-        (setting === "model" ||
-          setting === "reasoning_effort" ||
-          setting === "speed" ||
-          (setting === "permissionLevel" && isPermissionLevel(value))) &&
-        typeof value === "string" &&
-        value
-      )
-        chosen[setting] = value;
-    }
+  for (const { setting, value } of choices(workItem)) {
+    if (
+      setting === "model" ||
+      setting === "reasoning_effort" ||
+      setting === "speed" ||
+      (setting === "permissionLevel" && isPermissionLevel(value))
+    )
+      chosen[setting] = value;
   }
   const remembered =
     latest(workItem.filter((stint) => stint.agent === agent)) ??
