@@ -141,12 +141,11 @@ export function developerRequests(
     );
   const gate = gateReadiness(item, workflows);
   const stage = workflows[item.workflow].stages.find((entry) => entry.id === item.stage);
+  const unmet = unmetStageConditions(gate);
+  const exclusive = running.length === 1 && replies.length > 0 && stage?.gate !== "evidence";
   const earlyReply =
-    replies.length > 0 &&
-    active?.stage === item.stage &&
-    requests.length === 0 &&
-    unmetStageConditions(gate).length > 0;
-  if (earlyReply) requests.push(...replies);
+    replies.length > 0 && active?.stage === item.stage && requests.length === 0 && unmet.length > 0;
+  if (earlyReply && !exclusive) requests.push(...replies);
   const stageStints = gateStints(item, workflows);
   const stageStint =
     active && active.stage === item.stage && active.ticket === null ? active : stageStints.at(-1);
@@ -259,22 +258,25 @@ export function developerRequests(
       !!item.stage &&
       (!item.reviewRound || item.reviewRound.phase === "waiting" || item.recoveryCleanupBlocked) &&
       (item.hasCloseStageProgress ||
-        (requests.some((request) => request.kind === "reply") &&
-          stage?.gate !== "merge" &&
-          gate.nextStage) ||
+        ((exclusive || earlyReply) && stage?.gate !== "merge" && gate.nextStage) ||
         (stage &&
           stage.gate !== "merge" &&
           gate.nextStage &&
           (finishedTickets || closableStageStint || (!active && stage.skill === null))));
-  if (close)
+  // A sequence waits because its ticket is not done, whatever the gate's own conditions say.
+  const sequenceWaits = item.sequence?.state === "waiting";
+  const showClose =
+    close && !(exclusive && (unmet.some(({ id }) => id !== "memory") || sequenceWaits));
+  if (exclusive && !showClose) requests.push(...replies);
+  if (showClose)
     requests.push({
       kind: "close-stage",
       id: `gate-ready:${JSON.stringify([item.slug, item.stage])}`,
       gate,
     });
   requests.push(...resends);
-  if (!earlyReply) requests.push(...replies);
-  const covered = (stintId: string) => close && stageStints.some(({ id }) => id === stintId);
+  if (!earlyReply && !exclusive) requests.push(...replies);
+  const covered = (stintId: string) => showClose && stageStints.some(({ id }) => id === stintId);
   for (const handoff of attentionItems) {
     if (
       handoff.kind === "handoff-unresolved" &&
@@ -293,7 +295,8 @@ export function developerRequests(
       })),
   );
 
-  if (stage?.gate === "merge" && !close) requests.push({ kind: "ship", id: `ship:${item.slug}` });
+  if (stage?.gate === "merge" && !showClose)
+    requests.push({ kind: "ship", id: `ship:${item.slug}` });
   return requests;
 }
 

@@ -470,6 +470,7 @@ test("the queue spans all work items regardless of the board's milestone filter 
 });
 
 test("notification permission is requested only after opt-in; only new stable ids notify and opt-out persists", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
   const user = userEvent.setup();
   const requestPermission = vi.fn().mockResolvedValue("granted");
   const notify = vi.fn(function (this: unknown) {});
@@ -486,15 +487,15 @@ test("notification permission is requested only after opt-in; only new stable id
   expect(localStorage.getItem("stintwork.attention-notifications")).toBe("enabled");
   rerender(<Board snapshot={attentionSnapshot(["request", "second"])} />);
   expect(notify).toHaveBeenCalledWith("Project · Needs you", {
-    body: "Check project second",
-    tag: 'permission:["stint","second"]',
+    body: "First work item · Check project second",
+    tag: JSON.stringify(["first", 'permission:["stint","second"]']),
   });
   rerender(<Board snapshot={attentionSnapshot(["second", "request"])} />);
   expect(notify).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Disable browser notifications" }));
   rerender(<Board snapshot={attentionSnapshot(["request", "second", "third"])} />);
   expect(notify).toHaveBeenCalledTimes(1);
-  expect(localStorage.getItem("stintwork.attention-notifications")).toBeNull();
+  expect(localStorage.getItem("stintwork.attention-notifications")).toBe("disabled");
   unmount();
 });
 
@@ -523,6 +524,7 @@ test("denied and unsupported browser notifications leave the queue usable withou
 });
 
 test("saved opt-in survives remount without asking again or notifying for the rebuilt queue", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
   const user = userEvent.setup();
   localStorage.setItem("stintwork.attention-notifications", "enabled");
   const notify = vi.fn(function (this: unknown) {});
@@ -735,6 +737,7 @@ describe("Chinese Needs-you queue", () => {
   });
 
   test("notifications translate every known kind and fall back for an unknown kind", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
     localStorage.setItem("stintwork.attention-notifications", "enabled");
     const notify = vi.fn(function (this: unknown) {});
     vi.stubGlobal("Notification", Object.assign(notify, { permission: "granted" }));
@@ -749,11 +752,11 @@ describe("Chinese Needs-you queue", () => {
     };
     rerender(chineseBoard(next));
     for (const body of [
-      "权限请求：Check project request",
-      "未解决的交接",
-      "实现阶段已就绪，等待批准",
-      "custom-agent 需要登录",
-      "分支中已提交风险文件",
+      "First work item · 权限请求：Check project request",
+      "Second work item · 未解决的交接",
+      "Second work item · 实现阶段已就绪，等待批准",
+      "Project · custom-agent 需要登录",
+      "Second work item · 分支中已提交风险文件",
     ])
       expect(notify).toHaveBeenCalledWith("Project · 待你处理", expect.objectContaining({ body }));
     expect(notify).toHaveBeenCalledTimes(5);
@@ -776,8 +779,8 @@ describe("Chinese Needs-you queue", () => {
     ];
     rerender(chineseBoard(next));
     expect(notify).toHaveBeenLastCalledWith("Project · 待你处理", {
-      body: "Future core title 原文",
-      tag: "future",
+      body: "First work item · Future core title 原文",
+      tag: JSON.stringify(["first", "future"]),
     });
     unmount();
     expect(document.title).toBe(originalTitle);
@@ -938,11 +941,17 @@ test("Chinese notifications translate the stage for gate-ready and stale approva
   );
   expect(notify).toHaveBeenCalledWith(
     "Project · 待你处理",
-    expect.objectContaining({ body: zhCN.needsYou.stageReady("规格"), tag: gate.id }),
+    expect.objectContaining({
+      body: `First work item · ${zhCN.needsYou.stageReady("规格")}`,
+      tag: JSON.stringify(["first", gate.id]),
+    }),
   );
   expect(notify).toHaveBeenCalledWith(
     "Project · 待你处理",
-    expect.objectContaining({ body: zhCN.needsYou.staleApprovalTitle("规格"), tag: stale.id }),
+    expect.objectContaining({
+      body: `First work item · ${zhCN.needsYou.staleApprovalTitle("规格")}`,
+      tag: JSON.stringify(["first", stale.id]),
+    }),
   );
   rerender(
     <LanguageProvider>
@@ -968,7 +977,10 @@ test("Chinese notifications translate the stage for gate-ready and stale approva
   expect(notify).toHaveBeenCalledTimes(3);
   expect(notify).toHaveBeenLastCalledWith(
     "Project · 待你处理",
-    expect.objectContaining({ body: zhCN.needsYou.staleApprovalTitle("规格"), tag: later.id }),
+    expect.objectContaining({
+      body: `First work item · ${zhCN.needsYou.staleApprovalTitle("规格")}`,
+      tag: JSON.stringify(["first", later.id]),
+    }),
   );
 });
 

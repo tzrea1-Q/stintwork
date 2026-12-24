@@ -1551,7 +1551,12 @@ test("separates merged and shipped milestone items from work in flight", async (
   ).toBeInTheDocument();
   expect(within(lane).getByRole("article", { name: /^shipped:/ })).toBeInTheDocument();
   expect(within(lane).getByRole("article", { name: /^previous:/ })).toBeInTheDocument();
-  await userEvent.setup().click(within(lane).getByRole("button", { name: "Mark as shipped" }));
+  expect(within(lane).queryByRole("button", { name: "Mark as shipped" })).toBeNull();
+  await userEvent.setup().click(
+    within(within(lane).getByRole("article", { name: /^previous:/ })).getByRole("button", {
+      name: /previous/i,
+    }),
+  );
   expect(screen.getByRole("main", { name: "Previous work item" })).toBeInTheDocument();
 });
 

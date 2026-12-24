@@ -176,9 +176,9 @@ for (const language of ["en", "zh-CN"] as const)
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("retry.png") });
         await retry.click();
-        await expect(count(1, 1)).toBeVisible();
+        await expect(count(1, 1)).toHaveCount(0);
         await page.reload();
-        await expect(count(1, 1)).toBeVisible();
+        await expect(count(1, 1)).toHaveCount(0);
         await expect(retry).toHaveCount(0);
         expect(calls).toEqual(["retry", "retry"]);
 
@@ -201,7 +201,7 @@ for (const language of ["en", "zh-CN"] as const)
         item.memoryProposals = [];
         snapshot.attentionItems = deriveAttentionItems(snapshot);
         socket?.send(JSON.stringify(snapshot));
-        await expect(count(1, 1)).toBeVisible();
+        await expect(count(1, 1)).toHaveCount(0);
         expect(calls).toEqual(["retry", "retry"]);
         const ship = dock.getByRole("region", { name: labels.label });
         await assertShipLayout(page, ship, labels.openPr, labels.moreWays, info);

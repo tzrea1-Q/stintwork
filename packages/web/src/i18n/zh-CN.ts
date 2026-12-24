@@ -831,6 +831,7 @@ export const zhCN: Catalog = {
   },
   detailPanel: { stage: "阶段", branch: "分支", pullRequest: "拉取请求" },
   timeline: {
+    lastCommandError: "最后一条命令以错误结束",
     copyMessage: "复制消息",
     priority: { high: "高优先级", medium: "中优先级", low: "低优先级" },
     tasks: (done, total) => `任务 ${done}/${total}`,
@@ -1063,6 +1064,12 @@ export const zhCN: Catalog = {
       resumeCause: (ticket) => `继续工单 ${String(ticket).padStart(2, "0")} 后开始`,
       ticketCause: (ticket) => `工单 ${String(ticket).padStart(2, "0")} 完成后自动开始`,
       fallback: (remembered, selected) => `记住的模型 ${remembered} 不可用；已改用 ${selected}。`,
+    },
+    gateOutput: {
+      blockedBy: (ids: string) => `受阻于 ${ids}`,
+      canStart: "现在可以开始",
+      summary: (total, ready) => `${total} 个工单 · ${ready} 个现在可以开始`,
+      viewSpec: "查看完整规格",
     },
     closeStage: {
       individualDecisions: "也可以在审查中逐条处理。",

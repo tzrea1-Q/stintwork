@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { MessageCircle } from "lucide-react";
+
 import { gateReadiness, type Stint } from "@stintwork/core";
+import { MessageCircle } from "lucide-react";
 import { agentName } from "../../agent-name";
 import { renderCoreText } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
@@ -12,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "../../ui/DropdownMenu";
 import type { DrawerState } from "../useDrawerState";
+import { MessageExcerpt } from "./MessageExcerpt";
 import { unmetStageConditions } from "./queue";
 
 export function ReplyPanel({
@@ -36,18 +38,6 @@ export function ReplyPanel({
         : "";
   const stageIndex = state.workflow.stages.findIndex((stage) => stage.id === item.stage);
   const nextStage = state.workflow.stages[stageIndex + 1];
-  const message = [...stint.events].reverse().find((event) => event.type === "message");
-  // ponytail: simple inline Markdown only; use a Markdown AST for nested formatting.
-  const excerpt =
-    message?.type === "message"
-      ? message.text
-          .trim()
-          .split(/\n\s*\n/)
-          .at(-1)
-          ?.replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
-          .replace(/(^|\s)[#>*_`~]+/g, "$1")
-          .replace(/[*_`~]+/g, "")
-      : "";
   return (
     <div data-reply-panel className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 items-start gap-2">
@@ -74,27 +64,7 @@ export function ReplyPanel({
           </DropdownMenu>
         )}
       </div>
-      {excerpt && (
-        <blockquote
-          title={excerpt}
-          className="line-clamp-4 whitespace-pre-wrap text-base text-foreground"
-        >
-          “{excerpt}”
-        </blockquote>
-      )}
-      {message?.type === "message" && (
-        <button
-          type="button"
-          className="self-start underline"
-          onClick={() => {
-            const row = document.getElementById(`message-${stint.id}-${message.id}`);
-            row?.scrollIntoView({ block: "center" });
-            row?.focus({ preventScroll: true });
-          }}
-        >
-          {t.conversation.viewFullMessage}
-        </button>
-      )}
+      <MessageExcerpt stint={stint} label={t.conversation.viewFullMessage} />
     </div>
   );
 }

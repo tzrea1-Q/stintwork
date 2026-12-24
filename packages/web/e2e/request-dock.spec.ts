@@ -358,7 +358,7 @@ for (const language of ["en", "zh-CN"] as const) {
           .getByRole("dialog")
           .getByRole("button", { name: /Another item/ })
           .click();
-        await expect(count(1, 1)).toBeVisible();
+        await expect(count(1, 1)).toHaveCount(0);
         await expect(dock.getByText(`${command} other`, { exact: true })).toBeVisible();
         await expect(composer).toHaveValue("");
         await expect(dock.getByRole("button", { name: t.conversation.nextRequest })).toHaveCount(0);

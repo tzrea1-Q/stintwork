@@ -38,6 +38,24 @@ async function capture(page: Page, dialog: Locator, testInfo: TestInfo, state: s
   await dialog.screenshot({ path: testInfo.outputPath(`${state}.png`) });
 }
 
+// Below the sm breakpoint the header moves Open review into its More actions menu.
+function reviewControl(main: Locator, t: typeof en | typeof zhCN, width: number) {
+  const header = main.locator(".drawer-header");
+  const inMenu = width < 640;
+  const trigger = header.getByRole("button", {
+    name: inMenu ? t.stints.moreActions : t.stints.openReview,
+    exact: true,
+  });
+  async function openReview(input: "pointer" | "keyboard" = "pointer") {
+    const item = main.page().getByRole("menuitem", { name: t.stints.openReview, exact: true });
+    for (const control of inMenu ? [trigger, item] : [trigger]) {
+      if (input === "keyboard") await control.press("Enter");
+      else await control.click();
+    }
+  }
+  return { trigger, openReview };
+}
+
 async function reachable(page: Page, action: Locator) {
   await action.scrollIntoViewIfNeeded();
   const bounds = await action.boundingBox();
@@ -747,11 +765,12 @@ for (const language of ["en", "zh-CN"] as const) {
             route.fulfill({ json: dialogDiff }),
           );
           await page.goto("/?item=dialog-item");
-          const trigger = page
-            .getByRole("main", { name: dialogItem.title, exact: true })
-            .getByRole("button", { name: t.stints.openReview, exact: true });
-          await trigger.focus();
-          await page.keyboard.press("Enter");
+          const { trigger, openReview } = reviewControl(
+            page.getByRole("main", { name: dialogItem.title, exact: true }),
+            t,
+            width,
+          );
+          await openReview("keyboard");
           const dialog = page.locator(".review-overlay");
           const header = dialog.locator(".review-header");
           const diff = dialog.locator(".review-diff");
@@ -826,7 +845,7 @@ for (const language of ["en", "zh-CN"] as const) {
             ],
           };
           await page.reload();
-          await trigger.click();
+          await openReview();
           if (width < 768)
             await dialog.getByRole("button", { name: t.review.diff.findings, exact: true }).click();
           await expect(risk).toContainText(t.review.risks.explanation);
@@ -877,8 +896,8 @@ for (const language of ["en", "zh-CN"] as const) {
             name: dialogItem.title,
             exact: true,
           });
-          const trigger = parent.getByRole("button", { name: t.stints.openReview });
-          await trigger.click();
+          const { trigger, openReview } = reviewControl(parent, t, width);
+          await openReview();
           const dialog = page.locator(".review-overlay");
           await expect(dialog.getByRole("status")).toHaveText(t.review.diff.reading);
           await capture(page, dialog, testInfo, "review-loading");
@@ -1004,7 +1023,7 @@ for (const language of ["en", "zh-CN"] as const) {
           await page.keyboard.press("Escape");
           await expect(trigger).toBeFocused();
           await expect(parent).toBeVisible();
-          await trigger.click();
+          await openReview();
           await expect(dialog.getByRole("status")).toHaveText(t.review.diff.empty);
           await expect(dialog.getByRole("button", { name: t.review.diff.close })).toBeFocused();
           await page
@@ -1060,8 +1079,8 @@ for (const language of ["en", "zh-CN"] as const) {
             exact: true,
           });
           await expect(parent).toBeVisible();
-          const trigger = parent.getByRole("button", { name: t.stints.openReview, exact: true });
-          await trigger.click();
+          const { trigger, openReview } = reviewControl(parent, t, width);
+          await openReview();
           const dialog = page.locator(".review-overlay");
           await expect(dialog.getByRole("button", { name: t.review.diff.close })).toBeFocused();
           if (width < 768) {
@@ -1151,7 +1170,7 @@ for (const language of ["en", "zh-CN"] as const) {
           };
           await page.reload();
           await expect(parent).toBeVisible();
-          await trigger.click();
+          await openReview();
           await expect(dialog.getByRole("button", { name: t.review.diff.close })).toBeFocused();
           if (width < 768) {
             await dialog.getByRole("button", { name: t.review.diff.findings, exact: true }).click();
@@ -1182,7 +1201,7 @@ for (const language of ["en", "zh-CN"] as const) {
           };
           await page.reload();
           await expect(parent).toBeVisible();
-          await trigger.click();
+          await openReview();
           await expect(dialog.getByRole("button", { name: t.review.diff.close })).toBeFocused();
           if (width < 768) {
             await dialog.getByRole("button", { name: t.review.diff.findings, exact: true }).click();

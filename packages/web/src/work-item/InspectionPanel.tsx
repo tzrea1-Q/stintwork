@@ -83,6 +83,14 @@ export function InspectionPanel({
 }) {
   const [tab, setTab] = useState("spec");
   const [sheetTop, setSheetTop] = useState<number>();
+  useEffect(() => {
+    const openSpec = () => {
+      setTab("spec");
+      onOpenChange(true);
+    };
+    window.addEventListener("stintwork:open-spec", openSpec);
+    return () => window.removeEventListener("stintwork:open-spec", openSpec);
+  }, [onOpenChange]);
   const interactedOutside = useRef(false);
   useLayoutEffect(() => {
     if (!open || docked) return;

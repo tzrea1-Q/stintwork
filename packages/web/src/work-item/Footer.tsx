@@ -155,7 +155,7 @@ export function Footer({
       {(activeTab !== "overview" || item.merged) && gateAction.error && (
         <p role="alert">{gateAction.error}</p>
       )}
-      {item.worktreePath && (
+      {!conversation && item.worktreePath && (
         <Button
           variant={reviewPrimary && !item.conflictMerge ? "primary" : "secondary"}
           size="sm"
@@ -171,7 +171,7 @@ export function Footer({
       layout="position"
       className={
         conversation
-          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:where(:has([data-permission-id],[data-request-body],[data-gate-card]))]:max-h-[60%] [&:has([data-plan-approval])]:max-h-[80%] [&:has([data-plan-expanded=true])]:!max-h-none [&:has([data-plan-expanded=true])]:shrink [&:has([data-queued-replies])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
+          ? "drawer-footer relative flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-hidden lg:max-h-[60%] [&:where(:has([data-permission-id],[data-request-body],[data-gate-card]))]:max-h-[60%] [&:has([data-plan-approval],[data-ticket-scope])]:max-h-[80%] [&:has([data-plan-expanded=true])]:!max-h-none [&:has([data-plan-expanded=true])]:shrink [&:has([data-queued-replies])]:max-h-[80%] border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
           : "drawer-footer relative max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-7"
       }
     >
@@ -238,6 +238,11 @@ export function Footer({
         )}
         {!startCard &&
           !nextWorking &&
+          ((stageAction && item.sequence?.state !== "paused") ||
+            (nextTicket && !item.conflictMerge && !restart && item.sequence?.state !== "paused") ||
+            (!conversation && !!approvePrimary && !!stage && !item.conflictMerge) ||
+            !!message ||
+            (!conversation && !!item.worktreePath)) &&
           ((requestsPending && !item.activeStint) ||
             ((!requestsPending || starting) && (!composer || !item.activeStint))) && (
             <div data-request-secondary className={requestsPending ? "shrink-0 pt-2" : undefined}>

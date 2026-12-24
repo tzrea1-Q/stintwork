@@ -95,7 +95,7 @@ export function Header({
     item.activeStint?.status !== "running" &&
     !item.stints.some((stint) => stint.status === "running");
   const canCustomise = !!onCustomiseWorkflow && Object.hasOwn(builtInWorkflows, item.workflow);
-  const showReview = !!onDetails && !!item.activeStint && !!item.worktreePath;
+  const showReview = !!onDetails && !!item.worktreePath && !item.merged;
   return (
     <m.header
       layout="position"
@@ -161,6 +161,16 @@ export function Header({
           >
             {item.merged ? t.card.shipped : stage && stageName(workflow, stage, t)}
           </span>
+        )}
+        {showReview && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="hidden shrink-0 sm:inline-flex"
+            onClick={() => state.setReviewOpen(true)}
+          >
+            {t.stints.openReview}
+          </Button>
         )}
         {onDetails && (
           <Button ref={detailsButton} size="sm" variant="secondary" onClick={onDetails}>
@@ -267,6 +277,7 @@ export function Header({
               )}
               {showReview && (
                 <DropdownMenuItem
+                  className="sm:hidden"
                   onSelect={() => {
                     reviewPending.current = true;
                   }}

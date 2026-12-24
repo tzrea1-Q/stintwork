@@ -44,8 +44,10 @@ import { Markdown } from "../../ui/Markdown";
 import { ComposerBanner } from "../ComposerBanner";
 import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
+import { MessageExcerpt } from "./MessageExcerpt";
 import { ReviewRound } from "./ReviewRound";
 import { sequenceMessage } from "./sequence-message";
+import { StageOutput } from "./StageOutput";
 import { TicketScopeChoice, useTicketScope } from "./TicketScopeChoice";
 
 type Proposal = {
@@ -923,7 +925,9 @@ export function CloseStageCard({
           ? labels.readOnly
           : !preview && (expanded || busy)
             ? labels.loading
-            : nextStep);
+            : active && active.stage === item.stage && active.waiting
+              ? undefined
+              : nextStep);
   const pendingDecisions = files.length > 0 || showConfirmationReason;
   const detailsVisible = expanded && detailsOpen;
   function showDetails() {
@@ -981,6 +985,7 @@ export function CloseStageCard({
       </Button>
     );
   }
+  const scopedTickets = stage?.gate === "tickets" && nextChoice?.ticket !== undefined;
   const banner = (
     <ComposerBanner.Root
       variant={failed || recovery || (!!error && !preview) ? "error" : "warning"}
@@ -989,9 +994,18 @@ export function CloseStageCard({
       density="spacious"
       role="region"
       data-gate-card
+      data-ticket-scope={scopedTickets || undefined}
       aria-label={title}
     >
-      <ComposerBanner.Row layout="approval">
+      <ComposerBanner.Row
+        layout="approval"
+        className={
+          (stage?.gate === "tickets" && !scopedTickets) || stage?.gate === "spec"
+            ? // The output below scrolls with the dock; the decision stays in reach.
+              "sticky top-0 z-10 -mx-3 -mt-3 w-auto rounded-t-2xl bg-card bg-linear-to-b from-(--chat-composer-attached-tint) to-(--chat-composer-attached-tint) px-3 pt-3 pb-2"
+            : undefined
+        }
+      >
         <ComposerBanner.Icon className={failed || recovery ? "text-destructive" : undefined}>
           {busy || (!preview && expanded && !error) ? (
             <LoaderCircle className="animate-spin" />
@@ -1031,6 +1045,9 @@ export function CloseStageCard({
             <span role="alert">
               {t.conversation.sequence.withFix(sequenceMessage(paused, t.conversation.sequence))}
             </span>
+          )}
+          {active && active.stage === item.stage && active.waiting && (
+            <MessageExcerpt stint={active} label={t.conversation.viewFullMessage} />
           )}
           {!!remaining && (
             <span className="text-muted-foreground">
@@ -1231,6 +1248,15 @@ export function CloseStageCard({
           )}
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
+      {/* The scope and message can fill the dock. Scroll the list independently so
+          a sticky decision row cannot cover the tickets on narrow screens. */}
+      {scopedTickets ? (
+        <div className="max-h-36 overflow-y-auto sm:max-h-56">
+          <StageOutput state={state} />
+        </div>
+      ) : (
+        <StageOutput state={state} />
+      )}
       <Dialog
         open={exceptionFor === refreshKey && canApproveFailed}
         onOpenChange={(open) => {

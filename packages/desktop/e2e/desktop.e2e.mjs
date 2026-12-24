@@ -311,7 +311,7 @@ try {
       .click({ timeout });
     await reopened.getByText("Before opening B").first().waitFor({ timeout });
     await menu();
-    let other = await windowFor("reconnect-b");
+    await windowFor("reconnect-b");
     const children = () =>
       execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" })
         .split("\n")
@@ -327,33 +327,86 @@ try {
       assert.equal(processes.filter((line) => line.endsWith(projectB)).length, 1);
     };
     await assertServers();
-    await reopened.close();
+    const windowId = await app.evaluate(
+      ({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().find((win) => win.getTitle().startsWith("reconnect-a")).id,
+    );
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), windowId);
+    await waitFor(
+      () =>
+        app.evaluate(({ BrowserWindow }, id) => !BrowserWindow.fromId(id).isVisible(), windowId),
+      "window hidden",
+    );
+    await reopened.evaluate(() => window.open("stintwork:show"));
+    await waitFor(
+      () => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isVisible(), windowId),
+      "notification restores window",
+    );
+    await reopened.evaluate(() => navigator.setAppBadge(2));
+    await waitFor(() => app.evaluate(({ app }) => app.dock.getBadge() === "2"), "Dock badge");
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).close(), windowId);
+    await waitFor(
+      () =>
+        app.evaluate(({ BrowserWindow }, id) => !BrowserWindow.fromId(id).isVisible(), windowId),
+      "window hidden again",
+    );
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await menu();
     reopened = await windowFor("reconnect-a");
     assert.equal(new URL(reopened.url()).origin, origin);
+    await waitFor(
+      () => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isVisible(), windowId),
+      "window restored",
+    );
     await assertServers();
-    await reopened
-      .locator('[data-slot="card"]')
-      .filter({ hasText: "Running now" })
-      .getByText("Codex · Implement")
-      .click({ timeout });
+    // The hidden page was kept, so the conversation is still open.
     await reopened.getByText("After reopening A").first().waitFor({ timeout });
     let info = (await (await reopened.request.get(`${origin}/api/stints/${active.id}`)).json())
       .stint;
     assert.equal(info.id, active.id);
     assert.equal(info.status, "running");
-    await reopened.close();
-    await other.close();
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) win.close();
+    });
+    await waitFor(
+      () =>
+        app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().every((win) => !win.isVisible()),
+        ),
+      "all windows hidden",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await waitFor(
+      () =>
+        app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().every((win) => !win.isVisible()),
+        ),
+      "windows remain hidden",
+    );
+    await app.evaluate(({ app }) => app.emit("did-become-active"));
+    await waitFor(
+      () => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isVisible(), windowId),
+      "active app restores window",
+    );
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) win.close();
+    });
+    await waitFor(
+      () =>
+        app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().every((win) => !win.isVisible()),
+        ),
+      "all windows hidden before Dock activation",
+    );
     await app.evaluate(({ app }) => app.emit("activate"));
+    await waitFor(
+      () => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isVisible(), windowId),
+      "window restored",
+    );
     reopened = await windowFor("reconnect-a");
     assert.equal(new URL(reopened.url()).origin, origin);
     await assertServers();
-    await reopened
-      .locator('[data-slot="card"]')
-      .filter({ hasText: "Running now" })
-      .getByText("Codex · Implement")
-      .click({ timeout });
+    // The hidden page was kept, so the conversation is still open.
     await reopened.getByText("After Dock activation").first().waitFor({ timeout });
     info = (await (await reopened.request.get(`${origin}/api/stints/${active.id}`)).json()).stint;
     assert.equal(info.id, active.id);

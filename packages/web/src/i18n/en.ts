@@ -832,6 +832,7 @@ export const en = {
   },
   detailPanel: { stage: "Stage", branch: "Branch", pullRequest: "Pull request" },
   timeline: {
+    lastCommandError: "last command ended with an error",
     copyMessage: "Copy message",
     priority: { high: "High priority", medium: "Medium priority", low: "Low priority" },
     tasks: (done: number, total: number) => `Tasks ${done}/${total}`,
@@ -1088,6 +1089,13 @@ export const en = {
         `Started after ticket ${String(ticket).padStart(2, "0")} was resolved`,
       fallback: (remembered: string, selected: string) =>
         `Remembered model ${remembered} is unavailable; using ${selected}.`,
+    },
+    gateOutput: {
+      blockedBy: (ids: string) => `Blocked by ${ids}`,
+      canStart: "Can start now",
+      summary: (total: number, ready: number) =>
+        `${total} ${total === 1 ? "ticket" : "tickets"} · ${ready} can start now`,
+      viewSpec: "View full spec",
     },
     closeStage: {
       individualDecisions: "You can also decide them one by one in Review.",
