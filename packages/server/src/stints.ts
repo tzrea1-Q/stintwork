@@ -54,6 +54,7 @@ import {
   implementTicketGate,
   hasUnresolvedHandoff,
   indexStints,
+  isOwnRecordPath,
   isPermissionLevel,
   isCoreTextMessage,
   isStintLogEntry,
@@ -152,7 +153,7 @@ import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import { questionContent } from "./question-answers.js";
 import { createNodeRepoFiles } from "./repo-files.js";
-import type { ReviewEvidenceReader } from "./review-evidence.js";
+import { sameWork, type ReviewEvidenceReader } from "./review-evidence.js";
 import { APPROVE_REVIEW_REASON, saveWorkItemReview } from "./review-writes.js";
 import { itemSequence, trackerUnavailable } from "./sequence-status.js";
 import { addShipRoutes } from "./ship.js";
@@ -797,9 +798,18 @@ export function addStintRoutes(
     const worktree = readProjectFiles().worktreePaths.get(intent.workItem);
     if (!worktree) return false;
     try {
+      const item = resolveProjectSnapshot(
+        readProjectFiles(),
+        githubSource?.getSnapshot,
+      ).workItems.find((candidate) => candidate.slug === intent.workItem);
       return (
-        execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() !==
-        intent.cause.commit
+        !item ||
+        !sameWork(
+          worktree,
+          item,
+          intent.cause.commit,
+          execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim(),
+        )
       );
     } catch {
       return false;
@@ -864,7 +874,9 @@ export function addStintRoutes(
         fix?.kind !== "fix" ||
         fix.id !== intent.cause.reReview.fixStintId ||
         fix.status !== "finished" ||
-        fix.checkpointCommit !== intent.cause.commit ||
+        !fix.checkpointCommit ||
+        (fix.checkpointCommit !== intent.cause.commit &&
+          fix.checkpointCommit !== intent.cause.reReview.movedFrom) ||
         !fix.handoff ||
         hasUnresolvedHandoff(fix.handoff.unresolved)
       )
@@ -872,9 +884,11 @@ export function addStintRoutes(
       const worktree = project.worktreePaths.get(item.slug);
       if (!worktree) return false;
       try {
-        return (
-          execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim() ===
-          intent.cause.commit
+        return sameWork(
+          worktree,
+          item,
+          intent.cause.commit,
+          execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim(),
         );
       } catch {
         return false;
@@ -1324,6 +1338,104 @@ export function addStintRoutes(
   });
   const startingIntents = new Map<string, Promise<void>>();
   const checkingIntents = new Map<string, Promise<void>>();
+  app.post("/api/work-items/:slug/review-current", (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json({ code: "origin-mismatch" }, 403);
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json({ code: "invalid-request" }, 400);
+    const slug = context.req.param("slug");
+    let release: () => void;
+    try {
+      release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
+    } catch {
+      return context.json({ code: "work-item-busy" }, 409);
+    }
+    try {
+      const prior = readStartIntent(root, slug);
+      const project = readProjectFiles();
+      const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot);
+      const item = snapshot.workItems.find((candidate) => candidate.slug === slug);
+      const worktree = project.worktreePaths.get(slug);
+      if (
+        !item ||
+        !item.stage ||
+        !worktree ||
+        !checks ||
+        snapshot.workflows[item.workflow]?.stages.find((stage) => stage.id === item.stage)?.gate !==
+          "evidence"
+      )
+        return context.json({ code: "review-unavailable" }, 409);
+      if (
+        hasActive(slug) ||
+        item.activeStint ||
+        isChecking(slug) ||
+        checkingIntents.has(slug) ||
+        startingIntents.has(slug) ||
+        outstandingMerge(indexStints(project.files).stints, slug) ||
+        conflictState(worktree)
+      )
+        return context.json({ code: "work-item-busy" }, 409);
+      const fix = gateStints(item, snapshot.workflows).at(-1);
+      if (
+        !prior ||
+        prior.state !== "failed" ||
+        prior.lastFailure?.code !== "checkpoint-moved" ||
+        !prior.cause.reReview ||
+        fix?.kind !== "fix" ||
+        fix.status !== "finished" ||
+        fix.id !== prior.cause.reReview.fixStintId ||
+        !fix.checkpointCommit ||
+        (fix.checkpointCommit !== prior.cause.commit &&
+          fix.checkpointCommit !== prior.cause.reReview.movedFrom)
+      )
+        return context.json({ code: "intent-not-reviewable" }, 409);
+      const paths = execFileSync(
+        "git",
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        { cwd: worktree, encoding: "utf8" },
+      )
+        .split("\0")
+        .filter(Boolean);
+      if (
+        paths.some(
+          (entry) =>
+            entry.length < 4 ||
+            entry[0] === "R" ||
+            entry[1] === "R" ||
+            !isOwnRecordPath(item, entry.slice(3)),
+        )
+      )
+        return context.json({ code: "worktree-dirty" }, 409);
+      const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: worktree,
+        encoding: "utf8",
+      }).trim();
+      const intent: StartIntent = {
+        ...prior,
+        cause: {
+          stage: item.stage,
+          commit,
+          reReview: { fixStintId: fix.id, movedFrom: fix.checkpointCommit },
+        },
+        startId: randomUUID(),
+        state: "close-pending",
+        attempts: [],
+        lastFailure: undefined,
+      };
+      if (!approvalCurrent(intent)) return context.json({ code: "approval-stale" }, 409);
+      writeStartIntent(root, intent);
+      refresh();
+      startReReview(intent);
+      return context.json(intentResponse(intent), 202);
+    } catch {
+      return context.json({ code: "review-unavailable" }, 409);
+    } finally {
+      release();
+    }
+  });
   function startReReview(intent: StartIntent) {
     if (!checks || checkingIntents.has(intent.workItem)) return;
     const task = (async () => {
@@ -1333,11 +1445,18 @@ export function addStintRoutes(
       const worktree = project.worktreePaths.get(intent.workItem);
       if (!worktree) throw new Error("Worktree unavailable");
       if (checks.commands().length) {
-        checks.start(intent.workItem, worktree, {
-          id: intent.startId,
-          commit: intent.cause.commit,
-          fixStintId: intent.cause.reReview?.fixStintId,
-        });
+        checks.start(
+          intent.workItem,
+          worktree,
+          {
+            id: intent.startId,
+            commit: intent.cause.commit,
+            fixStintId: intent.cause.reReview?.fixStintId,
+          },
+          resolveProjectSnapshot(project, githubSource?.getSnapshot).workItems.find(
+            (item) => item.slug === intent.workItem,
+          )?.github,
+        );
         refresh();
         await checks.wait(intent.workItem);
       }

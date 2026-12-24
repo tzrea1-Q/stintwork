@@ -666,6 +666,8 @@ export const zhCN: Catalog = {
       line: "检查",
       linePassed: (passed: number, total: number) => `${passed}/${total} 项通过`,
       lineCancelled: (count: number) => `${count} 项已取消`,
+      lineNotRun: (count: number) => `${count} 项未运行`,
+      notRunReason: "检查运行期间代码发生了变化。",
       lineFailed: (count: number) => `${count} 项失败`,
       lineRunning: (done: number, total: number, name: string) =>
         `已完成 ${done}/${total} 项${name ? ` · 正在运行 ${name}` : ""}`,
@@ -690,6 +692,7 @@ export const zhCN: Catalog = {
       fullOutput: (name: string) => joinChinese("完整输出：", name),
       output: (name: string) => joinChinese("输出：", name),
       statuses: {
+        "not-run": "未运行",
         notRun: "尚未运行",
         pending: "待运行",
         running: "运行中",
@@ -1053,7 +1056,10 @@ export const zhCN: Catalog = {
       preparationFailed: "Agent 准备失败。",
       startFailed: "无法启动 Stint。",
       stale: "批准已被重新打开，或阶段已更改。",
-      checkpointMoved: "修复检查点已更改，请开始新的 Review 来审查当前提交。",
+      checkpointMoved: "修复之后代码又有变化，还没有审查过。",
+      reviewCurrent: "审查当前提交",
+      reviewingCurrent: "正在启动审查…",
+      reviewCurrentFailed: "审查未能启动。请等正在进行的工作结束后重试。",
       uncertain: "Stintwork 无法确认上一次尝试是否仍在运行。",
       retry: "重试",
       retryActive: "上一次尝试可能仍在运行，请在其停止后重试。",

@@ -83,6 +83,7 @@ test("every registered write route has an identity classification", async () => 
       "/api/work-items/:slug/memory-proposals/decision",
       "/api/work-items/:slug/memory-proposals/group-decision",
       "/api/work-items/:slug/next-start/retry",
+      "/api/work-items/:slug/review-current",
       "/api/work-items/:slug/permission-level",
       "/api/work-items/:slug/sequence/resume",
       "/api/work-items/:slug/close-stage",
@@ -132,6 +133,7 @@ test.each([
     { path: "GLOSSARY.md", hash: "hash", status: "accepted" },
   ],
   ["retry next start", "/api/work-items/github-1/next-start/retry", {}],
+  ["review the current commit", "/api/work-items/github-1/review-current", {}],
   [
     "change work item permission",
     "/api/work-items/github-1/permission-level",

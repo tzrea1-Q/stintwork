@@ -817,7 +817,7 @@ test("a moved fix checkpoint stops re-review, refuses retry and allows a manual 
     [],
     "codex",
     handoff,
-    "checks:\n  - name: Move\n    command: git commit --allow-empty -m moved\n",
+    "checks:\n  - name: Move\n    command: echo moved > source-change.txt && git add source-change.txt && git commit -m moved\n",
   );
   expect(
     (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
@@ -863,6 +863,83 @@ test("a moved fix checkpoint stops re-review, refuses retry and allows a manual 
   });
 });
 
+test.each([false, true])(
+  "review-current checks the current commit (restart: %s)",
+  async (restartDuringChecks) => {
+    const { project, root, restart } = await fixture(
+      [findingReply, "No findings"],
+      [],
+      false,
+      false,
+      [],
+      [],
+      "codex",
+      handoff,
+      "checks:\n  - name: Move\n    command: echo moved > source-change.txt && git add source-change.txt && git commit -m moved\n",
+    );
+    expect(
+      (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+    ).toBe(201);
+    await expect
+      .poll(
+        async () =>
+          (await (await project.app.request(`${endpoint}/next-start`)).json())?.lastFailure?.code,
+        { timeout: 20000 },
+      )
+      .toBe("checkpoint-moved");
+    const intent = await (await project.app.request(`${endpoint}/next-start`)).json();
+    const fix = (
+      await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
+    ).stint;
+    await writeFile(join(fix.worktree.path, "dirty.txt"), "dirty");
+    expect((await post(project, `${endpoint}/review-current`)).status).toBe(409);
+    await rm(join(fix.worktree.path, "dirty.txt"));
+    await writeFile(
+      join(root, ".stintwork/config"),
+      "checks:\n  - name: Test\n    command: node -e 'setTimeout(() => {}, 2000)'\n",
+    );
+    const head = git(fix.worktree.path, "rev-parse", "HEAD").trim();
+    const responses = await Promise.all([
+      post(project, `${endpoint}/review-current`),
+      post(project, `${endpoint}/review-current`),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+    await expect
+      .poll(async () => (await item(project)).checkExecution?.results[0]?.status, {
+        timeout: 10000,
+      })
+      .toBe("running");
+    const server = restartDuringChecks ? await restart() : project;
+    await expect
+      .poll(
+        async () =>
+          (await item(server)).stints.filter(
+            (entry) => entry.kind !== "fix" && entry.status === "finished",
+          ).length,
+        { timeout: 20000 },
+      )
+      .toBe(2);
+    const current = await (await server.app.request(`${endpoint}/next-start`)).json();
+    expect((await item(server)).reviewChecks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ commit: head, fixStintId: fix.id })]),
+    );
+    expect(current.cause).toMatchObject({
+      commit: head,
+      reReview: { fixStintId: fix.id, movedFrom: fix.checkpointCommit },
+    });
+  },
+);
+
+test("review-current refuses a running stint", async () => {
+  const { project } = await fixture([findingReply], [{ type: "hang" }]);
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  const result = await post(project, `${endpoint}/review-current`);
+  expect(result.status).toBe(409);
+  expect(await result.json()).toMatchObject({ code: "work-item-busy" });
+});
+
 test("restart marks a pending re-review failed if its checkpoint moved while the server was stopped", async () => {
   const { project, restart, root } = await fixture([findingReply, "No findings"]);
   expect(
@@ -883,7 +960,9 @@ test("restart marks a pending re-review failed if its checkpoint moved while the
     await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
   ).stint;
   await project.stop();
-  git(fix.worktree.path, "commit", "--allow-empty", "-m", "Move after shutdown");
+  await writeFile(join(fix.worktree.path, "source-change.txt"), "moved");
+  git(fix.worktree.path, "add", "source-change.txt");
+  git(fix.worktree.path, "commit", "-m", "Move after shutdown");
   await rm(checksPath);
   const server = await restart();
   await expect
@@ -919,7 +998,9 @@ test("retrying a blocked re-review after its checkpoint moves records the termin
     await (await project.app.request(`/api/stints/${intent.cause.reReview.fixStintId}`)).json()
   ).stint;
   await project.stop();
-  git(fix.worktree.path, "commit", "--allow-empty", "-m", "Move after shutdown");
+  await writeFile(join(fix.worktree.path, "source-change.txt"), "moved");
+  git(fix.worktree.path, "add", "source-change.txt");
+  git(fix.worktree.path, "commit", "-m", "Move after shutdown");
   await rm(checksPath);
   writeStartIntent(root, { ...intent, state: "blocked", lastFailure: { code: "login-required" } });
   const server = await restart();
@@ -2229,4 +2310,44 @@ test("invalid review bookkeeping fails closed instead of losing decisions or pro
   await checks(project);
   await write(review.worktree.path, ".scratch/first/review.yaml", "decisions: [");
   expect((await refused(project)).reason).toContain("Cannot read Review evidence");
+});
+
+test("a memory decision during fix checks keeps re-review moving", async () => {
+  const { project } = await fixture(
+    [findingReply, "No findings"],
+    [{ type: "write", path: "GLOSSARY.md", content: "A proposed change\n" }],
+    false,
+    false,
+    [],
+    [],
+    "codex",
+    handoff,
+    "checks:\n  - name: Slow\n    command: node -e 'setTimeout(() => {}, 2500)'\n",
+  );
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).checkExecution?.results[0]?.status, { timeout: 20000 })
+    .toBe("running");
+  const proposal = (await item(project)).memoryProposals?.[0];
+  expect(proposal).toBeDefined();
+  expect(
+    (
+      await post(project, `${endpoint}/memory-proposals/decision`, {
+        id: proposal?.id,
+        status: "accepted",
+      })
+    ).status,
+  ).toBe(200);
+  await expect
+    .poll(
+      async () =>
+        (await item(project)).stints.filter(
+          (entry) => entry.kind !== "fix" && entry.status === "finished",
+        ).length,
+      { timeout: 20000 },
+    )
+    .toBe(2);
+  expect((await item(project)).checks?.[0].status).toBe("passed");
 });

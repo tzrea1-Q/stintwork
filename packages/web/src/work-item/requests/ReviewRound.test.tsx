@@ -26,10 +26,7 @@ test.each([
   ["automatic-fix-unrecorded", "The automatic fix could not be recorded."],
   ["no-implementation-stage", "This workflow has no implementation stage to fix findings."],
   ["report-invalid", "The Review report is missing or invalid. Start Review again."],
-  [
-    "checkpoint-moved",
-    "The fix checkpoint changed. Start a new Review to review the current commit.",
-  ],
+  ["checkpoint-moved", "The code changed after the fix, so it has not been reviewed yet."],
 ] as const)("shows the waiting reason %s", (reason, message) => {
   const state = {
     t: en,

@@ -228,14 +228,10 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(
           area.getByRole("button", { name: t.conversation.nextStart.retry, exact: true }),
         ).toHaveCount(0);
-        await expect(startReview).toHaveCount(1);
-        await expect(startReview).toBeVisible();
+        await expect(startReview).toHaveCount(0);
         await expect(
-          area.getByRole("button", {
-            name: t.conversation.startStage(t.workflows.feature.stages.review),
-            exact: true,
-          }),
-        ).toHaveCount(0);
+          area.getByRole("button", { name: t.conversation.nextStart.reviewCurrent }),
+        ).toBeVisible();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("checkpoint-moved.png") });
 

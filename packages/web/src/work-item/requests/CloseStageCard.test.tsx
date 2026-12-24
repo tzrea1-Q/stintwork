@@ -24,6 +24,81 @@ const preview = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 afterEach(() => vi.restoreAllMocks());
 
+test.each([en, zhCN])("places the manual start in the gate action row", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+  );
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    activeStint: null,
+    stints: [],
+    stages: {},
+    tickets: [],
+  };
+  const view = render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          item,
+          t,
+          workflows: builtInWorkflows,
+          agents: [],
+          showStageAction: true,
+        } as unknown as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      view.container.querySelector("[data-request-actions] .brief-action button"),
+    ).not.toBeNull(),
+  );
+});
+
+test.each([en, zhCN])("offers review of the current commit and shows a refusal", async (t) => {
+  let finish!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, options) =>
+    options?.method === "POST"
+      ? new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(
+          response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+        ),
+  );
+  const item = {
+    ...state.item,
+    stage: "review",
+    activeStint: null,
+    stints: [],
+    reviewRound: { phase: "waiting", automatic: true, reason: "checkpoint-moved" },
+  };
+  render(
+    <CloseStageCard
+      state={{ ...state, item, t, workflows: builtInWorkflows } as unknown as DrawerState}
+      onJump={() => {}}
+    />,
+  );
+  const button = await screen.findByRole("button", {
+    name: t.conversation.nextStart.reviewCurrent,
+  });
+  expect(screen.getByText(t.conversation.nextStart.checkpointMoved)).toBeVisible();
+  await userEvent.click(button);
+  expect(
+    screen.getByRole("button", { name: t.conversation.nextStart.reviewingCurrent }),
+  ).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/work-items/first/review-current",
+    expect.objectContaining({ method: "POST" }),
+  );
+  await act(async () => finish(response({ code: "worktree-dirty" }, 409)));
+  expect(await screen.findByRole("alert")).toHaveTextContent(t.coreText["checks.commitChanges"]);
+});
+
 test.each([en, zhCN])(
   "accepts remaining review items in one click ($conversation.closeStage.reviewChanged)",
   async (t) => {

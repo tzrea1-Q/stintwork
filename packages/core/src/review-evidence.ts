@@ -57,23 +57,26 @@ export function remainingReview(item: {
   };
 }
 
+export function isOwnRecordPath(
+  item: { slug: string; github?: { repository: string; number: number } },
+  path: string,
+): boolean {
+  return (
+    path === `.scratch/${item.slug}/workflow.yaml` ||
+    path === `.scratch/${item.slug}/review.yaml` ||
+    (!!item.github &&
+      path ===
+        `.stintwork/github/${item.github.repository.toLowerCase()}/${item.github.number}/workflow.yaml`)
+  );
+}
+
 /** Unknown comparisons fail closed. Only this work item's bookkeeping is exempt. */
 export function evidenceStale(item: EvidenceContext, commit: string): boolean {
   if (item.merged) return false;
   if (!item.headCommit) return true;
   if (item.headCommit === commit) return false;
   const paths = item.evidenceChangedPaths?.[commit];
-  return (
-    !paths ||
-    paths.some(
-      (path) =>
-        path !== `.scratch/${item.slug}/workflow.yaml` &&
-        path !== `.scratch/${item.slug}/review.yaml` &&
-        (!item.github ||
-          path !==
-            `.stintwork/github/${item.github.repository.toLowerCase()}/${item.github.number}/workflow.yaml`),
-    )
-  );
+  return !paths || paths.some((path) => !isOwnRecordPath(item, path));
 }
 
 export type ReviewGateCondition = {

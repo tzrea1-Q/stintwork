@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +20,34 @@ export function memoryBase(stint: Stint) {
 
 // The first-parent diff of a resolution includes the incoming ticket. Only
 // changes relative to both parents belong to the resolution stint.
+const mergeResolutionCache = new Map<string, Set<string>>();
 export function resolutionChanges(root: string, stint: Stint) {
+  const merge = stint.cause?.mergeConflicts;
+  if (merge) {
+    const base = stint.baseCommit;
+    const checkpoint = stint.checkpointCommit ?? undefined;
+    const key = JSON.stringify([root, base, merge.mainCommit, checkpoint]);
+    const cached = checkpoint && mergeResolutionCache.get(key);
+    if (cached) return cached;
+    const result = spawnSync("git", ["merge-tree", "--write-tree", base, merge.mainCommit], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    const tree = result.stdout?.split("\n")[0];
+    if ((result.status !== 0 && result.status !== 1) || !tree || !/^[a-f\d]{40,64}$/i.test(tree))
+      throw new Error(`Cannot calculate merge tree: ${result.stderr}`);
+    const paths = closeStageProposals(root, base, checkpoint).map(({ path }) => path);
+    const changes = new Set(
+      paths.filter((path) => {
+        const after = hash(checkpoint ? committed(root, checkpoint, path) : current(root, path));
+        return [base, merge.mainCommit, tree].every(
+          (ref) => hash(committed(root, ref, path)) !== after,
+        );
+      }),
+    );
+    if (checkpoint) mergeResolutionCache.set(key, changes);
+    return changes;
+  }
   const resolution = stint.cause?.ticketResolution;
   if (!resolution) return;
   if (!stint.checkpointCommit) return new Set(stint.brief.changedPaths);

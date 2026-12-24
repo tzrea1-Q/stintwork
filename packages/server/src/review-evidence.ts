@@ -1,12 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { deriveAttentionItems, type ProjectSnapshot, type Stint } from "@stintwork/core";
+import {
+  isOwnRecordPath,
+  deriveAttentionItems,
+  type ProjectSnapshot,
+  type Stint,
+} from "@stintwork/core";
 import { branchRiskyPaths, branchRiskyPathsAsync, checkpointChangedPaths } from "@stintwork/git";
 import type { createChecks } from "./checks.js";
 import { headIdentity, refIdentities } from "./git-identity.js";
 import { createMemoryProposalReader } from "./memory-proposals.js";
 import { readPullRequestChecks } from "./pull-requests.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
+
+export function sameWork(
+  worktree: string,
+  item: { slug: string; github?: { repository: string; number: number } },
+  from: string,
+  to: string,
+): boolean {
+  if (from === to) return true;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", from, to], {
+      cwd: worktree,
+      stdio: "ignore",
+    });
+    return checkpointChangedPaths(worktree, from, to).every((path) => isOwnRecordPath(item, path));
+  } catch {
+    return false;
+  }
+}
 
 const changedPathsCache = new Map<string, string[]>();
 

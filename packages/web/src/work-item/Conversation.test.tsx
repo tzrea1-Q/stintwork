@@ -1219,7 +1219,7 @@ test("automatic fix and re-review dividers identify the round", () => {
   ).toBe("Re-review · Review · Codex");
 });
 
-test("a moved checkpoint offers one manual Review start in the footer", async () => {
+test("a moved checkpoint offers review of the current commit in the gate", async () => {
   const { render, screen, within } = await import("@testing-library/react");
   const { vi } = await import("vitest");
   const { Board } = await import("../Board");
@@ -1245,12 +1245,10 @@ test("a moved checkpoint offers one manual Review start in the footer", async ()
   const view = render(<Board snapshot={snapshot} />);
   const main = screen.getByRole("main", { name: "Recovery 原文" });
   expect(within(main).getByText(en.conversation.nextStart.checkpointMoved)).toBeVisible();
-  expect(within(main).getAllByRole("button", { name: "Start Review stint" })).toHaveLength(1);
   expect(
-    within(screen.getByRole("region", { name: "Requests" })).queryByRole("button", {
-      name: "Start Review stint",
-    }),
-  ).toBeNull();
+    within(main).getByRole("button", { name: en.conversation.nextStart.reviewCurrent }),
+  ).toBeVisible();
+  expect(within(main).queryByRole("button", { name: "Start Review stint" })).toBeNull();
   view.unmount();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");

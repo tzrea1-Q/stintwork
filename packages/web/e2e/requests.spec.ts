@@ -167,7 +167,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await checkActions(t.conversation.closeStage.confirmApprove);
       await expect(area.locator("[data-request-secondary]")).toHaveCount(0);
       const start = page
-        .locator(".drawer-footer [data-request-secondary]")
+        .locator(".drawer-footer [data-gate-card]")
         .getByRole("button", { name: /^(Start(?: .+)? stint|开始.* Stint)$/ });
       await expect(start).toBeVisible();
     });

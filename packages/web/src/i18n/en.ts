@@ -666,6 +666,8 @@ export const en = {
       line: "Checks",
       linePassed: (passed: number, total: number) => `${passed} of ${total} passed`,
       lineCancelled: (count: number) => `${count} cancelled`,
+      lineNotRun: (count: number) => `${count} not run`,
+      notRunReason: "The code changed while the checks were running.",
       lineFailed: (count: number) => `${count} failed`,
       lineRunning: (done: number, total: number, name: string) =>
         `${done} of ${total}${name ? ` · running ${name}` : ""}`,
@@ -690,6 +692,7 @@ export const en = {
       fullOutput: (name: string) => `Full output: ${name}`,
       output: (name: string) => `Output: ${name}`,
       statuses: {
+        "not-run": "not run",
         notRun: "Not yet run",
         pending: "pending",
         running: "running",
@@ -1074,8 +1077,11 @@ export const en = {
       preparationFailed: "Agent preparation failed.",
       startFailed: "The stint could not be started.",
       stale: "The approval was reopened or the stage changed.",
-      checkpointMoved:
-        "The fix checkpoint changed. Start a new Review to review the current commit.",
+      checkpointMoved: "The code changed after the fix, so it has not been reviewed yet.",
+      reviewCurrent: "Review the current commit",
+      reviewingCurrent: "Starting review…",
+      reviewCurrentFailed:
+        "The review could not start. Wait for running work to end, then try again.",
       uncertain: "Stintwork cannot tell whether the previous attempt is still running.",
       retry: "Retry",
       retryActive: "The previous attempt may still be running. Try again when it has stopped.",

@@ -88,6 +88,18 @@ test("latest evidence replaces a name without losing other checks or hiding stal
   };
   expect(latestCheckResults([execution, next])).toEqual([next.results[0], execution.results[1]]);
   expect(isCheckExecution(execution)).toBe(true);
+  expect(
+    isCheckExecution({
+      ...execution,
+      results: [{ ...execution.results[0], status: "not-run", notRun: "worktree-changed" }],
+    }),
+  ).toBe(true);
+  expect(
+    isCheckExecution({
+      ...execution,
+      results: [{ ...execution.results[0], status: "not-run", notRun: "unknown" }],
+    }),
+  ).toBe(false);
   for (const invalid of [
     null,
     {},

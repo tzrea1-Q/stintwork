@@ -142,6 +142,9 @@ export function readStartIntent(root: string, slug: string): StartIntent | undef
     (value.cause.reReview !== undefined &&
       (!record(value.cause.reReview) ||
         !string(value.cause.reReview.fixStintId) ||
+        (value.cause.reReview.movedFrom !== undefined &&
+          (typeof value.cause.reReview.movedFrom !== "string" ||
+            !/^[a-f\d]{40}([a-f\d]{24})?$/i.test(value.cause.reReview.movedFrom))) ||
         value.kind !== undefined ||
         typeof value.startId !== "string" ||
         !/^[a-f\d-]{36}$/i.test(value.startId))) ||

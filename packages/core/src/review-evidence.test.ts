@@ -7,6 +7,8 @@ import { indexProject } from "./project.js";
 import type { ReviewDecision } from "./review-decisions.js";
 import {
   evidenceStale,
+  isOwnRecordPath,
+  failedChecksForApproval,
   failedChecksApproval,
   latestReviewStint,
   remainingReview,
@@ -363,4 +365,36 @@ test("merged evidence remains fresh even when comparison paths are unknown", () 
       "old",
     ),
   ).toBe(false);
+});
+
+test("own record paths are scoped to the item and its GitHub binding", () => {
+  const work = { slug: "first", github: { repository: "Example/Repo", number: 42 } };
+  for (const path of [
+    ".scratch/first/review.yaml",
+    ".scratch/first/workflow.yaml",
+    ".stintwork/github/example/repo/42/workflow.yaml",
+  ])
+    expect(isOwnRecordPath(work, path)).toBe(true);
+  for (const path of [
+    "src/a.ts",
+    ".scratch/other/review.yaml",
+    ".stintwork/github/example/repo/43/workflow.yaml",
+  ])
+    expect(isOwnRecordPath(work, path)).toBe(false);
+});
+
+test("a check that did not run prevents failed check approval", () => {
+  const work = item();
+  work.checks[0].status = "failed";
+  work.checkCommands.push({ name: "Lint", command: "lint" });
+  work.checks.push({
+    name: "Lint",
+    command: "lint",
+    commit,
+    status: "not-run",
+    notRun: "worktree-changed",
+    durationMs: 0,
+    outputExcerpt: "",
+  });
+  expect(failedChecksForApproval(work)).toEqual([]);
 });

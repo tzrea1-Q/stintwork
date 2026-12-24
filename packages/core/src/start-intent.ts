@@ -33,7 +33,7 @@ export type StartIntent = {
     reviewNote?: string;
     mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
-    reReview?: { fixStintId: string };
+    reReview?: { fixStintId: string; movedFrom?: string };
   };
   targetStage: string;
   kind?: "fix";

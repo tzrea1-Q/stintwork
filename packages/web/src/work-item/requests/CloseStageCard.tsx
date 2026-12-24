@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { agentName } from "../../agent-name";
-import { StageBriefPreview } from "../../BriefPreview";
+import { StageBriefPreview, TicketBriefPreview } from "../../BriefPreview";
+import { nextStartPreventsManualStart } from "../next-start";
 import { eventError, readResponseJson, renderCoreText, useErrorText } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
 import { findingTone, reviewFindings } from "../../ReviewFindings";
@@ -348,6 +349,8 @@ export function CloseStageCard({
   }>();
   const proposalsRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
+  const [reviewingCurrent, setReviewingCurrent] = useState(false);
+  const [reviewCurrentError, setReviewCurrentError] = useState("");
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const [complete, setComplete] = useState(false);
@@ -986,6 +989,17 @@ export function CloseStageCard({
     );
   }
   const scopedTickets = stage?.gate === "tickets" && nextChoice?.ticket !== undefined;
+  const approvalDisabled =
+    busy ||
+    unreadable ||
+    (nextChoice?.ticket !== undefined && (!order.length || choice.stale)) ||
+    !preview ||
+    state.githubReadOnly ||
+    (recovery
+      ? !item.activeStint
+      : (isReview && (refreshing || checking || reportMissing)) ||
+        blockers.length > 0 ||
+        (unmet && !canApproveFailed));
   const banner = (
     <ComposerBanner.Root
       variant={failed || recovery || (!!error && !preview) ? "error" : "warning"}
@@ -1176,6 +1190,68 @@ export function CloseStageCard({
         </ComposerBanner.Content>
         <ComposerBanner.Actions data-request-actions>
           {pager}
+          {item.reviewRound?.reason === "checkpoint-moved" && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={reviewingCurrent}
+              onClick={() => {
+                setReviewingCurrent(true);
+                setReviewCurrentError("");
+                void fetch(`/api/work-items/${encodeURIComponent(item.slug)}/review-current`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: "{}",
+                })
+                  .then(async (response) => {
+                    if (!response.ok) {
+                      const result = await response.json();
+                      setReviewCurrentError(
+                        result.code === "worktree-dirty"
+                          ? t.coreText["checks.commitChanges"]
+                          : t.conversation.nextStart.reviewCurrentFailed,
+                      );
+                    }
+                  })
+                  .catch(() => setReviewCurrentError(t.conversation.actionFailed))
+                  .finally(() => setReviewingCurrent(false));
+              }}
+            >
+              {reviewingCurrent
+                ? t.conversation.nextStart.reviewingCurrent
+                : t.conversation.nextStart.reviewCurrent}
+            </Button>
+          )}
+          {reviewCurrentError && <p role="alert">{reviewCurrentError}</p>}
+          {item.reviewRound?.reason !== "checkpoint-moved" &&
+            !reportMissing &&
+            !active &&
+            !item.conflictMerge &&
+            item.sequence?.state !== "paused" &&
+            !nextStartPreventsManualStart(item.nextStart, item.reviewRound) &&
+            (state.showStageAction || state.nextTicket) && (
+              <div className="[&_.brief-action]:mb-0 [&_.brief-action>button]:border [&_.brief-action>button]:border-input [&_.brief-action>button]:bg-background [&_.brief-action>button]:text-foreground">
+                {state.nextTicket ? (
+                  <TicketBriefPreview
+                    hideCaption
+                    item={item}
+                    ticket={state.nextTicket}
+                    workflows={state.workflows}
+                    githubReadOnly={state.githubReadOnly}
+                    conversational
+                  />
+                ) : (
+                  <StageBriefPreview
+                    hideCaption
+                    item={item}
+                    workflows={state.workflows}
+                    agents={state.agents}
+                    githubReadOnly={state.githubReadOnly}
+                    conversational
+                  />
+                )}
+              </div>
+            )}
           {expanded && hasDetails && (
             <Button
               variant="ghost"
@@ -1188,7 +1264,7 @@ export function CloseStageCard({
               {labels.recoveryDetails} {!!files.length && !recovery && files.length} <ChevronDown />
             </Button>
           )}
-          {!preview && error ? (
+          {!preview && error && item.reviewRound?.reason !== "checkpoint-moved" ? (
             <Button
               size="sm"
               variant="primary"
@@ -1201,23 +1277,12 @@ export function CloseStageCard({
             >
               {labels.retry}
             </Button>
-          ) : (
+          ) : item.reviewRound?.reason === "checkpoint-moved" && approvalDisabled ? null : (
             <Button
               size="sm"
-              variant="primary"
+              variant={item.reviewRound?.reason === "checkpoint-moved" ? "outline" : "primary"}
               className="h-auto min-h-7 whitespace-normal"
-              disabled={
-                busy ||
-                unreadable ||
-                (nextChoice?.ticket !== undefined && (!order.length || choice.stale)) ||
-                !preview ||
-                state.githubReadOnly ||
-                (recovery
-                  ? !item.activeStint
-                  : (isReview && (refreshing || checking || reportMissing)) ||
-                    blockers.length > 0 ||
-                    (unmet && !canApproveFailed))
-              }
+              disabled={approvalDisabled}
               onClick={() => {
                 if (recovery) void retryRecovery();
                 else if (pendingDecisions && !detailsVisible) showDetails();

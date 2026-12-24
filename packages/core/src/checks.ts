@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CheckCommand } from "./project-config.js";
 
-export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled";
+export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled" | "not-run";
 export type CheckResult = CheckCommand & {
   executionId?: string;
   outputLength?: number;
   status: CheckStatus;
+  notRun?: "worktree-changed";
   commit: string;
   durationMs: number;
   outputExcerpt: string;
@@ -50,7 +51,10 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
         result &&
         typeof result.name === "string" &&
         typeof result.command === "string" &&
-        ["pending", "running", "passed", "failed", "cancelled"].includes(result.status) &&
+        ["pending", "running", "passed", "failed", "cancelled", "not-run"].includes(
+          result.status,
+        ) &&
+        (result.notRun === undefined || result.notRun === "worktree-changed") &&
         result.commit === execution.commit &&
         (result.executionId === undefined || result.executionId === execution.id) &&
         (result.outputLength === undefined ||

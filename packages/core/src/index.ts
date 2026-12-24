@@ -144,6 +144,7 @@ export {
   configuredChecks,
   type EvidenceContext,
   evidenceStale,
+  isOwnRecordPath,
   failedChecksApproval,
   failedChecksForApproval,
   latestReviewStint,

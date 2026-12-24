@@ -49,6 +49,7 @@ export function ChecksLine({
   }, [execution.endedAt]);
   const results = execution.results;
   const failed = results.filter((result) => result.status === "failed");
+  const notRun = results.filter((result) => result.status === "not-run").length;
   const passed = results.filter((result) => result.status === "passed").length;
   const done = results.filter((result) => !["pending", "running"].includes(result.status)).length;
   const running = !execution.endedAt;
@@ -71,9 +72,10 @@ export function ChecksLine({
       ? copy.lineFailed(failed.length)
       : passed === results.length
         ? copy.linePassed(passed, results.length)
-        : `${copy.linePassed(passed, results.length)} · ${copy.lineCancelled(results.length - passed)}`;
+        : `${copy.linePassed(passed, results.length)}${results.length - passed - notRun ? ` · ${copy.lineCancelled(results.length - passed - notRun)}` : ""}`;
+  const displaySummary = summary + (!running && notRun ? ` · ${copy.lineNotRun(notRun)}` : "");
   const suffix = ` · ${shortHash(execution.commit)} · ${formatDuration(duration, t)}${stale ? ` · ${copy.lineOutdated}` : ""}`;
-  const fullLine = `${copy.line} · ${summary}${failed.length && !running ? ` · ${names}` : ""}${suffix}`;
+  const fullLine = `${copy.line} · ${displaySummary}${failed.length && !running ? ` · ${names}` : ""}${suffix}`;
   return (
     <SystemEvent
       label={
@@ -96,7 +98,7 @@ export function ChecksLine({
           <span className="shrink-0">
             {copy.line} ·{" "}
             <span className={failed.length && !running ? "text-destructive" : undefined}>
-              {summary}
+              {displaySummary}
             </span>
           </span>
           {failed.length > 0 && !running && (
@@ -128,13 +130,13 @@ function excerptText(result: CheckResult, t: Catalog) {
   const start = outputExcerpt.lastIndexOf("\n") + 1;
   const last = outputExcerpt.slice(start);
   const original = outputExcerpt.slice(0, start);
+  if (last === en.coreText["checks.worktreeChanged"])
+    return original + t.coreText["checks.worktreeChanged"];
   if (status === "cancelled") {
     return last === en.review.checks.interrupted && result.outputLength !== outputExcerpt.length
       ? original + copy.interrupted
       : outputExcerpt;
   }
-  if (last === en.coreText["checks.worktreeChanged"])
-    return original + t.coreText["checks.worktreeChanged"];
   const exit = /^Command exited with status (\d+|signal)\.$/.exec(last);
   if (!exit) return outputExcerpt;
   return original + (exit[1] === "signal" ? copy.signal : copy.exited(exit[1]));
@@ -301,6 +303,7 @@ export function CheckRows({
                 </>
               )}
             </div>
+            {result?.notRun === "worktree-changed" && <p>{copy.notRunReason}</p>}
             {failed &&
               (excerpt ? (
                 <div className="rounded-md bg-blocked-soft p-2 text-xs">

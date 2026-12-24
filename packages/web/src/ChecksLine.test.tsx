@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { LanguageProvider, languageStorageKey } from "./i18n/language";
-import { ChecksLine } from "./LatestChecks";
+import { CheckRows, ChecksLine } from "./LatestChecks";
 import { recoverySnapshot } from "./recovery-test-fixtures";
 
 const commit = "a".repeat(40);
@@ -107,5 +107,41 @@ test.each(["en", "zh-CN"] as const)("summarizes terminal and running states in %
   rerender(view(["pending", "pending"], null));
   expect(button()).toHaveTextContent(language === "en" ? "0 of 2" : "已完成 0/2 项");
   expect(button()).not.toHaveTextContent(language === "en" ? "running" : "正在运行");
+  localStorage.removeItem(languageStorageKey);
+});
+
+test.each(["en", "zh-CN"] as const)("shows not run counts and reasons in %s", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = commit;
+  const skipped = {
+    ...result("lint", "pending"),
+    status: "not-run" as const,
+    notRun: "worktree-changed" as const,
+    durationMs: 0,
+  };
+  const { unmount } = render(
+    <LanguageProvider>
+      <ChecksLine
+        item={item}
+        execution={{ ...execution, results: [result("test", "failed"), skipped] }}
+      />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("button")).toHaveTextContent(
+    language === "en" ? "1 failed · 1 not run" : "1 项失败 · 1 项未运行",
+  );
+  unmount();
+  render(
+    <LanguageProvider>
+      <CheckRows item={item} rows={[{ command: skipped, result: skipped }]} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("list")).toHaveTextContent(language === "en" ? "not run" : "未运行");
+  expect(screen.getByRole("list")).toHaveTextContent(
+    language === "en"
+      ? "The code changed while the checks were running."
+      : "检查运行期间代码发生了变化。",
+  );
   localStorage.removeItem(languageStorageKey);
 });

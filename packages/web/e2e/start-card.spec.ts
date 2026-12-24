@@ -86,7 +86,7 @@ for (const language of ["en", "zh-CN"] as const) {
           );
           await expect(
             page.locator(".drawer-footer").getByText(t.conversation.repliesAfterStart),
-          ).toHaveCount(0);
+          ).toBeVisible();
           await expect(
             page.locator(".drawer-footer").getByRole("button", { name: t.stints.openReview }),
           ).toHaveCount(0);

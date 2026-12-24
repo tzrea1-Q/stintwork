@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { briefAvailability, stageAgent } from "@stintwork/core";
+import { stageAgent } from "@stintwork/core";
 import { m } from "motion/react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview, TicketBriefPreview, useBriefPreviewStarting } from "../BriefPreview";
@@ -17,7 +17,6 @@ export function showStartCard({
   requests,
   starting,
   message,
-  available,
 }: {
   conversation: boolean;
   active: boolean;
@@ -25,9 +24,8 @@ export function showStartCard({
   requests: boolean;
   starting: boolean;
   message: boolean;
-  available: boolean;
 }) {
-  return conversation && !active && start && !requests && !starting && !message && available;
+  return conversation && !active && start && !requests && !starting && !message;
 }
 
 export function Footer({
@@ -87,8 +85,6 @@ export function Footer({
     requests: !!requestsPending,
     starting,
     message: !!(gateAction.message || gateAction.error),
-    available:
-      !githubReadOnly && !!stage && briefAvailability(item, nextTicket, workflows) === null,
   });
   if (!composer && !stageAction && !nextTicket && !approvePrimary && !item.worktreePath && !message)
     return gateAction.confirmationDialog;
@@ -233,10 +229,9 @@ export function Footer({
               </div>
             );
           })()}
-        {!startCard && composer && (
-          <RequestArea state={state} onOptimisticReply={onOptimisticReply} />
-        )}
-        {!startCard &&
+        {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
+        {!conversation &&
+          !startCard &&
           !nextWorking &&
           ((stageAction && item.sequence?.state !== "paused") ||
             (nextTicket && !item.conflictMerge && !restart && item.sequence?.state !== "paused") ||

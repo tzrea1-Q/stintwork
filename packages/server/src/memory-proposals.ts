@@ -77,6 +77,7 @@ export function createMemoryProposalReader(root: string) {
           memoryBase(stint),
           stint.checkpointCommit,
           stint.cause?.ticketResolution?.tip,
+          stint.cause?.mergeConflicts?.mainCommit,
           stint.cause?.ticketResolution && stint.brief.changedPaths,
         ]);
         try {

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { indexProject, createMemoryRepoFiles } from "@stintwork/core";
+import { createMemoryProposalReader } from "./memory-proposals.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -397,4 +400,69 @@ test("no non-memory changes become proposals; active stints cannot be decided", 
   expect(response.status).toBe(409);
   await project.app.request(`/api/stints/${started.id}/stop`, { method: "POST" });
   expect((await completed(project, started.id, true)).workItems[0].memoryProposals).toEqual([]);
+});
+
+test("memory proposal reader excludes main and automatic merges and retains resolutions", () => {
+  const root = mkdtempSync(join(tmpdir(), "merge-proposals-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const put = (name: string, text: string) => writeFileSync(join(root, "docs/adr", name), text);
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
+    mkdirSync(join(root, "docs/adr"), { recursive: true });
+    for (const name of ["main.md", "auto.md", "resolve.md", "extra.md"])
+      put(name, "one\ntwo\nthree\nfour\nfive\n");
+    git("add", ".");
+    git("commit", "-qm", "common");
+    git("checkout", "-qb", "work");
+    for (const name of ["auto.md", "resolve.md", "extra.md"])
+      put(name, "work\ntwo\nthree\nfour\nfive\n");
+    git("add", ".");
+    git("commit", "-qm", "work");
+    const base = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-");
+    put("main.md", "main\n");
+    for (const name of ["auto.md", "extra.md"]) put(name, "one\ntwo\nthree\nfour\nmain\n");
+    put("resolve.md", "main\ntwo\nthree\nfour\nfive\n");
+    git("add", ".");
+    git("commit", "-qm", "main");
+    const mainCommit = git("rev-parse", "HEAD");
+    git("checkout", "-q", "work");
+    try {
+      git("merge", "--no-commit", "--no-ff", mainCommit);
+    } catch {}
+    put("resolve.md", "resolved\ntwo\nthree\nfour\nfive\n");
+    put("extra.md", "work\ntwo\nthree\nfour\nmain\nextra\n");
+    const stint = { baseCommit: base, cause: { mergeConflicts: { mainCommit } } } as Stint;
+    git("add", ".");
+    git("commit", "-qm", "resolved");
+    stint.checkpointCommit = git("rev-parse", "HEAD");
+    Object.assign(stint, {
+      id: "fix",
+      workItem: "first",
+      ticket: null,
+      agent: "codex",
+      status: "finished",
+      startedAt: "2026-01-01T00:00:00Z",
+      endedAt: "2026-01-01T00:01:00Z",
+    });
+    const files = createMemoryRepoFiles({
+      ".scratch/first/workflow.yaml": "workflow: feature\nstage: review",
+    });
+    const snapshot = indexProject(files, { name: "Test" });
+    createMemoryProposalReader(root)(files, snapshot, [stint]);
+    expect(snapshot.workItems[0].memoryProposalError).toBeUndefined();
+    expect(snapshot.workItems[0].memoryProposals?.map(({ path }) => path).sort()).toEqual([
+      "docs/adr/extra.md",
+      "docs/adr/resolve.md",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

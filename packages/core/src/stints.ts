@@ -314,7 +314,7 @@ export type Stint = {
     ticketResolution?: { stintId: string; tip: string };
     mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
-    reReview?: { fixStintId: string };
+    reReview?: { fixStintId: string; movedFrom?: string };
     modelFallback?: string;
     model?: string;
   };
@@ -1166,7 +1166,15 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
             typeof ((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
               .fixStintId === "string" &&
             !!((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
-              .fixStintId)) &&
+              .fixStintId &&
+            (((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+              .movedFrom === undefined ||
+              (typeof ((stint.cause as Record<string, unknown>).reReview as Record<string, unknown>)
+                .movedFrom === "string" &&
+                /^[a-f\d]{40}([a-f\d]{24})?$/i.test(
+                  ((stint.cause as Record<string, unknown>).reReview as Record<string, string>)
+                    .movedFrom,
+                ))))) &&
         ((stint.cause as Record<string, unknown>).mergeConflicts === undefined ||
           (stint.kind === "fix" &&
             (stint.findingIds === undefined ||
