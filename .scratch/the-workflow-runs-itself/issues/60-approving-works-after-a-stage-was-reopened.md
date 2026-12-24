@@ -1,6 +1,6 @@
 # 60 — Approving works after a stage was reopened
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -15,9 +15,9 @@ Verified on a copy of the project on 2026-12-24. The direct route `/gates/review
 
 ## Acceptance criteria
 
-- [ ] After a reopen, approving through the gate card records a new approval, accepts what the card named, and moves the work item to the next stage. This covers Ship to Review through "resolve conflicts" and "send back", and an earlier stage that was reopened.
-- [ ] A stage whose current approval is valid is still treated as approved, so a repeated request stays harmless.
-- [ ] Every other place that reads `stages[...].approved` handles a later `reopened` record. Each is checked, and changed where it is wrong.
-- [ ] Saved progress whose approval step is done, for a stage that is still current and not approved, is discarded. A work item that is already stuck recovers without editing files.
-- [ ] The web app never hides the card on a success response that did not change the stage. It shows that nothing was approved, with the reason.
-- [ ] Server tests cover conflict fix, re-review and approval in one flow with real Git.
+- [x] After a reopen, approving through the gate card records a new approval, accepts what the card named, and moves the work item to the next stage. This covers Ship to Review through "resolve conflicts" and "send back", and an earlier stage that was reopened.
+- [x] A stage whose current approval is valid is still treated as approved, so a repeated request stays harmless.
+- [x] Every other place that reads `stages[...].approved` handles a later `reopened` record. Each is checked, and changed where it is wrong.
+- [x] Saved progress whose approval step is done, for a stage that is still current and not approved, is discarded. A work item that is already stuck recovers without editing files.
+- [x] The web app never hides the card on a success response that did not change the stage. It shows that nothing was approved, with the reason.
+- [x] Server tests cover conflict fix, re-review and approval in one flow with real Git.

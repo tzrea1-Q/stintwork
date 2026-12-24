@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  approvalReopenState,
   builtInWorkflows,
   evidenceStale,
   type MergeMethod,
@@ -87,6 +88,7 @@ export function ShipActions({
   const approval = item.stages[reviewStage?.id ?? "review"]?.approved;
   const reviewed =
     approval &&
+    approvalReopenState(item.stages, stages, reviewStage?.id ?? "review") === "current" &&
     typeof approval === "object" &&
     "commit" in approval &&
     typeof approval.commit === "string"

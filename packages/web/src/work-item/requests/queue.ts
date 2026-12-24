@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  approvalReopenState,
   activeStints,
   stageHistory,
   pausedTickets,
@@ -318,6 +319,7 @@ export function additionalRequests(snapshot: ProjectSnapshot) {
       !["ready", "starting", "close-pending"].includes(workItem.nextStart?.state ?? "") &&
       previous &&
       workItem.stages[previous.id]?.approved &&
+      approvalReopenState(workItem.stages, workflow.stages, previous.id) === "current" &&
       !workItem.stints.some(
         (stint) => stint.stage === stage.id && stint.status !== "preparation-failed",
       )

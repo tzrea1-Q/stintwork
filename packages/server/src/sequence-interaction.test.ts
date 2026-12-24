@@ -3,7 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createFakeAgentLauncher } from "@stintwork/agents/testing";
+import { createFakeAgentLauncher, fakeAgentProfiles } from "@stintwork/agents/testing";
+import {
+  createAgentRegistry,
+  readExecutableIdentity,
+  type AgentPreparationOptions,
+} from "@stintwork/agents";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
 
@@ -123,7 +128,7 @@ test.each(["stop", "queued"])(
   },
 );
 
-test.each(["ended", "failed", "start-failed", "tracker"] as const)(
+test.each(["ended", "failed", "start-failed", "start-failed-warm", "tracker"] as const)(
   "Resume continues a %s ticket and restart does not start it",
   async (scenario) => {
     const root = await mkdtemp(join(tmpdir(), "sequence-resume-"));
@@ -145,7 +150,7 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
       }
       git("add", ".");
       git("commit", "-qm", "fixture");
-      if (scenario === "start-failed") {
+      if (scenario === "start-failed" || scenario === "start-failed-warm") {
         const { ensureWorktree } = await import("@stintwork/git");
         const { writeStartIntent } = await import("./next-start.js");
         await ensureWorktree(root, "first");
@@ -159,7 +164,9 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
           startId: "failed-start",
           state: "failed",
           attempts: [],
-          lastFailure: { code: "start-failed" },
+          lastFailure: {
+            code: scenario === "start-failed-warm" ? "agent-not-prepared" : "start-failed",
+          },
         });
       }
       let launches = 0;
@@ -174,8 +181,46 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
       );
       const failure = createFakeAgentLauncher([{ type: "error", message: "Failure" }]);
       const options = {
-        launchAgent: (...args: Parameters<typeof normal>) =>
-          (++launches === 1 && scenario === "failed" ? failure : normal)(...args),
+        sourceConfirmationDirectory: join(root, "confirmations"),
+        modelCatalogPath: join(root, "models.json"),
+        ...(scenario === "start-failed-warm"
+          ? {
+              agentRegistry: createAgentRegistry([
+                {
+                  ...fakeAgentProfiles.codex,
+                  launch: normal,
+                  availability: { available: false, canStart: true, kind: "not-prepared" as const },
+                },
+              ]),
+              prepareAgent: async (input: AgentPreparationOptions) => {
+                const selection = {
+                  agent: "codex" as const,
+                  source: "installed" as const,
+                  reason: "compatible" as const,
+                  adapterVersion: "1",
+                  cacheKey: "a".repeat(64),
+                  lockDigest: "b".repeat(64),
+                  executable: {
+                    path: process.execPath,
+                    identity: readExecutableIdentity(process.execPath)?.identity ?? "fixture",
+                    version: "1",
+                  },
+                  adapterEntry: join(root, "cache/adapter.js"),
+                };
+                await input.beforeUseCached?.(
+                  { ...selection, phase: "selected" },
+                  input.signal ?? new AbortController().signal,
+                );
+                return selection;
+              },
+            }
+          : {}),
+        // The warm fixture's adapter does not exist; run the fake agent in its place.
+        launchAgent: (options: Parameters<typeof normal>[0]) =>
+          (++launches === 1 && scenario === "failed" ? failure : normal)({
+            ...options,
+            preparedAgent: undefined,
+          }),
       };
       server = createProjectServer(root, join(root, "web"), options);
       let project = server;
@@ -186,7 +231,7 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
           body: JSON.stringify(body),
         });
       let worktree: string | undefined;
-      if (scenario !== "start-failed") {
+      if (scenario !== "start-failed" && scenario !== "start-failed-warm") {
         const response = await post("/api/stints", {
           workItem: "first",
           ticket: 1,
@@ -217,7 +262,9 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
               ? "stint-failed"
               : "start-failed",
         ticket: 1,
-        ...(scenario === "start-failed" ? { failure: "start-failed" } : {}),
+        ...(scenario === "start-failed" || scenario === "start-failed-warm"
+          ? { failure: scenario === "start-failed-warm" ? "agent-not-prepared" : "start-failed" }
+          : {}),
       };
       await expect
         .poll(
@@ -240,7 +287,9 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
       expect(
         (await (await project.app.request("/api/project")).json()).workItems[0].sequence,
       ).toEqual(expected);
-      expect(launches).toBe(scenario === "start-failed" ? 0 : 1);
+      expect(launches).toBe(
+        scenario === "start-failed" || scenario === "start-failed-warm" ? 0 : 1,
+      );
       const response = await post("/api/work-items/first/sequence/resume");
       expect(response.status, await response.clone().text()).toBe(202);
       await expect
@@ -249,12 +298,36 @@ test.each(["ended", "failed", "start-failed", "tracker"] as const)(
             (await (await project.app.request("/api/project")).json()).workItems[0].sequence,
           { timeout: 10000 },
         )
-        .toEqual({ state: "waiting", ticket: 1 });
+        .toEqual({ state: scenario === "start-failed-warm" ? "running" : "waiting", ticket: 1 });
       const resumedIntent = await (
         await project.app.request("/api/work-items/first/next-start")
       ).json();
       expect(resumedIntent).toMatchObject({ ticket: 1, cause: { resume: true } });
-      expect(launches).toBe(scenario === "start-failed" ? 1 : 2);
+      if (scenario === "start-failed-warm") {
+        await expect
+          .poll(
+            async () =>
+              (await (await project.app.request("/api/work-items/first/next-start")).json()).state,
+            { timeout: 10000 },
+          )
+          .toBe("started");
+        await expect
+          .poll(
+            async () => {
+              try {
+                return JSON.parse(
+                  await readFile(join(root, "confirmations/source-confirmations.json"), "utf8"),
+                ).length;
+              } catch {
+                return 0;
+              }
+            },
+            { timeout: 10000 },
+          )
+          .toBe(1);
+      }
+      if (scenario !== "start-failed-warm")
+        expect(launches).toBe(scenario === "start-failed" ? 1 : 2);
     } finally {
       await server?.stop();
       await rm(root, { recursive: true, force: true });

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createFakeAgentLauncher } from "@stintwork/agents/testing";
 import {
   readExecutableIdentity,
+  readSourceConfirmations,
   recordSourceConfirmation,
   createAgentRegistry,
   type AgentLauncher,
@@ -194,7 +195,7 @@ test("a confirmed source is reused by a new server", async () => {
   await finished(restarted, (result.body as { stint: Stint }).stint.id);
 });
 
-async function retryFixture(warm = false) {
+async function retryFixture(warm = false, nextStage = false) {
   const event = {
     ...selectedPreparation,
     source: "installed" as const,
@@ -202,6 +203,7 @@ async function retryFixture(warm = false) {
   };
   const prepareAgent = vi.fn(async (options: AgentPreparationOptions) => {
     if (!warm) await options.beforePrepare?.(event, options.signal ?? new AbortController().signal);
+    else await options.beforeUseCached?.(event, options.signal ?? new AbortController().signal);
     return { ...selectedPreparation, source: "installed" as const };
   });
   const launchAgent: AgentLauncher = () => ({
@@ -217,11 +219,39 @@ async function retryFixture(warm = false) {
     ["worktree", "add", "-b", "stintwork/first", join(tracked.parent, "project-worktrees/first")],
     { cwd: root, stdio: "ignore" },
   );
+  if (nextStage) {
+    await writeFile(
+      join(tracked.parent, "project-worktrees/first/.scratch/first/workflow.yaml"),
+      `workflow: feature\nstage: implement\nstages:\n  clarify:\n    approved: {by: You, at: '2020-01-01T00:00:00Z', commit: ${commit}}\n  implement:\n    agent: codex\n`,
+    );
+    execFileSync("git", ["add", ".scratch/first/workflow.yaml"], {
+      cwd: join(tracked.parent, "project-worktrees/first"),
+    });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "commit",
+        "-qm",
+        "Approve clarify",
+      ],
+      {
+        cwd: join(tracked.parent, "project-worktrees/first"),
+      },
+    );
+  }
   writeStartIntent(root, {
     workItem: "first",
-    cause: { stage: "implement", ticket: 1, commit },
+    cause: {
+      stage: nextStage ? "clarify" : "implement",
+      ...(nextStage ? {} : { ticket: 1 }),
+      commit,
+    },
     targetStage: "implement",
-    ticket: 1,
+    ...(nextStage ? {} : { ticket: 1 }),
     agent: "codex",
     settings: { permissionLevel: "ask" },
     startId: "retry-1",
@@ -274,20 +304,27 @@ test("automatic retry after relaunch uses the matching confirmation", async () =
   await expectStarted(restarted);
 });
 
-test.each(["identity", "adapterVersion", "cacheKey", "lockDigest"] as const)(
-  "automatic retry requires confirmation when %s changes",
-  async (field) => {
-    const { event, directory, retry } = await retryFixture();
-    const old =
-      field === "identity"
-        ? { ...event, executable: { ...event.executable, identity: "old" } }
+test.each([
+  "identity",
+  "path",
+  "version",
+  "source",
+  "adapterVersion",
+  "cacheKey",
+  "lockDigest",
+] as const)("automatic retry requires confirmation when %s changes", async (field) => {
+  const { event, directory, retry } = await retryFixture();
+  const old =
+    field === "identity" || field === "path" || field === "version"
+      ? { ...event, executable: { ...event.executable, [field]: "old" } }
+      : field === "source"
+        ? { ...event, source: "bundled" as const }
         : { ...event, [field]: "old" };
-    await recordSourceConfirmation(directory, old);
-    const response = await retry();
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ code: "agent-not-prepared", preparation: event });
-  },
-);
+  await recordSourceConfirmation(directory, old);
+  const response = await retry();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: "agent-not-prepared", preparation: event });
+});
 
 test("automatic retry rejects corrupt confirmations", async () => {
   const { event, directory, retry } = await retryFixture();
@@ -298,9 +335,79 @@ test("automatic retry rejects corrupt confirmations", async () => {
   expect(await response.json()).toEqual({ code: "agent-not-prepared", preparation: event });
 });
 
+test("a cold cache without a record still requires confirmation", async () => {
+  const { event, retry } = await retryFixture();
+  const response = await retry();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ code: "agent-not-prepared", preparation: event });
+});
+
 test("automatic retry accepts a warm verified cache", async () => {
-  const { restarted, retry } = await retryFixture(true);
+  const { event, directory, restarted, retry } = await retryFixture(true);
   const response = await retry();
   expect(response.status, await response.clone().text()).toBe(202);
   await expectStarted(restarted);
+  expect(await readSourceConfirmations(directory)).toHaveLength(1);
+  expect(await readSourceConfirmations(directory)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ cacheKey: event.cacheKey })]),
+  );
+});
+
+test("a next-stage start after relaunch accepts a warm cache without a record", async () => {
+  const { directory, restarted, retry } = await retryFixture(true, true);
+  const response = await retry();
+  expect(response.status, await response.clone().text()).toBe(202);
+  await expectStarted(restarted);
+  expect(await readSourceConfirmations(directory)).toHaveLength(1);
+});
+
+test("one confirmation starts a changed warm selection", async () => {
+  const { event, directory, restarted, retry } = await retryFixture(true);
+  await recordSourceConfirmation(directory, { ...event, cacheKey: "old" });
+  const response = await retry();
+  expect(response.status).toBe(409);
+  const { preparation } = await response.json();
+  const confirmed = await restarted.app.request("/api/work-items/first/next-start/retry", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ confirm: true, preparation }),
+  });
+  expect(confirmed.status).toBe(202);
+  await expectStarted(restarted);
+  expect(await readSourceConfirmations(directory)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ cacheKey: event.cacheKey })]),
+  );
+});
+
+test.each([
+  "identity",
+  "path",
+  "version",
+  "source",
+  "adapterVersion",
+  "cacheKey",
+  "lockDigest",
+] as const)("warm retry asks when %s changes", async (field) => {
+  const { event, directory, retry } = await retryFixture(true);
+  const old =
+    field === "identity" || field === "path" || field === "version"
+      ? { ...event, executable: { ...event.executable, [field]: "old" } }
+      : field === "source"
+        ? { ...event, source: "bundled" as const }
+        : { ...event, [field]: "old" };
+  await recordSourceConfirmation(directory, old);
+  expect((await retry()).status).toBe(409);
+});
+
+test("a record write failure is logged and does not prevent a warm start", async () => {
+  const { directory, restarted, retry } = await retryFixture(true);
+  await writeFile(directory, "not a directory");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await retry()).status).toBe(202);
+    await expectStarted(restarted);
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+  }
 });

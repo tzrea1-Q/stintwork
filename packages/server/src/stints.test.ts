@@ -233,6 +233,40 @@ test("cached model loading is single flight and never requires a download confir
   }
 });
 
+test("confirmed model preparation records the source and changed warm sources ask again", async () => {
+  let selected = selectedPreparation;
+  let cold = true;
+  const agent = {
+    ...codexProfile,
+    prepare: async (options: Omit<AgentPreparationOptions, "agent">) => {
+      const event = { ...selected, phase: "selected" as const };
+      if (cold)
+        await options.beforePrepare?.(event, options.signal ?? new AbortController().signal);
+      else await options.beforeUseCached?.(event, options.signal ?? new AbortController().signal);
+      return selected;
+    },
+    launch: () => ({ done: Promise.resolve({ stopReason: "end_turn" }), cancel: async () => {} }),
+  };
+  const { project, tracked } = await fixture(undefined, {
+    agentRegistry: createAgentRegistry([agent]),
+  });
+  const load = (confirm: boolean) =>
+    project.app.request("/api/agents/codex/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm }),
+    });
+  expect((await load(false)).status).toBe(409);
+  expect((await load(true)).status).toBe(200);
+  expect(
+    JSON.parse(await readFile(join(tracked.parent, "source-confirmations.json"), "utf8")),
+  ).toHaveLength(1);
+  cold = false;
+  selected = { ...selected, cacheKey: "c".repeat(64) };
+  expect((await load(false)).status).toBe(409);
+  expect((await load(true)).status).toBe(200);
+});
+
 test("starting a stint cancels and awaits the same agent's quiet model load", async () => {
   let started = false;
   let cleaned = false;

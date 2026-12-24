@@ -462,10 +462,18 @@ test("source confirmation precedes cache writes/downloads and can cancel before 
 test("only a cold cache asks for preparation confirmation", async () => {
   const { options, calls } = await fixture();
   const beforePrepare = vi.fn(async () => {});
-  await prepareAgent({ ...options, beforePrepare });
+  const beforeUseCached = vi.fn(async (_event: AgentPreparationEvent) => {});
+  await prepareAgent({ ...options, beforePrepare, beforeUseCached });
   expect(beforePrepare).toHaveBeenCalledTimes(1);
-  await prepareAgent({ ...options, beforePrepare });
+  expect(beforeUseCached).not.toHaveBeenCalled();
+  const prepared = await prepareAgent({ ...options, beforePrepare, beforeUseCached });
   expect(beforePrepare).toHaveBeenCalledTimes(1);
+  expect(beforeUseCached).toHaveBeenCalledOnce();
+  expect(beforeUseCached.mock.calls[0]?.[0]).toMatchObject({
+    cacheKey: prepared.cacheKey,
+    lockDigest: prepared.lockDigest,
+    executable: prepared.executable,
+  });
   expect(await calls()).toHaveLength(1);
 });
 

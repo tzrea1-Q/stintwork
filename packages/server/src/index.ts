@@ -34,7 +34,11 @@ import { addAgentAvailabilityRoute, refreshAgentRegistry } from "./agent-availab
 import { projectLocalApprovals } from "./approval-head.js";
 import { addBriefPreviewRoute } from "./brief-preview.js";
 import { addCheckRoutes, createChecks } from "./checks.js";
-import { readCloseProgress } from "./close-stage-progress.js";
+import {
+  discardCloseProgress,
+  readCloseProgress,
+  staleCloseProgress,
+} from "./close-stage-progress.js";
 import { addWorkItemCreationRoutes } from "./create-work-item.js";
 import { addWorkflowCustomisationRoutes } from "./customise-workflow.js";
 import { branchIdentity, headIdentity, refIdentities } from "./git-identity.js";
@@ -144,6 +148,7 @@ export function createProjectServer(
   const readReviewEvidence = createReviewEvidenceReader(root, checks);
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;
   let hasQuestionBinding = (_stintId: string, _requestId: string) => false;
+  let isClosingStage = (_slug: string) => false;
   let gateWriteActive = (_slug: string) => false;
   let watchedPaths = new Set<string>();
   let scannedScopes = new Set<string>();
@@ -563,9 +568,17 @@ export function createProjectServer(
       item.gateWriteActive = gateWriteActive(item.slug);
       item.recoveryCleanupBlocked = hasCleanupBlock(item.slug);
       try {
+        let progress = readCloseProgress(root, item.slug);
+        if (
+          progress &&
+          !isClosingStage(item.slug) &&
+          staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages)
+        ) {
+          discardCloseProgress(root, item.slug);
+          progress = undefined;
+        }
         item.hasCloseStageProgress =
-          !!item.stage &&
-          (hasCleanupBlock(item.slug) || readCloseProgress(root, item.slug)?.stage === item.stage);
+          !!item.stage && (hasCleanupBlock(item.slug) || progress?.stage === item.stage);
       } catch {
         // Keep damaged progress reachable so the close card can show its error and retry.
         item.hasCloseStageProgress = !!item.stage;
@@ -1890,6 +1903,7 @@ export function createProjectServer(
     stopStints.agentForModel,
   );
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
+  isClosingStage = (slug) => stopStints.isClosingStage(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);
   addHandoffAnswerRoute(
     app,

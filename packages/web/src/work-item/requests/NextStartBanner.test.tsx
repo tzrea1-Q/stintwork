@@ -114,6 +114,46 @@ test("uncertain retry shows the server refusal and succeeds on retry", async () 
   expect(screen.getByText(en.conversation.nextStart.starting("Spec", "Codex"))).toBeVisible();
 });
 
+test("a conflict fix starts after one source confirmation", async () => {
+  const preparation = {
+    agent: "codex",
+    source: "installed",
+    reason: "compatible",
+    phase: "selected",
+    adapterVersion: "2.1.1",
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "agent-not-prepared", preparation }), { status: 409 }),
+    )
+    .mockResolvedValueOnce(new Response("{}", { status: 202 }));
+  const item = {
+    ...state.item,
+    nextStart: {
+      ...intent,
+      kind: "fix" as const,
+      cause: {
+        ...intent.cause,
+        mergeConflicts: { mainBranch: "main", mainCommit: "abc", paths: ["code.txt"] },
+      },
+      state: "blocked" as const,
+      lastFailure: { code: "agent-not-prepared" },
+    },
+  };
+  render(<NextStartBanner state={{ ...state, item }} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: en.stints.preparation.confirm }));
+  expect(await screen.findByText(/2\.1\.1/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: en.stints.preparation.confirm }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string)).toEqual({
+    confirm: true,
+    preparation,
+  });
+  expect(screen.getByRole("status")).toHaveTextContent("Starting a fix");
+});
+
 test.each([
   [en, false],
   [zhCN, false],

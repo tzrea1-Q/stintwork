@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  approvalReopenState,
   builtInWorkflows,
   deriveAttentionItems,
   gateReadiness,
@@ -259,7 +260,12 @@ export function GateView({
   const unresolved = deriveAttentionItems({ workItems: [item], workflows }).find(
     (entry) => entry.kind === "handoff-unresolved" && entry.stintId === lastHandoff?.id,
   );
-  const earlier = stages.slice(0, position).filter(({ id }) => item.stages[id]?.approved);
+  const earlier = stages
+    .slice(0, position)
+    .filter(
+      ({ id }) =>
+        item.stages[id]?.approved && approvalReopenState(item.stages, stages, id) === "current",
+    );
 
   return (
     <section
@@ -404,7 +410,11 @@ export function GateView({
           {github && !reviewAvailable && <p>{t.stints.githubDetailRequired}</p>}
           {github &&
             stages
-              .filter(({ id }) => item.stages[id]?.approved)
+              .filter(
+                ({ id }) =>
+                  item.stages[id]?.approved &&
+                  approvalReopenState(item.stages, stages, id) === "current",
+              )
               .map((stage) => {
                 const approval = item.stages[stage.id]?.approved;
                 const state =

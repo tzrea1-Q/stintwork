@@ -115,6 +115,7 @@ import {
   type CloseStepId,
   discardCloseProgress,
   readCloseProgress,
+  staleCloseProgress,
   writeCloseProgress,
 } from "./close-stage-progress.js";
 import {
@@ -184,6 +185,8 @@ function preparationIdentity(event: AgentPreparationEvent) {
   return JSON.stringify([
     event.agent,
     event.adapterVersion,
+    event.cacheKey,
+    event.lockDigest,
     event.source,
     event.executable?.path,
     event.executable?.version,
@@ -413,6 +416,15 @@ export function addStintRoutes(
               clearTimeout(timer);
               timer = undefined;
             },
+            beforeUseCached: async (event) => {
+              const records = await readSourceConfirmations(confirmationDirectory);
+              if (
+                records.some((record) => record.agent === event.agent) &&
+                !isSourceConfirmed(records, event) &&
+                !("confirm" in body && body.confirm === true)
+              )
+                throw Object.assign(new Error("source confirmation required"), { download: event });
+            },
             onProgress: (event) => {
               if (event.phase === "smoke" && !timer)
                 timer = setTimeout(() => controller.abort(), 60_000);
@@ -444,6 +456,11 @@ export function addStintRoutes(
               }),
           });
           const selected = await Promise.race([preparation, aborted]);
+          if (selected && "adapterEntry" in selected)
+            await recordSourceConfirmation(confirmationDirectory, {
+              ...selected,
+              phase: "selected",
+            }).catch((error) => console.error("Failed to record agent source confirmation", error));
           if (!timer) timer = setTimeout(() => controller.abort(), 60_000);
           first = true;
           controller.signal.throwIfAborted();
@@ -665,6 +682,7 @@ export function addStintRoutes(
       return context.json({ code: "next-start-unavailable" }, 503);
     }
   });
+  const closingStages = new Set<string>();
   app.get("/api/work-items/:slug/close-stage", async (context) => {
     const slug = context.req.param("slug");
     const project = readProjectFiles();
@@ -675,7 +693,12 @@ export function addStintRoutes(
     let progress: CloseProgress | undefined;
     try {
       progress = readCloseProgress(root, slug);
-      if (progress && progress.stage !== item.stage) {
+      if (
+        progress &&
+        !closingStages.has(slug) &&
+        (progress.stage !== item.stage ||
+          staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages))
+      ) {
         discardCloseProgress(root, slug);
         progress = undefined;
       }
@@ -1151,6 +1174,14 @@ export function addStintRoutes(
             cwd: root,
             beforePrepare: async (event) => {
               throw { preparation: event };
+            },
+            beforeUseCached: async (event) => {
+              const records = await readSourceConfirmations(confirmationDirectory);
+              if (
+                records.some((record) => record.agent === event.agent) &&
+                !isSourceConfirmed(records, event)
+              )
+                throw { preparation: event };
             },
           });
         } catch (error) {
@@ -2107,7 +2138,6 @@ export function addStintRoutes(
     }
     refresh();
   }
-  const closingStages = new Set<string>();
   const readCloseProposals = createMemoryProposalReader(root);
   app.use("/api/work-items/:slug/close-stage", async (context, next) => {
     if (context.req.method !== "POST") return next();
@@ -2224,6 +2254,13 @@ export function addStintRoutes(
       let item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return context.json({ code: "work-item-not-found" }, 404);
       progress = readCloseProgress(root, slug);
+      if (
+        progress &&
+        staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages)
+      ) {
+        discardCloseProgress(root, slug);
+        progress = undefined;
+      }
       if (progress && item.stage !== progress.stage) {
         const steps = progress.steps.map((step) => ({ id: step.id, status: "done" as const }));
         discardCloseProgress(root, slug);
@@ -2573,7 +2610,15 @@ export function addStintRoutes(
       await yieldImmediate();
       item = snapshot.workItems.find((entry) => entry.slug === slug);
       if (!item) return fail("approval", "work-item-not-found");
-      if (item.stage !== progress.stage || item.stages[progress.stage]?.approved) {
+      if (
+        item.stage !== progress.stage ||
+        (item.stages[progress.stage]?.approved &&
+          approvalReopenState(
+            item.stages,
+            snapshot.workflows[item.workflow].stages,
+            progress.stage,
+          ) === "current")
+      ) {
         mark("approval", "done");
         return context.json({ steps: progress.steps, stage: item.stage });
       }
@@ -4971,13 +5016,7 @@ export function addStintRoutes(
         cause &&
         agent.availability?.available === false &&
         (agent.availability.kind === "login-required" ||
-          (!cause.create &&
-            !confirmedPreparation &&
-            (agent.availability.kind === "incompatible" ||
-              (agent.availability.kind === "not-prepared" &&
-                !(await readSourceConfirmations(confirmationDirectory)).some(
-                  (r) => r.agent === agent.id,
-                )))))
+          (!cause.create && !confirmedPreparation && agent.availability.kind === "incompatible"))
       )
         return context.json(
           coreTextWire({
@@ -5235,9 +5274,6 @@ export function addStintRoutes(
                             signal.removeEventListener("abort", abort);
                             state.confirmSource = undefined;
                             confirmedSources.add(key);
-                            await recordSourceConfirmation(confirmationDirectory, event).catch(
-                              () => {},
-                            );
                             resolve();
                           };
                           progress({ ...event, phase: "confirm" });
@@ -5252,9 +5288,7 @@ export function addStintRoutes(
                             preparationIdentity(event) ===
                               preparationIdentity(confirmedPreparation as AgentPreparationEvent)
                           ) {
-                            await recordSourceConfirmation(confirmationDirectory, event).catch(
-                              () => {},
-                            );
+                            return;
                           } else if (
                             !isSourceConfirmed(
                               await readSourceConfirmations(confirmationDirectory),
@@ -5266,7 +5300,43 @@ export function addStintRoutes(
                         },
                       }
                     : {}),
+                beforeUseCached: async (event, signal) => {
+                  const records = await readSourceConfirmations(confirmationDirectory);
+                  if (
+                    !records.some((record) => record.agent === event.agent) ||
+                    isSourceConfirmed(records, event) ||
+                    (confirmedPreparation &&
+                      preparationIdentity(event) ===
+                        preparationIdentity(confirmedPreparation as AgentPreparationEvent)) ||
+                    confirmedSources.has(preparationIdentity(event))
+                  )
+                    return;
+                  if (!streaming) throw new SourceConfirmationRequired();
+                  await new Promise<void>((resolve, reject) => {
+                    const abort = () => {
+                      state.confirmSource = undefined;
+                      reject(signal.reason);
+                    };
+                    if (signal.aborted) return abort();
+                    signal.addEventListener("abort", abort, { once: true });
+                    state.confirmSource = async () => {
+                      signal.removeEventListener("abort", abort);
+                      state.confirmSource = undefined;
+                      confirmedSources.add(preparationIdentity(event));
+                      resolve();
+                    };
+                    progress({ ...event, phase: "confirm" });
+                  });
+                },
               });
+              if ("adapterEntry" in selected) {
+                await recordSourceConfirmation(confirmationDirectory, {
+                  ...selected,
+                  phase: "selected",
+                }).catch((error) => {
+                  console.error("Failed to record agent source confirmation", error);
+                });
+              }
               if ("adapterEntry" in selected) preparedAgent = selected;
               agent.availability = {
                 ...agent.availability,
@@ -6247,6 +6317,7 @@ export function addStintRoutes(
       agentForModel,
       refreshForApproval: refresh,
       isActive: (slug: string) => hasActive(slug) || workflowWrites.has(slug),
+      isClosingStage: (slug: string) => closingStages.has(slug),
       hasCleanupBlock: (slug: string) => !!activeFor(slug)?.startupCleanupBlocked,
       workflowWrites,
       hasPermissionBinding: permissions.has,
