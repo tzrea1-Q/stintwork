@@ -875,6 +875,7 @@ export const zhCN: Catalog = {
   conversation: {
     next: "下一步",
     event: {
+      retryConflict: "正在解决与此后已合并工作的冲突：",
       started: "已启动",
       settingUnavailable: "设置不可用",
       notice: "系统提示",
@@ -961,6 +962,8 @@ export const zhCN: Catalog = {
       mergeTitle: "正在验证工单合并",
       awaitingMerge: (ticket: string) => `工单 ${ticket} 的 Stint 已结束，等待合并。`,
       mergeBlocked: (ticket: string) => `无法验证工单 ${ticket} 的合并，依赖它的工单仍在等待。`,
+      retryConflict: (ticket: string, paths: string, path: string) =>
+        `工单 ${ticket} 的文件 ${paths} 仍有冲突。请重试，或在工作树 ${path} 中解决冲突并提交后重试。`,
       mergeConflict: (ticket: string) => `工单 ${ticket} 合并冲突，已保留双方分支。`,
       ticketPaused: "工单已暂停",
       unverified: "合并未验证",

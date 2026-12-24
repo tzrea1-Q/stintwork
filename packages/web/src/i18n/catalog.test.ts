@@ -132,6 +132,7 @@ const samples: Record<string, unknown[][]> = {
   "conversation.sequence.pausedCount": [[2]],
   "coreText.brief.retryUnsafe": [[{ path: "/ticket" }]],
   "conversation.sequence.awaitingMerge": [["01"]],
+  "conversation.sequence.retryConflict": [["01", "shared.txt", "/worktree"]],
   "conversation.sequence.mergeConflict": [["02"]],
   "conversation.sequence.mergeBlocked": [["02"]],
   "conversation.sequence.waiting": [["01"]],

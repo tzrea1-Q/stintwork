@@ -79,14 +79,20 @@ export function verifyRetrySource(root: string, stint: Stint) {
   const path = verifyStintWorktree(root, stint);
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
-  if (
-    !stint.checkpointCommit ||
-    git("rev-parse", "HEAD") !== stint.checkpointCommit ||
-    conflictState(path) ||
-    git("status", "--porcelain")
-  )
+  const head = git("rev-parse", "HEAD");
+  if (conflictState(path) || git("status", "--porcelain"))
     throw new CoreTextError({ code: "brief.retryUnsafe", params: { path } });
-  return stint.checkpointCommit;
+  if (stint.checkpointCommit && head === stint.checkpointCommit) return head;
+  if (!stint.checkpointCommit && stint.retryConflict) {
+    try {
+      git("merge-base", "--is-ancestor", stint.baseCommit, head);
+      git("merge-base", "--is-ancestor", stint.retryConflict.tip, head);
+      return head;
+    } catch {
+      /* An unresolved or unrelated commit is not a retry source. */
+    }
+  }
+  throw new CoreTextError({ code: "brief.retryUnsafe", params: { path } });
 }
 
 type MergeResult = Extract<StintLogEntry, { type: "ticket_merge" }>["result"];
@@ -114,21 +120,23 @@ export async function checkTicketConflict(
 function retrySources(root: string, stint: Stint, history: readonly Stint[]) {
   const sources: Stint[] = [];
   let current = stint;
-  while (current.memoryBaseCommit) {
+  while (current.memoryBaseCommit || current.retryConflict) {
     const head = current.memoryBaseCommit;
-    let tip = head;
-    try {
-      const parents = execFileSync(
-        "git",
-        ["--no-replace-objects", "show", "-s", "--format=%P", head],
-        { cwd: root, encoding: "utf8", stdio: "pipe" },
-      )
-        .trim()
-        .split(" ");
-      if (parents.length === 2 && parents[0] === current.baseCommit) tip = parents[1];
-    } catch {
-      break;
-    }
+    let tip = current.retryConflict?.tip ?? head;
+    if (!tip) break;
+    if (!current.retryConflict && head)
+      try {
+        const parents = execFileSync(
+          "git",
+          ["--no-replace-objects", "show", "-s", "--format=%P", head],
+          { cwd: root, encoding: "utf8", stdio: "pipe" },
+        )
+          .trim()
+          .split(" ");
+        if (parents.length === 2 && parents[0] === current.baseCommit) tip = parents[1];
+      } catch {
+        break;
+      }
     const source = history.find(
       (s) =>
         s.workItem === stint.workItem &&

@@ -31,6 +31,7 @@ import {
   isTicketWorktree,
 } from "@stintwork/core";
 import { readStint } from "./stint-history.js";
+import { verifyRetrySource } from "./ticket-merge.js";
 import { trackerUnavailable } from "./sequence-status.js";
 import { changedSince, ticketWorktree, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
@@ -447,6 +448,24 @@ export async function prepareStintBrief(
         stint.status !== "running" &&
         stint.status !== "preparation-failed",
     ) ?? paused;
+  const retrySource = visit.find((stint) => {
+    if (
+      stint.cause?.ticketResolution ||
+      stint.ticket !== number ||
+      stint.status === "running" ||
+      stint.status === "preparation-failed" ||
+      stint.ticketMerge ||
+      !isTicketWorktree(stint.worktree)
+    )
+      return false;
+    if (!stint.retryConflict || stint.checkpointCommit) return true;
+    try {
+      const full = readStint(files, stint.id);
+      return !!full && !!verifyRetrySource(root, full);
+    } catch {
+      return false;
+    }
+  });
   const progress =
     paused && retry && !retry.handoff
       ? readStint(files, retry.id)
@@ -601,14 +620,7 @@ export async function prepareStintBrief(
     stage,
     workflows: snapshot.workflows,
     ticketWorktree: target,
-    retrySource:
-      paused &&
-      retry &&
-      isTicketWorktree(retry.worktree) &&
-      retry.status !== "preparation-failed" &&
-      !retry.ticketMerge
-        ? retry.id
-        : undefined,
+    retrySource: paused && retrySource ? retrySource.id : undefined,
     brief: {
       ...brief,
       ...(mergeBrief ? { prompt: `${brief.prompt}${mergeBrief}` } : {}),
@@ -636,4 +648,8 @@ export async function prepareStintBrief(
         : {}),
     },
   };
+}
+
+export function retryConflictPrompt(tip: string, baseCommit: string, paths: string[]) {
+  return `\n\n## Resolve merge conflicts first\nThe previous attempt's checkpoint ${tip} is being merged into this ticket branch at ${baseCommit}.\nConflicted files:\n${paths.map((path) => `- ${path}`).join("\n")}\n\nKeep the intent of both sides. Leave no conflict markers. Do not commit, abort, restart or stash the merge.\n\nThen continue the ticket.`;
 }

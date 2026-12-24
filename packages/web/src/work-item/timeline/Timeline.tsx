@@ -536,6 +536,17 @@ export function Timeline({
   };
   return (
     <div data-timeline-rows className="flex flex-col gap-(--conversation-block-gap)">
+      {stint.retryConflict && (
+        <SystemEvent
+          label={t.conversation.event.retryConflict}
+          context={stint.retryConflict.paths.join(", ")}
+          warning
+        >
+          {stint.retryConflict.paths.map((path) => (
+            <p key={path}>{path}</p>
+          ))}
+        </SystemEvent>
+      )}
       {rows.filter((row) => row.kind !== "worktree-setup").map(renderRow)}
       {rows.some((row) => row.kind === "working") &&
         !rows.some((row) => row.kind === "work-live") &&

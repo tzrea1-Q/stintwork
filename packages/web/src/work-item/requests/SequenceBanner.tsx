@@ -81,7 +81,14 @@ export function SequenceBanner({
       : undefined;
   const merging = sequence.state === "paused" && sequence.reason === "awaiting-merge";
   const blocked = sequence.state === "paused" && sequence.reason === "merge-blocked";
-  const message = sequenceMessage(sequence, labels);
+  const message = sequenceMessage(
+    sequence,
+    labels,
+    failedTicket ??
+      (sequence.state === "paused" && "ticket" in sequence && sequence.ticket !== undefined
+        ? paused?.get(sequence.ticket)
+        : undefined),
+  );
   const evidence = blocked ? (sequence.conflict ?? sequence.verification) : undefined;
   const attempt = evidence?.resolution;
   const resolving = attempt?.state === "waiting" || attempt?.state === "running";

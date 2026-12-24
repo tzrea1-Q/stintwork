@@ -878,6 +878,7 @@ export const en = {
   conversation: {
     next: "Next",
     event: {
+      retryConflict: "Resolving a conflict with work that has merged since:",
       started: "Started",
       settingUnavailable: "Setting unavailable",
       notice: "System notice",
@@ -969,6 +970,8 @@ export const en = {
       awaitingMerge: (ticket: string) => `Ticket ${ticket} finished and is awaiting merge.`,
       mergeBlocked: (ticket: string) =>
         `The merge for ticket ${ticket} could not be verified. Dependent tickets are waiting.`,
+      retryConflict: (ticket: string, paths: string, path: string) =>
+        `Ticket ${ticket} still has conflicts in ${paths}. Retry, or resolve and commit in ${path}, then retry.`,
       mergeConflict: (ticket: string) =>
         `Merge conflict on ticket ${ticket}. Both branches have been kept.`,
       ticketPaused: "Ticket paused",

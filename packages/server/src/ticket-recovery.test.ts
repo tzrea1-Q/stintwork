@@ -727,3 +727,75 @@ test.each(["unstarted", "orphan"])(
     }
   },
 );
+
+test("a conflicted ticket retry survives restart and can finish", async () => {
+  const f = await fixture([1, 2, 3]);
+  const verifyRecovery = f.agent.verifyRecovery;
+  try {
+    await f.authorize({ kind: "round" });
+    await expect.poll(async () => (await f.open()).length).toBe(3);
+    const original = required((await f.open()).find((s) => s.ticket === 2));
+    await expect
+      .poll(
+        async () =>
+          pendingStintPermissions(required((await f.open()).find((s) => s.ticket === 2))).length,
+      )
+      .toBe(1);
+    await expect
+      .poll(async () => (await f.open()).find((s) => s.ticket === 2)?.recovery?.sessionId)
+      .toBeTruthy();
+    await writeFile(join(original.worktree.path, "shared.txt"), "ticket\n");
+    f.agent.verifyRecovery = async () => {
+      throw new Error("interrupt first attempt");
+    };
+    await f.restart();
+    await expect
+      .poll(async () => (await f.item()).stints.find((s) => s.id === original.id)?.status)
+      .toBe("interrupted");
+    const failed = required((await f.item()).stints.find((s) => s.id === original.id));
+    const tip = required(failed.checkpointCommit);
+    f.agent.verifyRecovery = verifyRecovery;
+    await writeFile(join(f.tree, "shared.txt"), "peer\n");
+    command(f.tree, "commit", "-qam", "peer");
+    const base = f.head();
+    const response = await f.post("/api/stints", {
+      workItem: "first",
+      ticket: 2,
+      conversational: true,
+      retryStintId: failed.id,
+    });
+    expect(response.status, await response.text()).toBe(201);
+    await expect
+      .poll(async () => (await f.open()).find((s) => s.ticket === 2)?.retryConflict?.tip)
+      .toBe(tip);
+    const retry = required((await f.open()).find((s) => s.ticket === 2));
+    await f.restart();
+    await expect
+      .poll(async () => (await f.open()).find((s) => s.id === retry.id)?.recovery?.state)
+      .toBe("resumed");
+    expect(command(retry.worktree.path, "rev-parse", "MERGE_HEAD")).toBe(tip);
+    await writeFile(join(retry.worktree.path, "shared.txt"), "combined\n");
+    const restored = required((await f.open()).find((s) => s.id === retry.id));
+    const request = pendingStintPermissions(restored)[0];
+    expect(
+      (
+        await f.post(`/api/stints/${retry.id}/permissions/${request.requestId}`, {
+          optionId: "allow",
+          attemptId: request.attemptId,
+        })
+      ).status,
+    ).toBe(200);
+    await f.finish(restored);
+    expect(
+      command(
+        f.tree,
+        "show",
+        "-s",
+        "--format=%P",
+        required((await f.item()).stints.find((s) => s.id === retry.id)?.checkpointCommit),
+      ),
+    ).toBe(`${base} ${tip}`);
+  } finally {
+    await f.close();
+  }
+}, 60000);

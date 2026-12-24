@@ -158,6 +158,16 @@ export async function createCheckpoint(
       ["--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
       `${safe.join("\0")}\0`,
     );
+  if (merge) {
+    const unmerged = (await git(["diff", "--name-only", "--diff-filter=U", "-z"]))
+      .split("\0")
+      .filter(Boolean);
+    if (unmerged.length)
+      throw new CoreTextError({
+        code: "git.mergeUnresolved",
+        params: { paths: unmerged.join(", ") },
+      });
+  }
   const changed = (
     await git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--"])
   )

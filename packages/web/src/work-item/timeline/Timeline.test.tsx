@@ -147,3 +147,26 @@ test("finished work has one collapsed header with its time and accessible summar
   expect(screen.getByRole("button", { name: "echo one" })).toBeVisible();
   localStorage.removeItem("stintwork.language");
 });
+
+test.each([
+  ["en", "Resolving a conflict with work that has merged since:"],
+  ["zh-CN", "正在解决与此后已合并工作的冲突："],
+] as const)("shows retry conflict and its files in %s", (language, label) => {
+  localStorage.setItem("stintwork.language", language);
+  render(
+    <LanguageProvider>
+      <Timeline
+        stint={{
+          ...recoveryStint(),
+          retryConflict: { tip: "a".repeat(40), paths: ["shared.txt", "other.txt"] },
+        }}
+        renderEvent={() => null}
+      />
+    </LanguageProvider>,
+  );
+  expect(screen.getAllByText(label)).toHaveLength(1);
+  fireEvent.click(screen.getByText(label));
+  expect(screen.getByText("shared.txt")).toBeVisible();
+  expect(screen.getByText("other.txt")).toBeVisible();
+  localStorage.removeItem("stintwork.language");
+});

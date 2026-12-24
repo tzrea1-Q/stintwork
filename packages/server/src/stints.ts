@@ -108,7 +108,7 @@ import {
 import { Context, type Hono } from "hono";
 import { stream } from "hono/streaming";
 import { projectLocalApprovals } from "./approval-head.js";
-import { type GithubBriefSource, prepareStintBrief } from "./brief-preview.js";
+import { type GithubBriefSource, prepareStintBrief, retryConflictPrompt } from "./brief-preview.js";
 import type { createChecks } from "./checks.js";
 import {
   type CloseProgress,
@@ -3117,7 +3117,7 @@ export function addStintRoutes(
     }: {
       preparedAgent?: PreparedAgent;
       selected?: AgentSelection | PreparedAgent;
-      beforeLaunch?: (append: (entry: StintLogEntry) => void) => Promise<void>;
+      beforeLaunch?: (append: (entry: StintLogEntry) => void) => Promise<string | void>;
       send?: (message: unknown) => void;
       recovery?: Stint["recovery"];
       fallbackReason?: string;
@@ -3934,7 +3934,7 @@ export function addStintRoutes(
         return;
       }
       if (closing) throw new CoreTextError({ code: "server.stopping" });
-      await beforeLaunch?.(append);
+      const promptSuffix = await beforeLaunch?.(append);
       if (!agent) throw new Error("The recorded agent is no longer registered.");
       const additionalDirectories = agent.capabilities.additionalDirectories
         ? await Promise.race([worktreeGitDirectories(worktree.path), setupFailure])
@@ -3981,7 +3981,7 @@ export function addStintRoutes(
             ? { nativeExecutable: selected.executable.path }
             : {}),
         ...(additionalDirectories ? { additionalDirectories } : {}),
-        prompt: recovery ? "" : brief.prompt,
+        prompt: recovery ? "" : brief.prompt + (promptSuffix ?? ""),
         languageInstruction: languageInstruction(brief.language),
         ...(recovery?.sessionId
           ? {
@@ -5681,6 +5681,7 @@ export function addStintRoutes(
                 if (setupFailed) throw setupError;
                 if (resolution) return;
                 let retryHead: string | undefined;
+                let promptSuffix: string | undefined;
                 if (prepared.retrySource) {
                   const source = readStint(stintFiles, prepared.retrySource);
                   if (
@@ -5693,12 +5694,36 @@ export function addStintRoutes(
                   )
                     throw new CoreTextError({ code: "brief.ticketNotReady" });
                   const tip = verifyRetrySource(root, source);
-                  retryHead = await mergeTicket(worktree, source.worktree, tip, baseCommit);
-                  append({
-                    type: "ticket_retry_merged",
-                    at: new Date().toISOString(),
-                    commit: retryHead,
-                  });
+                  const conflicts = await promisify(execFile)(
+                    "git",
+                    ["merge-tree", "--write-tree", baseCommit, tip],
+                    { cwd: worktree.path, maxBuffer: 16 * 1024 * 1024 },
+                  ).then(
+                    () => false,
+                    (error: { code?: number }) => {
+                      if (error.code === 1) return true;
+                      throw error;
+                    },
+                  );
+                  if (conflicts) {
+                    const merge = await beginConflictMerge(worktree.path, tip);
+                    if (!merge || merge.unresolved.length === 0)
+                      throw new Error("Cannot open retry conflict merge.");
+                    append({
+                      type: "ticket_retry_conflict",
+                      at: new Date().toISOString(),
+                      tip,
+                      paths: merge.unresolved,
+                    });
+                    promptSuffix = retryConflictPrompt(tip, baseCommit, merge.unresolved);
+                  } else {
+                    retryHead = await mergeTicket(worktree, source.worktree, tip, baseCommit);
+                    append({
+                      type: "ticket_retry_merged",
+                      at: new Date().toISOString(),
+                      commit: retryHead,
+                    });
+                  }
                 }
                 const previous = workItem.stints.find(
                   (entry) =>
@@ -5732,6 +5757,7 @@ export function addStintRoutes(
                   )
                     throw new Error("approval-stale");
                 }
+                return promptSuffix;
               },
               send,
             },
