@@ -1,6 +1,6 @@
 title: Parallel ticket rounds
 workflow: feature
-stage: review
+stage: ship
 intent: "Implement a round of independent tickets in parallel. Each ticket runs
   in its own stint, worktree and branch, based on the work item branch. A
   finished ticket merges back into the work item branch, and the next round
@@ -39,9 +39,27 @@ stages:
   review:
     approved:
       by: tzrea1-Q
-      at: 2026-12-24T03:47:14.511Z
-      commit: bc4fa441e6069dc2cbd6c3abf583d04ce117f5a3
+      at: 2026-12-24T09:22:28.787Z
+      commit: 37433768c19939d3aa1aff946ee6f6a3b3013041
+      failedChecks:
+        reason: 四项检查因提交变化未执行，已在 8520988 上单独验证通过；test 仅一条性能测试超时，单独重跑 3 次通过
+        checks:
+          - name: test
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: lint
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: typecheck
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: build
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
+          - name: format:check
+            commit: d90243c3e5321ba4cbfda67dab1087c251f617b6
     reopened:
       by: tzrea1-Q
       at: 2026-12-24T03:47:42.516Z
       commit: 7c17c71abe0f1d5b642068fa6cb9b7460ca4afc7
+    superseded:
+      - approved:
+          by: tzrea1-Q
+          at: 2026-12-24T03:47:14.511Z
+          commit: bc4fa441e6069dc2cbd6c3abf583d04ce117f5a3
