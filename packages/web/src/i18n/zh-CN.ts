@@ -608,7 +608,8 @@ export const zhCN: Catalog = {
       selectedCount: (selected: number, total: number) => `已选 ${selected} / ${total}`,
       limitCount: (count: number) =>
         `已连续自动修复 3 次，仍有 ${count} 条发现，由你决定：再修一次，或接受它们。`,
-      sendRecommendation: (agent: string, _count: number) => `建议全部退回给 ${agent} 修复。`,
+      sendRecommendation: (agent: string, count: number) =>
+        `建议${count === 1 ? "" : "全部"}退回给 ${agent} 修复。`,
       selectAll: "全选",
       selectNone: "全不选",
       acceptSelected: "接受选中项…",

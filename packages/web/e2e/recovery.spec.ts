@@ -269,11 +269,11 @@ for (const language of ["en", "zh-CN"] as const)
             .click();
           await expect(window.getByText(t.conversation.closeStage.checksInterrupted)).toBeVisible();
           await expect(
-            window.getByRole("button", { name: t.review.checks.run, exact: true }),
+            window.getByRole("button", { name: t.review.findings.runAgain, exact: true }),
           ).toBeEnabled();
         }
         await capture("interrupted-checks");
-        await page.getByRole("button", { name: t.review.checks.run, exact: true }).click();
+        await page.getByRole("button", { name: t.review.findings.runAgain, exact: true }).click();
         await expect.poll(() => requests.checks).toEqual([1, 0]);
         for (const window of pages)
           await expect(window.getByText(t.conversation.closeStage.checksInterrupted)).toHaveCount(

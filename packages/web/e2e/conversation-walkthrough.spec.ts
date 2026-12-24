@@ -92,12 +92,11 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(logs).toHaveCount(4);
         await expect(
           requests.getByText(
-            t.conversation.closeStage.approvalBlocked(
-              [
-                t.coreText["gate.findingsUndecided"]({ count: "1" }),
-                t.coreText["gate.checksFailedNames"]({ names: "test" }),
-              ].join(", "),
-            ),
+            [
+              t.review.findings.reviewFound(1),
+              t.review.findings.sendRecommendation("Codex", 1),
+              t.conversation.closeStage.checksAlsoFailed("test"),
+            ].join(language === "en" ? " " : ""),
           ),
         ).toBeInViewport();
         await expect(page.locator("[data-composer-footer]")).toBeInViewport();

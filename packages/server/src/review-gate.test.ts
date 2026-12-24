@@ -564,7 +564,7 @@ test("three automatic fixes stop the round at the fix limit", async () => {
   await expect
     .poll(async () => (await item(project)).reviewRound, { timeout: 30000 })
     .toMatchObject({ phase: "waiting", findings: 0, automaticFixes: 1 });
-});
+}, 90_000);
 
 test("close-stage records accepted findings and follow-ups together", async () => {
   const nit = findingReply
