@@ -119,6 +119,18 @@ decisions:
     reason: ""
     by: tzrea1-Q
     at: 2026-12-22T09:53:59.604Z
+  - id: 41f55035-5cde-4ec9-ad8b-11e62af9e52c:1
+    kind: finding
+    status: accepted
+    reason: Accepted when approving Review
+    by: tzrea1-Q
+    at: 2026-12-24T03:47:14.165Z
+  - id: 41f55035-5cde-4ec9-ad8b-11e62af9e52c:2
+    kind: finding
+    status: accepted
+    reason: Accepted when approving Review
+    by: tzrea1-Q
+    at: 2026-12-24T03:47:14.165Z
 developerNotes:
   - id: review:11ba5488-b2cc-4fe5-954e-4171a7d3ee30
     at: 2026-12-22T08:20:28.537Z
