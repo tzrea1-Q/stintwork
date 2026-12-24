@@ -650,6 +650,10 @@ export function CloseStageCard({
       loadVersion.current++;
       const result = await response.json();
       if (response.ok) {
+        if (result.stage === item.stage) {
+          setError(labels.nothingApproved);
+          return;
+        }
         setComplete(true);
         return;
       }

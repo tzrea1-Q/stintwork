@@ -1114,6 +1114,7 @@ export const en = {
       viewSpec: "View full spec",
     },
     closeStage: {
+      nothingApproved: "Nothing was approved. Refresh and try again.",
       individualDecisions: "You can also decide them one by one in Review.",
       approveAll: (stage: string) => `Approve all and enter ${stage}`,
       acceptsRemaining: (findings: number, risks: number) =>

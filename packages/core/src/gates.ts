@@ -162,6 +162,7 @@ export function gateReadiness(
       const approval = item.stages[id]?.approved;
       return (
         !approval ||
+        approvalReopenState(item.stages, stages, id) !== "current" ||
         typeof approval !== "object" ||
         !("remoteState" in approval) ||
         approval.remoteState !== "current"
@@ -277,6 +278,7 @@ export function deriveStaleApprovalAttentionItems(
       const approval = item.stages[id]?.approved;
       if (
         !approval ||
+        approvalReopenState(item.stages, stages, id) !== "current" ||
         typeof approval !== "object" ||
         !("state" in approval) ||
         approval.state !== "stale" ||

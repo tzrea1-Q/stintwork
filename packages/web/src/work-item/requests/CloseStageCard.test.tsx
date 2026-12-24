@@ -2498,3 +2498,21 @@ test("one pending question names its isolated ticket stint and confirms that exa
     unresolvedItems,
   );
 });
+
+test.each([
+  [en, "Approve and move to Spec"],
+  [zhCN, "批准并进入规格"],
+] as const)("keeps the card when approval did not advance (%s)", async (t, title) => {
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(response({ ...preview, unresolved: null, proposals: [] }))
+    .mockResolvedValueOnce(response({ stage: "clarify" }));
+  render(<CloseStageCard state={{ ...state, t } as DrawerState} onJump={() => {}} />);
+  const card = await screen.findByRole("region", { name: title });
+  const button = within(card).getByRole("button", { name: title });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  expect(await within(card).findByRole("alert")).toHaveTextContent(
+    t.conversation.closeStage.nothingApproved,
+  );
+  expect(card).toBeVisible();
+});

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { type AgentRegistry, findingsFormat, refreshAgentAvailability } from "@stintwork/agents";
 import {
+  approvalReopenState,
   briefAvailability,
   languageInstruction,
   stageCloseInstruction,
@@ -387,6 +388,7 @@ export async function prepareStintBrief(
       const projected = workItem.stages[prior.id]?.approved;
       if (
         !projected ||
+        approvalReopenState(workItem.stages, stages, prior.id) !== "current" ||
         typeof projected !== "object" ||
         !("remoteState" in projected) ||
         projected.remoteState !== "current"

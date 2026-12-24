@@ -1,6 +1,6 @@
 # 55 — Remember an agent that was already prepared
 
-Status: needs-triage
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -11,9 +11,9 @@ Ticket 32 stores a confirmation in `source-confirmations.json`. `prepareAgentAda
 
 ## Acceptance criteria
 
-- [ ] With a verified adapter in the cache and no confirmation record, an automatic start after a relaunch runs without asking. This covers the next stage, a ticket sequence, a fix, a re-review and a conflict fix.
-- [ ] A successful start or a confirmed preparation leaves a record, with a cold or a warm cache.
-- [ ] An adapter that must be downloaded still asks first, as ADR 0011 requires. So does a changed executable, adapter version, cache key or lock digest compared with an existing record.
-- [ ] When asking is needed, the conflict card starts the fix after one confirmation, without a second click.
-- [ ] A failure to write the record is logged. Today it is swallowed.
-- [ ] Server tests cover a warm cache without a record across a simulated relaunch, using temporary directories only.
+- [x] With a verified adapter in the cache and no confirmation record, an automatic start after a relaunch runs without asking. This covers the next stage, a ticket sequence, a fix, a re-review and a conflict fix.
+- [x] A successful start or a confirmed preparation leaves a record, with a cold or a warm cache.
+- [x] An adapter that must be downloaded still asks first, as ADR 0011 requires. So does a changed executable, adapter version, cache key or lock digest compared with an existing record.
+- [x] When asking is needed, the conflict card starts the fix after one confirmation, without a second click.
+- [x] A failure to write the record is logged. Today it is swallowed.
+- [x] Server tests cover a warm cache without a record across a simulated relaunch, using temporary directories only.

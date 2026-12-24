@@ -3,7 +3,8 @@ import { createAgentRegistry } from "../../agents/src/index.js";
 import { createFakeAgentLauncher, fakeAgentProfiles } from "../../agents/src/testing.js";
 import { join } from "node:path";
 import { appendFileSync } from "node:fs";
-import { startProject } from "../../cli/src/start-project.js";
+import { createProjectServer } from "../../server/src/index.js";
+import { listenOnAvailablePort } from "../../cli/src/port.js";
 
 const launch = createFakeAgentLauncher([
   { type: "write", path: "desktop-recovery.txt", content: "unfinished work" },
@@ -16,7 +17,8 @@ const launch = createFakeAgentLauncher([
   { type: "message", text: "After Dock activation" },
   { type: "hang" },
 ]);
-const project = await startProject(
+appendFileSync(process.env.STINTWORK_E2E_PIDS ?? "/dev/null", `${process.pid}\n`);
+const project = createProjectServer(
   process.argv[2],
   join(process.env.STINTWORK_E2E_RUNTIME ?? "", "web"),
   {
@@ -25,6 +27,16 @@ const project = await startProject(
       : { agentRegistry: createAgentRegistry([{ ...fakeAgentProfiles.codex, launch }]) }),
   },
 );
+const starting = project.start();
+const close = () => starting.then(() => project.stop());
+process.once("disconnect", () => {
+  void close().then(
+    () => process.exit(0),
+    () => process.exit(1),
+  );
+});
+const server = await starting;
+const port = await listenOnAvailablePort(server, Number(process.env.STINTWORK_E2E_PORT));
 process.on("exit", (code) =>
   appendFileSync(
     process.env.STINTWORK_E2E_EXITS ?? "/dev/null",
@@ -35,7 +47,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(
     signal,
     () =>
-      void project.close().then(
+      void close().then(
         () => process.exit(0),
         (error) => {
           console.error(error);
@@ -44,4 +56,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
       ),
   );
 }
-console.log(JSON.stringify({ url: project.url }));
+console.log(JSON.stringify({ url: `http://127.0.0.1:${port}` }));

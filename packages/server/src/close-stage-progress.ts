@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { approvalReopenState } from "@stintwork/core";
 import { ensureLocalIgnore } from "./stint-repo-writes.js";
 
 export type CloseStepId = "handoff" | "checkpoint" | "memory" | "approval";
@@ -18,6 +19,18 @@ export type CloseProgress = {
   startedAt: string;
   updatedAt: string;
 };
+export function staleCloseProgress(
+  progress: CloseProgress,
+  item: { stage: string | undefined; stages: Parameters<typeof approvalReopenState>[0] },
+  stages: Parameters<typeof approvalReopenState>[1],
+) {
+  return (
+    progress.stage === item.stage &&
+    progress.steps.some((step) => step.id === "approval" && step.status === "done") &&
+    (!item.stages[progress.stage]?.approved ||
+      approvalReopenState(item.stages, stages, progress.stage) !== "current")
+  );
+}
 const stepIds = ["handoff", "checkpoint", "memory", "approval"] as const;
 function pathFor(root: string, slug: string, create: boolean) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug)) throw new Error("Invalid work item");

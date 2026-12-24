@@ -4,6 +4,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import type { ProjectSnapshot } from "@stintwork/core";
 import {
+  approvalReopenState,
   coreText,
   coreTextWire,
   errorText,
@@ -190,7 +191,8 @@ export function addGateRoutes(
       if (
         action === "reopen" &&
         (position >= stages.findIndex(({ id }) => id === item.stage) ||
-          !item.stages[stage.id]?.approved)
+          !item.stages[stage.id]?.approved ||
+          approvalReopenState(item.stages, stages, stage.id) !== "current")
       )
         return context.json(
           coreTextWire({ reason: coreText({ code: "gate.reopenEarlier" }) }),

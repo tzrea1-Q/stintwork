@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  approvalReopenState,
   coreText,
   coreTextWire,
   createMemoryRepoFiles,
@@ -295,6 +296,7 @@ export function addShipRoutes(
               if (
                 !approval.ok ||
                 !projected ||
+                approvalReopenState(initial.item.stages, stages, stage.id) !== "current" ||
                 typeof projected !== "object" ||
                 !("remoteState" in projected) ||
                 projected.remoteState !== "current"
@@ -371,6 +373,11 @@ export function addShipRoutes(
                 : undefined;
             if (
               !approvedCommit ||
+              approvalReopenState(
+                item.stages,
+                workflows[item.workflow].stages,
+                reviewStage?.id ?? "review",
+              ) !== "current" ||
               evidenceStale(
                 {
                   slug,

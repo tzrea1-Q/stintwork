@@ -1088,6 +1088,7 @@ export const zhCN: Catalog = {
       viewSpec: "查看完整规格",
     },
     closeStage: {
+      nothingApproved: "没有任何内容获得批准。请刷新后重试。",
       individualDecisions: "也可以在审查中逐条处理。",
       approveAll: (stage: string) => `全部批准并进入${stage}`,
       acceptsRemaining: (findings: number, risks: number) =>
