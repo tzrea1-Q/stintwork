@@ -14,6 +14,7 @@ import {
 import type { Hono } from "hono";
 import { type GithubDiscovery, validateGithubIdentities } from "./github-discovery.js";
 import { resolveGithubWorkflow } from "./github-snapshot.js";
+import { readStartIntent } from "./next-start.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import { saveWorkItemReview } from "./review-writes.js";
@@ -44,6 +45,7 @@ export function buildReviewDecision(
 
 export function addFindingDecisionRoutes(
   app: Hono,
+  root: string,
   readProjectFiles: ProjectFilesReader,
   refresh: () => void,
   isStintActive: (slug: string) => boolean,
@@ -152,7 +154,18 @@ export function addFindingDecisionRoutes(
         );
       if (item.merged)
         return context.json(coreTextWire({ reason: coreText({ code: "workItem.shipped" }) }), 409);
-      if (item.activeStint || isStintActive(slug) || writing.has(slug) || isChecking(slug))
+      const intent = action === "send-back" ? readStartIntent(root, slug) : undefined;
+      if (
+        item.activeStint ||
+        isStintActive(slug) ||
+        writing.has(slug) ||
+        isChecking(slug) ||
+        // A crash can leave a close-pending send-back without its commit. `writing` covers a
+        // live one, so let the developer replace what is left.
+        (intent?.cause.reviewNote && ["ready", "starting", "uncertain"].includes(intent.state)) ||
+        (intent?.cause.reReview &&
+          ["close-pending", "ready", "starting", "uncertain"].includes(intent.state))
+      )
         return context.json(
           coreTextWire({ reason: coreText({ code: "review.activeWrite" }) }),
           409,

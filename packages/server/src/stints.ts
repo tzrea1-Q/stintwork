@@ -3064,8 +3064,13 @@ export function addStintRoutes(
       };
       writeStartIntent(root, intent);
       return (committed: boolean) => {
+        if (!committed) {
+          if (prior) writeStartIntent(root, prior);
+          else removeStartIntent(root, slug);
+          release();
+          return;
+        }
         release();
-        if (!committed) return;
         const ready = transitionStartIntent(intent, { type: "approved" });
         reserveAndDispatch(ready, "close-pending");
       };
@@ -3152,6 +3157,7 @@ export function addStintRoutes(
   }
   addFindingDecisionRoutes(
     app,
+    root,
     readProjectFiles,
     refresh,
     (slug) => hasActive(slug),

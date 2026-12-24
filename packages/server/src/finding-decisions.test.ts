@@ -30,6 +30,7 @@ import { addStintHistoryRoute } from "./stint-history.js";
 import { addStintRoutes } from "./stints.js";
 import { addFindingDecisionRoutes } from "./finding-decisions.js";
 import { createProjectFiles } from "./work-item-files.js";
+import { readStartIntent, writeStartIntent } from "./next-start.js";
 import * as reviewWrites from "./review-writes.js";
 
 const fixtures: { parent: string; stop: () => Promise<void> }[] = [];
@@ -208,11 +209,12 @@ test("sending findings back starts one fix in Review with the implementation age
 });
 
 test("send-back reports unavailable wiring without recording a decision", async () => {
-  const { app, readProjectFiles, worktree } = await reviewed();
+  const { app, root, readProjectFiles, worktree } = await reviewed();
   const head = git(worktree, "rev-parse", "HEAD");
   const isolated = new Hono();
   addFindingDecisionRoutes(
     isolated,
+    root,
     readProjectFiles,
     () => {},
     () => false,
@@ -283,8 +285,8 @@ async function ended(app: Hono, id: string) {
     rmSync(join(setup.root, ".stintwork/workflows", `${setup.workflow}.yaml`), { force: true });
   return (await (await app.request(`/api/stints/${id}`)).json()).stint as Stint;
 }
-async function reviewed(workflow: WorkflowId = "feature") {
-  const context = fixture(workflow);
+async function reviewed(workflow: WorkflowId = "feature", fixAgent = "codex") {
+  const context = fixture(workflow, true, fixAgent);
   const stint = await ended(context.app, (await start(context.app)).id);
   expect(stint.status, stint.error).toBe("finished");
   expect(stint.findings?.findings).toHaveLength(4);
@@ -336,7 +338,7 @@ test("resolve, accept with reason and reopen persist one decision per finding id
 });
 
 test("send back records only open findings and preserves Implement approval", async () => {
-  const { app, root, worktree, ids } = await reviewed();
+  const { app, root, worktree, ids } = await reviewed("feature", "claude");
   expect((await decide(app, ids[1], "accepted", "Deliberate compatibility")).status).toBe(200);
   expect((await decide(app, ids[3], "resolved")).status).toBe(200);
   const before = git(worktree, "rev-parse", "HEAD");
@@ -391,6 +393,48 @@ test("send back records only open findings and preserves Implement approval", as
   );
   expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(409);
 });
+
+test.each(["reviewNote", "reReview"] as const)(
+  "send-back refuses a pending %s start without changing decisions or intent",
+  async (cause) => {
+    const { app, root, worktree } = await reviewed();
+    const intent = {
+      workItem: "example",
+      cause: {
+        stage: "review",
+        commit: git(worktree, "rev-parse", "HEAD"),
+        ...(cause === "reviewNote"
+          ? { reviewNote: "review:note" }
+          : { reReview: { fixStintId: "fix-1" } }),
+      },
+      targetStage: "review",
+      ...(cause === "reviewNote" ? { kind: "fix" as const, findingIds: ["review-1:1"] } : {}),
+      agent: "codex",
+      settings: { permissionLevel: "edit-freely" as const },
+      startId: "11111111-1111-4111-8111-111111111111",
+      state: "close-pending" as const,
+      attempts: [],
+    };
+    const head = git(worktree, "rev-parse", "HEAD");
+    for (const state of [
+      ...(cause === "reReview" ? (["close-pending"] as const) : []),
+      "ready",
+      "starting",
+      "uncertain",
+    ] as const) {
+      writeStartIntent(root, { ...intent, state });
+      const before = readStartIntent(root, "example");
+      expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(409);
+      expect(readStartIntent(root, "example")).toEqual(before);
+      expect(git(worktree, "rev-parse", "HEAD")).toBe(head);
+    }
+    if (cause === "reviewNote") {
+      writeStartIntent(root, { ...intent, state: "close-pending" });
+      expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(200);
+      expect(readStartIntent(root, "example")?.startId).not.toBe(intent.startId);
+    }
+  },
+);
 
 test("send back from inferred Review preserves the chosen Review agent without inventing approval", async () => {
   const { app, root } = fixture("feature", false);
@@ -602,7 +646,7 @@ test("failed send-back commits roll back workflow, decisions and review notes", 
   expect(existsSync(join(worktree, reviewPath))).toBe(false);
   expect(git(worktree, "status", "--porcelain")).toBe("");
   const pending = await (await app.request("/api/work-items/example/next-start")).json();
-  expect(pending).toMatchObject({ state: "close-pending", kind: "fix", attempts: [] });
+  expect(pending).toBeNull();
   rmSync(hook);
   expect((await post(app, "/api/work-items/example/findings/send-back")).status).toBe(200);
   await expect
@@ -611,7 +655,7 @@ test("failed send-back commits roll back workflow, decisions and review notes", 
     )
     .toBe("started");
   const started = await (await app.request("/api/work-items/example/next-start")).json();
-  expect(started.startId).not.toBe(pending.startId);
+  expect(started.kind).toBe("fix");
 });
 
 test("a concurrent finding or gate write is refused while send back is committing", async () => {

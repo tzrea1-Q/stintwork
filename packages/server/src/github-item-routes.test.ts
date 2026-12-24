@@ -130,6 +130,7 @@ async function fixture(shipOnly = false) {
   addCheckRoutes(app, checks, project, () => false, getSnapshot);
   addFindingDecisionRoutes(
     app,
+    root,
     project,
     refresh,
     () => false,

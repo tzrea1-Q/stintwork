@@ -869,6 +869,10 @@ test.each(["unresolved", "failed", "none"] as const)(
     if (scenario === "unresolved") {
       expect(snapshot.stints.filter((entry) => entry.kind !== "fix")).toHaveLength(1);
       expect(snapshot.checks ?? []).toHaveLength(0);
+      await expect.poll(async () => (await item(project)).activeStint).toBeFalsy();
+      await expect
+        .poll(async () => (await post(project, `${endpoint}/findings/send-back`)).status)
+        .toBe(200);
     } else if (scenario === "failed") {
       expect(snapshot.checks).toContainEqual(expect.objectContaining({ status: "failed" }));
       expect(gateReadiness(snapshot).conditions).toContainEqual(
@@ -1758,7 +1762,7 @@ test("historical sent-back records do not authorize a start across restart; the 
 });
 
 test("an old finding decision does not decide a finding in a new Review report", async () => {
-  const { project } = await fixture(["No findings", findingReply, findingReply]);
+  const { project } = await fixture(["No findings", findingReply, findingReply], [], true);
   await stint(project);
   const first = await stint(project);
   const firstId = first.findings?.findings?.[0].id;
@@ -2041,7 +2045,7 @@ test.each(["reason", "findings", "stale", "accepted", "close-stage", "bulk"] as 
 );
 
 test("close-stage exposes Review evidence and approves only after findings and checks are settled", async () => {
-  const { project } = await fixture(["No findings", findingReply]);
+  const { project } = await fixture(["No findings", findingReply], [], true);
   await stint(project);
   const review = await stint(project);
   const preview = await (await project.app.request(`${endpoint}/close-stage`)).json();
@@ -2076,7 +2080,7 @@ test("close-stage exposes Review evidence and approves only after findings and c
 
 test("close-stage accepts the remaining findings together and keeps evidence fresh", async () => {
   const second = findingReply.replace("Missing limit", "Another limit");
-  const setup = await fixture(["No findings", `${findingReply}\n\n${second}`]);
+  const setup = await fixture(["No findings", `${findingReply}\n\n${second}`], [], true);
   let project = setup.project;
   await stint(project);
   const review = await stint(project);
