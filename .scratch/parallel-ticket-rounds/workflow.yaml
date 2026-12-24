@@ -1,6 +1,6 @@
 title: Parallel ticket rounds
 workflow: feature
-stage: review
+stage: ship
 intent: "Implement a round of independent tickets in parallel. Each ticket runs
   in its own stint, worktree and branch, based on the work item branch. A
   finished ticket merges back into the work item branch, and the next round
@@ -36,3 +36,8 @@ stages:
       ticketCounts:
         total: 12
         resolved: 12
+  review:
+    approved:
+      by: tzrea1-Q
+      at: 2026-12-24T03:47:14.511Z
+      commit: bc4fa441e6069dc2cbd6c3abf583d04ce117f5a3
