@@ -118,7 +118,18 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await page.goto(`/?view=pipeline&item=${item.slug}`);
         await expect.poll(() => !!socket).toBe(true);
-        await page.getByRole("button", { name: t.stints.openReview, exact: true }).click();
+        if (width < 640) {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.moreActions })
+            .click();
+          await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
+        } else {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.openReview, exact: true })
+            .click();
+        }
         const dialog = page.getByRole("dialog");
         const send = dialog.getByRole("button", { name: t.review.diff.sendBack, exact: true });
         await expect(send).toBeEnabled();
@@ -158,7 +169,18 @@ for (const language of ["en", "zh-CN"] as const) {
         item.stints = [summarizeStint(review)];
         item.reviewDecisions = [];
         socket?.send(JSON.stringify(snapshot));
-        await page.getByRole("button", { name: t.stints.openReview, exact: true }).click();
+        if (width < 640) {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.moreActions })
+            .click();
+          await page.getByRole("menuitem", { name: t.stints.openReview, exact: true }).click();
+        } else {
+          await page
+            .locator(".drawer-header")
+            .getByRole("button", { name: t.stints.openReview, exact: true })
+            .click();
+        }
         await expect(page.getByText(t.review.diff.noImplementation)).toBeVisible();
         await page.waitForFunction(() =>
           document.getAnimations().every((animation) => animation.playState !== "running"),
