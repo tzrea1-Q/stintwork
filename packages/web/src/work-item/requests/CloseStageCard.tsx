@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceLabel } from "../../source-label";
 import {
   type CoreText,
   configuredChecks,
@@ -910,16 +911,13 @@ export function CloseStageCard({
     (preview?.proposals ?? []).map((proposal) => ({ ...proposal, proposals: [proposal] }));
   const stintLabel = (stintId: string) => {
     const stint = item.stints?.find((entry) => entry.id === stintId);
-    if (stint?.ticket == null) return labels.stintLabel(stintId);
-    const ticket = labels.ticketLabel(String(stint.ticket).padStart(2, "0"));
-    if (!ticketResults) return ticket;
-    return [
-      ticket,
-      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
-      labels.stintLabel(stintId),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    return sourceLabel(
+      t,
+      stint?.ticket,
+      stint?.ticket != null && !ticketResults ? undefined : stintId,
+      !!item.github,
+      !!(ticketResults && stint?.cause?.ticketResolution),
+    );
   };
   const hasDetails =
     recovery ||

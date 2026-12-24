@@ -19,6 +19,7 @@ export function sequenceMessage(
     );
   if (sequence.reason === "round-done") return labels.roundDone(sequence.round);
   if (sequence.reason === "ticket-done") return labels.ticketDone(number(sequence.ticket));
+  if (sequence.reason === "tracker-recovered") return labels.trackerRecovered;
   if (sequence.reason === "tracker-unavailable") return labels.unavailable;
   if (sequence.reason === "stint-ended") return labels.ended(number(sequence.ticket));
   if (sequence.reason === "stint-failed") {

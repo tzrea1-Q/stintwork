@@ -1442,3 +1442,30 @@ test("checks linked to a fix appear once in its review round", async () => {
     }),
   ).toHaveLength(1);
 });
+
+test("parallel waiting tickets retain the authorized scope in the conversation", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { Board } = await import("../Board");
+  const { ticketStintFixture } = await import("../ticket-stint-fixture");
+  const { vi } = await import("vitest");
+  const { snapshot, item, permission, question } = ticketStintFixture();
+  item.activeStint = { ...permission, waiting: true };
+  item.additionalActiveStints = [{ ...question, waiting: true }];
+  item.sequence = { state: "waiting", ticket: 1 };
+  item.nextStart = {
+    attempts: [],
+    targetStage: "implement",
+    scope: { kind: "round", tickets: [1, 2] },
+  } as unknown as NonNullable<typeof item.nextStart>;
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const main = screen.getByRole("main", { name: item.title });
+  expect(within(main).getAllByText(/Authorized ·/).length).toBeGreaterThan(0);
+  expect(within(main).getAllByText(/Unresolved tickets ·/).length).toBeGreaterThan(0);
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});

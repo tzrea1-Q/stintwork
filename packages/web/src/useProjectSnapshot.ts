@@ -114,7 +114,7 @@ function isSequenceStatus(value: unknown) {
       Array.isArray(value.paths) &&
       value.paths.every((path) => typeof path === "string")
     );
-  if (value.reason === "tracker-unavailable") return true;
+  if (value.reason === "tracker-unavailable" || value.reason === "tracker-recovered") return true;
   if (value.reason === "start-failed")
     return (
       positive(value.ticket) && (value.failure === undefined || typeof value.failure === "string")

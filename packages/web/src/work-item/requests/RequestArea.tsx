@@ -4,6 +4,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
+import { sourceLabel } from "../../source-label";
 import {
   activeStints,
   type Stint,
@@ -227,6 +228,7 @@ export function RequestArea({
     placeholder: string;
     change: (value: string) => void;
   }>();
+  const acceptRef = useRef<(text: string) => void>();
   const active = item.activeStint;
   const running = activeStints(item).sort((a, b) => (a.ticket ?? 0) - (b.ticket ?? 0));
   const { selectStint } = state;
@@ -399,7 +401,7 @@ export function RequestArea({
   const ship = requests.find((request) => request.kind === "ship");
   const starting = item.nextStart?.state === "ready" || item.nextStart?.state === "starting";
   const sequenceReply =
-    running.length === 1 && current?.kind === "reply" && item.sequence?.state === "waiting";
+    current?.kind === "reply" && current.stint.ticket !== null && !!item.sequence;
   const inlineRequest =
     current &&
     (current.kind === "permission" ||
@@ -408,13 +410,7 @@ export function RequestArea({
       current.kind === "handoff-unresolved" ||
       current.kind === "resend");
   const ticketLabel = (stint: Stint) =>
-    [
-      stint.ticket !== null && t.stints.briefTicket(stint.ticket, !!item.github),
-      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
-      t.conversation.closeStage.stintLabel(stint.id),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    sourceLabel(t, stint.ticket, stint.id, !!item.github, !!stint.cause?.ticketResolution);
   const count = t.conversation.requestCount(index + 1, requests.length);
   const context = active
     ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
@@ -629,7 +625,14 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
             />
           </div>
         )}
-        {sequenceReply && <SequenceBanner state={state} pager={pager} />}
+        {sequenceReply && active && (
+          <SequenceBanner
+            state={state}
+            pager={pager}
+            waitingStint={active}
+            onAccept={(text) => acceptRef.current?.(text)}
+          />
+        )}
         {current?.kind === "permission" && active && !isPlan && (
           <section
             ref={panel}
@@ -808,8 +811,12 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                   <>
                     {current.proposal.ticket !== null && (
                       <p className="[overflow-wrap:anywhere]">
-                        {t.stints.briefTicket(current.proposal.ticket, !!item.github)} ·{" "}
-                        {t.conversation.closeStage.stintLabel(current.proposal.stintId)}
+                        {sourceLabel(
+                          t,
+                          current.proposal.ticket,
+                          current.proposal.stintId,
+                          !!item.github,
+                        )}
                       </p>
                     )}
                     <MemoryProposal
@@ -846,6 +853,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
       {active ? (
         <div className="shrink-0">
           <Composer
+            acceptRef={acceptRef}
             key={JSON.stringify([active.id, active.recovery?.attempt?.id])}
             permissionRequest={current?.kind === "permission" && !isPlan ? current.request : null}
             stint={active}

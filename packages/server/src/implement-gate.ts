@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import {
   gateStints,
+  stageHistory,
   implementTicketGate,
   indexWorkItems,
   type GateWorkItem,
@@ -48,6 +49,15 @@ export function readImplementGate(
 
     // Tickets resolved before this visit need no new stint. A status edit
     // during a limited authorization must not stand in for a missing merge.
+    const previous = item.tickets.filter((ticket) => !gate.attempts.has(ticket.number));
+    const baseline = stageHistory(item, workflows)
+      .reverse()
+      .find((s) => s.resolvedBeforeImplement)?.resolvedBeforeImplement;
+    if (baseline) {
+      if (!previous.every((ticket) => baseline.includes(ticket.number))) return;
+      delete item.ticketEvidenceMissing;
+      return head;
+    }
     const first = history.find((s) => isTicketWorktree(s.worktree));
     const base = stints.find((s) => s.id === first?.id)?.baseCommit;
     if (!base || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) return;
@@ -60,7 +70,6 @@ export function readImplementGate(
       if (!item.tickets.some((ticket) => ticket.number === number)) return;
       original.set(number, file);
     }
-    const previous = item.tickets.filter((ticket) => !gate.attempts.has(ticket.number));
     if (previous.length) {
       const { workItems } = indexWorkItems({
         list: () =>

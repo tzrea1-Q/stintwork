@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  activeStints,
   stageHistory,
   pausedTickets,
   sequenceStatus,
-  ticketStintLimit,
   ticketsForSelection,
   type StintSummary,
+  type Stint,
+  pendingStintQuestions,
+  pendingStintPermissions,
 } from "@stintwork/core";
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { eventError } from "../../i18n/language";
 import { Button } from "../../ui/Button";
-import { RetryTicket } from "../TicketProgress";
+import { canRetryTicket, RetryTicket } from "../TicketProgress";
 import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 import {
@@ -23,13 +24,18 @@ import {
   useTicketScope,
 } from "./TicketScopeChoice";
 import { sequenceMessage } from "./sequence-message";
+import { MessageExcerpt } from "./MessageExcerpt";
 
 export function SequenceBanner({
   state,
   pager,
   failedTicket,
+  waitingStint,
+  onAccept,
 }: {
   state: DrawerState;
+  waitingStint?: Stint;
+  onAccept?: (text: string) => void;
   pager?: ReactNode;
   failedTicket?: StintSummary;
 }) {
@@ -43,16 +49,19 @@ export function SequenceBanner({
   const [error, setError] = useState<
     "changed" | "resumeFailed" | "verifyFailed" | "retryResolutionFailed" | "stillPaused"
   >();
-  const sequence = failedTicket?.ticket
-    ? {
-        state: "paused" as const,
-        reason:
-          failedTicket.status === "finished" || failedTicket.status === "stopped"
-            ? ("stint-ended" as const)
-            : ("stint-failed" as const),
-        ticket: failedTicket.ticket,
-      }
-    : item.sequence;
+  const sequence =
+    waitingStint?.ticket != null
+      ? { state: "waiting" as const, ticket: waitingStint.ticket }
+      : failedTicket?.ticket
+        ? {
+            state: "paused" as const,
+            reason:
+              failedTicket.status === "finished" || failedTicket.status === "stopped"
+                ? ("stint-ended" as const)
+                : ("stint-failed" as const),
+            ticket: failedTicket.ticket,
+          }
+        : item.sequence;
   if (!sequence || (sequence.state !== "waiting" && sequence.state !== "paused")) return null;
   if (sequence.state === "paused" && sequence.reason === "start-failed") return null;
   const labels = t.conversation.sequence;
@@ -169,6 +178,31 @@ export function SequenceBanner({
               ? labels.withFix(message)
               : message}
           </span>
+          {sequence.state === "waiting" && (waitingStint ?? item.activeStint)?.events && (
+            <MessageExcerpt
+              stint={(waitingStint ?? item.activeStint)!}
+              label={t.conversation.viewFullMessage}
+            />
+          )}
+          {waitingStint?.ticket != null &&
+            waitingStint.waiting &&
+            !waitingStint.finishing &&
+            !item.recoveryCleanupBlocked &&
+            !pendingStintQuestions(waitingStint).length &&
+            !pendingStintPermissions(waitingStint).length &&
+            item.tickets?.some(
+              (entry) => entry.number === waitingStint.ticket && !entry.resolved,
+            ) &&
+            onAccept && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => onAccept(labels.acceptReply(ticketNumber(waitingStint.ticket!)))}
+              >
+                {labels.acceptTicket(ticketNumber(waitingStint.ticket))}
+              </Button>
+            )}
           {blocked && evidence && (
             <div className="grid min-w-0 max-w-full gap-2 wrap-anywhere">
               {attempt && (
@@ -256,10 +290,7 @@ export function SequenceBanner({
               key={retry.id}
               stint={retry}
               t={t}
-              disabled={
-                activeStints(item).length >= ticketStintLimit ||
-                !choice.round.some((entry) => entry.number === retry.ticket)
-              }
+              disabled={!canRetryTicket(state, retry.ticket)}
             />
           )}
           {!retry && sequence.state === "paused" && !merging && !blocked && order.length > 0 && (

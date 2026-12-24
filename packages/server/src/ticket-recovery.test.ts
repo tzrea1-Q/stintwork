@@ -509,7 +509,9 @@ test.each(["scope", "branch", "lost merge", "replacement", "copied marker"])(
       ).toBe(409);
       expect((await f.project()).warnings).toContainEqual(
         expect.objectContaining({
-          messageMessage: expect.objectContaining({ code: "server.ticketRecoveryBlocked" }),
+          messageMessage: expect.objectContaining({
+            code: "server.ticketRecoveryKnown",
+          }),
         }),
       );
       if (problem === "replacement" || problem === "copied marker") {
@@ -583,6 +585,34 @@ test("a blocked ticket merge keeps Implement open for verification", async () =>
   }
 });
 
+test("unreadable tickets pause authorization across offline repair and restart", async () => {
+  const f = await fixture([1, 7]);
+  try {
+    await f.authorize({ kind: "all" });
+    await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+    const [first] = await f.open();
+    await writeFile(join(f.tree, ".scratch/first/issues/07-duplicate.md"), content(7));
+    command(f.tree, "add", ".");
+    command(f.tree, "commit", "-qm", "Break ticket");
+    await f.finish(first);
+    await expect.poll(() => readStartIntent(f.root, "first")?.ticketTrackerPaused).toBe(true);
+    await f.restart(async () => {
+      await rm(join(f.tree, ".scratch/first/issues/07-duplicate.md"));
+    });
+    expect(await f.open()).toHaveLength(0);
+    expect((await f.item()).stints).toHaveLength(1);
+    expect(readStartIntent(f.root, "first")?.ticketTrackerPaused).toBe(true);
+    expect((await f.item()).sequence).toEqual({ state: "paused", reason: "tracker-recovered" });
+    command(f.tree, "commit", "-qam", "Repair ticket");
+    await f.authorize({ kind: "all" });
+    await expect
+      .poll(async () => (await f.open()).some((s) => s.ticket === 7 && s.waiting))
+      .toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 test("all tickets refill automatically after an unrecorded landing", async () => {
   const f = await fixture([1, 7]);
   try {
@@ -641,6 +671,33 @@ test("a deferred reservation leaves a durable pause and starts the next authoriz
     await f.restart();
     expect((await f.item()).stints.map((s) => s.ticket).sort()).toEqual([1, 3]);
     expect((await f.item()).nextStart?.scope).toEqual({ kind: "round", round: 1, tickets: [1, 3] });
+  } finally {
+    await f.close();
+  }
+});
+
+test("an ineligible single-ticket reservation records a failed start and allows another authorization", async () => {
+  const f = await fixture([1, 3]);
+  try {
+    await f.authorize({ kind: "ticket", ticket: 1 });
+    await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+    const [first] = await f.open();
+    await f.restart(async () => {
+      const intent = required(readStartIntent(f.root, "first"));
+      writeStartIntent(f.root, { ...intent, state: "starting", stintId: undefined });
+      await rm(join(f.root, ".stintwork/local/stints", `${first.id}.jsonl`));
+      command(f.root, "worktree", "remove", first.worktree.path);
+      command(f.root, "branch", "-d", first.worktree.branch);
+      await writeFile(join(f.tree, issue(1)), content(1, "deferred"));
+      command(f.tree, "commit", "-qam", "Defer first ticket");
+    });
+    await expect
+      .poll(async () => (await f.item()).stints.find((s) => s.ticket === 1)?.status)
+      .toBe("preparation-failed");
+    await f.authorize({ kind: "ticket", ticket: 3 });
+    await expect
+      .poll(async () => (await f.open()).some((s) => s.ticket === 3 && s.waiting))
+      .toBe(true);
   } finally {
     await f.close();
   }

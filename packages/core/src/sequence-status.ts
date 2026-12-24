@@ -25,6 +25,7 @@ export type SequenceStatus =
   | { state: "paused"; reason: "stint-failed"; ticket: number }
   | { state: "paused"; reason: "start-failed"; ticket: number; failure?: string }
   | { state: "paused"; reason: "tracker-unavailable" }
+  | { state: "paused"; reason: "tracker-recovered" }
   | { state: "paused"; reason: "round-done"; round: number }
   | { state: "paused"; reason: "ticket-done"; ticket: number }
   | {

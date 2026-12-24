@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceLabel } from "./source-label";
 import {
   activeStints,
   type AttentionItem,
@@ -393,11 +394,16 @@ export function NeedsYouQueue({
                       <h3>{title()}</h3>
                       {source && source.ticket !== null && (
                         <p data-queue-metadata>
-                          {t.stints.briefTicket(source.ticket, !!workItem.github)}
-                          {(("cause" in source && source.cause?.ticketResolution) ||
-                            ("resolving" in source && source.resolving)) &&
-                            ` · ${t.conversation.sequence.resolving}`}
-                          {source.id && ` · ${t.conversation.closeStage.stintLabel(source.id)}`}
+                          {sourceLabel(
+                            t,
+                            source.ticket,
+                            source.id,
+                            !!workItem.github,
+                            !!(
+                              ("cause" in source && source.cause?.ticketResolution) ||
+                              ("resolving" in source && source.resolving)
+                            ),
+                          )}
                         </p>
                       )}
                       {request.kind === "ship" && <p>{t.conversation.stageOutput.ship}</p>}

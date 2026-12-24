@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
 import {
   activeStints,
+  builtInWorkflows,
   pendingStintPermissions,
   pendingStintQuestions,
   type ProjectSnapshot,
@@ -17,6 +18,7 @@ import * as git from "@stintwork/git";
 import { expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createProjectServer } from "./index.js";
+import { readImplementGate } from "./implement-gate.js";
 import { ticketMergeQueue } from "./ticket-merge.js";
 
 test("completion ties use ticket number, independently of other work items", async () => {
@@ -617,6 +619,75 @@ function graphRequests(app: ReturnType<typeof createProjectServer>["app"]) {
   return { post, item, byTicket, waiting, finish, verified };
 }
 
+test("Implement gate uses the authorization baseline rather than the first ticket base", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-baseline-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { tree } = await graphFixture(root);
+    for (let n = 2; n <= graph.length; n++)
+      await writeFile(join(tree.path, issue("first", n)), graphTicket(n, "resolved"));
+    command(tree.path, "commit", "-qam", "Resolve previous tickets");
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher(
+        [{ type: "write", path: issue("first", 1), content: graphTicket(1, "resolved") }],
+        [
+          {
+            type: "message",
+            text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nReview",
+          },
+        ],
+      ),
+    });
+    const { post, item, verified } = graphRequests(server.app);
+    expect(
+      (
+        await post("/api/work-items/first/sequence/resume", {
+          scope: { kind: "ticket", ticket: 1 },
+        })
+      ).status,
+    ).toBe(202);
+    await verified(1);
+    const snapshot = await item();
+    expect(snapshot.stints[0].resolvedBeforeImplement).toContain(2);
+    expect(readImplementGate(snapshot, builtInWorkflows, tree.path, [])).toBe(
+      command(tree.path, "rev-parse", "HEAD"),
+    );
+    snapshot.stints[0].resolvedBeforeImplement = [];
+    expect(readImplementGate(snapshot, builtInWorkflows, tree.path, [])).toBeUndefined();
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("first launch refuses a ticket worktree whose ownership marker was removed", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-owner-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const install = vi.spyOn(git, "installWorktreeDependencies");
+  try {
+    await graphFixture(root);
+    install.mockImplementationOnce(async (path) => {
+      const admin = command(path, "rev-parse", "--absolute-git-dir");
+      await rm(join(admin, "stintwork-ticket"));
+    });
+    const launchAgent = vi.fn(createFakeAgentLauncher([]));
+    server = createProjectServer(root, join(root, "web"), { launchAgent });
+    await server.app.request("/api/stints", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workItem: "first", ticket: 1, agent: "codex", conversational: true }),
+    });
+    expect(install).toHaveBeenCalledOnce();
+    expect(launchAgent).not.toHaveBeenCalled();
+  } finally {
+    install.mockRestore();
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test("a changed blocker invalidates the prepared brief even when both blockers are resolved", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-change-"));
   const root = join(parent, "project");
@@ -1173,6 +1244,7 @@ test("a failed start and an unresolved ending pause separately within the frozen
         return createFakeAgentLauncher([], [handoff])(options);
       },
     });
+
     const { app } = server;
     const { post, item } = graphRequests(app);
     const byNumber = async (n: number) =>
@@ -1237,6 +1309,58 @@ test("a failed start and an unresolved ending pause separately within the frozen
     await rm(parent, { recursive: true, force: true });
   }
 }, 45000);
+
+test("a failed dependency install is reported after a successful ticket retry", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-install-retry-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const install = vi.spyOn(git, "installWorktreeDependencies");
+  try {
+    await graphFixture(root);
+    install.mockImplementationOnce(async (path) => {
+      await writeFile(join(path, "keep-me.txt"), "uncommitted work");
+      throw new Error("install failed");
+    });
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher(
+        [{ type: "write", path: issue("first", 1), content: graphTicket(1, "resolved") }],
+        [handoff],
+      ),
+    });
+    const { post, item, verified } = graphRequests(server.app);
+    expect(
+      (
+        await post("/api/work-items/first/sequence/resume", {
+          scope: { kind: "ticket", ticket: 1 },
+        })
+      ).status,
+    ).toBe(202);
+    await expect
+      .poll(async () => (await item()).stints.find((s) => s.ticket === 1)?.status)
+      .toBe("preparation-failed");
+    const failed = required((await item()).stints.find((s) => s.ticket === 1));
+    const failedTree = required(failed.worktree);
+    const response = await post("/api/stints", {
+      workItem: "first",
+      ticket: 1,
+      retryStintId: failed.id,
+      conversational: true,
+    });
+    expect(response.status, await response.text()).toBe(201);
+    await verified(1);
+    const retry = required((await item()).stints.find((s) => s.ticket === 1 && s.id !== failed.id));
+    expect(retry.ticketMerge).toMatchObject({
+      state: "verified",
+      retainedAttempts: [{ stintId: failed.id, ...failedTree, reason: "merge" }],
+    });
+    expect((await lstat(failedTree.path)).isDirectory()).toBe(true);
+    expect(await readFile(join(failedTree.path, "keep-me.txt"), "utf8")).toBe("uncommitted work");
+  } finally {
+    install.mockRestore();
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+});
 
 test("an unresolved ticket remains paused after its last peer merges", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-ended-"));

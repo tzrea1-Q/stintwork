@@ -14,6 +14,7 @@ import {
   ticketsForSelection,
 } from "@stintwork/core";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { verifyStintWorktree } from "./stint-history.js";
 import {
   assertBranch,
@@ -173,9 +174,35 @@ export async function verifiedTicketMerge(
     ).catch(() => "ownership" as const);
   const retained = await cleanup(stint);
   const retainedAttempts = [];
+  const resourceMayRemain = (source: Stint) => {
+    if (existsSync(source.worktree.path)) return true;
+    try {
+      return !!execFileSync("git", ["branch", "--list", source.worktree.branch], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim();
+    } catch {
+      return true;
+    }
+  };
   for (const source of retrySources(root, stint, history)) {
     const reason: TicketRetention | undefined = await cleanup(source);
     if (reason) retainedAttempts.push({ stintId: source.id, ...source.worktree, reason });
+  }
+  for (const source of history) {
+    if (
+      source.id !== stint.id &&
+      source.workItem === stint.workItem &&
+      source.stage === stint.stage &&
+      source.ticket === stint.ticket &&
+      source.status === "preparation-failed" &&
+      source.dependencySetupStarted &&
+      !source.checkpointCommit &&
+      isTicketWorktree(source.worktree) &&
+      !retainedAttempts.some((entry) => entry.stintId === source.id) &&
+      resourceMayRemain(source)
+    )
+      retainedAttempts.push({ stintId: source.id, ...source.worktree, reason: "merge" as const });
   }
   return {
     ...result,

@@ -11,8 +11,12 @@ import { SequenceBanner } from "./SequenceBanner";
 afterEach(() => vi.restoreAllMocks());
 
 test.each([
-  [en, "Waiting for your reply", "Ticket 02 is waiting. Reply to continue this stint."],
-  [zhCN, "等待你的回复", "工单 02 等待回复，回复后继续当前 Stint。"],
+  [
+    en,
+    "Waiting for your reply",
+    "Ticket 02 is not resolved yet. Reply below to continue this stint.",
+  ],
+  [zhCN, "等待你的回复", "工单 02 尚未解决，请在下方回复以继续当前 Stint。"],
 ] as const)("waiting explains how to continue", (t, title, label) => {
   render(
     <SequenceBanner
@@ -383,4 +387,97 @@ test("only a stopped attempt offers retry, bound to that resolution and original
     "/api/stints/result-5/ticket-merge/retry",
     expect.objectContaining({ method: "POST", body: JSON.stringify({ resolutionId: "resolver" }) }),
   );
+});
+
+test.each([en, zhCN])("waiting ticket uses its own excerpt and acceptance action", async (t) => {
+  const { recoveryStint } = await import("../../recovery-test-fixtures");
+  const stint = {
+    ...recoveryStint("resumed"),
+    ticket: 12,
+    waiting: true,
+    events: [{ type: "message" as const, id: "last", text: "Earlier.\n\nClosing message" }],
+  };
+  const accept = vi.fn();
+  render(
+    <SequenceBanner
+      state={
+        {
+          t,
+          item: {
+            sequence: { state: "waiting", ticket: 12 },
+            activeStint: stint,
+            tickets: [{ number: 12, resolved: false, status: "ready-for-agent", blockedBy: [] }],
+          },
+        } as unknown as DrawerState
+      }
+      waitingStint={stint}
+      onAccept={accept}
+    />,
+  );
+  expect(screen.getByText("“Closing message”")).toBeVisible();
+  expect(screen.getByRole("button", { name: t.conversation.viewFullMessage })).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: t.conversation.sequence.acceptTicket("12") }),
+  );
+  expect(accept).toHaveBeenCalledWith(t.conversation.sequence.acceptReply("12"));
+});
+
+test("does not offer acceptance for a resolved or non-waiting ticket", async () => {
+  const { recoveryStint } = await import("../../recovery-test-fixtures");
+  const stint = { ...recoveryStint("resumed"), ticket: 12, waiting: true };
+  const state = {
+    t: en,
+    item: {
+      sequence: { state: "waiting", ticket: 12 },
+      activeStint: stint,
+      tickets: [{ number: 12, resolved: true, status: "resolved", blockedBy: [] }],
+    },
+  } as unknown as DrawerState;
+  const view = render(<SequenceBanner state={state} waitingStint={stint} onAccept={vi.fn()} />);
+  expect(
+    screen.queryByRole("button", { name: en.conversation.sequence.acceptTicket("12") }),
+  ).toBeNull();
+  state.item.tickets[0].resolved = false;
+  view.rerender(
+    <SequenceBanner state={state} waitingStint={{ ...stint, waiting: false }} onAccept={vi.fn()} />,
+  );
+  expect(
+    screen.queryByRole("button", { name: en.conversation.sequence.acceptTicket("12") }),
+  ).toBeNull();
+});
+
+test.each([
+  [
+    en,
+    "The ticket files could not be read, so the sequence stopped. They can be read again. Continue when you are ready.",
+  ],
+  [zhCN, "之前无法读取工单文件，工单序列已停止。现在可以读取了，准备好后请继续。"],
+])("offers continuation when ticket files recover", (t, message) => {
+  render(
+    <SequenceBanner
+      state={
+        {
+          t,
+          item: {
+            slug: "first",
+            tickets: [
+              {
+                number: 5,
+                status: "ready-for-agent",
+                blockedBy: [],
+                resolved: false,
+                title: "Fifth",
+              },
+            ],
+            sequence: { state: "paused", reason: "tracker-recovered" },
+            activeStint: null,
+          },
+        } as unknown as DrawerState
+      }
+    />,
+  );
+  expect(screen.getByText(message)).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: t.conversation.sequence.continueAll(1) }),
+  ).toBeEnabled();
 });

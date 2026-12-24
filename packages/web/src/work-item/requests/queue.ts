@@ -110,7 +110,11 @@ export function developerRequests(
       !item.recoveryCleanupBlocked
     ) {
       const messages = active.events.filter((event) => event.type === "developer_message");
-      if (active.waiting && !messages.some((message) => message.delivery === "queued"))
+      if (
+        active.waiting &&
+        !(item.sequence && active.ticket !== null && pending.length > 0) &&
+        !messages.some((message) => message.delivery === "queued")
+      )
         replies.push({ kind: "reply", stint: active, id: `reply:${active.id}` });
       const sent = new Set(messages.map(({ id }) => id));
       for (const [index, message] of messages.entries()) {

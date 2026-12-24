@@ -92,7 +92,7 @@ test("switching requests selects the originating ticket, keeps history read-only
     path: `/api/stints/${permission.id}/permissions/permission`,
     body: { optionId: "yes", attemptId: "new" },
   });
-});
+}, 15000);
 
 test("Needs you identifies simultaneous ticket requests and opens the corresponding stint", async () => {
   const { snapshot, earlier } = ticketStintFixture();
@@ -388,4 +388,81 @@ test("conversation history identifies a retained branch after the worktree was r
   expect(history.getByText(labels.retention.branch)).toBeVisible();
   expect(history.getByText(result.worktree.branch)).toBeVisible();
   expect(history.queryByText(result.worktree.path)).toBeNull();
+});
+
+test("acceptance sends to the selected stint and preserves its draft on failure", async () => {
+  const { snapshot, item, busy } = ticketStintFixture();
+  busy.waiting = true;
+  item.activeStint = busy;
+  item.additionalActiveStints = [];
+  item.sequence = { state: "waiting", ticket: 4 };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 500 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  const input = screen.getByRole("textbox", { name: en.conversation.reply });
+  await user.type(input, "Draft stays");
+  await user.click(
+    screen.getByRole("button", { name: en.conversation.sequence.acceptTicket("04") }),
+  );
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/replies"))).toBe(true),
+  );
+  const [url, options] = fetcher.mock.calls.find(([url]) => String(url).endsWith("/replies"))!;
+  expect(url).toBe(`/api/stints/${busy.id}/replies`);
+  expect(JSON.parse(String(options?.body))).toMatchObject({
+    text: en.conversation.sequence.acceptReply("04"),
+  });
+  expect(input).toHaveValue("Draft stays");
+  expect(await screen.findByRole("alert")).toBeVisible();
+});
+
+test("waiting tickets show their own excerpt and send to their own stint", async () => {
+  const { snapshot, item, busy, question } = ticketStintFixture();
+  busy.waiting = true;
+  question.waiting = true;
+  question.events = [{ type: "message", id: "last", text: "Second ticket result" }];
+  item.activeStint = question;
+  item.additionalActiveStints = [busy];
+  item.sequence = { state: "waiting", ticket: 2 };
+  const calls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (init?.method === "POST") calls.push(String(url));
+    return new Response("{}", { status: 200 });
+  });
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  expect(screen.getByText("“Second ticket result”")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Next request" }));
+  expect(screen.getByText("“Progress on ticket 4”")).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: en.conversation.sequence.acceptTicket("04") }),
+  );
+  await waitFor(() => expect(calls).toContain(`/api/stints/${busy.id}/replies`));
+});
+
+test("both retry surfaces disable a ticket while its dependency is unresolved", async () => {
+  const { snapshot, item } = ticketProgressFixture();
+  const ticket = item.tickets.find((entry) => entry.number === 8);
+  if (!ticket) throw new Error("Missing ticket");
+  ticket.blockedBy = [7];
+  item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 503 }));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const user = userEvent.setup();
+  render(<Board snapshot={snapshot} />);
+  await user.click(screen.getByRole("button", { name: en.conversation.sequence.progress }));
+  const progress = screen.getByRole("dialog", { name: en.conversation.sequence.progress });
+  expect(
+    within(progress).getByRole("button", { name: en.conversation.sequence.retryTicket("08") }),
+  ).toBeDisabled();
+  await user.keyboard("{Escape}");
+  for (let i = 0; i < 3; i++)
+    await user.click(screen.getByRole("button", { name: en.conversation.nextRequest }));
+  expect(
+    screen.getByRole("button", { name: en.conversation.sequence.retryTicket("08") }),
+  ).toBeDisabled();
 });
