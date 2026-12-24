@@ -38,7 +38,10 @@ function ancestor(path: string, commit: string, head: string) {
 // The checkpoint and the end of the log are separate writes. Never sweep
 // later edits into a second checkpoint for the same ending.
 export function recoveredCheckpoint(
-  stint: Pick<Stint, "worktree" | "id" | "ticket" | "workItem" | "baseCommit" | "cause">,
+  stint: Pick<
+    Stint,
+    "worktree" | "id" | "ticket" | "workItem" | "baseCommit" | "cause" | "retryConflict"
+  >,
 ) {
   const { path } = stint.worktree;
   const prefix = `Checkpoint: stint ${stint.id}; work item ${stint.workItem}; ticket ${stint.ticket}; `;
@@ -56,7 +59,7 @@ export function recoveredCheckpoint(
     !git(path, "show", "-s", "--format=%s", "HEAD").startsWith(prefix)
   )
     throw new Error(`Ambiguous checkpoint for stint ${stint.id}`);
-  const resolution = stint.cause?.ticketResolution;
+  const resolution = stint.cause?.ticketResolution ?? stint.retryConflict;
   if (
     resolution &&
     git(path, "show", "-s", "--format=%P", "HEAD") !== `${stint.baseCommit} ${resolution.tip}`
@@ -190,8 +193,16 @@ export async function inspectTicketRound(
           (head !== stint.baseCommit || conflictState(path)?.mainCommit !== conflict?.tip))
       )
         throw new Error(`Cannot verify the open merge for resolution stint ${stint.id}`);
-    } else if (!isTicketWorktree(stint.worktree) || conflictState(tree))
-      throw new Error(`Cannot verify isolated ticket worktree ${tree}`);
+    } else {
+      const merge = conflictState(tree);
+      if (
+        !isTicketWorktree(stint.worktree) ||
+        (merge &&
+          (merge.mainCommit !== stint.retryConflict?.tip ||
+            git(tree, "rev-parse", "HEAD") !== stint.baseCommit))
+      )
+        throw new Error(`Cannot verify isolated ticket worktree ${tree}`);
+    }
   }
   for (const [number, stint] of attempts) {
     const result = stint.ticketMerge;

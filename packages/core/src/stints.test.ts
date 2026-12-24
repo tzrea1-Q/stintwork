@@ -1247,3 +1247,26 @@ test("only a finished ticket awaiting merge accepts one merge result on replay",
   const stint = foldStintLog([started, ended, verified, blocked]);
   expect(stint && summarizeStint(stint).ticketMerge).toEqual(verified.result);
 });
+
+test("retry conflict log validates and folds into the summary", () => {
+  const entry: StintLogEntry = {
+    type: "ticket_retry_conflict",
+    at: "2026-12-24T00:00:00Z",
+    tip: "a".repeat(40),
+    paths: ["shared.txt"],
+  };
+  const ticket = {
+    ...started,
+    stint: {
+      ...started.stint,
+      worktree: { path: "/tmp/ticket", branch: "stintwork-tickets/first/01-test" },
+    },
+  };
+  expect(isStintLogEntry(entry)).toBe(true);
+  expect(isStintLogEntry({ ...entry, tip: "bad" })).toBe(false);
+  expect(isStintLogEntry({ ...entry, paths: ["../outside"] })).toBe(false);
+  expect(isStintLogEntry({ ...entry, paths: [] })).toBe(false);
+  const stint = foldStintLog([ticket, entry]);
+  expect(stint?.retryConflict).toEqual({ tip: entry.tip, paths: entry.paths });
+  expect(stint && summarizeStint(stint).retryConflict).toEqual(stint?.retryConflict);
+});

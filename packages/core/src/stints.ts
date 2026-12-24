@@ -325,6 +325,7 @@ export type Stint = {
   baseCommit: string;
   // After importing a prior attempt, only changes from this tip belong to the retry.
   memoryBaseCommit?: string;
+  retryConflict?: { tip: string; paths: string[] };
   checkpointCommit: string | null;
   ticketMerge?: TicketMerge;
   checkpointWarnings?: CheckpointWarning[];
@@ -362,6 +363,7 @@ export type StintSummary = Pick<
   | "errorMessage"
   | "resolvedBeforeImplement"
   | "ticketMerge"
+  | "retryConflict"
   | "checkpointCommit"
   | "checkpointWarnings"
   | "dependencySetupStarted"
@@ -398,6 +400,7 @@ export type StintLogEntry =
     }
   | { type: "event"; at: string; event: StintLogEvent }
   | { type: "ticket_retry_merged"; at: string; commit: string }
+  | { type: "ticket_retry_conflict"; at: string; tip: string; paths: string[] }
   | { type: "ticket_merge_started"; at: string; before: string; tip: string }
   | { type: "ticket_merge"; at: string; result: Exclude<TicketMerge, { state: "pending" }> }
   | { type: "handoff_answered"; at: string; note: string | null }
@@ -614,6 +617,10 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
       }
     );
   }
+  if (entry.type === "ticket_retry_conflict")
+    return stint?.status === "running" && isTicketWorktree(stint.worktree)
+      ? { ...stint, retryConflict: { tip: entry.tip, paths: entry.paths } }
+      : stint;
   if (entry.type === "ticket_retry_merged")
     return stint?.status === "running" &&
       isTicketWorktree(stint.worktree) &&
@@ -878,6 +885,7 @@ export function summarizeStint(stint: Stint): StintSummary {
       ? { resolvedBeforeImplement: stint.resolvedBeforeImplement }
       : {}),
     ...(stint.ticketMerge ? { ticketMerge: stint.ticketMerge } : {}),
+    ...(stint.retryConflict ? { retryConflict: stint.retryConflict } : {}),
     ...(stint.checkpointWarnings ? { checkpointWarnings: stint.checkpointWarnings } : {}),
     ...(stint.dependencySetupStarted === undefined
       ? {}
@@ -1046,11 +1054,25 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
   if (
     entry.type === "ticket_merge" ||
     entry.type === "ticket_merge_started" ||
-    entry.type === "ticket_retry_merged"
+    entry.type === "ticket_retry_merged" ||
+    entry.type === "ticket_retry_conflict"
   ) {
     const sha = (value: unknown) =>
       typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
     if (entry.type === "ticket_retry_merged") return sha(entry.commit);
+    if (entry.type === "ticket_retry_conflict")
+      return (
+        sha(entry.tip) &&
+        Array.isArray(entry.paths) &&
+        entry.paths.length > 0 &&
+        entry.paths.every(
+          (p) =>
+            typeof p === "string" &&
+            p.trim().length > 0 &&
+            !p.startsWith("/") &&
+            !p.split("/").includes(".."),
+        )
+      );
     if (entry.type === "ticket_merge_started") return sha(entry.before) && sha(entry.tip);
     const result = entry.result as Record<string, unknown> | undefined;
     return (

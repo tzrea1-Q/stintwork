@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
@@ -939,6 +939,91 @@ test("all tickets start from verified direct blockers without waiting for peers"
   }
 }, 60000);
 
+test("a retry resolves conflicts with a peer before continuing its ticket", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-retry-conflict-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    const { tree } = await graphFixture(root);
+    await writeFile(join(tree.path, "shared.txt"), "base\n");
+    command(tree.path, "add", "shared.txt");
+    command(tree.path, "commit", "-qm", "Shared base");
+    let first = true;
+    let retryPrompt = "";
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        if (n === 1 && first) {
+          first = false;
+          return createFakeAgentLauncher([
+            { type: "write", path: "shared.txt", content: "ticket one\n" },
+            { type: "error", message: "First attempt failed" },
+          ])(options);
+        }
+        if (n === 1) retryPrompt = options.prompt;
+        const steps: FakeAgentStep[] =
+          n === 1
+            ? [{ type: "write", path: "shared.txt", content: "ticket one and seven\n" }]
+            : n === 7
+              ? [{ type: "write", path: "shared.txt", content: "ticket seven\n" }]
+              : [];
+        return createFakeAgentLauncher(steps, [], {
+          afterTurnRequests: [
+            [{ type: "write", path: issue("first", n), content: graphTicket(n, "resolved") }],
+            [handoff],
+          ],
+        })(options);
+      },
+    });
+    const { post, item, byTicket, waiting, finish, verified } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+    ).toBe(202);
+    await waiting(7);
+    await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+    const failed = required(await byTicket(1));
+    await finish(7);
+    await verified(7);
+    await waiting(9);
+    await finish(2);
+    await verified(2);
+    const base = command(tree.path, "rev-parse", "HEAD");
+    const response = await post("/api/stints", {
+      workItem: "first",
+      ticket: 1,
+      conversational: true,
+      retryStintId: failed.id,
+    });
+    expect(response.status, await response.text()).toBe(201);
+    await waiting(1);
+    const retry = required(activeStints(await item()).find((s) => s.ticket === 1));
+    expect(retry.retryConflict).toEqual({ tip: failed.checkpointCommit, paths: ["shared.txt"] });
+    expect(retryPrompt).toContain("shared.txt");
+    expect(retryPrompt).toContain(base);
+    expect(retryPrompt).toContain(required(failed.checkpointCommit));
+    await finish(9);
+    await verified(9);
+    await finish(1);
+    await verified(1);
+    const result = required((await item()).stints.find((s) => s.id === retry.id));
+    const checkpoint = required(result.checkpointCommit);
+    expect(command(tree.path, "show", "-s", "--format=%P", checkpoint)).toBe(
+      `${base} ${failed.checkpointCommit}`,
+    );
+    expect(command(tree.path, "show", "HEAD:shared.txt")).toBe("ticket one and seven");
+    expect(
+      await lstat(required(failed.worktree).path).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+    expect(command(tree.path, "branch", "--list", required(failed.worktree).branch)).toBe("");
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
 test("a failed ticket keeps its work while peers merge and only one retry takes the fifth place", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-retry-"));
   const root = join(parent, "project");
@@ -1015,6 +1100,12 @@ test("a failed ticket keeps its work while peers merge and only one retry takes 
     expect((await retry()).status).toBe(409);
     expect(launches).toEqual([1, 2, 3, 4, 7, 9, 1]);
     const next = required(activeStints(await item()).find((s) => s.ticket === 1));
+    const retryLog = await readFile(
+      join(root, ".stintwork/local/stints", `${next.id}.jsonl`),
+      "utf8",
+    );
+    expect(retryLog).toContain('"type":"ticket_retry_merged"');
+    expect(retryLog).not.toContain('"type":"ticket_retry_conflict"');
     expect(next.id).not.toBe(failed.id);
     expect(next.baseCommit).toBe(base);
     expect(next.brief.prompt).toContain("Agent failed on 01");
@@ -1481,3 +1572,169 @@ test("retrying a failed start uses a peer's latest permission and keeps the roun
     await rm(parent, { recursive: true, force: true });
   }
 }, 45000);
+
+test("a retry merge failure preserves the previous checkpoint and worktree", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-retry-merge-failure-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const spy = vi.spyOn(git, "mergeTicket");
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        const n = Number(options.prompt.match(/first\/issues\/(\d+)-/)?.[1]);
+        return n === 1
+          ? createFakeAgentLauncher([
+              { type: "write", path: "saved.txt", content: "saved" },
+              { type: "error", message: "failed" },
+            ])(options)
+          : createFakeAgentLauncher([], [], { afterTurnRequests: [[handoff]] })(options);
+      },
+    });
+    const { post, byTicket, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+    ).toBe(202);
+    await waiting(7);
+    await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+    const failed = required(await byTicket(1));
+    const source = required(failed.worktree);
+    const checkpoint = required(failed.checkpointCommit);
+    spy.mockRejectedValueOnce(new Error("merge failed"));
+    const response = await post("/api/stints", {
+      workItem: "first",
+      ticket: 1,
+      conversational: true,
+      retryStintId: failed.id,
+    });
+    expect(response.status, await response.text()).toBe(503);
+    expect((await byTicket(1))?.status).toBe("preparation-failed");
+    expect(command(source.path, "rev-parse", "HEAD")).toBe(checkpoint);
+    expect(command(source.path, "show", "HEAD:saved.txt")).toBe("saved");
+    expect(command(root, "branch", "--list", source.branch)).toContain(source.branch);
+  } finally {
+    spy.mockRestore();
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test.each([false, true, "legacy"] as const)(
+  "an unresolved retry preserves work and retries safely (developer resolves: %s)",
+  async (developerResolves) => {
+    const parent = await mkdtemp(join(tmpdir(), "ticket-retry-unresolved-"));
+    const root = join(parent, "project");
+    let server: ReturnType<typeof createProjectServer> | undefined;
+    try {
+      const { tree } = await graphFixture(root);
+      await writeFile(join(tree.path, "shared.txt"), "base\n");
+      command(tree.path, "add", "shared.txt");
+      command(tree.path, "commit", "-qm", "base");
+      let attempts = 0;
+      server = createProjectServer(root, join(root, "web"), {
+        launchAgent: (options) => {
+          const n = Number(options.cwd.match(/\.ticket-(\d+)-/)?.[1]);
+          if (n === 1) attempts++;
+          if (n === 1 && attempts === 1)
+            return createFakeAgentLauncher([
+              { type: "write", path: "shared.txt", content: "one\n" },
+              { type: "error", message: "first failed" },
+            ])(options);
+          const steps: FakeAgentStep[] =
+            n === 7
+              ? [{ type: "write", path: "shared.txt", content: "seven\n" }]
+              : n === 1 && attempts === 3 && developerResolves !== true
+                ? [{ type: "write", path: "shared.txt", content: "combined\n" }]
+                : [];
+          return createFakeAgentLauncher(steps, [], {
+            // The developer's commit already resolves the ticket, so its retry ends after one turn.
+            afterTurnRequests:
+              n === 1 && attempts === 3 && developerResolves === true
+                ? [[handoff]]
+                : [
+                    [
+                      {
+                        type: "write",
+                        path: issue("first", n),
+                        content: graphTicket(n, "resolved"),
+                      },
+                    ],
+                    [handoff],
+                  ],
+          })(options);
+        },
+      });
+      const { post, item, byTicket, waiting, finish, verified } = graphRequests(server.app);
+      expect(
+        (await post("/api/work-items/first/sequence/resume", { scope: { kind: "all" } })).status,
+      ).toBe(202);
+      await waiting(7);
+      await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+      const original = required(await byTicket(1));
+      await finish(7);
+      await verified(7);
+      await waiting(9);
+      await finish(2);
+      await verified(2);
+      const retry = (id: string) =>
+        post("/api/stints", {
+          workItem: "first",
+          ticket: 1,
+          conversational: true,
+          retryStintId: id,
+        });
+      expect((await retry(original.id)).status).toBe(201);
+      await waiting(1);
+      const conflicted = required(activeStints(await item()).find((s) => s.ticket === 1));
+      await finish(1);
+      await expect.poll(async () => (await byTicket(1))?.status).toBe("failed");
+      const failed = required(await byTicket(1));
+      expect(failed.id).toBe(conflicted.id);
+      expect(failed.checkpointCommit).toBeNull();
+      expect(JSON.stringify(failed.errorMessage ?? failed.error)).toContain("shared.txt");
+      const path = required(failed.worktree).path;
+      if (developerResolves === "legacy") {
+        const logPath = join(root, ".stintwork/local/stints", `${failed.id}.jsonl`);
+        const entries = (await readFile(logPath, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const legacy = entries
+          .filter((entry) => entry.type !== "ticket_retry_conflict")
+          .map((entry) =>
+            entry.type === "ended" ? { ...entry, status: "preparation-failed" } : entry,
+          );
+        await writeFile(logPath, `${legacy.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      }
+      let resolvedCommit = "";
+      if (developerResolves === true) {
+        await writeFile(join(path, "shared.txt"), "developer resolution\n");
+        command(path, "add", "-A");
+        command(path, "commit", "-qm", "developer resolution");
+        resolvedCommit = command(path, "rev-parse", "HEAD");
+      }
+      expect((await retry(failed.id)).status).toBe(201);
+      if (developerResolves === true) {
+        await verified(1);
+        const next = required(await byTicket(1));
+        expect(next.id).not.toBe(failed.id);
+        expect(next.retryConflict).toBeUndefined();
+        command(tree.path, "merge-base", "--is-ancestor", resolvedCommit, "HEAD");
+        expect(await readFile(join(tree.path, "shared.txt"), "utf8")).toBe(
+          "developer resolution\n",
+        );
+      } else {
+        await waiting(1);
+        const next = required(activeStints(await item()).find((s) => s.ticket === 1));
+        expect(next.retryConflict?.tip).toBe(original.checkpointCommit);
+        await finish(1);
+        await verified(1);
+      }
+      expect(await lstat(path)).toBeDefined();
+    } finally {
+      await server?.stop();
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+  60000,
+);
