@@ -138,6 +138,7 @@ export type ProjectSnapshot = {
     reviewChecks?: CheckExecution[];
     pullRequestChecks?: PullRequestChecks;
     checkExecution?: CheckExecution | null;
+    latestCheckExecution?: CheckExecution | null;
     checkCommands?: CheckCommand[];
     evidenceChangedPaths?: Record<string, string[] | null>;
     reviewEvidenceError?: string;

@@ -105,6 +105,14 @@ test("defaults execute sequentially in the worktree, record the commit and survi
   const execution = await start(tracked.project);
   expect(execution.commit).toBe(commit);
   const evidence = await finished(tracked.project);
+  const finishedSnapshot: ProjectSnapshot = await (
+    await tracked.project.app.request("/api/project")
+  ).json();
+  expect(finishedSnapshot.workItems[0].latestCheckExecution).toMatchObject({
+    id: execution.id,
+    startedAt: execution.startedAt,
+    endedAt: expect.any(String),
+  });
   expect(evidence.commands.map(({ name }) => name)).toEqual([
     "test",
     "lint",

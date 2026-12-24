@@ -194,6 +194,14 @@ export function readingtime() {
       outputLength: output.length,
     },
   ];
+  item.latestCheckExecution = {
+    id: "22222222-2222-4222-8222-222222222222",
+    workItem: item.slug,
+    commit,
+    startedAt: at(8, "32"),
+    endedAt: at(8, "33"),
+    results: item.checks,
+  };
   const preview = {
     stage: "review",
     nextStage: "ship",

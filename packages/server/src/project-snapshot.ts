@@ -54,6 +54,8 @@ function buildProjectSnapshot(
         checks: cached.checks,
         pullRequestChecks: cached.pullRequestChecks,
         checkExecution: cached.checkExecution,
+        latestCheckExecution: cached.latestCheckExecution,
+        reviewChecks: cached.reviewChecks,
         checkCommands: cached.checkCommands,
         evidenceChangedPaths: cached.evidenceChangedPaths,
         reviewEvidenceError: cached.reviewEvidenceError,

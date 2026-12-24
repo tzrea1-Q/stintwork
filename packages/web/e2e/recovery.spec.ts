@@ -195,17 +195,34 @@ for (const language of ["en", "zh-CN"] as const)
           item.stage = "implement";
           item.column = "implement";
           item.sequence = { state: "paused", reason: "stint-ended", ticket: 1 };
+          item.tickets = [
+            {
+              number: 1,
+              slug: "one",
+              title: "One",
+              status: "ready-for-agent",
+              resolved: false,
+              blocked: false,
+              blockedBy: [],
+              comments: [],
+              path: "issues/01-one.md",
+              body: "",
+            },
+          ];
         });
         for (const window of pages) {
           await expect(window.getByText(t.conversation.sequence.pausedTitle)).toBeVisible();
           await expect(
-            window.getByRole("button", { name: t.conversation.sequence.resume, exact: true }),
+            window.getByRole("button", {
+              name: t.conversation.sequence.continueAll(1),
+              exact: true,
+            }),
           ).toBeVisible();
         }
         await capture("paused");
         await keyboardActivate(
           page,
-          page.getByRole("button", { name: t.conversation.sequence.resume, exact: true }),
+          page.getByRole("button", { name: t.conversation.sequence.continueAll(1), exact: true }),
         );
         for (const window of pages) {
           await expect(window.getByText(t.conversation.sequence.pausedTitle)).toHaveCount(0);

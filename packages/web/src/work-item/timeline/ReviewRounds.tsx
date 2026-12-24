@@ -8,7 +8,7 @@ import {
 } from "@stintwork/core";
 import type { ReactNode } from "react";
 import { eventError } from "../../i18n/language";
-import { CheckRows } from "../../LatestChecks";
+import { ChecksLine } from "../../LatestChecks";
 import { findingDecision, findingTone, ReportDetails } from "../../ReviewFindings";
 import { shortHash } from "../../short-id";
 import { Badge } from "../../ui/Badge";
@@ -253,10 +253,15 @@ export function FixProgress({
       </p>
     );
   const startId = intent?.cause.reReview?.fixStintId === stint.id ? intent.startId : undefined;
-  if (startId && execution?.id === startId && !execution.endedAt)
-    return item.reviewRound?.phase === "checking" ? null : <p role="status">{copy.checking}</p>;
+  if (
+    execution &&
+    !execution.endedAt &&
+    (execution.fixStintId === stint.id || (startId && execution.id === startId))
+  )
+    return <ChecksLine item={item} execution={execution} />;
 
-  const results = item.reviewChecks?.find((entry) => entry.fixStintId === stint.id)?.results;
+  const recorded = item.reviewChecks?.find((entry) => entry.fixStintId === stint.id);
+  const results = recorded?.results;
   const moved = startId && intent?.lastFailure?.code === "checkpoint-moved";
   if (results?.length || moved)
     return (
@@ -264,16 +269,7 @@ export function FixProgress({
         {moved && (
           <p className="text-attention-foreground">{t.conversation.nextStart.checkpointMoved}</p>
         )}
-        {!!results?.length && (
-          <>
-            <h5 className="font-medium">{copy.checks}</h5>
-            <CheckRows
-              item={item}
-              history={copy.checks}
-              rows={results.map((result) => ({ command: result, result }))}
-            />
-          </>
-        )}
+        {recorded && !!results?.length && <ChecksLine item={item} execution={recorded} history />}
       </div>
     );
   if (startId && execution?.id === startId && execution.endedAt) return <p>{copy.checked}</p>;

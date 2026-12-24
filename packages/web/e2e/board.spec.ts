@@ -27,6 +27,7 @@ for (const language of ["en", "zh-CN"] as const) {
     snapshot.workItems = Array.from({ length: 12 }, (_, index) => ({
       ...structuredClone(item),
       slug: `busy-${index}`,
+      activeStint: null,
     }));
     await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
     await page.routeWebSocket("**/api/live", (socket) => socket.send(JSON.stringify(snapshot)));

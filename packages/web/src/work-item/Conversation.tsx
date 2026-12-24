@@ -16,7 +16,7 @@ import {
   type StintSummary,
 } from "@stintwork/core";
 import type { RefObject, UIEvent } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview } from "../BriefPreview";
 import { HandoffCard } from "../HandoffCard";
@@ -29,7 +29,7 @@ import {
   useLanguage,
 } from "../i18n/language";
 import { stageName } from "../i18n/workflow-names";
-import { LatestChecks } from "../LatestChecks";
+import { ChecksLine, LatestChecks } from "../LatestChecks";
 import { StintStream } from "../StintStream";
 import { shortHash } from "../short-id";
 import { fullTime } from "../time";
@@ -424,10 +424,12 @@ function StageVisit({
   visit,
   state,
   current,
+  checks,
 }: {
   visit: ReturnType<typeof stageVisits>[number];
   state: DrawerState;
   current: boolean;
+  checks?: NonNullable<DrawerState["item"]["latestCheckExecution"]>;
 }) {
   const { t, workflow } = state;
   const { language } = useLanguage();
@@ -460,18 +462,37 @@ function StageVisit({
         </SystemEvent>
       )}
       {review && stints.length ? (
-        review.rounds.map((round) => (
-          <ReviewCard
-            key={round.stints[0].id}
-            round={round}
-            references={review.references}
-            state={state}
-            current={current && round.stints.at(-1) === stints.at(-1)}
-          >
-            {round.stints.map((stint) => (
-              <Segment key={stint.id} stint={stint} state={state} review={review} />
-            ))}
-          </ReviewCard>
+        review.rounds.map((round, index) => (
+          <Fragment key={round.stints[0].id}>
+            {checks && index === 0 && round.stints[0].startedAt > checks.startedAt && (
+              <ChecksLine item={state.item} execution={checks} />
+            )}
+            <ReviewCard
+              key={round.stints[0].id}
+              round={round}
+              references={review.references}
+              state={state}
+              current={current && round.stints.at(-1) === stints.at(-1)}
+            >
+              {round.stints.map((stint, stintIndex) => (
+                <Fragment key={stint.id}>
+                  {checks &&
+                    stintIndex > 0 &&
+                    round.stints[stintIndex - 1].startedAt <= checks.startedAt &&
+                    stint.startedAt > checks.startedAt && (
+                      <ChecksLine item={state.item} execution={checks} />
+                    )}
+                  <Segment stint={stint} state={state} review={review} />
+                </Fragment>
+              ))}
+            </ReviewCard>
+            {checks &&
+              round.stints[round.stints.length - 1].startedAt <= checks.startedAt &&
+              (index === review.rounds.length - 1 ||
+                review.rounds[index + 1].stints[0].startedAt > checks.startedAt) && (
+                <ChecksLine item={state.item} execution={checks} />
+              )}
+          </Fragment>
         ))
       ) : stints.length ? (
         <ol>
@@ -489,10 +510,22 @@ function StageVisit({
               </Button>
             </li>
           )}
-          {visible.map((stint) => (
-            <Segment key={stint.id} stint={stint} state={state} />
+          {visible.map((stint, index) => (
+            <Fragment key={stint.id}>
+              {checks &&
+                stint.startedAt > checks.startedAt &&
+                (index === 0 || visible[index - 1].startedAt <= checks.startedAt) && (
+                  <ChecksLine item={state.item} execution={checks} />
+                )}
+              <Segment key={stint.id} stint={stint} state={state} />
+              {checks && index === visible.length - 1 && stint.startedAt <= checks.startedAt && (
+                <ChecksLine item={state.item} execution={checks} />
+              )}
+            </Fragment>
           ))}
         </ol>
+      ) : checks ? (
+        <ChecksLine item={state.item} execution={checks} />
       ) : (
         !current && <p className="py-2 text-sm text-muted-foreground">{copy.noHistory}</p>
       )}
@@ -653,6 +686,28 @@ export function Conversation({
     item.activeStint,
   );
   const visits = stageVisits(item, state.workflow, segments);
+  const execution = item.checkExecution ?? item.latestCheckExecution;
+  const checkVisit =
+    execution &&
+    !item.merged &&
+    !execution.fixStintId &&
+    !(item.nextStart?.startId === execution.id && item.nextStart.cause.reReview?.fixStintId) &&
+    !item.reviewChecks?.some((entry) => entry.id === execution.id)
+      ? Math.max(
+          0,
+          visits.reduce(
+            (last, visit, index) =>
+              visit.stints.some((stint) => stint.startedAt <= execution.startedAt) ||
+              (visit.reopened?.at && visit.reopened.at <= execution.startedAt) ||
+              (index > 0 &&
+                visits[index - 1].approved?.at &&
+                visits[index - 1].approved!.at <= execution.startedAt)
+                ? index
+                : last,
+            -1,
+          ),
+        )
+      : -1;
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -933,11 +988,10 @@ export function Conversation({
                 state={state}
                 visit={visit}
                 current={index === visits.length - 1 && visit.stage === item.stage}
+                checks={index === checkVisit ? (execution ?? undefined) : undefined}
               />
             ))}
-            {(!!item.checks?.length || state.stage?.gate === "evidence") && (
-              <LatestChecks item={item} />
-            )}
+            {item.merged && <LatestChecks item={item} />}
             {!segments.length && !item.merged && (
               <div className="space-y-3 py-8 text-muted-foreground [&_.brief-action]:justify-center">
                 <p>{t.stints.noStints}</p>

@@ -6,6 +6,7 @@ import { zhCN } from "../src/i18n/zh-CN";
 import { dialogDiff } from "./dialogs.fixture";
 import { assertLayout } from "./layout-check";
 import { largeRequestFixture } from "./requests.fixture";
+import { checksLine, openChecksLine } from "./support/checks-line";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
@@ -42,6 +43,7 @@ for (const language of ["en", "zh-CN"] as const)
       item.checks = [
         {
           name: "Test",
+          executionId: "passed",
           command: "test",
           status: "passed",
           commit,
@@ -49,6 +51,14 @@ for (const language of ["en", "zh-CN"] as const)
           outputExcerpt: "",
         },
       ];
+      item.latestCheckExecution = {
+        id: "passed",
+        workItem: item.slug,
+        commit,
+        startedAt: "2026-10-26T11:00:00Z",
+        endedAt: "2026-10-26T11:00:01Z",
+        results: item.checks,
+      };
       item.stints = [
         summarizeStint({
           ...active,
@@ -191,6 +201,14 @@ for (const language of ["en", "zh-CN"] as const)
               outputExcerpt: `${output}\nCommand exited with status 7.`,
             },
           ];
+          item.latestCheckExecution = {
+            id: executionId,
+            workItem: item.slug,
+            commit,
+            startedAt: "2026-10-26T11:01:00.000Z",
+            endedAt: "2026-10-26T11:01:00.042Z",
+            results: item.checks,
+          };
           item.stints = [
             summarizeStint({
               ...active,
@@ -340,8 +358,12 @@ for (const language of ["en", "zh-CN"] as const)
           });
           await page.goto(`/?view=pipeline&item=${item.slug}`);
           const conversation = page.getByRole("region", { name: t.conversation.title });
-          await expect(conversation.getByText(t.review.checks.duration(42))).toBeVisible();
-          const checks = conversation.getByRole("list", { name: t.review.checks.latest });
+          const row = checksLine(conversation);
+          await expect(row).toContainText(t.review.checks.lineFailed(1));
+          await expect(row).toContainText("Test");
+          await expect(row).toContainText(`42 ${t.timeline.millisecond}`);
+          const checks = await openChecksLine(conversation, t.review.checks.latest);
+          await expect(checks.getByText(`42 ${t.timeline.millisecond}`)).toBeVisible();
           await expect(checks).toContainText("failed test: example");
           await expect(checks).toContainText(t.review.checks.exited("7"));
           await expect(checks).not.toContainText("External");
@@ -594,11 +616,11 @@ for (const language of ["en", "zh-CN"] as const)
     await page.goto(`/?view=pipeline&item=${item.slug}`);
     const conversation = page.getByRole("region", { name: t.conversation.title });
     const list = conversation.getByRole("list", { name: copy.latest });
-    await expect(conversation.getByText(copy.notConfigured)).toBeVisible();
+    await expect(checksLine(conversation)).toHaveCount(0);
     await expect.poll(() => !!socket).toBe(true);
     item.checkCommands = [command];
     socket?.send(JSON.stringify(snapshot));
-    await expect(list.getByText(copy.statuses.notRun)).toBeVisible();
+    await expect(checksLine(conversation)).toHaveCount(0);
     const startedAt = "2026-10-26T11:00:00Z";
     for (const status of ["pending", "running", "cancelled", "passed"] as const) {
       const id = (status === "passed" ? "d" : "c").repeat(36);
@@ -624,22 +646,26 @@ for (const language of ["en", "zh-CN"] as const)
         endedAt,
         results: item.checks,
       };
+      item.latestCheckExecution = execution;
+      item.checkExecution = endedAt ? null : execution;
       socket?.send(JSON.stringify({ type: "checks", execution }));
+      if (status === "pending") await openChecksLine(conversation, copy.latest);
       await expect(list.getByText(copy.statuses[status], { exact: true })).toBeVisible();
       if (status === "running") {
         await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
         await expect(list.getByRole("log")).toContainText("first run");
       }
     }
-    await expect(conversation.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+    await expect(checksLine(conversation)).toContainText(copy.linePassed(1, 1));
     await expect(list).not.toContainText("first run");
     item.headCommit = "b".repeat(40);
     item.evidenceChangedPaths = { [commit]: ["src/changed.ts"] };
     socket?.send(JSON.stringify(snapshot));
     await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
     await page.reload();
+    await openChecksLine(conversation, copy.latest);
     await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
-    await expect(conversation.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+    await expect(checksLine(conversation)).toContainText(copy.lineOutdated);
     await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
     await expect(list.getByRole("log")).toContainText(copy.unavailable);
     await expect(list.getByRole("log")).toContainText("second run");

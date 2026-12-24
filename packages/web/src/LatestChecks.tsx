@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   type CheckCommand,
+  type CheckExecution,
   type CheckResult,
   evidenceStale,
   type ProjectSnapshot,
 } from "@stintwork/core";
 import { useEffect, useState } from "react";
+import { CheckCircle2, CircleAlert, CircleMinus, LoaderCircle } from "lucide-react";
 import { type Catalog, en } from "./i18n/en";
 import { useLanguage } from "./i18n/language";
 import { shortHash } from "./short-id";
@@ -27,6 +29,96 @@ type Item = Pick<
   | "checkCommands"
   | "reviewEvidenceError"
 >;
+
+export function ChecksLine({
+  item,
+  execution,
+  history,
+}: {
+  item: Item;
+  execution: CheckExecution;
+  history?: boolean;
+}) {
+  const { t } = useLanguage();
+  const copy = t.review.checks;
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (execution.endedAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [execution.endedAt]);
+  const results = execution.results;
+  const failed = results.filter((result) => result.status === "failed");
+  const passed = results.filter((result) => result.status === "passed").length;
+  const done = results.filter((result) => !["pending", "running"].includes(result.status)).length;
+  const running = !execution.endedAt;
+  const current = results.find((result) => result.status === "running");
+  const stale = evidenceStale(item, execution.commit);
+  const duration = execution.endedAt
+    ? Date.parse(execution.endedAt) - Date.parse(execution.startedAt)
+    : now - Date.parse(execution.startedAt);
+  const names =
+    failed
+      .slice(0, 3)
+      .map((result) => result.name)
+      .join(", ") + (failed.length > 3 ? ` +${failed.length - 3}` : "");
+  const rows = [...results].sort(
+    (a, b) => Number(b.status === "failed") - Number(a.status === "failed"),
+  );
+  const summary = running
+    ? copy.lineRunning(done, results.length, current?.name ?? "")
+    : failed.length
+      ? copy.lineFailed(failed.length)
+      : passed === results.length
+        ? copy.linePassed(passed, results.length)
+        : `${copy.linePassed(passed, results.length)} · ${copy.lineCancelled(results.length - passed)}`;
+  const suffix = ` · ${shortHash(execution.commit)} · ${formatDuration(duration, t)}${stale ? ` · ${copy.lineOutdated}` : ""}`;
+  const fullLine = `${copy.line} · ${summary}${failed.length && !running ? ` · ${names}` : ""}${suffix}`;
+  return (
+    <SystemEvent
+      label={
+        <span
+          data-checks-line
+          className="flex min-w-0 items-center whitespace-nowrap"
+          title={fullLine}
+        >
+          <span className="mr-2 shrink-0" aria-hidden="true">
+            {running ? (
+              <LoaderCircle aria-hidden="true" className="size-icon-sm" />
+            ) : failed.length ? (
+              <CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
+            ) : passed === results.length ? (
+              <CheckCircle2 aria-hidden="true" className="size-icon-sm" />
+            ) : (
+              <CircleMinus aria-hidden="true" className="size-icon-sm" />
+            )}
+          </span>
+          <span className="shrink-0">
+            {copy.line} ·{" "}
+            <span className={failed.length && !running ? "text-destructive" : undefined}>
+              {summary}
+            </span>
+          </span>
+          {failed.length > 0 && !running && (
+            <>
+              <span className="shrink-0"> · </span>
+              <span className="min-w-0 truncate" data-truncate title={fullLine}>
+                {names}
+              </span>
+            </>
+          )}
+          <span className="shrink-0">{suffix}</span>
+        </span>
+      }
+    >
+      <CheckRows
+        item={item}
+        history={history ? copy.line : undefined}
+        rows={rows.map((result) => ({ command: result, result, configured: true }))}
+      />
+    </SystemEvent>
+  );
+}
 
 // The server appends its diagnostic as the last line. Never translate command output.
 function excerptText(result: CheckResult, t: Catalog) {

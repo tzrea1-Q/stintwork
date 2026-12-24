@@ -115,7 +115,11 @@ export function createChecks(
       if (index >= 0) executions[index] = current;
       else executions.push(current);
     }
-    const latest = { checks: latestCheckResults(executions), checkExecution: current ?? null };
+    const latest = {
+      checks: latestCheckResults(executions),
+      checkExecution: current ?? null,
+      latestCheckExecution: current ?? executions.at(-1) ?? null,
+    };
     if (!item) return latest;
     const fixes = new Map(
       item.stints

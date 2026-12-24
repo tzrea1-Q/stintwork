@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { LanguageProvider, languageStorageKey } from "./i18n/language";
+import { ChecksLine } from "./LatestChecks";
+import { recoverySnapshot } from "./recovery-test-fixtures";
+
+const commit = "a".repeat(40);
+const result = (
+  name: string,
+  status: "passed" | "failed" | "running" | "pending" | "cancelled",
+) => ({
+  name,
+  status,
+  command: name,
+  commit,
+  durationMs: 100,
+  outputExcerpt: status === "failed" ? "failure excerpt" : "",
+});
+const execution = {
+  id: "checks",
+  workItem: "recovery",
+  commit,
+  startedAt: "2026-10-26T10:00:00Z",
+  endedAt: "2026-10-26T10:00:01Z" as string | null,
+  results: [result("passed", "passed"), result("failed", "failed")],
+};
+
+test("checks start collapsed and open with failures first and excerpts", () => {
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = commit;
+  render(<ChecksLine item={item} execution={execution} />);
+  const row = screen.getByRole("button", { name: /Checks · 1 failed/ });
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("failure excerpt")).toBeNull();
+  fireEvent.click(row);
+  const entries = within(screen.getByRole("list", { name: "Latest checks" })).getAllByRole(
+    "listitem",
+  );
+  expect(entries[0]).toHaveTextContent("failed");
+  expect(entries[0]).toHaveTextContent("failure excerpt");
+  expect(entries[1]).toHaveTextContent("passed");
+});
+
+test("shows running progress and outdated evidence", () => {
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = "b".repeat(40);
+  item.evidenceChangedPaths = { [commit]: ["src/a.ts"] };
+  render(
+    <ChecksLine
+      item={item}
+      execution={{
+        ...execution,
+        endedAt: null,
+        results: [result("done", "passed"), result("test", "running")],
+      }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: /Checks · 1 of 2 · running test/ })).toHaveTextContent(
+    "outdated",
+  );
+});
+
+test.each(["en", "zh-CN"] as const)("summarizes terminal and running states in %s", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = commit;
+  const view = (
+    statuses: ("passed" | "failed" | "cancelled" | "pending" | "running")[],
+    endedAt: string | null,
+  ) => (
+    <LanguageProvider>
+      <ChecksLine
+        item={item}
+        execution={{
+          ...execution,
+          endedAt,
+          results: statuses.map((status, i) => result(i === 2 ? "test" : `check${i}`, status)),
+        }}
+      />
+    </LanguageProvider>
+  );
+  const { rerender, container } = render(
+    view(["passed", "passed", "cancelled", "cancelled", "cancelled"], execution.endedAt),
+  );
+  const button = () => screen.getByRole("button");
+  expect(button()).toHaveTextContent(
+    language === "en" ? "2 of 5 passed · 3 cancelled" : "2/5 项通过 · 3 项已取消",
+  );
+  expect(container.querySelector(".lucide-circle-minus")).toHaveAttribute("aria-hidden", "true");
+  rerender(view(["passed", "failed", "cancelled"], execution.endedAt));
+  expect(button()).toHaveTextContent(language === "en" ? "1 failed" : "1 项失败");
+  expect(button()).not.toHaveTextContent(language === "en" ? "cancelled" : "已取消");
+  const truncated = container.querySelector("[data-truncate]");
+  expect(truncated?.getAttribute("title")).toContain(button().textContent);
+  expect(container.querySelector(".lucide-circle-alert")).toHaveAttribute("aria-hidden", "true");
+  rerender(view(["passed", "passed"], execution.endedAt));
+  expect(button()).toHaveTextContent(language === "en" ? "2 of 2 passed" : "2/2 项通过");
+  expect(container.querySelector(".lucide-circle-check-big, .lucide-circle-check")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  rerender(view(["passed", "passed", "running", "pending", "pending"], null));
+  expect(button()).toHaveTextContent(
+    language === "en" ? "2 of 5 · running test" : "已完成 2/5 项 · 正在运行 test",
+  );
+  rerender(view(["pending", "pending"], null));
+  expect(button()).toHaveTextContent(language === "en" ? "0 of 2" : "已完成 0/2 项");
+  expect(button()).not.toHaveTextContent(language === "en" ? "running" : "正在运行");
+  localStorage.removeItem(languageStorageKey);
+});

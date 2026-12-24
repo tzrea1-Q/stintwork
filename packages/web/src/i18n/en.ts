@@ -663,6 +663,13 @@ export const en = {
       notConfigured: "No checks configured.",
       noEvidence: "No check evidence yet.",
       latest: "Latest checks",
+      line: "Checks",
+      linePassed: (passed: number, total: number) => `${passed} of ${total} passed`,
+      lineCancelled: (count: number) => `${count} cancelled`,
+      lineFailed: (count: number) => `${count} failed`,
+      lineRunning: (done: number, total: number, name: string) =>
+        `${done} of ${total}${name ? ` · running ${name}` : ""}`,
+      lineOutdated: "outdated",
       whenShipped: "Checks when shipped",
       stale: "Stale",
       current: "Current",

@@ -663,6 +663,13 @@ export const zhCN: Catalog = {
       notConfigured: "未配置检查。",
       noEvidence: "尚无检查证据。",
       latest: "最新检查",
+      line: "检查",
+      linePassed: (passed: number, total: number) => `${passed}/${total} 项通过`,
+      lineCancelled: (count: number) => `${count} 项已取消`,
+      lineFailed: (count: number) => `${count} 项失败`,
+      lineRunning: (done: number, total: number, name: string) =>
+        `已完成 ${done}/${total} 项${name ? ` · 正在运行 ${name}` : ""}`,
+      lineOutdated: "已过期",
       whenShipped: "交付时的检查",
       stale: "已过期",
       current: "未过期",

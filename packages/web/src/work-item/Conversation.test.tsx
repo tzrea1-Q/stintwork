@@ -963,7 +963,22 @@ test("check progress stays with the requested fix identified by the re-review in
     id: "requested",
     cause: { stage: "review", commit: "same", reviewNote: "note" },
   };
-  const checkExecution = { id: "execution", endedAt: null as string | null };
+  const checkExecution = {
+    id: "execution",
+    endedAt: null as string | null,
+    startedAt: "2026-10-26T11:00:00Z",
+    commit: "same",
+    results: [
+      {
+        name: "Test",
+        command: "test",
+        commit: "same",
+        status: "running" as const,
+        durationMs: 0,
+        outputExcerpt: "",
+      },
+    ],
+  };
   const state = {
     t: en,
     item: {
@@ -972,7 +987,7 @@ test("check progress stays with the requested fix identified by the re-review in
     },
   } as unknown as DrawerState;
   const view = render(<FixProgress stint={fix} state={state} linked />);
-  expect(screen.getByRole("status")).toHaveTextContent(en.conversation.reviewRound.checking);
+  expect(screen.getByRole("button", { name: /Checks · 0 of 1 · running Test/ })).toBeVisible();
   checkExecution.endedAt = "2026-10-26T12:00:00Z";
   view.rerender(<FixProgress stint={fix} state={state} linked />);
   expect(screen.getByText(en.conversation.reviewRound.checked)).toBeVisible();
@@ -1039,6 +1054,14 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
       outputExcerpt: "failed",
     },
   ];
+  snapshot.workItems[0].latestCheckExecution = {
+    id: "execution",
+    workItem: "recovery",
+    commit: "abc",
+    startedAt: "2026-10-26T11:30:00Z",
+    endedAt: "2026-10-26T11:31:00Z",
+    results: snapshot.workItems[0].checks,
+  };
   const fetcher = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(
@@ -1050,6 +1073,13 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).getByRole("button", { name: /Fix · Review · Codex/ })).toBeVisible();
   expect(within(conversation).getByText("2 findings sent back")).toBeVisible();
+  const user = (await import("@testing-library/user-event")).default.setup();
+  const checkLine = within(conversation).getByRole("button", { name: /Checks · 1 failed/ });
+  const fixLine = within(conversation).getByRole("button", { name: /Fix · Review · Codex/ });
+  expect(
+    checkLine.compareDocumentPosition(fixLine) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await user.click(checkLine);
   const checks = within(conversation).getByRole("list", { name: "Latest checks" });
   expect(checks).toHaveTextContent("Tests");
   expect(checks).toHaveTextContent("Stale");
@@ -1060,7 +1090,6 @@ test("a fix divider preserves the preceding Review report and shows the fix brie
     "aria-expanded",
     "false",
   );
-  const user = (await import("@testing-library/user-event")).default.setup();
   expect(within(conversation).queryByText("Fix handoff text")).toBeNull();
   await user.click(within(conversation).getByRole("button", { name: "Handoff" }));
   expect(await within(conversation).findByText("Fix handoff text")).toBeVisible();
@@ -1364,4 +1393,54 @@ test("ended stint uses its handoff while replay is still loading", async () => {
   view.unmount();
   fetcher.mockRestore();
   window.history.replaceState(null, "", "/");
+});
+
+test("checks linked to a fix appear once in its review round", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const { Board } = await import("../Board");
+  const { recoverySnapshot } = await import("../recovery-test-fixtures");
+  const fix = {
+    ...recoveryStint("resumed"),
+    id: "fix-checks",
+    stage: "review",
+    ticket: null,
+    kind: "fix" as const,
+    status: "finished" as const,
+    endedAt: "2026-10-26T11:00:00Z",
+    checkpointCommit: "abc",
+  };
+  const snapshot = recoverySnapshot();
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "review";
+  item.column = "review";
+  item.activeStint = null;
+  item.stints = [summarizeStint(fix)];
+  const execution = {
+    id: "run",
+    workItem: item.slug,
+    fixStintId: fix.id,
+    commit: "abc",
+    startedAt: "2026-10-26T11:01:00Z",
+    endedAt: "2026-10-26T11:02:00Z",
+    results: [
+      {
+        name: "Test",
+        command: "test",
+        commit: "abc",
+        status: "passed" as const,
+        durationMs: 1,
+        outputExcerpt: "",
+      },
+    ],
+  };
+  item.latestCheckExecution = execution;
+  item.reviewChecks = [execution];
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  render(<Board snapshot={snapshot} />);
+  expect(
+    within(screen.getByRole("region", { name: "Conversation" })).getAllByRole("button", {
+      name: /Checks · 1 of 1 passed/,
+    }),
+  ).toHaveLength(1);
 });

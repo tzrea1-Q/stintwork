@@ -493,6 +493,7 @@ export function useProjectSnapshot() {
                                 ...execution.results,
                               ],
                               checkExecution: execution,
+                              latestCheckExecution: execution,
                             },
                       ),
                     }
