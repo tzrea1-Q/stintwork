@@ -343,3 +343,18 @@ developerNotes:
       introduced it, or if it loses data, crashes or blocks the workflow in
       ordinary use. Findings recorded as accepted in review.yaml are decided; do
       not report them again."
+  - id: review:63fe706c-9a73-4f35-9d89-2caa7b694c54
+    at: 2026-12-24T03:47:42.516Z
+    source: review
+    text: >-
+      ## Merge conflicts
+
+
+      Resolve conflicts with main at 60eb7ff67ede7918e64eea38197c7767d693ed77
+      before shipping:
+
+      - packages/web/src/work-item/requests/CloseStageCard.tsx
+
+      - packages/web/src/work-item/requests/queue.test.ts
+
+      - packages/web/src/work-item/requests/queue.ts
