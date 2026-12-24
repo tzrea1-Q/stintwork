@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ticketConflictFixture } from "../../ticket-stint-fixture";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -40,6 +41,15 @@ test("resume sends the explicit sequence action", async () => {
           t: en,
           item: {
             slug: "first",
+            tickets: [
+              {
+                number: 2,
+                status: "ready-for-agent",
+                blockedBy: [],
+                resolved: false,
+                title: "Second",
+              },
+            ],
             sequence: { state: "paused", reason: "stint-ended", ticket: 2 },
             activeStint: null,
           },
@@ -48,8 +58,12 @@ test("resume sends the explicit sequence action", async () => {
     />,
   );
   expect(screen.getByText("Ticket sequence paused")).toHaveClass("text-base", "font-medium");
-  expect(screen.getByRole("button", { name: "Resume" })).toHaveClass("bg-primary");
-  await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(screen.getByRole("button", { name: en.conversation.sequence.continueAll(1) })).toHaveClass(
+    "bg-primary",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: en.conversation.sequence.continueAll(1) }),
+  );
   expect(fetcher).toHaveBeenCalledWith(
     "/api/work-items/first/sequence/resume",
     expect.objectContaining({ method: "POST" }),
@@ -86,12 +100,12 @@ test.each([
   );
   expect(screen.getByText(`${message}修改工单状态或依赖后继续。`)).toBeVisible();
   expect(screen.getByText("工单序列已暂停")).toBeVisible();
-  expect(screen.getByRole("button", { name: "继续" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "继续" })).toBeDisabled();
 });
 
 test.each([
-  ["All tickets (3)", "Continue 3 tickets in order", { kind: "all" }],
-  ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round" }],
+  ["All tickets (3)", "Continue all tickets (3)", { kind: "all" }],
+  ["This round (01, 03)", "Continue round · tickets 01, 03", { kind: "round", tickets: [1, 3] }],
   ["One ticket (01)", "Continue ticket 01", { kind: "ticket", ticket: 1 }],
 ] as const)("continues with %s", async (choice, label, scope) => {
   const fetcher = vi
@@ -125,13 +139,40 @@ test.each([
   );
   expect(screen.getByText("Round 1 done")).toBeVisible();
   await userEvent.click(screen.getByRole("radio", { name: choice }));
-  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
-  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  expect(screen.getByRole("button", { name: "Included tickets" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await userEvent.click(screen.getByRole("button", { name: label }));
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ scope });
+});
+
+test("local scope lists eligible peers first while GitHub previews sequential execution", async () => {
+  const item = {
+    slug: "first",
+    tickets: [1, 2, 3].map((number) => ({
+      number,
+      title: `Work ${number}`,
+      status: "ready-for-agent",
+      resolved: false,
+      blockedBy: number === 2 ? [1] : [],
+    })),
+    sequence: { state: "paused", reason: "round-done", round: 1 },
+  };
+  const banner = (github?: object) => (
+    <SequenceBanner state={{ t: en, item: { ...item, github } } as unknown as DrawerState} />
+  );
+  const { rerender } = render(banner());
+  expect(screen.getByText("Eligible now · 01, 03")).toBeVisible();
+  expect(screen.getByText(/Up to five tickets.*blockers merge/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  const list = () => screen.getAllByRole("listitem").map((row) => row.textContent);
+  expect(list()).toEqual(["01 Work 1", "03 Work 3", "02 Work 2"]);
+  rerender(banner({}));
+  expect(screen.getByRole("button", { name: "Continue 3 tickets in order" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Execution order" })).toBeVisible();
+  expect(list()).toEqual(["01 Work 1", "02 Work 2", "03 Work 3"]);
 });
 
 test("explains a completed ticket", () => {
@@ -174,4 +215,172 @@ test("blocked tickets include instructions in English", () => {
       "Ticket 03 is blocked by ticket 02. Fix the tickets' status or dependencies, then resume.",
     ),
   ).toBeVisible();
+});
+
+test("an eligibility update keeps the chosen ticket visible and refuses substitution", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 202 }));
+  const state = (deferred: boolean) =>
+    ({
+      t: en,
+      item: {
+        slug: "first",
+        stage: "implement",
+        nextStart: {
+          targetStage: "implement",
+          scope: { kind: "round", round: 1, tickets: [1, 3] },
+        },
+        tickets: [1, 2, 3, 4].map((number) => ({
+          number,
+          title: `Ticket ${number}`,
+          blockedBy: [],
+          resolved: number === 1,
+          status:
+            number === 1 ? "resolved" : deferred && number === 4 ? "deferred" : "ready-for-agent",
+        })),
+        sequence: { state: "paused", reason: "stint-ended", ticket: 3 },
+      },
+    }) as unknown as DrawerState;
+  const view = render(<SequenceBanner state={state(false)} />);
+  expect(screen.getByText("Authorized · This round (01, 03)")).toBeVisible();
+  expect(screen.getByText("Unresolved tickets · 02, 03, 04")).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: "One ticket (02)" }));
+  const picker = screen.getByRole("combobox", { name: en.conversation.sequence.chooseTicket });
+  await user.click(picker);
+  await user.click(screen.getByRole("option", { name: "04 · Ticket 4" }));
+  view.rerender(<SequenceBanner state={state(true)} />);
+  expect(screen.getByText(en.conversation.sequence.changed)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue ticket 04" })).toBeDisabled();
+  expect(fetcher).not.toHaveBeenCalled();
+  await user.click(picker);
+  expect(screen.queryByRole("option", { name: /Ticket 4/ })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "02 · Ticket 2" }));
+  await user.click(screen.getByRole("button", { name: "Continue ticket 02" }));
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    scope: { kind: "ticket", ticket: 2 },
+  });
+});
+
+test("when only a failed ticket is eligible, retry keeps the existing authorization", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 201 }));
+  const state = {
+    t: en,
+    item: {
+      slug: "first",
+      stage: "implement",
+      tickets: [{ number: 1, status: "ready-for-agent", blockedBy: [], resolved: false }],
+      stints: [
+        {
+          id: "attempt",
+          workItem: "first",
+          stage: "implement",
+          ticket: 1,
+          status: "failed",
+          worktree: { branch: "stintwork-tickets/first/01-attempt" },
+          error: "Lost connection",
+        },
+      ],
+      sequence: { state: "paused", reason: "stint-failed", ticket: 1 },
+    },
+  } as unknown as DrawerState;
+  render(<SequenceBanner state={state} />);
+  expect(screen.getByText("Lost connection")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Retry ticket 01" }));
+  expect(fetcher.mock.calls[0][0]).toBe("/api/stints");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    workItem: "first",
+    ticket: 1,
+    retryStintId: "attempt",
+    conversational: true,
+  });
+});
+
+test.each([en, zhCN])(
+  "blocked merges explain the problem and keep raw output in details",
+  async (t) => {
+    const { item } = ticketConflictFixture();
+    const sequence = item.sequence;
+    if (sequence?.state !== "paused" || sequence.reason !== "merge-blocked" || !sequence.conflict)
+      throw new Error("Missing merge");
+    sequence.verification = { ...sequence.conflict, problem: "dirty" };
+    delete sequence.conflict;
+    sequence.paths = [];
+    sequence.error = "Error: Uncommitted changes in /item";
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response('{"verified":true}'));
+    render(<SequenceBanner state={{ item, t } as unknown as DrawerState} />);
+    const labels = t.conversation.sequence;
+    expect(screen.getByText(labels.mergeProblems.dirty)).toBeVisible();
+    expect(screen.getByText(sequence.error)).not.toBeVisible();
+    await userEvent.click(screen.getByText(labels.mergeDetails));
+    expect(screen.getByText(sequence.error)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: labels.verifyMerge }));
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/stints/result-5/ticket-merge/verify",
+      expect.objectContaining({ body: "{}" }),
+    );
+  },
+);
+
+test("manual verification targets the conflicted stint and never changes scope", async () => {
+  const { item, paths, branch, before, conflict } = ticketConflictFixture();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response("{}", { status: 409 }))
+    .mockResolvedValueOnce(new Response('{"verified":false}'));
+  render(<SequenceBanner state={{ item, t: en } as unknown as DrawerState} />);
+  const labels = en.conversation.sequence;
+  expect(screen.getByText(labels.mergeProblems.missingTicket)).toBeVisible();
+  expect(screen.getByText(new RegExp(paths[0]))).toBeVisible();
+  expect(screen.getByText(new RegExp(branch))).toHaveTextContent(conflict.tip);
+  expect(screen.getByText(new RegExp(before))).toHaveTextContent(conflict.target);
+  expect(screen.queryByRole("radio")).toBeNull();
+  const user = userEvent.setup();
+  const button = screen.getByRole("button", { name: labels.verifyMerge });
+  await user.tab();
+  expect(button).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.verifyFailed);
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.stillPaused);
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints/result-5/ticket-merge/verify",
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
+});
+
+test("only a stopped attempt offers retry, bound to that resolution and original merge", async () => {
+  const { item } = ticketConflictFixture();
+  const sequence = item.sequence;
+  if (sequence?.state !== "paused" || sequence.reason !== "merge-blocked" || !sequence.conflict)
+    throw new Error("Missing conflict");
+  const labels = en.conversation.sequence;
+  const banner = () => <SequenceBanner state={{ item, t: en } as unknown as DrawerState} />;
+  const conflict = sequence.conflict;
+  conflict.problem = "unfinished";
+  conflict.resolution = { state: "waiting" };
+  const view = render(banner());
+  expect(screen.getByText(labels.resolution.waiting)).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  conflict.resolution = { state: "running", id: "resolver" };
+  view.rerender(banner());
+  expect(screen.getByText(/Stint resolver/)).toHaveTextContent(labels.resolution.running);
+  expect(screen.queryByRole("button")).toBeNull();
+  conflict.resolution = { state: "abandoned", id: "resolver" };
+  view.rerender(banner());
+  expect(screen.getByText(/Stint resolver/)).toHaveTextContent(labels.resolution.abandoned);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}", { status: 409 }));
+  await userEvent.click(screen.getByRole("button", { name: labels.retryResolution }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(labels.retryResolutionFailed);
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/stints/result-5/ticket-merge/retry",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ resolutionId: "resolver" }) }),
+  );
 });

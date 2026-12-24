@@ -21,7 +21,12 @@ import type { Hono } from "hono";
 import { saveWorkItemReview } from "./review-writes.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
-import { gateClosingSet, memoryGroupConflict } from "./close-stage-proposals.js";
+import {
+  gateClosingSet,
+  memoryBase,
+  memoryGroupConflict,
+  resolutionChanges,
+} from "./close-stage-proposals.js";
 
 export async function decideMemoryProposals(
   worktree: string,
@@ -67,24 +72,37 @@ export function createMemoryProposalReader(root: string) {
       for (const stint of stints) {
         if (stint.workItem !== item.slug || stint.status === "running" || !stint.checkpointCommit)
           continue;
-        const key = JSON.stringify([stint.id, stint.baseCommit, stint.checkpointCommit]);
+        const key = JSON.stringify([
+          stint.id,
+          memoryBase(stint),
+          stint.checkpointCommit,
+          stint.cause?.ticketResolution?.tip,
+          stint.cause?.ticketResolution && stint.brief.changedPaths,
+        ]);
         try {
           let diff = changes.get(key);
           if (!diff) {
-            diff = checkpointChangedPaths(root, stint.baseCommit, stint.checkpointCommit)
-              .filter(isProjectMemoryPath)
+            const resolution = resolutionChanges(root, stint);
+            diff = checkpointChangedPaths(root, memoryBase(stint), stint.checkpointCommit)
+              .filter((path) => isProjectMemoryPath(path) && (!resolution || resolution.has(path)))
               .map((path) => ({
                 path,
                 diff: checkpointFileDiff(
                   root,
-                  stint.baseCommit,
+                  memoryBase(stint),
                   stint.checkpointCommit as string,
                   path,
                 ),
               }));
             changes.set(key, diff);
           }
-          item.memoryProposals.push(...deriveMemoryProposals(stint, diff, item.reviewDecisions));
+          item.memoryProposals.push(
+            ...deriveMemoryProposals(
+              { ...stint, baseCommit: memoryBase(stint) },
+              diff,
+              item.reviewDecisions,
+            ),
+          );
         } catch (error) {
           item.memoryProposalError = `Cannot derive memory proposals: ${String(error)}`;
           snapshot.warnings.push({
@@ -165,7 +183,7 @@ export function addMemoryProposalRoutes(
         worktree,
         slug,
         entries,
-        body.status === "rejected" ? [{ path: group.path, baseCommit: first.baseCommit }] : [],
+        body.status === "rejected" ? [{ path: group.path, baseCommit: memoryBase(first) }] : [],
       );
       refresh();
       return context.json({ decisions });

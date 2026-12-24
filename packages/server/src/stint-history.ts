@@ -16,7 +16,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { assertTicketOwner, ticketWorktree } from "@stintwork/git";
 import { processIdentity, systemProcesses } from "@stintwork/agents";
 import {
   coreText,
@@ -28,6 +29,7 @@ import {
   type Stint,
   type StintLogEntry,
   type Warning,
+  isTicketWorktree,
 } from "@stintwork/core";
 
 import type { Hono } from "hono";
@@ -65,10 +67,19 @@ export function appendStintLog(path: string, entry: StintLogEntry) {
 
 export function verifyStintWorktree(
   root: string,
-  stint: Pick<Stint, "worktree" | "workItem" | "baseCommit">,
+  stint: Pick<Stint, "worktree" | "workItem" | "baseCommit" | "ticket" | "id">,
 ) {
   const projectPath = realpathSync(root);
   const worktreePath = realpathSync(stint.worktree.path);
+  const expected =
+    stint.ticket && isTicketWorktree(stint.worktree)
+      ? ticketWorktree(
+          join(dirname(projectPath), `${basename(projectPath)}-worktrees`, stint.workItem),
+          stint.workItem,
+          stint.ticket,
+          stint.id,
+        )
+      : undefined;
   const records = execFileSync("git", ["worktree", "list", "--porcelain", "-z"], {
     cwd: projectPath,
     encoding: "utf8",
@@ -76,7 +87,8 @@ export function verifyStintWorktree(
   if (
     worktreePath === projectPath ||
     !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(stint.workItem) ||
-    stint.worktree.branch !== `stintwork/${stint.workItem}` ||
+    stint.worktree.branch !== (expected?.branch ?? `stintwork/${stint.workItem}`) ||
+    (expected && expected.path !== worktreePath) ||
     !records.some((record) => {
       const fields = record.split("\0");
       return (
@@ -89,6 +101,7 @@ export function verifyStintWorktree(
   execFileSync("git", ["merge-base", "--is-ancestor", stint.baseCommit, "HEAD"], {
     cwd: worktreePath,
   });
+  if (expected) assertTicketOwner(projectPath, expected, stint.baseCommit);
   return worktreePath;
 }
 

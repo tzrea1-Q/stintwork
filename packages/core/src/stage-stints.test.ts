@@ -36,7 +36,14 @@ test.each(
   "$workflow $stage.name briefs invoke the skill with or without a ticket",
   ({ workflow, stage }) => {
     const implementation = stage.column === "implement";
-    for (const ticket of [null, { ...item.tickets[0], resolved: !implementation }]) {
+    for (const ticket of [
+      null,
+      {
+        ...item.tickets[0],
+        status: implementation ? "ready-for-agent" : "resolved",
+        resolved: !implementation,
+      },
+    ]) {
       expect(
         briefAvailability({ ...item, workflow, stage: stage.id }, ticket)?.text ?? null,
       ).toBeNull();

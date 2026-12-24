@@ -731,6 +731,12 @@ test("optimistic reply appears immediately, restores on rejection, and deduplica
 test.each([
   [{ create: true }, "Started when the work item was created", "创建工作项时开始", false],
   [{}, "Started after Clarify was approved", "澄清已批准后自动开始", false],
+  [
+    { ticketResolution: { stintId: "source", tip: "abc" } },
+    "Resolving merge",
+    "解决合并冲突",
+    false,
+  ],
   [{ ticket: 1 }, "Started after ticket 01 was resolved", "工单 01 完成后自动开始", false],
   [{ resume: true }, "Started after resuming ticket 02", "继续工单 02 后开始", false],
   [

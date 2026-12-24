@@ -5,7 +5,12 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { CoreTextError, githubWorkflowPath, isProjectMemoryPath } from "@stintwork/core";
-import { clearConflictMergeMetadata, readConflictMerge } from "./conflict-merge.js";
+import {
+  assertTicketResolution,
+  clearConflictMergeMetadata,
+  readConflictMerge,
+  type TicketResolution,
+} from "./conflict-merge.js";
 import { riskyPathReasons } from "./risky-paths.js";
 
 const execute = promisify(execFile);
@@ -68,6 +73,7 @@ export async function createCheckpoint(
   worktree: string,
   stint: { id: string; workItem: string; ticket: number | null; status: string },
   onWarnings?: (warnings: CheckpointWarning[]) => void,
+  resolution?: TicketResolution,
 ): Promise<string> {
   const git = async (args: string[], input?: string) => {
     const execution = execute("git", args, { cwd: worktree, maxBuffer: 16 * 1024 * 1024 });
@@ -75,7 +81,11 @@ export async function createCheckpoint(
     const { stdout } = await execution;
     return args.includes("-z") ? stdout : stdout.trim();
   };
-  const merge = await readConflictMerge(worktree);
+  const merge = await readConflictMerge(worktree, [], resolution);
+  if (resolution) {
+    if (!merge) throw new CoreTextError({ code: "git.ticketMergeClosed" });
+    await assertTicketResolution(worktree, resolution);
+  }
   if (merge?.unresolved.length)
     throw new CoreTextError({
       code: "git.mergeUnresolved",
@@ -125,6 +135,7 @@ export async function createCheckpoint(
   }
   onWarnings?.(warnings);
   const excluded = new Set(warnings.map(({ path }) => path));
+  if (resolution && excluded.size) throw new CoreTextError({ code: "git.ticketMergeExcluded" });
   if (merge && excluded.size)
     await git(
       [
@@ -137,7 +148,11 @@ export async function createCheckpoint(
       ],
       `${[...excluded].join("\0")}\0`,
     );
-  const safe = paths.filter((path) => (merge || pending.has(path)) && !excluded.has(path));
+  const safe = paths.filter(
+    (path) =>
+      (resolution ? Object.hasOwn(resolution.files, path) : merge || pending.has(path)) &&
+      !excluded.has(path),
+  );
   if (safe.length)
     await git(
       ["--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
@@ -149,6 +164,7 @@ export async function createCheckpoint(
     .split("\0")
     .filter((path) => path && !excluded.has(path));
   if (merge) {
+    if (resolution) await assertTicketResolution(worktree, resolution);
     await commitWithIdentity(
       (args) => git(args),
       [
@@ -156,7 +172,13 @@ export async function createCheckpoint(
         `Checkpoint: stint ${stint.id}; work item ${stint.workItem}; ticket ${stint.ticket ?? "none"}; ${stint.status}`,
       ],
     );
-    await clearConflictMergeMetadata(worktree).catch(() => {});
+    if (resolution) {
+      if (
+        (await git(["--no-replace-objects", "show", "-s", "--format=%P", "HEAD"])) !==
+        `${resolution.headCommit} ${resolution.mainCommit}`
+      )
+        throw new CoreTextError({ code: "git.ticketMergeParents" });
+    } else await clearConflictMergeMetadata(worktree).catch(() => {});
   } else if (changed.length) {
     await commitWithIdentity(
       (args) =>

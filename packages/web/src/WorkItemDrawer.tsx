@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  activeStints,
   type AgentProfile,
   type AttentionItem,
   builtInWorkflows,
@@ -150,16 +151,20 @@ export function WorkItemDrawer({
   const active = state.item.activeStint;
   useEffect(() => {
     setOptimisticReplies((current) => {
-      const pending = current.filter(
-        (reply) =>
-          reply.stintId === active?.id &&
-          !active.events.some(
-            (event) => event.type === "developer_message" && event.id === reply.id,
-          ),
+      const running = activeStints(item);
+      const pending = current.filter((reply) =>
+        running.some(
+          (stint) =>
+            stint.id === reply.stintId &&
+            !stint.events.some(
+              (event) => event.type === "developer_message" && event.id === reply.id,
+            ),
+        ),
       );
+
       return pending.length === current.length ? current : pending;
     });
-  }, [active]);
+  }, [item]);
   if (!conversation)
     return (
       <BriefPreviewOwner item={item} workflows={workflows}>

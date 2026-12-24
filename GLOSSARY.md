@@ -26,6 +26,9 @@ The name of a local Markdown work item's directory under `.scratch/`. The work i
 A thin slice of a work item's implementation, with its own status and the tickets that block it.
 _Avoid_: Subtask, issue, story
 
+**Ticket round**:
+The set of all `ready-for-agent` tickets in a work item whose blockers are resolved when the round starts. Its membership stays fixed even as more tickets become eligible.
+
 **Spec**:
 The agreed description of a work item's intended outcome, including its acceptance criteria.
 _Avoid_: PRD, requirements doc
@@ -135,6 +138,7 @@ Product and agent names stay unchanged. Stint and Agent are also left untranslat
 | Work item | 工作项 |
 | Folder name | 文件夹名称 |
 | Ticket | 工单 |
+| Ticket round | 工单轮次 |
 | Spec | 规格 |
 | Shipped | 已交付 |
 | Workflow | 工作流 |

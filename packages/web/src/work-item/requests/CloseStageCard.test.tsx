@@ -2221,8 +2221,12 @@ test("approval button keeps move wording when no stint starts", () => {
 });
 
 test.each([
-  ["All tickets (3)", "Approve and implement 3 tickets in order · Codex", { kind: "all" }],
-  ["This round (01, 03)", "Approve round · tickets 01, 03 · Codex", { kind: "round" }],
+  ["All tickets (3)", "Approve and implement all tickets (3) · Codex", { kind: "all" }],
+  [
+    "This round (01, 03)",
+    "Approve round · tickets 01, 03 · Codex",
+    { kind: "round", tickets: [1, 3] },
+  ],
   ["One ticket (01)", "Approve and start ticket 01 · Codex", { kind: "ticket", ticket: 1 }],
 ] as const)("approval sends selected scope %s", async (choice, label, scope) => {
   const fetcher = vi
@@ -2257,8 +2261,8 @@ test.each([
   } as unknown as DrawerState;
   render(<CloseStageCard state={target} onJump={() => {}} />);
   await userEvent.click(screen.getByRole("radio", { name: choice }));
-  await userEvent.click(screen.getByRole("button", { name: "Execution order" }));
-  expect(screen.getByRole("button", { name: "Execution order" })).toHaveAttribute(
+  await userEvent.click(screen.getByRole("button", { name: "Included tickets" }));
+  expect(screen.getByRole("button", { name: "Included tickets" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
@@ -2396,3 +2400,26 @@ test.each(["memory-file-conflict", "proposals-changed", "other"])(
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   },
 );
+
+test("one pending question names its isolated ticket stint and confirms that exact source", async () => {
+  const unresolvedItems = [{ stintId: "attempt-1", unresolved: "Which option?" }];
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      response({ blockers: [], proposals: [], unresolved: "Which option?", unresolvedItems }),
+    )
+    .mockResolvedValueOnce(response({ stage: "review" }));
+  const item = {
+    ...state.item,
+    stage: "implement",
+    stints: [
+      { id: "attempt-1", stage: "implement", ticket: 1, ticketMerge: { state: "verified" } },
+    ],
+  };
+  render(<CloseStageCard state={{ ...state, item } as DrawerState} onJump={() => {}} />);
+  expect(await screen.findByText("Ticket 01 · Stint attempt-1")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Confirm and approve" }));
+  expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body)).confirmedUnresolvedItems).toEqual(
+    unresolvedItems,
+  );
+});

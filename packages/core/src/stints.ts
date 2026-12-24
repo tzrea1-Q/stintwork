@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isTicketWorktree } from "./ticket-sequence.js";
+import { isTicketScope, type TicketScope } from "./start-intent.js";
 import type { Brief, BriefHandoff } from "./brief.js";
 import { type CoreTextMessage, readCoreTextWire } from "./core-text.js";
 import { isReviewFindings, type ReviewFindings } from "./findings.js";
@@ -212,6 +214,85 @@ export type StintLogEvent =
   | StintToolUpdate
   | { type: "message_delta" | "thought_delta"; id: string; text: string; at?: string }
   | StintEvent;
+const mergeProblems = [
+  "unfinished",
+  "missingWorkItem",
+  "missingTicket",
+  "dirty",
+  "unresolved",
+  "unavailable",
+  "confirmation",
+] as const;
+const resolutionStates = ["running", "failed", "abandoned", "unverified"] as const;
+export type TicketConflict = {
+  indexDigest?: string;
+  resolution?:
+    | { state: "waiting" }
+    | {
+        state: (typeof resolutionStates)[number];
+        id: string;
+        error?: string;
+      };
+  target: string;
+  tip: string;
+  problem: (typeof mergeProblems)[number];
+};
+export function isTicketConflict(value: unknown): value is TicketConflict {
+  const conflict = value as Partial<TicketConflict> | undefined;
+  return (
+    typeof conflict?.target === "string" &&
+    typeof conflict.tip === "string" &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(conflict.tip) &&
+    !!conflict.problem &&
+    mergeProblems.includes(conflict.problem) &&
+    (conflict.indexDigest === undefined ||
+      (typeof conflict.indexDigest === "string" && /^[a-f0-9]{64}$/.test(conflict.indexDigest))) &&
+    (conflict.resolution === undefined ||
+      conflict.resolution?.state === "waiting" ||
+      (!!conflict.resolution &&
+        resolutionStates.includes(conflict.resolution.state) &&
+        typeof conflict.resolution.id === "string" &&
+        !!conflict.resolution.id &&
+        (conflict.resolution.error === undefined || typeof conflict.resolution.error === "string")))
+  );
+}
+
+const retentionReasons = [
+  "ownership",
+  "merge",
+  "moved",
+  "dirty",
+  "untracked",
+  "ignored",
+  "operation",
+  "remove",
+  "branch",
+] as const;
+export type TicketRetention = (typeof retentionReasons)[number];
+
+type TicketMerge =
+  | { state: "pending"; before?: string }
+  | {
+      state: "verified";
+      before: string;
+      commit: string;
+      retained?: TicketRetention;
+      retainedAttempts?: {
+        stintId: string;
+        path: string;
+        branch: string;
+        reason: TicketRetention;
+      }[];
+    }
+  | {
+      state: "blocked";
+      before?: string;
+      error: string;
+      paths: string[];
+      conflict?: TicketConflict;
+      problem?: TicketConflict["problem"];
+    };
+
 export type Stint = {
   id: string;
   workItem: string;
@@ -221,6 +302,8 @@ export type Stint = {
   ticket: number | null;
   agent: string;
   conversational?: boolean;
+  ticketScope?: TicketScope;
+  resolvedBeforeImplement?: number[];
   cause?: {
     stage: string;
     commit: string;
@@ -228,6 +311,7 @@ export type Stint = {
     ticket?: number;
     resume?: true;
     reviewNote?: string;
+    ticketResolution?: { stintId: string; tip: string };
     mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
     automaticFix?: { reviewStintId: string; reportCommit: string; reportDigest: string };
     reReview?: { fixStintId: string };
@@ -239,7 +323,10 @@ export type Stint = {
   endedAt: string | null;
   worktree: { path: string; branch: string };
   baseCommit: string;
+  // After importing a prior attempt, only changes from this tip belong to the retry.
+  memoryBaseCommit?: string;
   checkpointCommit: string | null;
+  ticketMerge?: TicketMerge;
   checkpointWarnings?: CheckpointWarning[];
   dependencySetupStarted?: boolean;
   brief: Brief;
@@ -273,6 +360,8 @@ export type StintSummary = Pick<
   | "endedAt"
   | "error"
   | "errorMessage"
+  | "resolvedBeforeImplement"
+  | "ticketMerge"
   | "checkpointCommit"
   | "checkpointWarnings"
   | "dependencySetupStarted"
@@ -302,15 +391,21 @@ export type StintLogEntry =
         | "baseCommit"
         | "brief"
         | "conversational"
+        | "ticketScope"
+        | "resolvedBeforeImplement"
         | "cause"
       >;
     }
   | { type: "event"; at: string; event: StintLogEvent }
+  | { type: "ticket_retry_merged"; at: string; commit: string }
+  | { type: "ticket_merge_started"; at: string; before: string; tip: string }
+  | { type: "ticket_merge"; at: string; result: Exclude<TicketMerge, { state: "pending" }> }
   | { type: "handoff_answered"; at: string; note: string | null }
   | {
       type: "ended";
       at: string;
       status: Exclude<StintStatus, "running">;
+      awaitingMerge?: true;
       stopReason?: string;
       error?: string;
       errorMessage?: CoreTextMessage;
@@ -487,6 +582,23 @@ export function reconstructReplies(entries: StintLogEntry[], progress?: StintPro
   };
 }
 
+/** Keep the primary stint for single-stint consumers without duplicating event logs. */
+type ActiveStints = { activeStint: Stint | null; additionalActiveStints?: Stint[] };
+
+export function activeStints(item: ActiveStints): Stint[] {
+  return item.activeStint ? [item.activeStint, ...(item.additionalActiveStints ?? [])] : [];
+}
+
+export function updateActiveStints(item: ActiveStints, stint: Stint): ActiveStints {
+  const running = activeStints(item).filter((entry) => entry.id !== stint.id);
+  if (stint.status === "running") running.push(stint);
+  running.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+  return {
+    activeStint: running[0] ?? null,
+    additionalActiveStints: running.length > 1 ? running.slice(1) : undefined,
+  };
+}
+
 export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): Stint | null {
   if (entry.type === "started") {
     return (
@@ -501,6 +613,57 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
         events: [],
       }
     );
+  }
+  if (entry.type === "ticket_retry_merged")
+    return stint?.status === "running" &&
+      isTicketWorktree(stint.worktree) &&
+      !stint.memoryBaseCommit
+      ? { ...stint, memoryBaseCommit: entry.commit }
+      : stint;
+  if (entry.type === "ticket_merge_started")
+    return stint?.ticketMerge?.state === "pending" && entry.tip === stint.checkpointCommit
+      ? { ...stint, ticketMerge: { state: "pending", before: entry.before } }
+      : stint;
+  if (entry.type === "ticket_merge") {
+    const prior = stint?.ticketMerge;
+    if (!stint || !prior || prior.state === "verified") return stint;
+    const result = entry.result;
+    if (
+      result.state === "blocked" &&
+      result.conflict &&
+      (result.conflict.tip !== stint.checkpointCommit ||
+        result.conflict.target !== `stintwork/${stint.workItem}`)
+    )
+      return stint;
+    if (prior.state === "blocked") {
+      if (!prior.conflict) {
+        if (result.before !== (prior.before ?? stint.baseCommit)) return stint;
+        if (result.state === "verified") return { ...stint, ticketMerge: result };
+        if (result.conflict) return stint;
+        return { ...stint, ticketMerge: { ...prior, problem: result.problem } };
+      }
+      if (prior.before !== result.before) return stint;
+      if (result.state === "blocked") {
+        if (!result.conflict || result.conflict.indexDigest !== prior.conflict.indexDigest)
+          return stint;
+        // Replaying an earlier pause cannot restore an automatic attempt or
+        // displace the current writer. A retry always has a new stint ID.
+        const previous = prior.conflict.resolution;
+        const next = result.conflict.resolution;
+        if (
+          previous &&
+          previous.state !== "waiting" &&
+          (!next ||
+            next.state === "waiting" ||
+            (next.id !== previous.id &&
+              (previous.state === "running" || next.state !== "running")) ||
+            (next.id === previous.id && previous.state !== "running" && next.state === "running"))
+        )
+          return stint;
+        return { ...stint, ticketMerge: { ...prior, conflict: result.conflict } };
+      }
+    }
+    return { ...stint, ticketMerge: result };
   }
   if (entry.type === "handoff_answered")
     return stint && stint.status !== "running" && stint.handoff && !stint.handoffAnswer
@@ -670,6 +833,7 @@ export function applyStintLogEntry(stint: Stint | null, entry: StintLogEntry): S
     status: entry.status,
     endedAt: entry.at,
     checkpointCommit: entry.checkpointCommit ?? null,
+    ...(entry.awaitingMerge ? { ticketMerge: { state: "pending" as const } } : {}),
     ...(entry.checkpointWarnings ? { checkpointWarnings: entry.checkpointWarnings } : {}),
     ...(entry.dependencySetupStarted === undefined
       ? {}
@@ -710,13 +874,18 @@ export function summarizeStint(stint: Stint): StintSummary {
     startedAt,
     endedAt,
     checkpointCommit: stint.checkpointCommit,
+    ...(stint.resolvedBeforeImplement
+      ? { resolvedBeforeImplement: stint.resolvedBeforeImplement }
+      : {}),
+    ...(stint.ticketMerge ? { ticketMerge: stint.ticketMerge } : {}),
     ...(stint.checkpointWarnings ? { checkpointWarnings: stint.checkpointWarnings } : {}),
     ...(stint.dependencySetupStarted === undefined
       ? {}
       : { dependencySetupStarted: stint.dependencySetupStarted }),
     handoff: stint.handoff,
     ...(stint.findings ? { findings: stint.findings } : {}),
-    ...(stint.recovery ? { recovery: stint.recovery, worktree: stint.worktree } : {}),
+    ...(stint.recovery ? { recovery: stint.recovery } : {}),
+    ...(stint.recovery || isTicketWorktree(stint.worktree) ? { worktree: stint.worktree } : {}),
     ...(stint.brief.lastHandoff ? { lastHandoffStintId: stint.brief.lastHandoff.stint } : {}),
     ...(stint.handoffAnswer ? { handoffAnswer: stint.handoffAnswer } : {}),
     ...(stint.handoffError ? { handoffError: stint.handoffError } : {}),
@@ -874,8 +1043,49 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
       (event.at === undefined || typeof event.at === "string")
     );
   }
+  if (
+    entry.type === "ticket_merge" ||
+    entry.type === "ticket_merge_started" ||
+    entry.type === "ticket_retry_merged"
+  ) {
+    const sha = (value: unknown) =>
+      typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+    if (entry.type === "ticket_retry_merged") return sha(entry.commit);
+    if (entry.type === "ticket_merge_started") return sha(entry.before) && sha(entry.tip);
+    const result = entry.result as Record<string, unknown> | undefined;
+    return (
+      (result?.state === "verified" &&
+        sha(result.before) &&
+        sha(result.commit) &&
+        (result.retained === undefined ||
+          retentionReasons.includes(result.retained as TicketRetention)) &&
+        (result.retainedAttempts === undefined ||
+          (Array.isArray(result.retainedAttempts) &&
+            result.retainedAttempts.every(
+              (entry) =>
+                entry &&
+                typeof entry.stintId === "string" &&
+                typeof entry.path === "string" &&
+                typeof entry.branch === "string" &&
+                retentionReasons.includes(entry.reason),
+            )))) ||
+      (result?.state === "blocked" &&
+        (result.before === undefined || sha(result.before)) &&
+        (result.problem === undefined ||
+          mergeProblems.includes(result.problem as TicketConflict["problem"])) &&
+        (result.conflict === undefined ||
+          (sha(result.before) && isTicketConflict(result.conflict))) &&
+        typeof result.error === "string" &&
+        Array.isArray(result.paths) &&
+        result.paths.every((path) => typeof path === "string"))
+    );
+  }
   if (entry.type === "ended")
     return (
+      (entry.awaitingMerge === undefined ||
+        (entry.awaitingMerge === true &&
+          entry.status === "finished" &&
+          !!entry.checkpointCommit)) &&
       ["finished", "stopped", "failed", "interrupted", "preparation-failed"].includes(
         String(entry.status),
       ) &&
@@ -890,12 +1100,27 @@ export function isStintLogEntry(value: unknown): value is StintLogEntry {
     );
   if (entry.type !== "started" || !entry.stint || typeof entry.stint !== "object") return false;
   const stint = entry.stint as Record<string, unknown>;
+  const resolution = (stint.cause as Stint["cause"])?.ticketResolution;
+  if (
+    resolution !== undefined &&
+    (!resolution ||
+      !stint.ticket ||
+      typeof resolution.stintId !== "string" ||
+      !resolution.stintId ||
+      typeof resolution.tip !== "string" ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(resolution.tip))
+  )
+    return false;
   const worktree = stint.worktree as Record<string, unknown> | undefined;
   const brief = stint.brief as Record<string, unknown> | undefined;
   return (
     ["id", "workItem", "stage", "agent", "baseCommit"].every(
       (key) => typeof stint[key] === "string",
     ) &&
+    (stint.resolvedBeforeImplement === undefined ||
+      (Array.isArray(stint.resolvedBeforeImplement) &&
+        stint.resolvedBeforeImplement.every(Number.isSafeInteger))) &&
+    (stint.ticketScope === undefined || isTicketScope(stint.ticketScope)) &&
     (stint.conversational === undefined || typeof stint.conversational === "boolean") &&
     (stint.kind === undefined || stint.kind === "review" || stint.kind === "fix") &&
     (stint.findingIds === undefined ||

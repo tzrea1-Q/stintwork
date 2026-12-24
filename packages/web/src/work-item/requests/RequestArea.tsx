@@ -5,6 +5,8 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/ComposerBannerStack.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  activeStints,
+  type Stint,
   type HandoffUnresolvedAttentionItem,
   isPermissionLevel,
   type PermissionLevel,
@@ -26,6 +28,13 @@ import { StintRecovery } from "../../StintRecovery";
 import { AgentIcon } from "../../ui/AgentIcon";
 import { Button } from "../../ui/Button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../ui/Tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../ui/DropdownMenu";
+import { postReply } from "../reply";
 import { Composer } from "../Composer";
 import { ComposerBanner } from "../ComposerBanner";
 import { PermissionMenu } from "../ModelPickerFooter";
@@ -60,12 +69,12 @@ function HandoffRequest({
 }
 
 function SendAgain({
-  stintId,
+  stint,
   replyId,
   text,
   onSuccess,
 }: {
-  stintId: string;
+  stint: Stint;
   replyId: string;
   text: string;
   onSuccess: () => void;
@@ -77,11 +86,7 @@ function SendAgain({
     setPending(true);
     setError(false);
     try {
-      const response = await fetch(`/api/stints/${encodeURIComponent(stintId)}/replies`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: replyId, text }),
-      });
+      const response = await postReply(stint, { id: replyId, text });
       if (!response.ok) throw new Error();
       onSuccess();
     } catch {
@@ -222,18 +227,26 @@ export function RequestArea({
     placeholder: string;
     change: (value: string) => void;
   }>();
+  const active = item.activeStint;
+  const running = activeStints(item).sort((a, b) => (a.ticket ?? 0) - (b.ticket ?? 0));
+  const { selectStint } = state;
   useEffect(() => {
-    const select = (event: Event) => {
+    const open = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
+      const request = requests.find((entry) => entry.id === id);
+      if (!request) return;
+      if ("stint" in request) selectStint(request.stint.id);
       setSelected(id);
     };
-    window.addEventListener("stintwork:request", select);
-    return () => window.removeEventListener("stintwork:request", select);
-  }, []);
-  const index = Math.max(
-    0,
-    requests.findIndex((request) => request.id === selected),
+    window.addEventListener("stintwork:request", open);
+    return () => window.removeEventListener("stintwork:request", open);
+  }, [requests, selectStint]);
+  const matches = (request: DeveloperRequest) =>
+    !("stint" in request) || request.kind === "restart" || request.stint.id === active?.id;
+  const selectedIndex = requests.findIndex(
+    (request) => request.id === selected && matches(request),
   );
+  const index = selectedIndex >= 0 ? selectedIndex : requests.findIndex(matches);
   const current = requests[index];
   const isPlan =
     current?.kind === "permission" && permissionPlanDetails(current.request.details) !== undefined;
@@ -256,6 +269,9 @@ export function RequestArea({
   const currentId = current?.id;
   const switched = useRef(false);
   function select(id: string) {
+    const request = requests.find((entry) => entry.id === id);
+    if (!request) return;
+    if ("stint" in request) selectStint(request.stint.id);
     switched.current = true;
     setSelected(id);
   }
@@ -277,7 +293,7 @@ export function RequestArea({
     });
     return () => cancelAnimationFrame(frame);
   }, [selected]);
-  const active = item.activeStint;
+
   const permissions = active
     ? pendingStintPermissions(active).filter(
         (request) => permissionPlanDetails(request.details) === undefined,
@@ -376,10 +392,14 @@ export function RequestArea({
       }
     }
   }
-  const recovery = requests.find((request) => request.kind === "recovery");
+  const recovery =
+    current?.kind === "recovery"
+      ? current
+      : requests.find((request) => request.kind === "recovery");
   const ship = requests.find((request) => request.kind === "ship");
   const starting = item.nextStart?.state === "ready" || item.nextStart?.state === "starting";
-  const sequenceReply = current?.kind === "reply" && item.sequence?.state === "waiting";
+  const sequenceReply =
+    running.length === 1 && current?.kind === "reply" && item.sequence?.state === "waiting";
   const inlineRequest =
     current &&
     (current.kind === "permission" ||
@@ -387,6 +407,14 @@ export function RequestArea({
       current.kind === "memory-proposal" ||
       current.kind === "handoff-unresolved" ||
       current.kind === "resend");
+  const ticketLabel = (stint: Stint) =>
+    [
+      stint.ticket !== null && t.stints.briefTicket(stint.ticket, !!item.github),
+      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
+      t.conversation.closeStage.stintLabel(stint.id),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const count = t.conversation.requestCount(index + 1, requests.length);
   const context = active
     ? `${agentName(active.agent, state.agents)} · ${t.review.visualRefresh07.stint}: ${active.id}`
@@ -441,6 +469,50 @@ export function RequestArea({
     ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {active && active.ticket !== null && (
+        <div
+          className="flex min-w-0 shrink-0 items-center gap-2 py-1 text-xs text-muted-foreground"
+          data-ticket-target
+        >
+          {running.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="xs" className="min-w-0 shrink">
+                  <span className="truncate" title={ticketLabel(active)} data-truncate>
+                    {ticketLabel(active)}
+                  </span>
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start">
+                {running.map((stint) => (
+                  <DropdownMenuItem
+                    key={stint.id}
+                    aria-current={stint.id === active.id}
+                    onSelect={() => {
+                      selectStint(stint.id);
+                      setSelected(null);
+                    }}
+                  >
+                    <span className="whitespace-normal [overflow-wrap:anywhere]">
+                      {ticketLabel(stint)}
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <span className="truncate" title={ticketLabel(active)} data-truncate>
+              {ticketLabel(active)}
+            </span>
+          )}
+          {index < 0 && requests.length > 0 && (
+            <Button size="xs" variant="ghost" onClick={() => select(requests[0].id)}>
+              {t.conversation.requests} ({requests.length})
+            </Button>
+          )}
+        </div>
+      )}
       <section
         ref={area}
         tabIndex={-1}
@@ -476,7 +548,7 @@ export function RequestArea({
                 state={state}
               />
             ) : (
-              <SequenceBanner state={state} />
+              <SequenceBanner state={state} failedTicket={recovery.failedTicket} />
             )}
           </div>
         )}
@@ -567,12 +639,12 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
             className="mb-2 flex min-h-0 w-full shrink flex-col rounded-xl border border-border bg-card p-3"
           >
             <PermissionPanel
-              key={current.id}
-              stintId={active.id}
+              key={responseKey(current)}
+              stintId={current.stint.id}
               request={current.request}
               agent={agentName(active.agent, state.agents)}
               pager={pager}
-              worktree={item.worktreePath ?? undefined}
+              worktree={current.stint.worktree.path}
               events={active.events}
             />
           </section>
@@ -653,7 +725,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                     </p>
                     <SendAgain
                       key={current.id}
-                      stintId={active.id}
+                      stint={current.stint}
                       replyId={current.replyId}
                       text={current.text}
                       onSuccess={advance}
@@ -665,9 +737,9 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                     <div className="flex items-center justify-between gap-2">
                       <strong className="[overflow-wrap:anywhere]">
                         {t.needsYou.unresolvedHandoff} ·{" "}
-                        {current.handoff.ticket === null
-                          ? t.conversation.closeStage.stintLabel(current.handoff.stintId)
-                          : t.needsYou.ticket(current.handoff.ticket, !!item.github)}
+                        {current.handoff.ticket !== null &&
+                          `${t.needsYou.ticket(current.handoff.ticket, !!item.github)} · `}
+                        {t.conversation.closeStage.stintLabel(current.handoff.stintId)}
                       </strong>
                       {pager}
                     </div>
@@ -690,7 +762,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                 {current.kind === "question" && active && (
                   <QuestionPanel
                     key={current.id}
-                    stintId={active.id}
+                    stintId={current.stint.id}
                     request={current.request}
                     onReady={setQuestionReady}
                     onInput={setQuestionInput}
@@ -702,7 +774,7 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                   permissionPlanDetails(current.request.details) !== undefined && (
                     <PlanCard
                       key={responseKey(current)}
-                      stintId={active.id}
+                      stintId={current.stint.id}
                       request={current.request}
                       onAnswered={advance}
                       expanded={!compactPlans.has(current.id)}
@@ -734,6 +806,12 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
                   )}
                 {current.kind === "memory-proposal" && (
                   <>
+                    {current.proposal.ticket !== null && (
+                      <p className="[overflow-wrap:anywhere]">
+                        {t.stints.briefTicket(current.proposal.ticket, !!item.github)} ·{" "}
+                        {t.conversation.closeStage.stintLabel(current.proposal.stintId)}
+                      </p>
+                    )}
                     <MemoryProposal
                       key={current.proposal.id}
                       item={current.proposal}
@@ -768,7 +846,8 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
       {active ? (
         <div className="shrink-0">
           <Composer
-            key={active.id}
+            key={JSON.stringify([active.id, active.recovery?.attempt?.id])}
+            permissionRequest={current?.kind === "permission" && !isPlan ? current.request : null}
             stint={active}
             recoveryBlocked={item.recoveryCleanupBlocked}
             agent={agentName(active.agent, state.agents)}

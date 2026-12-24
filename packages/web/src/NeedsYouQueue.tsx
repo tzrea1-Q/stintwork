@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  activeStints,
   type AttentionItem,
   type ProjectSnapshot,
   permissionPlanDetails,
@@ -309,16 +310,7 @@ export function NeedsYouQueue({
                         : 3;
                   const item = entry.item;
                   if (item.kind === "permission")
-                    return snapshot.workItems
-                      .find((workItem) => workItem.slug === item.workItem)
-                      ?.activeStint?.events.some(
-                        (event) =>
-                          event.type === "permission_request" &&
-                          event.requestId === item.requestId &&
-                          permissionPlanDetails(event.details) !== undefined,
-                      )
-                      ? 2
-                      : 0;
+                    return permissionPlanDetails(item.details) !== undefined ? 2 : 0;
                   return item.kind === "memory-proposal" ? 5 : item.kind === "gate-ready" ? 6 : 7;
                 };
                 return rank(a) - rank(b);
@@ -326,6 +318,12 @@ export function NeedsYouQueue({
               .map((entry) => {
                 if ("request" in entry) {
                   const { workItem, request } = entry.request;
+                  const source =
+                    "stint" in request
+                      ? request.stint
+                      : request.kind === "recovery"
+                        ? (request.failedTicket ?? request.source)
+                        : undefined;
                   const workflow = snapshot.workflows[workItem.workflow];
                   const stage = workflow.stages.find((stage) => stage.id === workItem.stage);
                   const currentName = stage
@@ -366,7 +364,7 @@ export function NeedsYouQueue({
                         return t.conversation.deliveryUncertain;
                       case "reply":
                         return t.conversation.agentWaiting(
-                          agentName(workItem.activeStint?.agent ?? "", snapshot.agents),
+                          agentName(request.stint.agent, snapshot.agents),
                         );
                     }
                   }
@@ -393,6 +391,15 @@ export function NeedsYouQueue({
                           );
                         })()}
                       <h3>{title()}</h3>
+                      {source && source.ticket !== null && (
+                        <p data-queue-metadata>
+                          {t.stints.briefTicket(source.ticket, !!workItem.github)}
+                          {(("cause" in source && source.cause?.ticketResolution) ||
+                            ("resolving" in source && source.resolving)) &&
+                            ` · ${t.conversation.sequence.resolving}`}
+                          {source.id && ` · ${t.conversation.closeStage.stintLabel(source.id)}`}
+                        </p>
+                      )}
                       {request.kind === "ship" && <p>{t.conversation.stageOutput.ship}</p>}
                       {request.kind === "start-stage" && stage && (
                         <p>
@@ -422,9 +429,9 @@ export function NeedsYouQueue({
                 const profile = snapshot.agents.find((agent) => agent.id === item.agent);
                 const workItem = snapshot.workItems.find((entry) => entry.slug === item.workItem);
                 const stint =
-                  workItem?.activeStint?.id === item.stintId
-                    ? workItem.activeStint
-                    : workItem?.stints.find((entry) => entry.id === item.stintId);
+                  workItem &&
+                  (activeStints(workItem).find((entry) => entry.id === item.stintId) ??
+                    workItem.stints.find((entry) => entry.id === item.stintId));
                 const workflow = workItem && snapshot.workflows[workItem.workflow];
                 const stage =
                   (item.kind === "gate-ready" || item.kind === "approval-stale") && workflow
@@ -561,12 +568,7 @@ export function NeedsYouQueue({
                       </Button>
                     )}
                     {item.kind === "permission" &&
-                      !workItem?.activeStint?.events.some(
-                        (event) =>
-                          event.type === "permission_request" &&
-                          event.requestId === item.requestId &&
-                          permissionPlanDetails(event.details) !== undefined,
-                      ) && (
+                      permissionPlanDetails(item.details) === undefined && (
                         <PermissionAnswer
                           onSuccess={() => answeredItem(item.id, t.actionToast.permissionAnswered)}
                           showContext={false}

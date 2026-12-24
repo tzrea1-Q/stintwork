@@ -1267,3 +1267,68 @@ test("snapshot rejects malformed next-start status instead of rendering it", asy
   damaged.workItems[0].nextStart = { state: "starting" } as never;
   expect(() => readSnapshot(damaged)).toThrow();
 });
+
+test("a peer update, reconnect and primary stint ending retain the other ticket requests", async () => {
+  const { ticketStintFixture } = await import("./ticket-stint-fixture");
+  const { snapshot: next, permission, question, plan, busy } = ticketStintFixture();
+  vi.mocked(fetch).mockImplementation(async () => response(next));
+  const { result } = renderHook(useProjectSnapshot);
+  await waitFor(() => expect(result.current.snapshot).toEqual(next));
+  act(() => TestSocket.instances[0].sendSnapshot(next));
+  const send = (stintId: string, entry: StintLogEntry) =>
+    act(() =>
+      TestSocket.instances.at(-1)?.onmessage?.({
+        data: JSON.stringify({
+          type: "stint",
+          stintId,
+          workItem: "recovery",
+          sequence: 20,
+          entry,
+        }),
+      }),
+    );
+  const at = "2026-10-26T10:20:00Z";
+  send(question.id, {
+    type: "event",
+    at,
+    event: { type: "message_delta", id: "more", text: "Second only" },
+  });
+  const updated = result.current.snapshot;
+  if (!updated) throw new Error("Missing project");
+  const item = updated.workItems[0];
+  expect(item.activeStint?.id).toEqual(busy.id);
+  expect(
+    item.additionalActiveStints?.find((entry) => entry.id === question.id)?.events.at(-1),
+  ).toMatchObject({ text: "Second only" });
+  expect(updated.attentionItems.map((entry) => entry.stintId).sort()).toEqual([
+    permission.id,
+    plan.id,
+  ]);
+  vi.mocked(fetch).mockImplementation(async () => response(updated));
+  vi.useFakeTimers();
+  act(() => TestSocket.instances[0].onclose?.());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  act(() => TestSocket.instances.at(-1)?.sendSnapshot(updated));
+  send(busy.id, { type: "ended", at, status: "stopped" });
+  expect(result.current.connection).toBe("live");
+  expect(result.current.snapshot?.workItems[0].activeStint?.id).toBe(plan.id);
+  expect(
+    result.current.snapshot?.workItems[0].additionalActiveStints?.map((entry) => entry.id),
+  ).toEqual([question.id, permission.id]);
+  expect(result.current.snapshot?.attentionItems).toEqual(updated.attentionItems);
+});
+
+test.each(["duplicate", "different work item"])(
+  "rejects a snapshot with a %s stint target",
+  async (kind) => {
+    const { ticketStintFixture } = await import("./ticket-stint-fixture");
+    const { snapshot: next, permission, busy } = ticketStintFixture();
+    const { result } = renderHook(useProjectSnapshot);
+    await waitFor(() => expect(result.current.snapshot).toEqual(snapshot));
+    if (kind === "duplicate") permission.id = busy.id;
+    else permission.workItem = "unrelated";
+    act(() => TestSocket.instances[0].sendSnapshot(next));
+    expect(result.current.connection).toBe("reconnecting");
+    expect(result.current.snapshot).toEqual(snapshot);
+  },
+);

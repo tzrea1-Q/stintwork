@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { builtInWorkflows, permissionPlanDetails } from "@stintwork/core";
 import { expect, test } from "vitest";
+import { ticketConflictFixture, ticketStintFixture } from "../../ticket-stint-fixture";
 import { claudePlan } from "../../plan-test-fixtures";
 import { recoveryPermission, recoverySnapshot, recoveryStint } from "../../recovery-test-fixtures";
 import { additionalRequests, conversationAttentionItems, developerRequests } from "./queue";
@@ -426,6 +427,39 @@ test("stage close retains unresolved ticket handoffs", () => {
   expect(conversationAttentionItems(snapshot).map(({ id }) => id)).toEqual(["ticket"]);
 });
 
+test("recovery keeps the originating ticket and attempt after the last peer ends", () => {
+  const { snapshot, item } = ticketConflictFixture();
+  item.activeStint = null;
+  item.additionalActiveStints = [];
+  item.stints = item.stints.filter((s) => s.status !== "running");
+  const recovery = () =>
+    developerRequests(item, snapshot.workflows).find((r) => r.kind === "recovery");
+  expect(recovery()?.source).toMatchObject({ ticket: 5, id: "result-5" });
+  if (
+    item.sequence?.state !== "paused" ||
+    item.sequence.reason !== "merge-blocked" ||
+    !item.sequence.conflict
+  )
+    throw new Error("Expected a conflict");
+  item.sequence.conflict.resolution = { state: "failed", id: "resolver" };
+  expect(recovery()?.source).toMatchObject({ ticket: 5, id: "resolver", resolving: true });
+  item.sequence = { state: "paused", reason: "stint-failed", ticket: 8 };
+  expect(recovery()?.source).toMatchObject({ ticket: 8, id: "failed-8" });
+  item.sequence = { state: "paused", reason: "start-failed", ticket: 8 };
+  item.nextStart = {
+    workItem: item.slug,
+    targetStage: "implement",
+    cause: { stage: "tickets", commit: "base" },
+    ticket: 8,
+    state: "failed",
+    startId: "start",
+    agent: "codex",
+    settings: { permissionLevel: "ask" },
+    attempts: [{ id: "new-attempt" }],
+  };
+  expect(recovery()?.source).toMatchObject({ ticket: 8, id: "new-attempt" });
+});
+
 test("only the current start or paused ticket needs recovery, once in both lists", () => {
   const snapshot = recoverySnapshot();
   const item = snapshot.workItems[0];
@@ -595,6 +629,106 @@ test("an inactive merge has one conflict request ahead of the gate and appears i
       (request) => request.kind === "conflict-merge",
     ),
   ).toBe(false);
+});
+
+test("waiting tickets keep separate replies and resends instead of a shared approval", () => {
+  const { snapshot, item, busy, question } = ticketStintFixture();
+  const message = {
+    type: "developer_message" as const,
+    id: "original",
+    text: "Continue",
+    delivery: "uncertain" as const,
+  };
+  item.activeStint = { ...busy, waiting: true };
+  item.additionalActiveStints = [{ ...question, waiting: true, events: [message] }];
+  expect(developerRequests(item, snapshot.workflows)).toMatchObject([
+    { kind: "reply", stint: { id: question.id } },
+    { kind: "reply", stint: { id: busy.id } },
+    { kind: "resend", stint: { id: question.id } },
+  ]);
+});
+
+test("isolated ticket stints wait for a verified result, including after manual conflict recovery", () => {
+  const active = {
+    ...recoveryStint("resumed"),
+    stage: "implement",
+    ticket: 1,
+    waiting: true,
+    turnStopped: true,
+    worktree: { branch: "stintwork-tickets/recovery/01-result", path: "/ticket" },
+    events: [],
+  };
+  const snapshot = recoverySnapshot(active);
+  const item = snapshot.workItems[0];
+  item.workflow = "feature";
+  item.stage = "implement";
+  item.tickets = [
+    {
+      number: 1,
+      title: "One",
+      slug: "one",
+      path: "one.md",
+      resolved: true,
+      status: "resolved",
+      body: "",
+      blocked: false,
+      blockedBy: [],
+      comments: [],
+    },
+  ];
+  const requests = () =>
+    developerRequests(item, snapshot.workflows, snapshot.attentionItems).map(
+      (request) => request.kind,
+    );
+  expect(requests()).toEqual(["reply"]);
+  item.activeStint = null;
+  const result = {
+    ...active,
+    status: "finished" as const,
+    checkpointCommit: "tip",
+    handoff: {
+      stint: active.id,
+      agent: active.agent,
+      stoppedAt: "Done",
+      unresolved: "None",
+      nextStep: "Review",
+    },
+  };
+  item.stints = [result];
+  expect(requests()).not.toContain("close-stage");
+  item.stints[0].ticketMerge = { state: "pending" };
+  expect(requests()).not.toContain("close-stage");
+  item.stints[0].ticketMerge = { state: "verified", before: "base", commit: "merge" };
+  item.stints.unshift({
+    ...result,
+    id: "resolver",
+    status: "failed",
+    checkpointCommit: null,
+    cause: {
+      stage: "implement",
+      commit: "base",
+      ticketResolution: { stintId: active.id, tip: "tip" },
+    },
+    startedAt: "2026-12-21T00:00:00Z",
+  });
+  item.sequence = { state: "paused", reason: "ticket-done", ticket: 1 };
+  snapshot.attentionItems = [
+    {
+      kind: "handoff-unresolved",
+      id: "question",
+      workItem: item.slug,
+      ticket: 1,
+      stintId: "resolver",
+      agent: active.agent,
+      title: "Question",
+      details: "Which version?",
+      raisedAt: active.startedAt,
+    },
+  ];
+  expect(requests()).toEqual(["close-stage"]);
+  expect(conversationAttentionItems(snapshot)).toEqual([]);
+  item.ticketEvidenceMissing = true;
+  expect(requests()).not.toContain("close-stage");
 });
 
 test("waiting Clarify and custom approval gates select the close card", () => {

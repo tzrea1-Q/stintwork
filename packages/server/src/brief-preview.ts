@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { type AgentRegistry, findingsFormat, refreshAgentAvailability } from "@stintwork/agents";
 import {
   briefAvailability,
+  languageInstruction,
+  stageCloseInstruction,
   compileBrief,
   coreText,
   coreTextWire,
@@ -19,12 +21,18 @@ import {
   type ProjectSnapshot,
   parseReviewDeveloperNotes,
   pendingDeveloperNotes,
+  stageHistory,
+  pausedTickets,
   permissionPolicy,
   projectPermissionLevel,
   readWorkflow,
   stageAgent,
+  ticketAttempts,
+  isTicketWorktree,
 } from "@stintwork/core";
-import { changedSince, workItemDiff, worktreePath } from "@stintwork/git";
+import { readStint } from "./stint-history.js";
+import { trackerUnavailable } from "./sequence-status.js";
+import { changedSince, ticketWorktree, workItemDiff, worktreePath } from "@stintwork/git";
 import type { Hono } from "hono";
 import { classifyGithubError, type GithubDiscovery, GithubReadError } from "./github-discovery.js";
 import { githubGateIgnoresBody, githubGateIncludesTickets } from "./github-evidence-scope.js";
@@ -135,6 +143,8 @@ export async function prepareStintBrief(
         mergeConflicts?: { mainBranch: string; mainCommit: string; paths: string[] };
       }
     | { reviewStintId: string; findingIds: string[] },
+  stintId?: string,
+  resolutionSource?: string,
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -243,16 +253,73 @@ export async function prepareStintBrief(
     return { reason: coreText({ code: "server.workItemNotFound" }), status: 404 as const };
   const ticket =
     number === null ? null : workItem.tickets.find((candidate) => candidate.number === number);
-  if (ticket === undefined)
-    return { reason: coreText({ code: "server.ticketNotFound" }), status: 404 as const };
+
   const stage = snapshot.workflows[workItem.workflow]?.stages.find(
     (candidate) => candidate.id === workItem.stage,
   );
+  if (resolutionSource) {
+    const source = workItem.stints.find((s) => s.id === resolutionSource);
+    const merge = source?.ticketMerge;
+    const path = project.worktreePaths.get(slug);
+    if (
+      !path ||
+      !stage ||
+      stage.column !== "implement" ||
+      remote ||
+      workItem.github ||
+      workItem.merged ||
+      !number ||
+      source?.ticket !== number ||
+      !source.worktree ||
+      source.stage !== stage.id ||
+      merge?.state !== "blocked" ||
+      !merge.before ||
+      merge.conflict?.resolution?.state !== "running" ||
+      merge.conflict.resolution.id !== stintId ||
+      !chosenAgent ||
+      !chosenLevel
+    )
+      return { reason: coreText({ code: "brief.retryChanged" }), status: 409 as const };
+    const language = readProjectLanguage(root) ?? "en";
+    const registered = registry.get(chosenAgent);
+    return {
+      stage,
+      workItem,
+      ticket: null,
+      workflows: snapshot.workflows,
+      brief: {
+        language,
+        questions: true,
+        permissionLevel: chosenLevel,
+        agent: chosenAgent,
+        warnings: registered ? permissionPolicy(registered, chosenLevel).warnings : [],
+        skill: null,
+        pointers: [],
+        lastHandoff: null,
+        changedPaths: merge.paths,
+        prompt: [
+          `Resolve only the open merge for ticket ${String(number).padStart(2, "0")} in ${path}.`,
+          `Work item: ${merge.conflict.target} at ${merge.before}`,
+          `Ticket: ${source.worktree.branch} at ${merge.conflict.tip}`,
+          "Conflicted paths:",
+          ...merge.paths.map((p) => `- ${JSON.stringify(p)}`),
+          "Preserve both sides’ intent and any partial resolution. Edit only the conflicted paths. Remove conflict markers and run focused checks. Do not commit, abort, restart, stash or push. Stintwork will checkpoint the merge.",
+          "Ask the developer with your structured question tool when unsure. Report any remaining decisions under Unresolved in the handoff.",
+          stageCloseInstruction,
+          languageInstruction(language),
+        ].join("\n"),
+      },
+    };
+  }
+  if (ticket === undefined)
+    return { reason: coreText({ code: "server.ticketNotFound" }), status: 404 as const };
   const implementation =
     stage?.column === "implement" ||
     (workItem.workflow === undefined &&
       workItem.stage !== undefined &&
       ["implement", "fix", "do"].includes(workItem.stage));
+  if (!remote && implementation && ticket && trackerUnavailable(workItem, snapshot, false))
+    return { reason: coreText({ code: "brief.trackerUnavailable" }), status: 409 as const };
   if (remote && ticket?.blocked)
     return {
       reason: ownDetail?.warnings.some(
@@ -326,7 +393,20 @@ export async function prepareStintBrief(
         return { reason: coreText({ code: "gate.evidenceChanged" }), status: 409 as const };
     }
   }
-  if (workItem.activeStint)
+  if (
+    workItem.activeStint &&
+    (remote ||
+      !ticket ||
+      stage?.column !== "implement" ||
+      workItem.stints.some(
+        (stint) =>
+          stint.status === "running" &&
+          (stint.stage !== stage.id ||
+            stint.ticket === ticket.number ||
+            !stint.ticket ||
+            !isTicketWorktree(stint.worktree)),
+      ))
+  )
     return {
       reason: coreText({ code: "stint.alreadyActive" }),
       status: 409 as const,
@@ -346,13 +426,54 @@ export async function prepareStintBrief(
   } catch (error) {
     return { reason: errorText(error, true), status: 409 as const };
   }
-  // Stints are newest first. Resume from this ticket's last stint; a ticket's first stint
-  // starts from the work item's last stint instead (spec: "for that ticket, or the work item").
+  // An unrelated Implement stint is never the source for a new local ticket.
   const ended = workItem.stints.filter(
     (stint) => stint.status !== "running" && stint.status !== "preparation-failed",
   );
-  const previous =
-    number === null ? ended[0] : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
+  const localTicket = !remote && stage.column === "implement" ? ticket : undefined;
+  const itemPath = project.worktreePaths.get(slug);
+  const target =
+    localTicket && stintId && itemPath
+      ? ticketWorktree(itemPath, slug, localTicket.number, stintId)
+      : undefined;
+  const visit = stageHistory(workItem, snapshot.workflows);
+  const paused = localTicket ? pausedTickets(visit, stage.id).get(localTicket.number) : undefined;
+  // An unsuccessful launch must not displace the last attempt that did work.
+  const retry =
+    visit.find(
+      (stint) =>
+        !stint.cause?.ticketResolution &&
+        stint.ticket === number &&
+        stint.status !== "running" &&
+        stint.status !== "preparation-failed",
+    ) ?? paused;
+  const progress =
+    paused && retry && !retry.handoff
+      ? readStint(files, retry.id)
+          ?.events.slice()
+          .reverse()
+          .find(
+            (event) => event.type === "message" && !event.id.startsWith("setup-") && !event.message,
+          )
+      : undefined;
+  const ticketsStage = [...snapshot.workflows[workItem.workflow].stages]
+    .reverse()
+    .find((entry) => entry.column === "tickets");
+  const attempts = localTicket ? ticketAttempts(visit, stage.id) : undefined;
+  const blockers = (localTicket?.blockedBy ?? []).map((number) => {
+    const attempt = attempts?.get(number);
+    return { number, stint: attempt?.ticketMerge?.state === "verified" ? attempt : undefined };
+  });
+  // Keep one comparison point for changed paths and history. Each other
+  // direct blocker still contributes its own evidence to the prompt.
+  const previous = localTicket
+    ? (retry ??
+      (blockers.length
+        ? ended.find((stint) => blockers.some((blocker) => blocker.stint === stint))
+        : ended.find((stint) => stint.stage === ticketsStage?.id)))
+    : number === null
+      ? ended[0]
+      : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
   const checkpointCommit = previous?.checkpointCommit ?? null;
   let changedPaths: string[] = [];
   let reviewRange: { mergeBase: string; headCommit: string } | undefined;
@@ -401,6 +522,24 @@ export async function prepareStintBrief(
       : stage,
     ticket,
     lastHandoff: previous?.handoff,
+    retry: paused && {
+      id: paused.id,
+      status: paused.status,
+      reason: paused.error ?? paused.handoffError,
+      progress: progress?.type === "message" ? progress.text : undefined,
+    },
+    ticketWorktree: target,
+    directBlockers: blockers.map(({ number, stint }) => ({
+      number,
+      handoff: stint?.handoff,
+      checkpointCommit: stint?.checkpointCommit,
+    })),
+    ticketHandoffSource:
+      localTicket && (retry || !blockers.length)
+        ? retry
+          ? "Previous ticket"
+          : "Tickets"
+        : undefined,
     developerNotes: pendingDeveloperNotes(
       indexStints(files).stints.filter((stint) => stint.workItem === slug),
       fix ? reviewNotes.filter((note) => "noteId" in fix && note.id === fix.noteId) : reviewNotes,
@@ -461,6 +600,15 @@ export async function prepareStintBrief(
     ticket,
     stage,
     workflows: snapshot.workflows,
+    ticketWorktree: target,
+    retrySource:
+      paused &&
+      retry &&
+      isTicketWorktree(retry.worktree) &&
+      retry.status !== "preparation-failed" &&
+      !retry.ticketMerge
+        ? retry.id
+        : undefined,
     brief: {
       ...brief,
       ...(mergeBrief ? { prompt: `${brief.prompt}${mergeBrief}` } : {}),

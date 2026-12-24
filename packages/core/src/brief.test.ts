@@ -317,7 +317,7 @@ test("compiles real file pointers with reasons and the validated prompt order", 
       "\n\nChanged since the last handoff:\n- none\nWhere the handoff and the files disagree, the files win." +
       "\n\nWorking instructions:" +
       "\n- Do not commit secrets (.env files, keys, credentials) or build output; leave them uncommitted and mention them in the handoff." +
-      "\n- Work in the work item worktree on its branch, stintwork/first-stint." +
+      "\n- Stintwork will assign the ticket branch and working directory at start." +
       `\n- Finish this ticket only: ${ticketPath}.` +
       "\n- Run the checks that cover your change (tests for changed modules, plus typecheck and lint when fast), and record what you ran. Stintwork runs the configured checks before re-review and at the Review gate; do not run the full test suite unless the ticket asks for it." +
       "\n- Set the ticket's Status line to `resolved` when it is done, and append under ## Comments." +

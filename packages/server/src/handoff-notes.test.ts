@@ -302,20 +302,21 @@ test("mark resolved refuses a shipped work item without changing its branch", as
   const state = await fixture();
   const stint = await start(state.project);
   await ended(state.project, stint.id);
-  const workflow = join(stint.worktree.path, ".scratch/first/workflow.yaml");
+  const worktree = (await snapshot(state.project)).workItems[0].worktreePath as string;
+  const workflow = join(worktree, ".scratch/first/workflow.yaml");
   await writeFile(
     workflow,
     `${await readFile(workflow, "utf8")}merged: {at: "2026-11-08T00:00:00Z", commit: "${"a".repeat(40)}"}\n`,
   );
-  git(stint.worktree.path, "add", ".scratch/first/workflow.yaml");
-  git(stint.worktree.path, "commit", "-m", "Ship fixture");
-  const head = git(stint.worktree.path, "rev-parse", "HEAD");
+  git(worktree, "add", ".scratch/first/workflow.yaml");
+  git(worktree, "commit", "-m", "Ship fixture");
+  const head = git(worktree, "rev-parse", "HEAD");
   const response = await state.project.app.request(`/api/stints/${stint.id}/resolve-handoff`, {
     method: "POST",
   });
   expect(response.status).toBe(409);
   expect((await response.json()).reasonMessage).toEqual({ code: "workItem.shipped" });
-  expect(git(stint.worktree.path, "rev-parse", "HEAD")).toBe(head);
+  expect(git(worktree, "rev-parse", "HEAD")).toBe(head);
 });
 
 test("mark resolved refuses when branch discovery fails", async () => {

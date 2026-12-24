@@ -274,3 +274,46 @@ test("unknown work items and tickets cannot select arbitrary file paths", async 
     expect(await response.json()).toHaveProperty("reason");
   }
 });
+
+test("a resolved blocker without history never borrows the latest unrelated handoff", async () => {
+  const { root, project } = await fixture();
+  await write(root, ticketPath, "# Preview\nStatus: ready-for-agent\nBlocked by: 01\n");
+  await write(
+    root,
+    ".scratch/first-stint/issues/01-external.md",
+    "# External\nStatus: resolved\nBlocked by: none\n",
+  );
+  const started = diagnosticLog(root);
+  if (started.type !== "started") throw new Error("Expected a start");
+  started.stint.ticket = 3;
+  await write(
+    root,
+    ".stintwork/local/stints/diagnostic.jsonl",
+    [
+      started,
+      {
+        type: "ended",
+        at: "2026-10-12T10:01:00Z",
+        status: "finished",
+        handoff: {
+          stint: "diagnostic",
+          agent: "codex",
+          stoppedAt: "Unrelated work",
+          unresolved: "",
+          nextStep: "Continue",
+        },
+        checkpointCommit: "unrelated-checkpoint",
+      },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join("\n"),
+  );
+  const response = await project.app.request(endpoint);
+  expect(response.status).toBe(200);
+  const brief: Brief = await response.json();
+  expect(brief.lastHandoff).toBeNull();
+  expect(brief.checkpointCommit).toBeNull();
+  expect(brief.prompt).toContain("Blocker 01 handoff unavailable.");
+  expect(brief.prompt).toContain("Blocker 01 checkpoint unavailable.");
+  expect(brief.prompt).not.toContain("Unrelated work");
+});

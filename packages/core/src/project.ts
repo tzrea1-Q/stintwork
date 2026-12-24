@@ -96,6 +96,7 @@ export type ProjectSnapshot = {
     milestone?: string;
     stints: StintSummary[];
     activeStint: Stint | null;
+    additionalActiveStints?: Stint[];
     permissionLevel?: PermissionLevel;
     nextStart?: StartIntent;
     sendBackReason?: "no-implementation-stage";
@@ -114,6 +115,7 @@ export type ProjectSnapshot = {
       unresolved?: string;
     };
     sequence?: SequenceStatus;
+    ticketEvidenceMissing?: boolean;
     nextStageStart?: {
       stage: string;
       agent: string | null;
@@ -293,7 +295,9 @@ export function indexProject(
           warnings.push({ path: reviewPath, message: String(error) });
         }
       }
-      const activeStint = stints.find((stint) => stint.status === "running") ?? null;
+      const [activeStint = null, ...additionalActiveStints] = stints.filter(
+        (stint) => stint.status === "running",
+      );
       return {
         ...item,
         ...(loaded.workflows[item.workflow]?.stages.find((stage) => stage.id === item.stage)
@@ -344,6 +348,7 @@ export function indexProject(
         ...(milestone === undefined ? {} : { milestone }),
         stints: stints.map(summarizeStint),
         activeStint,
+        ...(additionalActiveStints.length ? { additionalActiveStints } : {}),
         reviewDecisions,
         memoryProposals: [],
         outputWarnings:

@@ -9,6 +9,8 @@ import {
   committedRiskyPaths,
   createCheckpoint,
   discardConflictMerge,
+  prepareTicketResolution,
+  ticketMergeIndex,
   readConflictMerge,
 } from "./index.js";
 
@@ -170,3 +172,30 @@ test("merge metadata contains no copy of the worktree", async () => {
   );
   expect(Object.keys(metadata).sort()).toEqual(["files", "headCommit", "mainCommit"]);
 });
+
+test.each(["quit", "staged", "parent"])(
+  "a changed ticket merge is left intact (%s)",
+  async (scenario) => {
+    const { root, before, main } = await fixture();
+    expect(() => git(root, "merge", "--no-commit", main)).toThrow();
+    const index = await ticketMergeIndex(root, ["file"]);
+    const resolution = await prepareTicketResolution(root, "work", before, main, ["file"], index);
+    await writeFile(join(root, "file"), "combined\n");
+    if (scenario === "quit") git(root, "merge", "--quit");
+    if (scenario === "parent") await writeFile(join(root, ".git", "MERGE_HEAD"), `${before}\n`);
+    if (scenario === "staged") {
+      await writeFile(join(root, "other"), "unrelated");
+      git(root, "add", "other");
+      await expect(
+        prepareTicketResolution(root, "work", before, main, ["file"], index),
+      ).rejects.toThrow(/staged files/);
+    }
+    const status = git(root, "status", "--porcelain");
+    await expect(
+      createCheckpoint(root, { ...stint, ticket: 1 }, undefined, resolution),
+    ).rejects.toThrow(/ticket merge/);
+    expect(git(root, "status", "--porcelain")).toBe(status);
+    expect(git(root, "rev-parse", "HEAD")).toBe(before);
+    expect(await readFile(join(root, "file"), "utf8")).toBe("combined\n");
+  },
+);

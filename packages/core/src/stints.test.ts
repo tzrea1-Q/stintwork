@@ -1143,3 +1143,107 @@ test("merge conflict causes are valid only for fix stints", () => {
     isStintLogEntry({ ...entry, stint: { ...entry.stint, cause: { ...cause, automaticFix: {} } } }),
   ).toBe(false);
 });
+
+test("only a finished ticket awaiting merge accepts one merge result on replay", () => {
+  const at = "2026-10-09T10:01:00Z";
+  const ended: StintLogEntry = {
+    type: "ended",
+    at,
+    status: "finished",
+    handoff: null,
+    checkpointCommit: "b".repeat(40),
+    awaitingMerge: true,
+  };
+  const verified: StintLogEntry = {
+    type: "ticket_merge",
+    at,
+    result: { state: "verified", before: "a".repeat(40), commit: "c".repeat(40) },
+  };
+  const blocked: StintLogEntry = {
+    type: "ticket_merge",
+    at,
+    result: { state: "blocked", error: "conflict", paths: ["shared.txt"] },
+  };
+  const merging: StintLogEntry = {
+    type: "ticket_merge_started",
+    at,
+    before: "a".repeat(40),
+    tip: "b".repeat(40),
+  };
+  expect(isStintLogEntry(merging)).toBe(true);
+  expect(isStintLogEntry({ ...merging, before: "HEAD" })).toBe(false);
+  expect(foldStintLog([started, ended, merging])?.ticketMerge).toEqual({
+    state: "pending",
+    before: merging.before,
+  });
+  expect(foldStintLog([started, ended, { ...merging, tip: "c".repeat(40) }])?.ticketMerge).toEqual({
+    state: "pending",
+  });
+  expect(foldStintLog([started, ended, merging, verified, merging])?.ticketMerge).toEqual(
+    verified.result,
+  );
+  expect(isStintLogEntry(ended)).toBe(true);
+  expect(isStintLogEntry({ ...ended, checkpointCommit: undefined })).toBe(false);
+  expect(isStintLogEntry(verified)).toBe(true);
+  expect(
+    isStintLogEntry({ ...verified, result: { ...verified.result, retained: "ignored" } }),
+  ).toBe(true);
+  expect(isStintLogEntry({ ...verified, result: { ...verified.result, retained: "other" } })).toBe(
+    false,
+  );
+  expect(isStintLogEntry({ ...verified, result: { ...verified.result, commit: "HEAD" } })).toBe(
+    false,
+  );
+  expect(foldStintLog([started, verified, ended])?.ticketMerge).toEqual({ state: "pending" });
+  expect(foldStintLog([started, ended, blocked, verified])?.ticketMerge).toEqual(blocked.result);
+  const conflict = {
+    target: `stintwork/${started.stint.workItem}`,
+    tip: "b".repeat(40),
+    problem: "unfinished" as const,
+  };
+  const paused = {
+    ...blocked,
+    result: {
+      state: "blocked",
+      before: "a".repeat(40),
+      paths: ["shared.txt"],
+      error: "conflict",
+      conflict,
+    },
+  } satisfies StintLogEntry;
+  expect(isStintLogEntry(paused)).toBe(true);
+  const attempt = (state: "running" | "failed", id: string) => ({
+    ...paused,
+    result: { ...paused.result, conflict: { ...conflict, resolution: { state, id } } },
+  });
+  const resolving = attempt("running", "resolution");
+  const failed = attempt("failed", "resolution");
+  const retry = attempt("running", "retry");
+  expect(isStintLogEntry(resolving)).toBe(true);
+  expect(isStintLogEntry(attempt("running", ""))).toBe(false);
+  const history = [started, ended, paused, resolving, failed];
+  expect(foldStintLog([...history, paused, resolving])?.ticketMerge).toEqual(failed.result);
+  expect(foldStintLog([...history, retry, failed])?.ticketMerge).toEqual(retry.result);
+  expect(
+    isStintLogEntry({
+      ...paused,
+      result: { ...paused.result, conflict: { ...conflict, tip: "HEAD" } },
+    }),
+  ).toBe(false);
+  expect(
+    foldStintLog([
+      started,
+      ended,
+      paused,
+      {
+        ...verified,
+        result: { state: "verified", before: "d".repeat(40), commit: "c".repeat(40) },
+      },
+    ])?.ticketMerge,
+  ).toEqual(paused.result);
+  expect(foldStintLog([started, ended, paused, verified, paused])?.ticketMerge).toEqual(
+    verified.result,
+  );
+  const stint = foldStintLog([started, ended, verified, blocked]);
+  expect(stint && summarizeStint(stint).ticketMerge).toEqual(verified.result);
+});

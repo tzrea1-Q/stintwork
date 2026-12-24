@@ -8,6 +8,7 @@
 // Adapted from pingdotgg/t3code apps/web/src/components/chat/MessagesTimeline.tsx @ f98130d9b5518d36d789b0c718ba7e96a55c4397
 
 import {
+  activeStints,
   type MergeRecord,
   pendingStintPermissions,
   pendingStintQuestions,
@@ -35,6 +36,8 @@ import { fullTime } from "../time";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { CodeBlock } from "../ui/CodeBlock";
+import { RetainedTicket, TicketProgress } from "./TicketProgress";
+import { RecordedTicketScope } from "./requests/TicketScopeChoice";
 import { InspectionPanel } from "./InspectionPanel";
 import { nextStartPreventsManualStart } from "./next-start";
 import { AnimatedDisclosure } from "./timeline/AnimatedDisclosure";
@@ -70,6 +73,7 @@ export function segmentLabel(stint: StintSummary, state: DrawerState) {
     stage ? stageName(state.workflow, stage, state.t) : stint.stage,
     agentName(stint.agent, state.agents),
     stint.ticket === null ? null : state.t.stints.briefTicket(stint.ticket, !!state.item.github),
+    stint.ticket === null ? null : state.t.conversation.closeStage.stintLabel(stint.id),
     stint.cause?.automaticFix
       ? state.t.conversation.nextStart.findingCount(stint.findingIds?.length ?? 0)
       : null,
@@ -88,7 +92,7 @@ function Segment({
   review?: ReturnType<typeof reviewRounds>;
 }) {
   const { language } = useLanguage();
-  const active = state.item.activeStint?.id === stint.id ? state.item.activeStint : null;
+  const active = activeStints(state.item).find((entry) => entry.id === stint.id) ?? null;
   const [replay, setReplay] = useState<Stint | null>(null);
   const [error, setError] = useErrorText({
     read: state.t.stints.readHistoryFailed,
@@ -137,21 +141,23 @@ function Segment({
   const failed = stint.status === "preparation-failed";
   const reason =
     cause &&
-    (cause.create
-      ? state.t.conversation.nextStart.createCause
-      : cause.automaticFix
-        ? state.t.conversation.nextStart.automaticFixCause
-        : cause.reReview
-          ? state.t.conversation.nextStart.reReviewCause
-          : cause.reviewNote
-            ? state.t.conversation.nextStart.sendBackCause
-            : cause.resume && stint.ticket !== null
-              ? state.t.conversation.nextStart.resumeCause(stint.ticket)
-              : cause.ticket === undefined
-                ? state.t.conversation.nextStart.cause(
-                    causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
-                  )
-                : state.t.conversation.nextStart.ticketCause(cause.ticket));
+    (cause.ticketResolution
+      ? t.conversation.sequence.resolving
+      : cause.create
+        ? state.t.conversation.nextStart.createCause
+        : cause.automaticFix
+          ? state.t.conversation.nextStart.automaticFixCause
+          : cause.reReview
+            ? state.t.conversation.nextStart.reReviewCause
+            : cause.reviewNote
+              ? state.t.conversation.nextStart.sendBackCause
+              : cause.resume && stint.ticket !== null
+                ? state.t.conversation.nextStart.resumeCause(stint.ticket)
+                : cause.ticket === undefined
+                  ? state.t.conversation.nextStart.cause(
+                      causeStage ? stageName(state.workflow, causeStage, state.t) : cause.stage,
+                    )
+                  : state.t.conversation.nextStart.ticketCause(cause.ticket));
   const fallback =
     cause?.modelFallback &&
     cause.model &&
@@ -297,6 +303,7 @@ function Segment({
       {!failed && (!active || handoff || stint.handoff || stint.error) && (
         <HandoffCard stint={recorded ?? stint} compact raw={handoff} />
       )}
+      <RetainedTicket stint={stint} t={t} />
       {findings.length > 0 && (!review || !stint.findings || stint.kind === "fix") && (
         <AnimatedDisclosure label={state.t.review.findings.rawReply}>
           <CodeBlock>{findings.join("")}</CodeBlock>
@@ -432,6 +439,17 @@ function StageVisit({
   const name = stage ? stageName(workflow, stage, t) : visit.stage;
   const merged = current && state.item.merged;
   const review = stage?.gate === "evidence" ? reviewRounds(stints, current) : null;
+  const [showAll, setShowAll] = useState(false);
+  const selected = state.item.activeStint;
+  const filter =
+    current &&
+    stage?.column === "implement" &&
+    selected?.ticket != null &&
+    !!state.item.additionalActiveStints?.length;
+  const visible =
+    filter && !showAll
+      ? stints.filter((stint) => stint.ticket === selected.ticket || stint.ticket === null)
+      : stints;
   const history = (
     <>
       {reopened && (
@@ -457,7 +475,21 @@ function StageVisit({
         ))
       ) : stints.length ? (
         <ol>
-          {stints.map((stint) => (
+          {filter && selected.ticket !== null && (
+            <li>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-pressed={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                {showAll
+                  ? t.stints.briefTicket(selected.ticket, !!state.item.github)
+                  : t.conversation.allTicketHistory}
+              </Button>
+            </li>
+          )}
+          {visible.map((stint) => (
             <Segment key={stint.id} stint={stint} state={state} />
           ))}
         </ol>
@@ -484,6 +516,10 @@ function StageVisit({
           ) : (
             stage && <p>{t.conversation.stageOutput[stage.column]}</p>
           )}
+          {current &&
+            stage?.column === "implement" &&
+            state.item.sequence?.state !== "paused" &&
+            state.item.sequence?.state !== "waiting" && <RecordedTicketScope state={state} />}
         </div>
         {history}
       </>
@@ -612,7 +648,10 @@ export function Conversation({
   inspectionButton: RefObject<HTMLButtonElement>;
 }) {
   const { item, t } = state;
-  const segments = conversationSegments(item.stints, item.activeStint);
+  const segments = conversationSegments(
+    [...item.stints, ...(item.additionalActiveStints ?? [])],
+    item.activeStint,
+  );
   const visits = stageVisits(item, state.workflow, segments);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -782,7 +821,8 @@ export function Conversation({
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <TicketProgress state={state} />
         <section
           ref={viewport}
           onScroll={onScroll}

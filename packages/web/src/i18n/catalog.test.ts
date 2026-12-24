@@ -1,7 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "vitest";
+import { coreText, coreTextFields } from "@stintwork/core";
+import { renderCoreText } from "./language";
 import { en } from "./en";
 import { joinChinese, zhCN } from "./zh-CN";
+
+test("parallel ticket warnings translate the instructions and preserve the diagnostic", () => {
+  const detail = "Error: /projects/工程/ticket-01";
+  for (const [message, expected] of [
+    [
+      coreText({ code: "server.ticketRecoveryBlocked", params: { slug: "first", detail } }),
+      "请先检查记录的工作树和日志",
+    ],
+    [coreText({ code: "server.ticketMergeFailed", params: { detail } }), "无法验证工单合并结果"],
+    [coreText({ code: "server.ticketStartFailed", params: { detail } }), "无法启动符合条件的工单"],
+  ] as const) {
+    const warning = coreTextFields("message", message);
+    expect(renderCoreText(warning.messageMessage, warning.message, en)).toBe(message.text);
+    const translated = renderCoreText(warning.messageMessage, warning.message, zhCN);
+    expect(translated).toContain(expected);
+    expect(translated).toContain(detail);
+  }
+});
 
 const unchanged = new Set([
   "Stintwork",
@@ -104,6 +124,12 @@ const samples: Record<string, unknown[][]> = {
     [2, 3],
   ],
   "conversation.memoryPending": [[1], [2]],
+  "conversation.sequence.retryTicket": [["01"]],
+  "conversation.sequence.pausedCount": [[2]],
+  "coreText.brief.retryUnsafe": [[{ path: "/ticket" }]],
+  "conversation.sequence.awaitingMerge": [["01"]],
+  "conversation.sequence.mergeConflict": [["02"]],
+  "conversation.sequence.mergeBlocked": [["02"]],
   "conversation.sequence.waiting": [["01"]],
   "conversation.sequence.continueAll": [[3]],
   "conversation.sequence.continueRound": [["01, 03"]],
@@ -330,6 +356,9 @@ const samples: Record<string, unknown[][]> = {
   "coreText.server.diffFailed": [[{ detail: "git 原文" }]],
   "coreText.server.reviewDiffFailed": [[{ detail: "git 原文" }]],
   "coreText.server.checkpointCompareFailed": [[{ detail: "git 原文" }]],
+  "coreText.server.ticketRecoveryBlocked": [[{ slug: "example", detail: "Error: 原文" }]],
+  "coreText.server.ticketMergeFailed": [[{ detail: "Error: 原文" }]],
+  "coreText.server.ticketStartFailed": [[{ detail: "Error: 原文" }]],
   "coreText.server.recoveryFailed": [[{ detail: "Error: 原文" }]],
 };
 

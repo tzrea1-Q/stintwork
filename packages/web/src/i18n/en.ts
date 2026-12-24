@@ -902,8 +902,84 @@ export const en = {
     settingsCarried: "Applies from the next stint",
     settingsApplied: "Applied",
     sequence: {
+      paused: "Paused",
+      unresolvedEnd: "The stint ended without a resolved ticket.",
+      retryTicket: (number: string) => `Retry ticket ${number}`,
+      pausedCount: (count: number) => `Paused ${count}`,
+      progress: "Ticket progress",
+      active: "Active",
+      verified: "Verified",
+      keptWorktree: "Ticket worktree and branch kept",
+      keptBranch: "Ticket branch kept",
+      retention: {
+        ownership: "Stintwork could not confirm ownership of this worktree and branch.",
+        merge: "The verified merge could not be confirmed again before cleanup.",
+        moved: "The ticket branch has moved since the checkpoint.",
+        dirty: "The worktree has changes or files Git cannot reliably check.",
+        untracked: "The worktree contains untracked files.",
+        ignored: "The worktree contains ignored files.",
+        operation: "The worktree is locked or a Git operation is in progress.",
+        remove: "Git could not safely remove the worktree.",
+        branch: "The worktree was removed. Git could not safely delete the branch.",
+      },
+      pendingMerge: "Awaiting merge",
+      mergeStopped: "Merge blocked",
+      resolving: "Resolving merge",
+      resolution: {
+        waiting: "Waiting for a free place to resolve this merge.",
+        running: "An agent is resolving this merge in the work item worktree.",
+        failed: "The agent could not complete the merge. Its work has been kept.",
+        abandoned: "The resolution stint stopped. Its work has been kept.",
+        unverified: "The agent finished, but the merge could not be verified.",
+      },
+      retryResolution: "Retry with agent",
+      retryResolutionFailed: "Cannot retry this merge. Check the current attempt and merge state.",
+      mergeDetails: "Merge details",
+      manualLanding: "Merge the ticket commit into the work item branch, then verify the result.",
+      manualMerge:
+        "Resolve and commit the merge in the work item worktree. New starts and merges pause until verification passes. Stintwork checks automatically, or you can check now.",
+      verifyMerge: "Verify merge now",
+      verifyFailed: "Could not check this merge. Refresh the project and try again.",
+      stillPaused: "Checked. The merge is still blocked.",
+      mergeProblems: {
+        confirmation:
+          "The agent stopped after the merge landed. Inspect the result and verify it to continue.",
+        unfinished: "The merge is still open. Stage the resolved files and finish the merge.",
+        missingWorkItem:
+          "The original work item commit is missing from the work item branch. Merge that commit back in.",
+        missingTicket:
+          "The original ticket commit is missing from the work item branch. Merge that commit back in.",
+        dirty:
+          "The work item worktree has uncommitted changes. Save them and leave the worktree clean.",
+        unresolved: "Mark the ticket resolved in the work item worktree and commit the change.",
+        unavailable: "Cannot verify the work item branch. Check the worktree and its Git history.",
+      },
+      planWait: "Waiting for plan",
+      replyWait: "Waiting for reply",
+      permissionWait: "Waiting for permission",
+      outsideRound: "Outside round",
+      mergeTitle: "Verifying ticket merge",
+      awaitingMerge: (ticket: string) => `Ticket ${ticket} finished and is awaiting merge.`,
+      mergeBlocked: (ticket: string) =>
+        `The merge for ticket ${ticket} could not be verified. Dependent tickets are waiting.`,
+      mergeConflict: (ticket: string) =>
+        `Merge conflict on ticket ${ticket}. Both branches have been kept.`,
+      ticketPaused: "Ticket paused",
+      unverified: "Merge not verified",
       pausedTitle: "Ticket sequence paused",
-      continueAll: (count: number) => `Continue ${count} tickets in order`,
+      eligible: "Eligible now",
+      chooseTicket: "Choose an eligible ticket",
+      changed: "Eligibility changed. Review the eligible tickets and choose again.",
+      authorized: "Authorized",
+      all: "All tickets",
+      remaining: "Unresolved tickets",
+      none: "None",
+      missing: "Missing blockers",
+      authorizeNext: "Choose a new scope to continue.",
+      continueAll: (count: number, github = false) =>
+        github && count > 1
+          ? `Continue ${count} tickets in order`
+          : `Continue all tickets (${count})`,
       continueRound: (numbers: string) => `Continue round · tickets ${numbers}`,
       continueTicket: (number: string) => `Continue ticket ${number}`,
       roundDone: (round: number) => `Round ${round} done`,
@@ -955,8 +1031,10 @@ export const en = {
       approve: (stage: string, agent: string) => `Approve and start ${stage} · ${agent}`,
       approveTicket: (ticket: number, agent: string) =>
         `Approve and start ticket ${String(ticket).padStart(2, "0")} · ${agent}`,
-      approveAll: (count: number, agent: string) =>
-        `Approve and implement ${count} tickets in order · ${agent}`,
+      approveAll: (count: number, agent: string, github = false) =>
+        github && count > 1
+          ? `Approve and implement ${count} tickets in order · ${agent}`
+          : `Approve and implement all tickets (${count}) · ${agent}`,
       approveRound: (numbers: string, agent: string) =>
         `Approve round · tickets ${numbers} · ${agent}`,
       scopeLabel: "Ticket scope",
@@ -964,6 +1042,10 @@ export const en = {
       scopeRound: (numbers: string) => `This round (${numbers})`,
       scopeTicket: (number: string) => `One ticket (${number})`,
       executionOrder: "Execution order",
+      included: "Included tickets",
+      parallelAll:
+        "Up to five tickets run at once. Others start as their blockers merge and places open.",
+      parallelRound: "Up to five tickets run at once. Only tickets eligible now are included.",
       startingFix: (count: number, agent: string) =>
         `Starting a fix of ${count} ${count === 1 ? "finding" : "findings"} · ${agent}…`,
       failedFix: (count: number, agent: string) =>
@@ -1167,6 +1249,7 @@ export const en = {
     rejectedMemory: "Rejected memory proposal",
     approved: "Approved",
     moreOptions: "More options",
+    allTicketHistory: "Show all ticket history",
     requestCount: (position: number, total: number) => `Request ${position} of ${total}`,
     memoryPending: (count: number) => `${count} memory proposal${count === 1 ? "" : "s"} to decide`,
     decideMemoryHere: "Decide them in the requests above",

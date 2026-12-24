@@ -9,6 +9,7 @@ import {
   latestReviewStint,
   type ReviewDecision,
   remainingReview,
+  sequenceStatus,
   unifiedLineDiff,
 } from "@stintwork/core";
 import type { WorkItemDiff } from "@stintwork/git";
@@ -45,9 +46,9 @@ import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
 import { MessageExcerpt } from "./MessageExcerpt";
 import { ReviewRound } from "./ReviewRound";
+import { sequenceMessage } from "./sequence-message";
 import { StageOutput } from "./StageOutput";
-import { TicketScopeChoice } from "./TicketScopeChoice";
-import { ticketOrder } from "./ticket-order";
+import { TicketScopeChoice, useTicketScope } from "./TicketScopeChoice";
 
 type Proposal = {
   path: string;
@@ -257,7 +258,10 @@ export function CloseStageCard({
     if (state.item) setRefreshedItem(undefined);
   }, [state.item]);
   const item = refreshedItem ?? state.item;
-  const multipleStints =
+  const ticketResults =
+    !item.github && item.stints?.some((stint) => stint.stage === item.stage && !!stint.ticketMerge);
+  const attributeStints =
+    ticketResults ||
     (item.stints?.filter(
       (stint) => stint.stage === item.stage && stint.status !== "preparation-failed",
     ).length ?? 0) > 1;
@@ -288,23 +292,28 @@ export function CloseStageCard({
   const [preview, setPreview] = useState<Preview | null>(null);
   const nextName = next ? stageName(workflow, next, t) : "";
   const nextChoice = preview?.next ?? item.nextStageStart;
-  const [scope, setScope] = useState<"all" | "round" | "ticket">("all");
-  const tickets = item.tickets ?? [];
-  const { order, round } = ticketOrder(tickets);
-  const number = (n: number) => String(n).padStart(2, "0");
-  const numbers = round.map((ticket) => number(ticket.number)).join(", ");
+  const choice = useTicketScope(nextChoice?.ticket !== undefined ? (item.tickets ?? []) : []);
+  const { scope, order, numbers, ticket } = choice;
+  const unreadable = nextChoice?.reason === "tracker-unavailable" && !item.github;
+  const paused =
+    !item.github &&
+    nextChoice?.reason &&
+    ["unknown-blocker", "cycle", "blocked", "tracker-unavailable"].includes(nextChoice.reason)
+      ? sequenceStatus(unreadable ? null : item.tickets, [])
+      : undefined;
   const nextAgent = nextChoice?.willStart && nextChoice.agent ? nextChoice.agent : null;
   const defaultTitle = nextAgent
     ? nextChoice?.ticket === undefined
       ? t.conversation.nextStart.approve(nextName, agentName(nextAgent, state.agents))
       : scope === "all"
-        ? t.conversation.nextStart.approveAll(order.length, agentName(nextAgent, state.agents))
+        ? t.conversation.nextStart.approveAll(
+            order.length,
+            agentName(nextAgent, state.agents),
+            !!item.github,
+          )
         : scope === "round"
           ? t.conversation.nextStart.approveRound(numbers, agentName(nextAgent, state.agents))
-          : t.conversation.nextStart.approveTicket(
-              nextChoice.ticket,
-              agentName(nextAgent, state.agents),
-            )
+          : t.conversation.nextStart.approveTicket(ticket, agentName(nextAgent, state.agents))
     : labels.title(nextName);
   const [decisions, setDecisions] = useState<Record<string, "accept" | "reject">>({});
   const [confirmed, setConfirmed] = useState(false);
@@ -328,6 +337,7 @@ export function CloseStageCard({
     checksFailed: t.review.checks.updateError,
     decisionFailed: t.review.diff.updateError,
     changed: labels.changed,
+    eligibilityChanged: t.conversation.sequence.changed,
     noCheckpoint: labels.noCheckpoint,
     failedClose: labels.failedClose,
     memoryFailed: labels.memoryFailed,
@@ -373,6 +383,7 @@ export function CloseStageCard({
       stint.stage,
       stint.status,
       stint.checkpointCommit,
+      stint.ticketMerge?.state,
       stint.handoff?.unresolved,
       stint.handoffAnswer,
       stint.findings?.commit,
@@ -437,13 +448,13 @@ export function CloseStageCard({
           setConfirmed(
             (previous) =>
               previous ||
-              (!(multipleStints || (data.unresolvedItems?.length ?? 0) > 1) &&
+              (!(attributeStints || (data.unresolvedItems?.length ?? 0) > 1) &&
                 !!data.progress?.unresolvedConfirmed),
           );
       }
       return data;
     },
-    [url, labels.loadFailed, multipleStints],
+    [url, labels.loadFailed, attributeStints],
   );
   useEffect(() => {
     if (!visible || busy || complete || lastRefreshKey.current === refreshKey) return;
@@ -607,12 +618,7 @@ export function CloseStageCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decisions,
-          ...(nextChoice?.ticket === undefined
-            ? {}
-            : {
-                scope:
-                  scope === "ticket" ? { kind: scope, ticket: nextChoice.ticket } : { kind: scope },
-              }),
+          ...(nextChoice?.ticket === undefined ? {} : { scope: choice.request }),
           previewHashes: Object.fromEntries(
             (current.groups ?? current.proposals).map(({ path, hash }) => [path, hash]),
           ),
@@ -628,7 +634,7 @@ export function CloseStageCard({
           ...(failedChecksReason ? { failedChecksReason } : {}),
           ...(confirmation &&
           current.unresolvedItems?.length &&
-          (multipleStints || current.unresolvedItems.length > 1)
+          (attributeStints || current.unresolvedItems.length > 1)
             ? { confirmedUnresolvedItems: current.unresolvedItems }
             : {}),
           ...(confirmation && current.unresolved
@@ -673,6 +679,10 @@ export function CloseStageCard({
         return;
       }
       await load().catch(() => {});
+      if (result.code === "invalid-scope" || result.code === "tracker-unavailable") {
+        setError({ key: "eligibilityChanged" });
+        return;
+      }
       if (result.code === "proposals-changed" && Array.isArray(result.proposals)) {
         const proposals = result.proposals as Proposal[];
         setDetailsOpen(true);
@@ -880,7 +890,7 @@ export function CloseStageCard({
   const unresolvedItems = preview?.unresolvedItems ?? [];
   const multiUnresolved =
     unresolvedItems.length > 1 ||
-    (unresolvedItems.length > 0 && (multipleStints || !preview?.unresolved));
+    (unresolvedItems.length > 0 && (attributeStints || !preview?.unresolved));
   const showConfirmationReason =
     (!!preview?.unresolved || unresolvedItems.length > 0) && !confirmed;
   const files: Group[] =
@@ -888,9 +898,16 @@ export function CloseStageCard({
     (preview?.proposals ?? []).map((proposal) => ({ ...proposal, proposals: [proposal] }));
   const stintLabel = (stintId: string) => {
     const stint = item.stints?.find((entry) => entry.id === stintId);
-    return stint?.ticket != null
-      ? labels.ticketLabel(String(stint.ticket).padStart(2, "0"))
-      : labels.stintLabel(stintId);
+    if (stint?.ticket == null) return labels.stintLabel(stintId);
+    const ticket = labels.ticketLabel(String(stint.ticket).padStart(2, "0"));
+    if (!ticketResults) return ticket;
+    return [
+      ticket,
+      stint.cause?.ticketResolution && t.conversation.sequence.resolving,
+      labels.stintLabel(stintId),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   };
   const hasDetails =
     recovery ||
@@ -968,6 +985,7 @@ export function CloseStageCard({
       </Button>
     );
   }
+  const scopedTickets = stage?.gate === "tickets" && nextChoice?.ticket !== undefined;
   const banner = (
     <ComposerBanner.Root
       variant={failed || recovery || (!!error && !preview) ? "error" : "warning"}
@@ -976,12 +994,13 @@ export function CloseStageCard({
       density="spacious"
       role="region"
       data-gate-card
+      data-ticket-scope={scopedTickets || undefined}
       aria-label={title}
     >
       <ComposerBanner.Row
         layout="approval"
         className={
-          stage?.gate === "tickets" || stage?.gate === "spec"
+          (stage?.gate === "tickets" && !scopedTickets) || stage?.gate === "spec"
             ? // The output below scrolls with the dock; the decision stays in reach.
               "sticky top-0 z-10 -mx-3 -mt-3 w-auto rounded-t-2xl bg-card bg-linear-to-b from-(--chat-composer-attached-tint) to-(--chat-composer-attached-tint) px-3 pt-3 pb-2"
             : undefined
@@ -1020,14 +1039,12 @@ export function CloseStageCard({
             )}
           </span>
           {nextChoice?.ticket !== undefined && (
-            <TicketScopeChoice
-              order={order}
-              round={round}
-              ticket={nextChoice.ticket}
-              scope={scope}
-              setScope={setScope}
-              t={t}
-            />
+            <TicketScopeChoice choice={choice} local={!item.github} t={t} />
+          )}
+          {paused?.state === "paused" && (
+            <span role="alert">
+              {t.conversation.sequence.withFix(sequenceMessage(paused, t.conversation.sequence))}
+            </span>
           )}
           {active && active.stage === item.stage && active.waiting && (
             <MessageExcerpt stint={active} label={t.conversation.viewFullMessage} />
@@ -1188,8 +1205,11 @@ export function CloseStageCard({
             <Button
               size="sm"
               variant="primary"
+              className="h-auto min-h-7 whitespace-normal"
               disabled={
                 busy ||
+                unreadable ||
+                (nextChoice?.ticket !== undefined && (!order.length || choice.stale)) ||
                 !preview ||
                 state.githubReadOnly ||
                 (recovery
@@ -1228,7 +1248,15 @@ export function CloseStageCard({
           )}
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
-      <StageOutput state={state} />
+      {/* The scope and message can fill the dock. Scroll the list independently so
+          a sticky decision row cannot cover the tickets on narrow screens. */}
+      {scopedTickets ? (
+        <div className="max-h-36 overflow-y-auto sm:max-h-56">
+          <StageOutput state={state} />
+        </div>
+      ) : (
+        <StageOutput state={state} />
+      )}
       <Dialog
         open={exceptionFor === refreshKey && canApproveFailed}
         onOpenChange={(open) => {
@@ -1564,7 +1592,7 @@ export function CloseStageCard({
                             }
                           >
                             {(group.proposals.length > 1 ||
-                              (multipleStints && group.proposals[0]?.stintId)) &&
+                              (attributeStints && group.proposals[0]?.stintId)) &&
                               group.proposals.map((entry) => (
                                 <ProposalFile
                                   key={entry.stintId}
@@ -1620,7 +1648,7 @@ export function CloseStageCard({
               {multiUnresolved ? (
                 unresolvedItems.map((entry) => (
                   <div key={entry.stintId} className="space-y-2">
-                    <span className="text-xs font-medium text-muted-foreground">
+                    <span className="wrap-anywhere text-xs font-medium text-muted-foreground">
                       {stintLabel(entry.stintId)}
                     </span>
                     <Markdown className="text-foreground">{entry.unresolved}</Markdown>

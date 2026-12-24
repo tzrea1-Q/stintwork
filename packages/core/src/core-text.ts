@@ -88,6 +88,10 @@ export const coreTextEnglish = {
   "workItem.shipped": "This work item is shipped.",
   "gate.noApproval": "This stage has no approval gate.",
   "gate.running": "A stint is running on this work item. Finish or stop it before approving.",
+  "gate.ticketStints": "Implement is waiting for all ticket stints to finish and merge.",
+  "gate.ticketMergePending": "Finish and verify the ticket merge before reopening a stage.",
+  "gate.ticketEvidence":
+    "Verify each ticket’s checkpoint and merge in the work item branch before approving.",
   "gate.ticketResolution": "Tickets resolved",
   "gate.ticketsUnresolved": "Every ticket must be resolved before approving.",
   "gate.stintUnfinished": "The stage stint must finish before approving.",
@@ -161,6 +165,14 @@ export const coreTextEnglish = {
   "brief.reviewScope": "Review against this ticket's scope and acceptance criteria",
   "brief.decision": template({ title: "string" }, ({ title }) => `Decision record: ${title}`),
   "brief.noSkill": "This stage has no stint skill.",
+  "brief.retryChanged": "This attempt is no longer paused. Check the latest ticket progress.",
+  "brief.retryUnsafe": template(
+    { path: "string" },
+    ({ path }) =>
+      `Cannot verify the previous checkpoint. Check the branch and uncommitted changes in ${path}.`,
+  ),
+  "brief.ticketNotReady": "This ticket must be ready-for-agent to start.",
+  "brief.trackerUnavailable": "Cannot read tickets. Repair the ticket files and try again.",
   "brief.ticketResolved": "This ticket is resolved.",
   "brief.ticketCancelled": "This ticket is cancelled.",
   "brief.ticketUnknown": "This ticket has an unknown state.",
@@ -227,6 +239,19 @@ export const coreTextEnglish = {
   "server.recoveryFailed": template(
     { detail: "string" },
     ({ detail }) => `Stint recovery failed: ${detail}`,
+  ),
+  "server.ticketRecoveryBlocked": template(
+    { slug: "string", detail: "string" },
+    ({ slug, detail }) =>
+      `Ticket recovery blocked for ${slug}: ${detail}. Check the recorded worktrees and logs before restarting Stintwork.`,
+  ),
+  "server.ticketMergeFailed": template(
+    { detail: "string" },
+    ({ detail }) => `Cannot verify ticket merge: ${detail}`,
+  ),
+  "server.ticketStartFailed": template(
+    { detail: "string" },
+    ({ detail }) => `Cannot start eligible tickets: ${detail}`,
   ),
   "server.jsonAgent": "A JSON agent choice is required.",
   "server.jsonFinding": "A JSON finding action is required.",
@@ -465,6 +490,11 @@ export const coreTextEnglish = {
   "agent.permissionForwardingEnded": "The stint ended before the permission was forwarded.",
   "agent.stintCancelled": "Stint cancelled.",
   "git.invalidCommit": "Invalid commit.",
+  "git.ticketMergeClosed": "The ticket merge is no longer open.",
+  "git.ticketMergeChanged": "The ticket merge parents, branch or staged files changed.",
+  "git.ticketMergeExcluded":
+    "The ticket merge contains excluded files. Check the checkpoint warnings.",
+  "git.ticketMergeParents": "The checkpoint does not have both original merge parents.",
   "git.mergePending": "Another Git operation is in progress.",
   "git.mergeDirty": "Commit or remove worktree changes before starting the merge.",
   "git.mergeUnresolved": template(
