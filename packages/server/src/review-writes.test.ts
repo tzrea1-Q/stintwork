@@ -15,6 +15,30 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+test("concurrent decisions preserve both records", async () => {
+  const root = mkdtempSync(join(tmpdir(), "stintwork-review-writes-"));
+  roots.push(root);
+  git(root, "init", "--quiet", "--initial-branch=stintwork/first");
+  git(root, "config", "user.name", "Developer");
+  git(root, "config", "user.email", "developer@example.invalid");
+  git(root, "commit", "--allow-empty", "--quiet", "-m", "Fixture");
+  const decision = (id: string): ReviewDecision => ({
+    id,
+    kind: "finding",
+    status: "resolved",
+    reason: "",
+    by: "Developer",
+    at: "2026-10-10T10:00:00Z",
+  });
+  await Promise.all([
+    saveWorkItemReview(root, "first", decision("one")),
+    saveWorkItemReview(root, "first", decision("two")),
+  ]);
+  expect(
+    parseReviewDecisions(readFileSync(join(root, ".scratch/first/review.yaml"), "utf8")),
+  ).toEqual(expect.arrayContaining([decision("one"), decision("two")]));
+});
+
 test.each<[ReviewDecision["kind"], ReviewDecision["status"], string]>([
   ["finding", "open", "Record finding review-1 as open for first"],
   ["finding", "resolved", "Record finding review-1 as resolved for first"],

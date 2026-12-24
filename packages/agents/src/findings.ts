@@ -27,6 +27,58 @@ export const findingsRequest: AfterTurnRequest = {
   parseError: "stint.findingsRepairFailed",
 };
 
+export function reReviewFindingsFormat(ids: string[]): string {
+  return `For each of these finding IDs, report exactly one earlier finding: ${ids.join(", ")}
+
+## Earlier finding
+Finding: <id>
+Status: fixed or not fixed
+Note: <one line>
+
+After those blocks, report new findings.\n\n${findingsFormat}`;
+}
+
+export function reReviewFindingsRequest(ids: string[]): AfterTurnRequest {
+  const format = reReviewFindingsFormat(ids);
+  return {
+    ...findingsRequest,
+    resultField: "reReviewFindings",
+    prompt: `The Review stint's work turn has ended. Report the review findings, not the handoff. Do not continue implementation.\n\n${format}`,
+    parse: (text) => {
+      const normalized = text.replace(/\r\n?/g, "\n");
+      if (ids.length === 0) {
+        const findings = parseFindings(normalized);
+        return findings === null ? null : { findings, earlier: [] };
+      }
+      const parts = normalized.split(/^## Earlier finding[ \t]*$/m);
+      if (parts.length !== ids.length + 1) return null;
+      const earlier: { id: string; status: "fixed" | "not-fixed"; note: string }[] = [];
+      let remainder = "";
+      for (let i = 1; i < parts.length; i++) {
+        const match =
+          /^\s*Finding:[ \t]+([^\n]+)\nStatus:[ \t]+(fixed|not fixed)\nNote:[ \t]+([^\n]+)(?:\n|$)/i.exec(
+            parts[i],
+          );
+        if (!match) return null;
+        const id = match[1].trim();
+        const note = match[3].trim();
+        if (!ids.includes(id) || earlier.some((entry) => entry.id === id) || !note) return null;
+        earlier.push({
+          id,
+          status: match[2].toLowerCase() === "fixed" ? "fixed" : "not-fixed",
+          note,
+        });
+        const rest = parts[i].slice(match[0].length);
+        if (i < parts.length - 1 && rest.trim()) return null;
+        if (i === parts.length - 1) remainder = rest;
+      }
+      const findings = parseFindings(remainder);
+      return findings === null ? null : { findings, earlier };
+    },
+    repair: () => `The findings report could not be read. Please correct it.\n\n${format}`,
+  };
+}
+
 export function explainFindings(text: string): string {
   const blocks = text
     .replace(/\r\n?/g, "\n")

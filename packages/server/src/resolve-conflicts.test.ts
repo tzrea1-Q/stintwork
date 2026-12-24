@@ -278,7 +278,7 @@ test("resolve conflicts starts a merge fix stint", async () => {
   const approved = (await snapshot(project)).workItems[0];
   expect(approved.stage).toBe("ship");
   expect(approved.reviewDecisions).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: findingId, status: "accepted" })]),
+    expect.arrayContaining([expect.objectContaining({ id: findingId, status: "follow-up" })]),
   );
   expect(Date.parse((approved.stages.review.approved as { at: string }).at)).toBeGreaterThan(
     Date.parse((approved.stages.review.reopened as { at: string }).at),
@@ -773,6 +773,56 @@ test("fake agent resolves one conflict per stint and the re-review can ship", as
   const { root, worktree, project } = await fixture([], handoff, (options) =>
     ++launches === 1 ? first(options) : launches === 2 ? second(options) : review(options),
   );
+  const reviewed = git(worktree.path, "rev-parse", "HEAD");
+  const priorFinding = {
+    id: "prior:1",
+    axis: "Spec",
+    severity: "major",
+    path: "code.txt",
+    line: 1,
+    title: "Old concern",
+    body: "Recorded.",
+  };
+  await write(
+    root,
+    ".stintwork/local/stints/prior.jsonl",
+    [
+      {
+        type: "started",
+        at: "2020-01-01T00:00:00Z",
+        stint: {
+          id: "prior",
+          workItem: "first",
+          stage: "review",
+          ticket: null,
+          agent: "codex",
+          worktree,
+          baseCommit: reviewed,
+          brief: {
+            skill: null,
+            pointers: [],
+            lastHandoff: null,
+            changedPaths: [],
+            prompt: "Review",
+          },
+        },
+      },
+      {
+        type: "ended",
+        at: "2020-01-01T00:01:00Z",
+        status: "finished",
+        checkpointCommit: reviewed,
+        findings: { commit: reviewed, findings: [priorFinding] },
+      },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join("\n") + "\n",
+  );
+  await write(
+    worktree.path,
+    ".scratch/first/review.yaml",
+    "decisions:\n  - id: 'prior:1'\n    kind: finding\n    status: accepted\n    reason: Accepted tradeoff\n    by: You\n    at: '2020-01-01T00:01:00Z'\n",
+  );
   await forceShip(worktree);
   await write(root, "code.txt", "main one\n");
   await write(root, "code2.txt", "main two\n");
@@ -804,6 +854,17 @@ test("fake agent resolves one conflict per stint and the re-review can ship", as
     .toBe(true);
   const item = (await snapshot(project)).workItems[0];
   const fix = item.stints.find((s) => s.kind === "fix" && s.status === "finished");
+  const reReview = item.stints.find((s) => s.cause?.reReview?.fixStintId === fix?.id);
+  const brief = (await (await project.app.request(`/api/stints/${reReview?.id}`)).json()).stint
+    .brief.prompt;
+  expect(brief).toContain("## Re-review");
+  expect(brief).toContain(`${reviewed}..${reReview?.findings?.commit}`);
+  expect(brief).toContain("context only");
+  expect(brief).toContain("Old concern: Accepted tradeoff");
+  expect(brief).toContain("Do not report these again");
+  expect(brief).toContain("how the merged code works together");
+  expect(brief).toContain("## Already decided");
+  expect(brief).toContain("## Earlier finding");
   expect(
     git(worktree.path, "show", "-s", "--format=%P", fix?.checkpointCommit ?? "HEAD").split(" ")[1],
   ).toBe(main);

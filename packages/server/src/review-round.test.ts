@@ -21,11 +21,57 @@ const base = {
   stints: [review],
 } as unknown as ProjectSnapshot["workItems"][number];
 
+test("three automatic fixes leave open findings at the limit", () => {
+  const history: Stint[] = [review];
+  for (let i = 1; i <= 3; i++) {
+    history.push({
+      ...review,
+      id: `f${i}`,
+      kind: "fix",
+      startedAt: `2026-01-01T00:00:0${i * 2 - 1}Z`,
+      cause: {
+        stage: "review",
+        commit: "head",
+        automaticFix: { reviewStintId: "r", reportCommit: "head", reportDigest: "a".repeat(64) },
+      },
+    } as Stint);
+    history.push({
+      ...review,
+      id: `r${i}`,
+      startedAt: `2026-01-01T00:00:0${i * 2}Z`,
+      cause: { stage: "review", commit: "head", reReview: { fixStintId: `f${i}` } },
+      findings: {
+        commit: "head",
+        findings: [
+          {
+            id: `new${i}`,
+            axis: "Spec",
+            severity: "major",
+            path: "a",
+            line: 1,
+            title: "Issue",
+            body: "Problem",
+          },
+        ],
+      },
+    } as Stint);
+  }
+  expect(reviewRound({ ...base, stints: history.reverse() }, builtInWorkflows)).toMatchObject({
+    phase: "waiting",
+    reason: "fix-limit",
+    findings: 1,
+    followUps: 0,
+    automaticFixes: 3,
+  });
+});
+
 test("Review round derives waiting, errors, fixes and running reviews from the current visit", () => {
   expect(reviewRound(base, builtInWorkflows)).toEqual({
     phase: "waiting",
     automatic: false,
     findings: 0,
+    followUps: 0,
+    automaticFixes: 0,
   });
   const failed = {
     ...review,
@@ -103,7 +149,7 @@ test("Review round derives waiting, errors, fixes and running reviews from the c
   const independent = { ...rereview, cause: undefined, findings: undefined };
   expect(
     reviewRound({ ...base, stints: [independent, settledFix, review] }, builtInWorkflows),
-  ).toEqual({ phase: "reviewing", automatic: false });
+  ).toEqual({ phase: "reviewing", automatic: false, automaticFixes: 0, followUps: 0 });
   const invalid = { ...review, findings: { commit: "head", findings: null } } as Stint;
   expect(reviewRound({ ...base, stints: [invalid] }, builtInWorkflows)).toMatchObject({
     phase: "waiting",

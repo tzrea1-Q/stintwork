@@ -9,7 +9,9 @@ import {
   latestReviewStint,
   type ReviewDecision,
   remainingReview,
+  reviewStanding,
   sequenceStatus,
+  stageAgent,
   unifiedLineDiff,
 } from "@stintwork/core";
 import type { WorkItemDiff } from "@stintwork/git";
@@ -28,10 +30,9 @@ import { StageBriefPreview, TicketBriefPreview } from "../../BriefPreview";
 import { nextStartPreventsManualStart } from "../next-start";
 import { eventError, readResponseJson, renderCoreText, useErrorText } from "../../i18n/language";
 import { stageName } from "../../i18n/workflow-names";
-import { findingTone, reviewFindings } from "../../ReviewFindings";
+import { reviewFindings } from "../../ReviewFindings";
 import { ReviewDiff } from "../../ReviewOverlay";
 import { AgentIcon } from "../../ui/AgentIcon";
-import { Badge } from "../../ui/Badge";
 import { Button, InlineButton } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
 import {
@@ -47,6 +48,8 @@ import { reviewRounds } from "../timeline/ReviewRounds";
 import type { DrawerState } from "../useDrawerState";
 import { MessageExcerpt } from "./MessageExcerpt";
 import { ReviewRound } from "./ReviewRound";
+import { ReviewOutcome } from "./ReviewOutcome";
+import { FindingChoices } from "./FindingChoices";
 import { sequenceMessage } from "./sequence-message";
 import { StageOutput } from "./StageOutput";
 import { TicketScopeChoice, useTicketScope } from "./TicketScopeChoice";
@@ -324,6 +327,10 @@ export function CloseStageCard({
     null,
   );
   const [findingReason, setFindingReason] = useState("");
+  const [excludedFindings, setExcludedFindings] = useState<string[]>([]);
+  const [fixNote, setFixNote] = useState("");
+  const [selectedFollowUps, setSelectedFollowUps] = useState<string[]>([]);
+  const [showFixNote, setShowFixNote] = useState(false);
   const [findingDecisions, setFindingDecisions] = useState<ReviewDecision[]>(
     item.reviewDecisions ?? [],
   );
@@ -846,6 +853,38 @@ export function CloseStageCard({
           (finding) => !finding.historical && openIds.has(finding.id),
         )
       : [];
+  const standing = reviewStanding(item.stints ?? [], findingDecisions, item.stage);
+  const selectedFindings = findings.filter(({ id }) => !excludedFindings.includes(id));
+  const selectedIds = [
+    ...selectedFindings.map(({ id }) => id),
+    ...selectedFollowUps.filter((id) => standing.followUps.some((finding) => finding.id === id)),
+  ];
+  const canSendFindings =
+    isReview &&
+    (findings.length > 0 || selectedIds.length > 0) &&
+    item.sendBackReason !== "no-implementation-stage" &&
+    item.reviewRound?.reason !== "checkpoint-moved";
+  const recommendChecks =
+    isReview &&
+    !canSendFindings &&
+    !findings.length &&
+    item.reviewRound?.reason !== "checkpoint-moved" &&
+    pending.some(({ id }) => id === "checks");
+  const implementationStage = workflow.stages.find((entry) => entry.column === "implement");
+  const chosenFixAgent = implementationStage && item.stages?.[implementationStage.id]?.agent;
+  const fixAgentName = agentName(
+    implementationStage && state.workflows?.[item.workflow]
+      ? stageAgent(
+          { ...item, stages: item.stages ?? {} },
+          implementationStage.id,
+          state.agents ?? [],
+          state.workflows,
+        )
+      : (typeof chosenFixAgent === "string" && chosenFixAgent) ||
+          implementationStage?.agent ||
+          workflow.defaultAgent,
+    state.agents ?? [],
+  );
   const risks = isReview ? openReview.risks : [];
   const remaining = findings.length + risks.length;
   const actionable = (id: string) =>
@@ -943,6 +982,8 @@ export function CloseStageCard({
     onSelect?.();
   }
   function conditionAction(condition: (typeof requirements)[number]) {
+    if (canSendFindings && condition.id === "findings") return null;
+    if (recommendChecks && condition.id === "checks") return null;
     if (condition.id === "checks" || (condition.id === "freshness" && staleChecks)) {
       if (
         checking ||
@@ -1110,7 +1151,33 @@ export function CloseStageCard({
               )}
             </span>
           )}
+          {isReview && report?.findings && !reportMissing && (
+            <ReviewOutcome
+              open={findings}
+              followUps={standing.followUps}
+              earlier={standing.earlier}
+              newCount={report?.findings?.length ?? 0}
+              limited={item.reviewRound?.reason === "fix-limit"}
+              selected={selectedFollowUps}
+              onSelect={(id, checked) =>
+                setSelectedFollowUps((old) =>
+                  checked ? [...old, id] : old.filter((entry) => entry !== id),
+                )
+              }
+            />
+          )}
           {isReview && item.reviewRound?.phase === "waiting" && <ReviewRound state={state} />}
+          {isReview && (
+            <p>
+              {item.reviewRound?.reason === "checkpoint-moved"
+                ? t.review.findings.recommendReview
+                : canSendFindings
+                  ? t.review.findings.recommendFix
+                  : recommendChecks
+                    ? t.review.findings.recommendChecks
+                    : t.review.findings.recommendApprove}
+            </p>
+          )}
           {!detailsVisible && pendingDecisions && (
             <InlineButton tone="muted" onClick={showDetails}>
               {labels.decisions(
@@ -1194,6 +1261,34 @@ export function CloseStageCard({
         </ComposerBanner.Content>
         <ComposerBanner.Actions data-request-actions>
           {pager}
+          {recommendChecks && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={locked || item.checkCommands?.length === 0}
+              onClick={() => void runChecks()}
+            >
+              {t.review.findings.runAgain}
+            </Button>
+          )}
+          {canSendFindings && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={locked || !selectedIds.length}
+              title={!selectedIds.length ? t.review.findings.selectReason : undefined}
+              onClick={() =>
+                void decideFinding("send-back", {
+                  ids: selectedIds,
+                  reason: fixNote,
+                })
+              }
+            >
+              {selectedIds.length === findings.length && findings.length > 1
+                ? t.review.findings.sendAll(findings.length, fixAgentName)
+                : t.review.findings.sendSelected(selectedIds.length, fixAgentName)}
+            </Button>
+          )}
           {item.reviewRound?.reason === "checkpoint-moved" && (
             <Button
               size="sm"
@@ -1284,7 +1379,13 @@ export function CloseStageCard({
           ) : item.reviewRound?.reason === "checkpoint-moved" && approvalDisabled ? null : (
             <Button
               size="sm"
-              variant={item.reviewRound?.reason === "checkpoint-moved" ? "outline" : "primary"}
+              variant={
+                item.reviewRound?.reason === "checkpoint-moved" ||
+                canSendFindings ||
+                recommendChecks
+                  ? "outline"
+                  : "primary"
+              }
               className="h-auto min-h-7 whitespace-normal"
               disabled={approvalDisabled}
               onClick={() => {
@@ -1395,9 +1496,8 @@ export function CloseStageCard({
             onSubmit={(event) => {
               event.preventDefault();
               if (!acceptingFinding || locked || !findingReason.trim()) return;
-              const findingId = acceptingFinding.id;
               void decideFinding("decision", {
-                id: findingId,
+                ids: selectedFindings.map(({ id }) => id),
                 status: "accepted",
                 reason: findingReason.trim(),
               }).then((ok) => {
@@ -1477,6 +1577,32 @@ export function CloseStageCard({
         </pre>
       )}
       {recovery && error && <p role="alert">{error}</p>}
+      {!recovery && (findings.length > 0 || standing.followUps.length > 0) && (
+        <FindingChoices
+          findings={findings}
+          selectedFindings={selectedFindings}
+          excludedFindings={excludedFindings}
+          setExcludedFindings={setExcludedFindings}
+          locked={locked}
+          setFindingReason={setFindingReason}
+          setAcceptingFinding={setAcceptingFinding}
+          showFixNote={showFixNote}
+          setShowFixNote={setShowFixNote}
+          fixNote={fixNote}
+          setFixNote={setFixNote}
+          references={
+            new Map(
+              findings.map((finding) => {
+                const ref = references?.get(finding.id);
+                return [
+                  finding.id,
+                  ref ? t.conversation.reviewRound.reference(ref.round, ref.number) : finding.id,
+                ];
+              }),
+            )
+          }
+        />
+      )}
       {!recovery && !!requirements.length && (
         <div aria-live="polite" className="space-y-1 ps-9 pt-2 wrap-anywhere sm:ps-8">
           {isReview && detailsVisible && (
@@ -1556,66 +1682,6 @@ export function CloseStageCard({
                 </li>
               ))}
             </ul>
-          )}
-          {findings.length > 0 && (
-            <section
-              aria-label={t.stints.reviewFindings}
-              className="max-h-48 overflow-y-auto overscroll-contain"
-            >
-              {findings.map((finding) => {
-                const ref = references?.get(finding.id);
-                const title = ref
-                  ? t.conversation.reviewRound.reference(ref.round, ref.number)
-                  : finding.id;
-                return (
-                  <article
-                    key={finding.id}
-                    aria-label={title}
-                    className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border py-2"
-                  >
-                    <Badge variant={findingTone[finding.severity].badge}>
-                      {t.review.findings.severities[finding.severity]}
-                    </Badge>
-                    <strong className="min-w-0 break-words">{title}</strong>
-                    <code className="min-w-0 break-all">
-                      {finding.path}:{finding.line}
-                    </code>
-                    <span className="ms-auto flex flex-wrap gap-2">
-                      <Button
-                        size="xs"
-                        disabled={locked}
-                        onClick={() => {
-                          setFindingReason("");
-                          setError("");
-                          setAcceptingFinding({ id: finding.id, title });
-                        }}
-                      >
-                        {t.review.findings.accept}
-                      </Button>
-                      <Button
-                        size="xs"
-                        disabled={locked}
-                        onClick={() =>
-                          void decideFinding("decision", { id: finding.id, status: "resolved" })
-                        }
-                      >
-                        {t.review.findings.resolve}
-                      </Button>
-                      {item.sendBackReason !== "no-implementation-stage" && (
-                        <Button
-                          size="xs"
-                          disabled={locked}
-                          aria-label={t.review.findings.sendBack(title)}
-                          onClick={() => void decideFinding("send-back", { ids: [finding.id] })}
-                        >
-                          {t.review.diff.sendBack}
-                        </Button>
-                      )}
-                    </span>
-                  </article>
-                );
-              })}
-            </section>
           )}
           {files.length > 0 && (
             <div ref={proposalsRef}>

@@ -109,9 +109,12 @@ export type ProjectSnapshot = {
         | "automatic-fix-unrecorded"
         | "no-implementation-stage"
         | "report-invalid"
+        | "fix-limit"
         | "checkpoint-moved";
       mergeConflicts?: { mainBranch: string; files: string[] };
       findings?: number;
+      followUps?: number;
+      automaticFixes?: number;
       unresolved?: string;
     };
     sequence?: SequenceStatus;

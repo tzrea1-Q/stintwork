@@ -415,3 +415,12 @@ export function compileBrief({
     prompt,
   };
 }
+
+/** Add the scope and recorded decisions to a re-review brief. */
+export function reReviewBriefSection(
+  branchRange: string,
+  sent: readonly { id: string; severity: string; title: string; path: string; line: number }[],
+  decided: readonly string[],
+): string {
+  return `\n\n## Re-review\nReview the fix in this range. The whole branch (${branchRange}) is context only. For each finding sent to the fix, say whether it is fixed:\n${sent.map((finding) => `- ${finding.id} | ${finding.severity} | ${finding.title} | ${finding.path}:${finding.line}`).join("\n") || "- None"}\nReport a new finding only if the fix introduced it, or if it loses data, crashes or blocks the workflow in ordinary use.\n\n## Already decided\nDo not report these again:\n${decided.join("\n") || "- None"}`;
+}

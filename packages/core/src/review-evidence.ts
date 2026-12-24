@@ -4,6 +4,7 @@ import { type CoreText, coreText } from "./core-text.js";
 import type { ProjectSnapshot } from "./project.js";
 
 import type { ReviewDecision } from "./review-decisions.js";
+import { reviewStanding } from "./review-standing.js";
 import type { RiskyPath, StintSummary } from "./stints.js";
 
 export function riskyPathAccepted(risk: RiskyPath, decisions: readonly ReviewDecision[] = []) {
@@ -43,16 +44,10 @@ export function remainingReview(item: {
   riskyPaths?: readonly RiskyPath[];
 }) {
   const decisions = item.reviewDecisions ?? [];
+  const standing = reviewStanding(item.stints ?? [], decisions, item.stage);
   return {
-    findings: (latestReviewStint(item.stints ?? [], item.stage)?.findings?.findings ?? []).filter(
-      ({ id }) =>
-        !decisions.some(
-          (decision) =>
-            decision.kind === "finding" &&
-            decision.id === id &&
-            (decision.status === "resolved" || decision.status === "accepted"),
-        ),
-    ),
+    findings: standing.open,
+    followUps: standing.followUps,
     risks: (item.riskyPaths ?? []).filter((risk) => !riskyPathAccepted(risk, decisions)),
   };
 }
@@ -134,15 +129,8 @@ export function reviewGateConditions(
 ): ReviewGateCondition[] {
   const report = latestReviewStint(item.stints, stageId)?.findings;
   const checks = configuredChecks(item);
-  const undecided = report?.findings?.filter(
-    (finding) =>
-      !item.reviewDecisions?.some(
-        (decision) =>
-          decision.kind === "finding" &&
-          decision.id === finding.id &&
-          (decision.status === "resolved" || decision.status === "accepted"),
-      ),
-  );
+  const undecided =
+    report?.findings && reviewStanding(item.stints, item.reviewDecisions ?? [], stageId).open;
   const failedChecks = checks.filter((result) => result?.status === "failed");
   // ponytail: recognise common test summaries only; use structured reporter output when available.
   const failedCount =

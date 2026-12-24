@@ -91,6 +91,12 @@ _Avoid_: Snapshot, save point, WIP
 **Fix stint**:
 A stint in which the implementation agent addresses review findings while the work item stays in Review, started automatically or by the developer.
 
+**Follow-up**:
+A minor or nit finding recorded at Review approval for later work.
+
+**Re-review**:
+A Review of a fix and its effects, following an earlier Review.
+
 **Review round**:
 A review and any automatic fix, checks and re-review that follow from it. An independent review or a fix stint requested by the developer starts a new round.
 

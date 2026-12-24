@@ -342,7 +342,7 @@ export function addShipRoutes(
                 message,
                 directory === root,
               )
-            : saveWorkItemWorkflow(directory, slug, update, message);
+            : saveWorkItemWorkflow(directory, slug, update, message, directory === root);
         if (action === "pr-checks") {
           const { item } = locate();
           if (!item.pullRequest) throw new LocalMergeRefusal({ code: "ship.prMissing" });

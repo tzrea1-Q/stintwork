@@ -21,13 +21,28 @@ import {
   mixedAttentionSnapshot,
 } from "./attention-test-fixtures";
 import { LanguageProvider, languageStorageKey, useLanguage } from "./i18n/language";
-import { useProjectSnapshot } from "./useProjectSnapshot";
+import { readSnapshot, useProjectSnapshot } from "./useProjectSnapshot";
 import { Board } from "./Board";
 import { motionBoardSnapshot, moveMotionCard } from "../e2e/motion-board.fixture";
 import { WorkItemDrawer } from "./WorkItemDrawer";
 
 const snapshot = indexProject(createMemoryRepoFiles({ ".scratch/board/spec.md": "# Pipeline" }), {
   name: "Stintwork",
+});
+
+test("validates review round counts and fix-limit reason", () => {
+  const value = structuredClone(snapshot);
+  value.workItems[0].reviewRound = {
+    phase: "waiting",
+    automatic: true,
+    reason: "fix-limit",
+    findings: 2,
+    followUps: 1,
+    automaticFixes: 3,
+  };
+  expect(readSnapshot(value).workItems[0].reviewRound).toEqual(value.workItems[0].reviewRound);
+  value.workItems[0].reviewRound.automaticFixes = -1;
+  expect(() => readSnapshot(value)).toThrow();
 });
 
 test.each([

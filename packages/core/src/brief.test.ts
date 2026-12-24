@@ -5,6 +5,7 @@ import {
   briefAvailability,
   builtInWorkflows,
   compileBrief,
+  reReviewBriefSection,
   createMemoryRepoFiles,
   indexProject,
   stageAgent,
@@ -606,4 +607,25 @@ test("local spec and tickets briefs replace skill confirmation", () => {
   expect(compileBrief(input()).prompt).not.toContain(
     "This approval gate replaces any confirmation in the skill",
   );
+});
+
+test("re-review identifies the fix, its findings and prior decisions", () => {
+  const section = reReviewBriefSection(
+    "base..head",
+    [{ id: "r:1", severity: "major", title: "Missing limit", path: "src/a.ts", line: 4 }],
+    [
+      "- Accepted risk: Known tradeoff",
+      "- Resolved defect: Fixed separately",
+      "- Polish: Follow-up after re-review",
+    ],
+  );
+  expect(section).toContain("base..head) is context only");
+  expect(section).toContain("r:1 | major | Missing limit | src/a.ts:4");
+  expect(section).toContain("whether it is fixed");
+  expect(section).toContain("if the fix introduced it");
+  expect(section).toContain("loses data, crashes or blocks the workflow in ordinary use");
+  expect(section).toContain("Do not report these again");
+  expect(section).toContain("Accepted risk: Known tradeoff");
+  expect(section).toContain("Resolved defect: Fixed separately");
+  expect(section).toContain("Polish: Follow-up after re-review");
 });

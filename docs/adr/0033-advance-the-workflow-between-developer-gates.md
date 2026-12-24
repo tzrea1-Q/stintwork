@@ -17,6 +17,8 @@ Between Implement tickets, after a fix, and after a Review or re-review turn, th
 
 Failed checks may be approved with a reason under [decision 0034](0034-approve-review-over-failed-checks-with-a-reason.md); the remaining Review gate conditions still apply.
 
+[ADR 0043](0043-review-fixes-what-it-finds.md) supersedes the matching Review wording for fixes and re-reviews.
+
 [ADR 0039](0039-approving-review-accepts-what-is-left.md) supersedes the matching Review gate wording for undecided findings.
 
 **Ship.** Approving Review shows a Ship card with the reviewed commit and merge destination. For a local merge, **Merge locally** is the developer's single Ship decision. On the GitHub path, publishing the branch and opening the pull request require explicit approval. The existing pull request checks and merge confirmation apply. [Ship flow](../getting-started.md#10-merge-and-confirm-shipped) · [Conflict resolution](0040-the-agent-resolves-merge-conflicts-in-review.md)

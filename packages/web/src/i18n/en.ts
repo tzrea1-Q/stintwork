@@ -600,6 +600,34 @@ export const en = {
     },
     findings: {
       sendBack: (title: string) => `Send back ${title}`,
+      fixOnly: (title: string) => `Fix only this one: ${title}`,
+      fixOnlyLabel: "Fix only this one",
+      sendAll: (count: number, agent: string) => `Send all ${count} back to ${agent}`,
+      sendSelected: (count: number, agent: string) => `Send ${count} back to ${agent}`,
+      selectAll: "Select all",
+      selectNone: "Select none",
+      acceptSelected: "Accept selected…",
+      addNote: "Add a note",
+      selectReason: "Select at least one finding to send back.",
+      findingDetails: (title: string) => `Show details for ${title}`,
+      followUps: (count: number) => `Follow-ups · ${count}`,
+      followUpsDescription:
+        "Smaller findings that first appeared after a fix. They are recorded with the approval and do not hold it up.",
+      earlier: (fixed: number, notFixed: number) =>
+        `Earlier findings · ${fixed} fixed, ${notFixed} not fixed`,
+      fixed: "Fixed",
+      notFixed: "Not fixed",
+      reviewFound: (count: number) =>
+        `The review found ${count} ${count === 1 ? "finding" : "findings"}.`,
+      fixResult: (fixed: number, total: number, added: number) =>
+        `The fix resolved ${fixed} of ${total} ${total === 1 ? "finding" : "findings"}. The re-review found ${added} new ${added === 1 ? "one" : "ones"}.`,
+      fixLimit:
+        "3 automatic fixes were made in a row. These findings remain, so the decision is yours.",
+      recommendFix: "Fix the findings.",
+      recommendReview: "Review the current commit.",
+      recommendChecks: "Run the checks again.",
+      recommendApprove: "Approve.",
+      runAgain: "Run the checks again",
       resolve: "Resolve",
       accept: "Accept with reason",
       reopen: "Reopen",
@@ -638,6 +666,7 @@ export const en = {
         resolved: "resolved",
         accepted: "accepted",
         "sent-back": "sent-back",
+        "follow-up": "follow-up",
         rejected: "rejected",
       },
     },

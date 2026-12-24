@@ -2,7 +2,12 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { type AgentRegistry, findingsFormat, refreshAgentAvailability } from "@stintwork/agents";
+import {
+  type AgentRegistry,
+  findingsFormat,
+  reReviewFindingsFormat,
+  refreshAgentAvailability,
+} from "@stintwork/agents";
 import {
   approvalReopenState,
   briefAvailability,
@@ -27,6 +32,8 @@ import {
   permissionPolicy,
   projectPermissionLevel,
   readWorkflow,
+  reviewStanding,
+  reReviewBriefSection,
   stageAgent,
   ticketAttempts,
   isTicketWorktree,
@@ -147,6 +154,7 @@ export async function prepareStintBrief(
     | { reviewStintId: string; findingIds: string[] },
   stintId?: string,
   resolutionSource?: string,
+  reReview?: { fixStintId: string },
 ) {
   const project = readProjectFiles();
   const files = project.files;
@@ -496,6 +504,13 @@ export async function prepareStintBrief(
       ? ended[0]
       : (ended.find((stint) => stint.ticket === number) ?? ended[0]);
   const checkpointCommit = previous?.checkpointCommit ?? null;
+  const fixStint = reReview && workItem.stints.find((entry) => entry.id === reReview.fixStintId);
+  const fixIndex = fixStint ? workItem.stints.indexOf(fixStint) : -1;
+  const priorReport =
+    fixIndex >= 0
+      ? workItem.stints.slice(fixIndex + 1).find((entry) => entry.findings?.findings)
+      : undefined;
+  const sentIds = fixStint?.findingIds ?? [];
   let changedPaths: string[] = [];
   let reviewRange: { mergeBase: string; headCommit: string } | undefined;
   try {
@@ -526,6 +541,14 @@ export async function prepareStintBrief(
         : [];
   } catch (error) {
     return { reason: errorText(error, true), status: 409 as const };
+  }
+  const branchRange = reviewRange;
+  if (reReview && reviewRange && priorReport?.findings?.commit) {
+    reviewRange = await reReviewRange(
+      project.worktreePaths.get(slug) ?? root,
+      reviewRange,
+      priorReport.findings.commit,
+    );
   }
   const brief = compileBrief({
     language: readProjectLanguage(root) ?? "en",
@@ -590,6 +613,43 @@ export async function prepareStintBrief(
         }
       : {}),
   });
+  let reviewPrompt = brief.prompt;
+  if (reReview) {
+    if (reviewRange)
+      reviewPrompt = reviewPrompt
+        .replaceAll(
+          `${reviewRange.mergeBase}...${reviewRange.headCommit}`,
+          `${reviewRange.mergeBase}..${reviewRange.headCommit}`,
+        )
+        .replace(
+          "(merge base to reviewed commit)",
+          reviewRange === branchRange
+            ? "(whole branch; reviewed commit is unavailable or not an ancestor)"
+            : "(reviewed commit to HEAD)",
+        );
+    const findings = workItem.stints.flatMap((entry) => entry.findings?.findings ?? []);
+    const sent = sentIds
+      .map((id) => findings.find((finding) => finding.id === id))
+      .filter((finding) => finding !== undefined);
+    const decisions = (workItem.reviewDecisions ?? []).filter(
+      (decision) =>
+        decision.kind === "finding" &&
+        ["accepted", "resolved", "follow-up"].includes(decision.status),
+    );
+    const followUps = reviewStanding(
+      workItem.stints,
+      workItem.reviewDecisions ?? [],
+      workItem.stage,
+    ).followUps;
+    const decided = formatDecidedFindings(findings, decisions, followUps);
+    reviewPrompt += reReviewBriefSection(
+      branchRange
+        ? `${branchRange.mergeBase}..${branchRange.headCommit}`
+        : `main..stintwork/${slug}`,
+      sent,
+      decided,
+    );
+  }
   let mergeBrief = "";
   if (fix && "noteId" in fix && fix.mergeConflicts) {
     const worktree = project.worktreePaths.get(slug);
@@ -631,19 +691,24 @@ export async function prepareStintBrief(
       warnings: policy?.warnings ?? [],
       ...(stage.gate === "evidence" && !fix
         ? {
-            prompt: `${brief.prompt}${previous?.cause?.mergeConflicts ? `\n\nThis range contains a merge of ${previous.cause.mergeConflicts.mainBranch} at ${previous.cause.mergeConflicts.mainCommit}. Judge the resolution and the work item's own changes, not everything main changed.` : ""}\n\nAfter-turn findings format for ${stage.skill}:\n${findingsFormat}`,
+            prompt: `${reviewPrompt}${previous?.cause?.mergeConflicts ? `\n\nThis range contains a merge of ${previous.cause.mergeConflicts.mainBranch} at ${previous.cause.mergeConflicts.mainCommit}. Judge the resolution and the work item's own changes, not everything main changed.${reReview ? " Review the resolution and how the merged code works together with the work item’s changes too." : ""}` : ""}\n\nAfter-turn findings format for ${stage.skill}:\n${reReview ? reReviewFindingsFormat(sentIds) : findingsFormat}`,
           }
         : {}),
       ...(fix && "reviewStintId" in fix
         ? {
-            prompt: `${brief.prompt}\n\n## Review findings\nFrom review — address these findings in ${snapshot.workflows[workItem.workflow].stages.find((entry) => entry.column === "implement")?.name ?? "implementation"}:\n\n${(
-              workItem.stints.find((stint) => stint.id === fix.reviewStintId)?.findings?.findings ??
-              []
-            )
+            prompt: `${brief.prompt}\n\n## Review findings\nFrom review — address these findings in ${snapshot.workflows[workItem.workflow].stages.find((entry) => entry.column === "implement")?.name ?? "implementation"}:\n\n${workItem.stints
+              .flatMap((stint) => stint.findings?.findings ?? [])
               .filter((finding) => fix.findingIds.includes(finding.id))
               .map(
                 (finding) =>
-                  `### ${finding.title}\nFinding ${finding.id} · ${finding.axis} · ${finding.severity}\n${finding.path}:${finding.line}\n${finding.body}`,
+                  `### ${finding.title}\nFinding ${finding.id} · ${finding.axis} · ${finding.severity}\n${finding.path}:${finding.line}\n${finding.body}${(() => {
+                    const note = workItem.stints
+                      .find((stint) => stint.id === fix.reviewStintId)
+                      ?.findings?.earlier?.find(
+                        (entry) => entry.id === finding.id && entry.status === "not-fixed",
+                      )?.note;
+                    return note ? `\nRe-review: ${note}` : "";
+                  })()}`,
               )
               .join("\n\n")}`,
           }
@@ -654,4 +719,33 @@ export async function prepareStintBrief(
 
 export function retryConflictPrompt(tip: string, baseCommit: string, paths: string[]) {
   return `\n\n## Resolve merge conflicts first\nThe previous attempt's checkpoint ${tip} is being merged into this ticket branch at ${baseCommit}.\nConflicted files:\n${paths.map((path) => `- ${path}`).join("\n")}\n\nKeep the intent of both sides. Leave no conflict markers. Do not commit, abort, restart or stash the merge.\n\nThen continue the ticket.`;
+}
+
+export async function reReviewRange(
+  cwd: string,
+  branch: { mergeBase: string; headCommit: string },
+  reviewed: string,
+) {
+  try {
+    await promisify(execFile)("git", ["merge-base", "--is-ancestor", reviewed, branch.headCommit], {
+      cwd,
+    });
+    return { ...branch, mergeBase: reviewed };
+  } catch {
+    return branch;
+  }
+}
+
+export function formatDecidedFindings(
+  findings: { id: string; title: string }[],
+  decisions: { id: string; reason: string }[],
+  followUps: { title: string }[],
+) {
+  return [
+    ...decisions.map(
+      (decision) =>
+        `- ${findings.find((finding) => finding.id === decision.id)?.title ?? decision.id}: ${decision.reason}`,
+    ),
+    ...followUps.map((finding) => `- ${finding.title}: Follow-up after re-review`),
+  ];
 }

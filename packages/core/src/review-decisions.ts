@@ -6,7 +6,7 @@ import type { DeveloperNote } from "./developer-notes.js";
 export type ReviewDecision = {
   id: string;
   kind: "finding" | "memory-proposal" | "risky-path" | "handoff-unresolved";
-  status: "open" | "resolved" | "accepted" | "rejected" | "sent-back";
+  status: "open" | "resolved" | "accepted" | "rejected" | "sent-back" | "follow-up";
   reason: string;
   by: string;
   at: string;
@@ -30,7 +30,7 @@ function isReviewDecision(value: unknown): value is ReviewDecision {
         ? entry.status === "accepted"
         : entry.kind === "memory-proposal"
           ? ["open", "accepted", "rejected"].includes(entry.status)
-          : ["open", "resolved", "accepted", "sent-back"].includes(entry.status)) &&
+          : ["open", "resolved", "accepted", "sent-back", "follow-up"].includes(entry.status)) &&
     typeof entry.reason === "string" &&
     (entry.kind !== "finding" || entry.status !== "accepted" || !!entry.reason.trim()) &&
     (entry.kind !== "risky-path" ||

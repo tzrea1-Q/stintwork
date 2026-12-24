@@ -326,7 +326,7 @@ for (const language of ["en", "zh-CN"] as const)
               item.reviewDecisions = [
                 {
                   kind: "finding",
-                  id: body.id,
+                  id: body.ids[0],
                   status: "accepted",
                   reason: body.reason,
                   by: "Developer",
@@ -345,7 +345,7 @@ for (const language of ["en", "zh-CN"] as const)
                 : {
                     decision: {
                       kind: "finding",
-                      id: body.id,
+                      id: body.ids[0],
                       status: "accepted",
                       reason: body.reason,
                     },
@@ -468,11 +468,12 @@ for (const language of ["en", "zh-CN"] as const)
               card
                 .getByRole("article", { name: t.conversation.reviewRound.reference(1, 1) })
                 .getByText("Needs a decision."),
-            ).toHaveCount(0);
+            ).toBeHidden();
           }
-          await expect(card.getByRole("button", { name: t.review.checks.run })).toHaveClass(
-            /border/,
-          );
+          if (scenario === "failed-checks")
+            await expect(
+              card.getByRole("button", { name: t.review.findings.runAgain }),
+            ).toBeVisible();
           await page.screenshot({ path: info.outputPath(`review-${scenario}.png`) });
           if (scenario === "failed-checks") {
             await expect(card.getByText(t.conversation.closeStage.failedWarning)).toBeVisible();
@@ -518,7 +519,7 @@ for (const language of ["en", "zh-CN"] as const)
             await expect(
               card.getByRole("button", { name: t.conversation.closeStage.approveFailed }),
             ).toHaveCount(0);
-            await expect(card).not.toContainText("First finding");
+            await expect(card).toContainText("First finding");
             await expect(conversation.getByText("First finding", { exact: true })).toHaveCount(1);
             const open = card.getByRole("button", { name: t.stints.openReview });
             await open.focus();
@@ -529,7 +530,8 @@ for (const language of ["en", "zh-CN"] as const)
             const first = card.getByRole("article", {
               name: t.conversation.reviewRound.reference(1, 1),
             });
-            await first.getByRole("button", { name: t.review.findings.accept }).click();
+            await card.getByRole("checkbox", { name: "Second finding" }).uncheck();
+            await card.getByRole("button", { name: t.review.findings.acceptSelected }).click();
             const acceptance = page.getByRole("dialog");
             await assertLayout(page);
             await page.screenshot({ path: info.outputPath("finding-acceptance.png") });
@@ -538,8 +540,8 @@ for (const language of ["en", "zh-CN"] as const)
               .fill("Accepted");
             await acceptance.getByRole("button", { name: t.review.findings.save }).click();
             await expect
-              .poll(() => calls.find((entry) => entry.path === "decision")?.body.id)
-              .toBe("review:1");
+              .poll(() => calls.find((entry) => entry.path === "decision")?.body.ids)
+              .toEqual(["review:1"]);
             await expect(acceptance).toBeHidden();
             await expect(first).toHaveCount(0);
             const remaining = t.coreText["gate.findingsUndecided"]({ count: "1" });
@@ -559,7 +561,7 @@ for (const language of ["en", "zh-CN"] as const)
               conversation.getByRole("article", { name: "First finding" }),
             ).toContainText(`${t.review.findings.reasonPrefix}Accepted`);
             const send = card.getByRole("button", {
-              name: t.review.findings.sendBack(t.conversation.reviewRound.reference(1, 2)),
+              name: t.review.findings.sendSelected(1, "Codex"),
             });
             await send.focus();
             await page.keyboard.press("Enter");

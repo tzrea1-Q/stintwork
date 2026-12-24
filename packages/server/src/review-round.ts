@@ -2,6 +2,7 @@
 import {
   gateStints,
   hasUnresolvedHandoff,
+  reviewStanding,
   type ProjectSnapshot,
   type WorkflowDefinitions,
 } from "@stintwork/core";
@@ -23,7 +24,13 @@ export function reviewRound(
           (stint) => stint.kind === "fix" && stint.id === latest?.cause?.reReview?.fixStintId,
         );
   const report = latest?.kind === "fix" ? undefined : latest?.findings;
-  const findings = latest?.kind === "fix" ? latest.findingIds?.length : report?.findings?.length;
+  const standing = reviewStanding(stints, item.reviewDecisions ?? [], item.stage);
+  const findings =
+    latest?.kind === "fix"
+      ? latest.findingIds?.length
+      : report?.findings
+        ? standing.open.length
+        : undefined;
   const reReviewPending =
     latest?.kind === "fix" && item.nextStart?.cause.reReview?.fixStintId === latest.id;
   const fixPending =
@@ -65,9 +72,14 @@ export function reviewRound(
             ? "automatic-fix-unrecorded"
             : latest?.kind !== "fix" && latest?.status === "finished" && !report?.findings
               ? "report-invalid"
-              : findings && item.sendBackReason
-                ? "no-implementation-stage"
-                : undefined;
+              : latest?.kind !== "fix" &&
+                  latest?.status === "finished" &&
+                  findings &&
+                  standing.automaticFixes >= 3
+                ? "fix-limit"
+                : findings && item.sendBackReason
+                  ? "no-implementation-stage"
+                  : undefined;
   return {
     phase,
     automatic,
@@ -82,5 +94,7 @@ export function reviewRound(
       : {}),
     ...(reason === "fix-unresolved" ? { unresolved: latest?.handoff?.unresolved } : {}),
     ...(findings === undefined ? {} : { findings }),
+    followUps: standing.followUps.length,
+    automaticFixes: standing.automaticFixes,
   };
 }

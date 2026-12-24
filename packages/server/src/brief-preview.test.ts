@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Brief, ProjectSnapshot, StintLogEntry } from "@stintwork/core";
 import { afterEach, expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
+import { formatDecidedFindings, reReviewRange } from "./brief-preview.js";
 
 const fixtures: { root: string; project: ReturnType<typeof createProjectServer> }[] = [];
 const ticketPath = ".scratch/first-stint/issues/02-preview.md";
@@ -257,7 +259,10 @@ test("Fix uses /tdd, Do uses /implement, and Review can preview a ticket stint",
   await write(root, ".scratch/first-stint/workflow.yaml", "workflow: feature\nstage: review");
   const response = await project.app.request(endpoint);
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ skill: "/code-review" });
+  const independent = await response.json();
+  expect(independent).toMatchObject({ skill: "/code-review" });
+  expect(independent.prompt).toContain("Review diff range:");
+  expect(independent.prompt).not.toContain("## Re-review");
 });
 
 test("unknown work items and tickets cannot select arbitrary file paths", async () => {
@@ -316,4 +321,44 @@ test("a resolved blocker without history never borrows the latest unrelated hand
   expect(brief.prompt).toContain("Blocker 01 handoff unavailable.");
   expect(brief.prompt).toContain("Blocker 01 checkpoint unavailable.");
   expect(brief.prompt).not.toContain("Unrelated work");
+});
+
+test("re-review diff falls back to the whole branch when the reviewed commit is not an ancestor", async () => {
+  const { root } = await fixture();
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  await write(root, "new.txt", "new");
+  git("add", "new.txt");
+  git("commit", "-qm", "head");
+  const head = git("rev-parse", "HEAD");
+  const unrelated = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-m", "unrelated");
+  const branch = { mergeBase: base, headCommit: head };
+  expect(await reReviewRange(root, branch, head)).toEqual({ mergeBase: head, headCommit: head });
+  expect(await reReviewRange(root, branch, unrelated)).toEqual(branch);
+});
+
+test("decided findings and follow-ups retain their titles and reasons for the re-review", () => {
+  expect(
+    formatDecidedFindings(
+      [
+        { id: "a", title: "Accepted risk" },
+        { id: "b", title: "Resolved defect" },
+      ],
+      [
+        { id: "a", reason: "Known tradeoff" },
+        { id: "b", reason: "Fixed separately" },
+      ],
+      [{ title: "Polish later" }],
+    ),
+  ).toEqual([
+    "- Accepted risk: Known tradeoff",
+    "- Resolved defect: Fixed separately",
+    "- Polish later: Follow-up after re-review",
+  ]);
 });

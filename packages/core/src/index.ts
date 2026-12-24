@@ -12,6 +12,7 @@ export {
   isCoreTextMessage,
   readCoreTextWire,
 } from "./core-text.js";
+export { reviewStanding } from "./review-standing.js";
 export {
   deriveWorkItemSlug,
   prepareWorkItemCreation,
@@ -67,6 +68,7 @@ export {
   languageInstruction,
   stageCloseInstruction,
   waitingMessageInstruction,
+  reReviewBriefSection,
 } from "./brief.js";
 export { bundledWorkflowYaml as builtInWorkflowYaml } from "./bundled-workflows.js";
 export {

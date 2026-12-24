@@ -31,6 +31,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isReviewRound(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    ["reviewing", "fixing", "checking", "re-reviewing", "waiting"].includes(String(value.phase)) &&
+    typeof value.automatic === "boolean" &&
+    (value.reason === undefined ||
+      [
+        "merge-unresolved",
+        "fix-unresolved",
+        "automatic-fix-unrecorded",
+        "no-implementation-stage",
+        "report-invalid",
+        "checkpoint-moved",
+        "fix-limit",
+      ].includes(String(value.reason))) &&
+    ["findings", "followUps", "automaticFixes"].every(
+      (key) =>
+        value[key] === undefined || (Number.isSafeInteger(value[key]) && Number(value[key]) >= 0),
+    ) &&
+    (value.unresolved === undefined || typeof value.unresolved === "string") &&
+    (value.mergeConflicts === undefined ||
+      (isRecord(value.mergeConflicts) &&
+        typeof value.mergeConflicts.mainBranch === "string" &&
+        Array.isArray(value.mergeConflicts.files) &&
+        value.mergeConflicts.files.every((file) => typeof file === "string")))
+  );
+}
+
 function validActiveStints(item: Record<string, unknown>) {
   const { activeStint, additionalActiveStints = [] } = item;
   if (!Array.isArray(additionalActiveStints)) return false;
@@ -290,6 +318,7 @@ export function readSnapshot(value: unknown): ProjectSnapshot {
           )) &&
         (item.milestone === undefined || typeof item.milestone === "string") &&
         (item.nextStart === undefined || isNextStart(item.nextStart)) &&
+        (item.reviewRound === undefined || isReviewRound(item.reviewRound)) &&
         (item.sequence === undefined || isSequenceStatus(item.sequence)) &&
         (item.nextStageStart === undefined ||
           item.nextStageStart === null ||

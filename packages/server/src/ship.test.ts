@@ -84,12 +84,24 @@ async function fixture(script: readonly FakeAgentStep[] = [], manualReview = fal
       { ...fakeAgentProfiles.codex, launch: createFakeAgentLauncher([]) },
     ]),
     handoffTimeoutMs: 3000,
-    launchAgent: createFakeAgentLauncher(script, [], {
-      afterTurnRequests: [
-        [{ type: "message", text: handoff }],
-        [{ type: "message", text: finding }],
-      ],
-    }),
+    launchAgent: (options) => {
+      const prompt = options.afterTurnRequests?.find(
+        (request) => request.resultField === "reReviewFindings",
+      )?.prompt;
+      const ids =
+        /For each of these finding IDs, report exactly one earlier finding: ([^\n]+)/
+          .exec(prompt ?? "")?.[1]
+          .split(", ") ?? [];
+      const report = ids.length
+        ? `${ids.map((id) => `## Earlier finding\nFinding: ${id}\nStatus: fixed\nNote: Fixed.`).join("\n\n")}\n\n${finding}`
+        : finding;
+      return createFakeAgentLauncher(script, [], {
+        afterTurnRequests: [
+          [{ type: "message", text: handoff }],
+          [{ type: "message", text: report }],
+        ],
+      })(options);
+    },
   });
   fixtures.push({ parent, project });
   return { root, worktree, project };
@@ -517,20 +529,20 @@ test("send back permits closing Review again after a new review", async () => {
     .poll(async () => !(await snapshot(project)).workItems[0].activeStint, { timeout: 15000 })
     .toBe(true);
   const current = (await snapshot(project)).workItems[0];
-  const findingIds = remainingReview(current).findings.map((f) => f.id);
+  const findingIds = remainingReview(current).followUps.map((f) => f.id);
   expect(findingIds).toHaveLength(1);
   const before = git(worktree.path, "rev-parse", "HEAD");
   const close = await post(project, `${endpoint}/close-stage`, {
     decisions: {},
     previewHashes: {},
     unresolvedConfirmed: true,
-    acceptRemaining: { findings: findingIds, riskyPaths: [] },
+    acceptRemaining: { findings: [], riskyPaths: [] },
   });
   expect(close.status, await close.clone().text()).toBe(200);
   const item = (await snapshot(project)).workItems[0];
   expect(item.stage).toBe("ship");
   expect(item.reviewDecisions).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: findingIds[0], status: "accepted" })]),
+    expect.arrayContaining([expect.objectContaining({ id: findingIds[0], status: "follow-up" })]),
   );
   expect(Date.parse((item.stages.review.approved as { at: string }).at)).toBeGreaterThan(
     Date.parse((item.stages.implement.reopened as { at: string }).at),
@@ -569,20 +581,20 @@ test("conflict resolution permits closing an actually approved Review again", as
     )
     .toBeNull();
   const item = (await snapshot(project)).workItems[0];
-  const findings = remainingReview(item).findings.map((f) => f.id);
+  const findings = remainingReview(item).followUps.map((f) => f.id);
   expect(findings).toHaveLength(1);
   const before = git(worktree.path, "rev-parse", "HEAD");
   const close = await post(project, `${endpoint}/close-stage`, {
     decisions: {},
     previewHashes: {},
     unresolvedConfirmed: true,
-    acceptRemaining: { findings, riskyPaths: [] },
+    acceptRemaining: { findings: [], riskyPaths: [] },
   });
   expect(close.status, await close.clone().text()).toBe(200);
   const approved = (await snapshot(project)).workItems[0];
   expect(approved.stage).toBe("ship");
   expect(approved.reviewDecisions).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: findings[0], status: "accepted" })]),
+    expect.arrayContaining([expect.objectContaining({ id: findings[0], status: "follow-up" })]),
   );
   expect(Date.parse((approved.stages.review.approved as { at: string }).at)).toBeGreaterThan(
     Date.parse((approved.stages.review.reopened as { at: string }).at),

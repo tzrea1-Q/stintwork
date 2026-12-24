@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile, execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { commitWorkItemReview, withRepoLock } from "@stintwork/git";
 import { promisify } from "node:util";
 import type { ProjectSnapshot } from "@stintwork/core";
 import {
@@ -12,6 +15,9 @@ import {
   type GateRecord,
   gateReadiness,
   indexStints,
+  recordReviewDecision,
+  remainingReview,
+  parseReviewDecisions,
   workflowGate,
 } from "@stintwork/core";
 import type { Hono } from "hono";
@@ -23,7 +29,7 @@ import { createMemoryProposalReader } from "./memory-proposals.js";
 import { resolveProjectSnapshot } from "./project-snapshot.js";
 import type { ReviewEvidenceReader } from "./review-evidence.js";
 import type { ProjectFilesReader } from "./work-item-files.js";
-import { saveWorkItemWorkflow } from "./workflow-writes.js";
+import { assertWorkflowUnchanged, saveWorkItemWorkflow } from "./workflow-writes.js";
 
 const execute = promisify(execFile);
 
@@ -228,26 +234,67 @@ export function addGateRoutes(
           ...(unresolved ? { unresolvedConfirmed: true } : {}),
           ...(exception && "checks" in exception ? { failedChecks: exception } : {}),
         };
-        const workflowCommit = await saveWorkItemWorkflow(
-          directory,
-          slug,
-          (text) => {
-            if (
-              (exception || verifiedHead) &&
-              execFileSync("git", ["rev-parse", "HEAD"], {
-                cwd: directory,
-                encoding: "utf8",
-              }).trim() !== commit
-            )
-              throw new Error("evidence-stale");
-            return workflowGate(text, item, stage.id, action, record, snapshot.workflows);
-          },
-          `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
-            exception && "checks" in exception
-              ? `\n\nFailed checks: ${JSON.stringify(exception.checks)}\nReason: ${JSON.stringify(exception.reason)}`
-              : ""
-          }`,
-        );
+        const updateWorkflow = (text: string | undefined) => {
+          if (
+            (exception || verifiedHead) &&
+            execFileSync("git", ["rev-parse", "HEAD"], {
+              cwd: directory,
+              encoding: "utf8",
+            }).trim() !== commit
+          )
+            throw new Error("evidence-stale");
+          return workflowGate(text, item, stage.id, action, record, snapshot.workflows);
+        };
+        const followUps =
+          action === "approve" && stage.gate === "evidence" ? remainingReview(item).followUps : [];
+        if (followUps.length && !worktree)
+          return context.json({ code: "review-worktree-required" }, 409);
+        const workflowPath = join(directory, ".scratch", slug, "workflow.yaml");
+        const reviewPath = join(directory, ".scratch", slug, "review.yaml");
+        const message = `${action === "approve" ? "Approve" : "Reopen"} ${stage.id} gate for ${slug}${
+          exception && "checks" in exception
+            ? `\n\nFailed checks: ${JSON.stringify(exception.checks)}\nReason: ${JSON.stringify(exception.reason)}`
+            : ""
+        }`;
+        const workflowCommit =
+          followUps.length && worktree
+            ? await withRepoLock(directory, async () => {
+                await assertWorkflowUnchanged(directory, `.scratch/${slug}/workflow.yaml`);
+                let reviewText = existsSync(reviewPath)
+                  ? readFileSync(reviewPath, "utf8")
+                  : undefined;
+                const current = parseReviewDecisions(reviewText);
+                for (const finding of followUps) {
+                  if (
+                    current.some(
+                      (entry) =>
+                        entry.kind === "finding" &&
+                        entry.id === finding.id &&
+                        entry.status !== "open",
+                    )
+                  )
+                    throw new Error("evidence-stale");
+                  reviewText = recordReviewDecision(reviewText, {
+                    id: finding.id,
+                    kind: "finding",
+                    status: "follow-up",
+                    reason: "",
+                    by: "Stintwork",
+                    at: record.at,
+                  });
+                }
+                return commitWorkItemReview(
+                  directory,
+                  slug,
+                  reviewText ?? "decisions: []\n",
+                  message,
+                  undefined,
+                  updateWorkflow(
+                    existsSync(workflowPath) ? readFileSync(workflowPath, "utf8") : undefined,
+                  ),
+                );
+              })
+            : await saveWorkItemWorkflow(directory, slug, updateWorkflow, message);
         const headChanged =
           action === "approve" &&
           workflowCommit !== null &&

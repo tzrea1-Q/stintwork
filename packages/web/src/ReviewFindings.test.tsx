@@ -11,6 +11,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReviewOverlay } from "./ReviewOverlay";
+import { reviewFindings } from "./ReviewFindings";
 import { chooseOption } from "./select-test-helper";
 
 const diff: WorkItemDiff = {
@@ -96,6 +97,20 @@ function show(reports: ReviewFindings[], decisions: ReviewDecision[] = [], files
   return render(<ReviewOverlay item={item(reports, decisions)} onClose={() => {}} />);
 }
 afterEach(() => vi.unstubAllGlobals());
+
+test("an unresolved finding from an earlier report remains actionable", () => {
+  const workItem = item([
+    { commit: "reviewed", findings: [finding] },
+    { commit: "reviewed", findings: [], earlier: [] },
+  ]);
+  const later = workItem.stints.find((stint) => stint.id === "review-1")!;
+  later.cause = { stage: "review", commit: "reviewed", reReview: { fixStintId: "fix" } };
+  later.startedAt = "2026-10-10T10:01:00Z";
+  expect(
+    reviewFindings(workItem.stints, [], workItem).findings.find(({ id }) => id === finding.id)
+      ?.historical,
+  ).toBe(false);
+});
 
 function actions(status: ReviewDecision["status"] = "open", failure?: string) {
   const decision: ReviewDecision = {

@@ -49,6 +49,27 @@ const discovery = {
   pages: [],
   warnings: [],
 };
+test("commits GitHub workflow and review decisions together", async () => {
+  const root = repo();
+  execFileSync("git", ["-C", root, "checkout", "-qb", "stintwork/github-1"]);
+  await saveGithubWorkflow(
+    root,
+    discovery,
+    item,
+    "feature",
+    "spec",
+    (text) => `${text}extra: true\n`,
+    "Approve review",
+    false,
+    () => "decisions:\n  - id: test\n    status: follow-up\n",
+  );
+  const paths = execFileSync("git", ["-C", root, "show", "--format=", "--name-only", "HEAD"], {
+    encoding: "utf8",
+  });
+  expect(paths).toContain(".scratch/github-1/review.yaml");
+  expect(paths).toContain(".stintwork/github/example/project/1/workflow.yaml");
+  expect(readFileSync(join(root, ".scratch/github-1/review.yaml"), "utf8")).toContain("follow-up");
+});
 test("creates and commits an identity that can be revalidated", async () => {
   const root = repo();
   const commit = await saveGithubWorkflow(root, discovery, item, "feature", "spec");

@@ -8,7 +8,7 @@ import {
   coreTextWire,
   createMemoryRepoFiles,
   errorText,
-  latestReviewStint,
+  reviewStanding,
   type ReviewDecision,
 } from "@stintwork/core";
 import type { Hono } from "hono";
@@ -93,6 +93,11 @@ export function addFindingDecisionRoutes(
           400,
         );
       const request = body as Record<string, unknown>;
+      const validIds =
+        Array.isArray(request.ids) &&
+        request.ids.length > 0 &&
+        request.ids.every((id) => typeof id === "string" && !!id.trim()) &&
+        new Set(request.ids).size === request.ids.length;
       if (
         action === "accept-risky-path" &&
         (typeof request.id !== "string" ||
@@ -104,8 +109,9 @@ export function addFindingDecisionRoutes(
         return context.json(coreTextWire({ reason: coreText({ code: "review.chooseRisk" }) }), 400);
       if (
         action === "decision" &&
-        (typeof request.id !== "string" ||
-          !request.id.trim() ||
+        ((request.ids === undefined
+          ? typeof request.id !== "string" || !request.id.trim()
+          : request.id !== undefined || !validIds) ||
           typeof request.status !== "string" ||
           !["open", "resolved", "accepted"].includes(request.status) ||
           (request.reason !== undefined && typeof request.reason !== "string") ||
@@ -211,30 +217,35 @@ export function addFindingDecisionRoutes(
           coreTextWire({ reason: coreText({ code: "review.validFilesRequired" }) }),
           409,
         );
+      const standing = reviewStanding(
+        item.stints,
+        item.reviewDecisions ?? [],
+        snapshot.workflows[item.workflow].stages.find((stage) => stage.gate === "evidence")?.id,
+      );
       const findings =
         action === "send-back"
-          ? (latestReviewStint(
-              item.stints,
-              snapshot.workflows[item.workflow].stages.find((stage) => stage.gate === "evidence")
-                ?.id,
-            )?.findings?.findings ?? [])
+          ? [...standing.open, ...standing.followUps]
           : item.stints.flatMap((stint) => stint.findings?.findings ?? []);
       const selected =
         action === "decision"
-          ? findings.filter((finding) => finding.id === request.id)
+          ? findings.filter((finding) =>
+              request.ids === undefined
+                ? finding.id === request.id
+                : (request.ids as string[]).includes(finding.id),
+            )
           : findings.filter(
               (finding) =>
                 (request.ids === undefined || (request.ids as string[]).includes(finding.id)) &&
                 !item.reviewDecisions?.some(
                   (entry) =>
-                    entry.kind === "finding" && entry.id === finding.id && entry.status !== "open",
+                    entry.kind === "finding" &&
+                    entry.id === finding.id &&
+                    ["resolved", "accepted", "follow-up"].includes(entry.status),
                 ),
             );
       if (
         !selected.length ||
-        (action === "send-back" &&
-          Array.isArray(request.ids) &&
-          selected.length !== request.ids.length)
+        (Array.isArray(request.ids) && selected.length !== request.ids.length)
       )
         return context.json(
           coreTextWire({
@@ -305,7 +316,12 @@ export function addFindingDecisionRoutes(
       const previous = item.reviewDecisions?.find(
         (entry) => entry.kind === "finding" && entry.id === request.id,
       );
-      if (action === "decision" && previous?.status === status && previous.reason === reason)
+      if (
+        action === "decision" &&
+        request.ids === undefined &&
+        previous?.status === status &&
+        previous.reason === reason
+      )
         return context.json(coreTextWire({ decision: previous }));
       writing.add(slug);
       try {
@@ -384,7 +400,7 @@ export function addFindingDecisionRoutes(
         return context.json(
           coreTextWire(
             action === "decision"
-              ? { decision: decisions[0], commit }
+              ? { decision: decisions[0], decisions, commit }
               : {
                   decisions,
                   stage: item.stage,

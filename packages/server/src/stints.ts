@@ -20,6 +20,7 @@ import {
   agentCacheDirectory,
   createAgentRegistry,
   findingsRequest,
+  reReviewFindingsRequest,
   handoffRequest,
   isSourceConfirmed,
   type PreparedAgent,
@@ -59,7 +60,6 @@ import {
   isCoreTextMessage,
   isStintLogEntry,
   languageInstruction,
-  latestReviewStint,
   type PermissionLevel,
   parseReviewDecisions,
   parseReviewDeveloperNotes,
@@ -71,6 +71,7 @@ import {
   type ReviewFindings,
   reconstructReplies,
   remainingReview,
+  reviewStanding,
   type Stint,
   type StintLiveMessage,
   type StintLogEntry,
@@ -922,20 +923,14 @@ export function addStintRoutes(
         if (intent.cause.stage !== item.stage || indexStints(project.files).warnings.length)
           return false;
         const selected = gateStints(item, snapshot.workflows);
-        const reviews = selected.filter((stint) => stint.kind !== "fix");
-        const review = latestReviewStint(selected, item.stage);
+        const activeAttempt = intent.state === "starting" ? intent.attempts.at(-1)?.id : undefined;
+        const preceding = selected.filter((stint) => stint.id !== activeAttempt);
+        const review = preceding.at(-1);
         const automatic = intent.cause.automaticFix;
-        const open = review?.findings?.findings?.filter(
-          (finding) =>
-            !item.reviewDecisions?.some(
-              (decision) =>
-                decision.kind === "finding" &&
-                decision.id === finding.id &&
-                decision.status !== "open",
-            ),
-        );
+        const standing = reviewStanding(preceding, item.reviewDecisions ?? [], item.stage);
+        const open = standing.open;
         return (
-          reviews.length === 1 &&
+          standing.automaticFixes < 3 &&
           review?.id === automatic.reviewStintId &&
           review.status === "finished" &&
           review.checkpointCommit === intent.cause.commit &&
@@ -944,16 +939,7 @@ export function addStintRoutes(
             automatic.reportDigest &&
           !!open?.length &&
           open.length === intent.findingIds?.length &&
-          open.every((finding) => intent.findingIds?.includes(finding.id)) &&
-          !selected.some(
-            (stint) =>
-              stint.kind === "fix" &&
-              !(
-                intent.state === "starting" &&
-                stint.status === "running" &&
-                intent.attempts.at(-1)?.id === stint.id
-              ),
-          )
+          open.every((finding) => intent.findingIds?.includes(finding.id))
         );
       }
       const worktree = project.worktreePaths.get(item.slug);
@@ -3290,6 +3276,10 @@ export function addStintRoutes(
     } = {},
   ) {
     const { id, worktree, brief, baseCommit, agent: agentId, workItem, ticket } = started.stint;
+    const reReviewFixId = started.stint.cause?.reReview?.fixStintId;
+    const reReviewIds = reReviewFixId
+      ? readStint(stintFiles, reReviewFixId)?.findingIds
+      : undefined;
     const resolution = started.stint.cause?.ticketResolution;
     let mergeEvidence: Awaited<ReturnType<typeof prepareTicketResolution>> | undefined;
     const isolatedTicket = ticket !== null && isTicketWorktree(worktree);
@@ -3354,6 +3344,7 @@ export function addStintRoutes(
     function collectedOutput({
       handoff,
       findings,
+      reReviewFindings,
       findingsError,
       findingsRawReply,
       findingsFirstRawReply,
@@ -3362,16 +3353,18 @@ export function addStintRoutes(
         ...(handoff === undefined
           ? {}
           : { handoff: handoff ? { ...handoff, stint: id, agent: agentId } : null }),
-        ...(evidence && (findings !== undefined || findingsError !== undefined)
+        ...(evidence &&
+        (findings !== undefined || reReviewFindings !== undefined || findingsError !== undefined)
           ? {
               findings: {
                 commit: baseCommit,
                 findings:
-                  findings?.map((finding, index) => ({
+                  (reReviewFindings?.findings ?? findings)?.map((finding, index) => ({
                     ...finding,
                     id: `${id}:${index + 1}`,
                   })) ?? null,
-                ...(findings == null
+                ...(reReviewFindings?.earlier ? { earlier: reReviewFindings.earlier } : {}),
+                ...(findings == null && reReviewFindings == null
                   ? {
                       error:
                         findingsError === "stint.findingsRepairFailed" ||
@@ -3630,12 +3623,7 @@ export function addStintRoutes(
       }
       let automaticFix: StartIntent | undefined;
       let reReview: StartIntent | undefined;
-      if (
-        evidence &&
-        status === "finished" &&
-        checkpointCommit &&
-        details.findings?.findings?.length
-      ) {
+      if (evidence && status === "finished" && checkpointCommit && details.findings?.findings) {
         try {
           const project = readProjectFiles();
           const indexed = indexStints(project.files);
@@ -3646,23 +3634,18 @@ export function addStintRoutes(
             item &&
             snapshot.workflows[item.workflow]?.stages.find((stage) => stage.column === "implement");
           const selected = item && gateStints(item, snapshot.workflows);
-          const reviews = selected?.filter((stint) => stint.kind !== "fix");
-          const open = details.findings.findings.filter(
-            (finding) =>
-              !item?.reviewDecisions?.some(
-                (decision) =>
-                  decision.kind === "finding" &&
-                  decision.id === finding.id &&
-                  decision.status !== "open",
-              ),
-          );
+          const current =
+            selected?.map((stint) =>
+              stint.id === id ? { ...stint, findings: details.findings } : stint,
+            ) ?? [];
+          const standing = reviewStanding(current, item?.reviewDecisions ?? [], item?.stage);
+          const open = standing.open;
           if (
             item &&
             item.stage === started.stint.stage &&
             implementation &&
-            reviews?.length === 1 &&
-            reviews[0].id === id &&
-            !selected?.some((stint) => stint.kind === "fix") &&
+            selected?.at(-1)?.id === id &&
+            standing.automaticFixes < 3 &&
             open.length
           ) {
             const history = indexed.stints;
@@ -4247,7 +4230,14 @@ export function addStintRoutes(
           if (phase === "work") workStarted = true;
           savedProgress = { ...savedProgress, ...progress, reply: progress.reply };
         },
-        ...(evidence ? { afterTurnRequests: [handoffRequest, findingsRequest] } : {}),
+        ...(evidence
+          ? {
+              afterTurnRequests: [
+                handoffRequest,
+                reReviewIds?.length ? reReviewFindingsRequest(reReviewIds) : findingsRequest,
+              ],
+            }
+          : {}),
         onEvent: (event) => {
           if (state.ending || state.suspending) return;
           catalog.record(agentId, event, true, firstConfigAdvertisement);
@@ -5076,6 +5066,7 @@ export function addStintRoutes(
         fixBrief,
         startId,
         resolution?.stintId,
+        cause?.reReview,
       );
       await yieldImmediate();
       refresh();
@@ -5572,6 +5563,7 @@ export function addStintRoutes(
               fixBrief,
               state.id,
               resolution?.stintId,
+              cause?.reReview,
             );
             if (prepared.reason) throw new CoreTextError(prepared.reason);
           } catch (error) {
@@ -5675,6 +5667,9 @@ export function addStintRoutes(
               brief.permissionLevel,
               githubSource,
               fixBrief,
+              undefined,
+              undefined,
+              cause?.reReview,
             );
             if (review.reason) throw new CoreTextError(review.reason);
             brief = {

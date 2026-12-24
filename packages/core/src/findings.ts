@@ -13,6 +13,7 @@ export type ReviewFinding = {
 export type ReviewFindings = {
   commit: string;
   findings: ReviewFinding[] | null;
+  earlier?: { id: string; status: "fixed" | "not-fixed"; note: string }[];
   error?: string;
   errorDetail?: string;
   rawReply?: string;
@@ -45,6 +46,21 @@ export function isReviewFindings(value: unknown): value is ReviewFindings {
   return (
     typeof report.commit === "string" &&
     !!report.commit.trim() &&
+    (report.earlier === undefined ||
+      (Array.isArray(report.earlier) &&
+        report.earlier.every((entry: unknown) => {
+          if (!entry || typeof entry !== "object") return false;
+          const value = entry as Record<string, unknown>;
+          return (
+            typeof value.id === "string" &&
+            !!value.id.trim() &&
+            (value.status === "fixed" || value.status === "not-fixed") &&
+            typeof value.note === "string" &&
+            !!value.note.trim() &&
+            !/[\r\n]/.test(value.note)
+          );
+        }) &&
+        new Set(report.earlier.map((entry) => entry.id)).size === report.earlier.length)) &&
     (report.rawReply === undefined || typeof report.rawReply === "string") &&
     (report.errorDetail === undefined || typeof report.errorDetail === "string") &&
     (report.firstRawReply === undefined || typeof report.firstRawReply === "string") &&

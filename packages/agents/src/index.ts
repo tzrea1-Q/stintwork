@@ -73,7 +73,13 @@ export { AgentAuthenticationError } from "./authentication.js";
 export { createClaudeCodeAgent } from "./claude-code.js";
 export { createCodexAgent } from "./codex.js";
 export { selectAgentSource } from "./executable.js";
-export { findingsFormat, findingsRequest, parseFindings } from "./findings.js";
+export {
+  findingsFormat,
+  findingsRequest,
+  parseFindings,
+  reReviewFindingsFormat,
+  reReviewFindingsRequest,
+} from "./findings.js";
 export { createGrokAgent } from "./grok.js";
 export { handoffRequest } from "./handoff.js";
 export { prepareAgentForStint } from "./prepare-agent.js";
@@ -146,6 +152,10 @@ export type AgentStintResult = {
   handoff?: AgentHandoff | null;
   handoffError?: string;
   findings?: Omit<ReviewFinding, "id">[] | null;
+  reReviewFindings?: {
+    findings: Omit<ReviewFinding, "id">[];
+    earlier: { id: string; status: "fixed" | "not-fixed"; note: string }[];
+  } | null;
   findingsError?: string;
   findingsRawReply?: string;
   findingsFirstRawReply?: string;
