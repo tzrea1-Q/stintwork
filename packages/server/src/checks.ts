@@ -81,6 +81,7 @@ export function createChecks(
   root: string,
   broadcast: (message: CheckLiveMessage) => void,
   refresh: () => void,
+  refreshPath?: () => Promise<string | undefined>,
 ) {
   const files = createNodeRepoFiles(root);
   const active = new Map<
@@ -88,6 +89,7 @@ export function createChecks(
     { execution: CheckExecution; cancel: () => void; completion: Promise<void> }
   >();
   let closing = false;
+  let knownPath = process.env.PATH;
 
   function history() {
     // ponytail: scan local logs per read; index them if long histories make refreshes slow.
@@ -237,6 +239,9 @@ export function createChecks(
     const commit = resume?.commit ?? head;
     if (resume && !sameWork(worktree, item, commit, head))
       throw new CoreTextError({ code: "checks.worktreeChanged" });
+    const lastExecution = history()
+      .filter((entry) => entry.workItem === slug)
+      .at(-1);
     const previous = resume && history().find((entry) => entry.id === resume.id);
     if (
       previous &&
@@ -279,6 +284,7 @@ export function createChecks(
         ) {
           result.status = "pending";
           delete result.notRun;
+          delete result.missingCommand;
           result.durationMs = 0;
           result.outputExcerpt = "";
           result.outputLength = 0;
@@ -320,6 +326,13 @@ export function createChecks(
     }
     async function executeChecks() {
       let changed = false;
+      if (lastExecution?.results.some((result) => result.notRun === "command-missing")) {
+        try {
+          knownPath = (await refreshPath?.()) ?? knownPath;
+        } catch {
+          // Keep the last usable PATH when refresh fails.
+        }
+      }
       for (const result of execution.results) {
         if (result.status === "passed" || result.status === "failed") continue;
         if (cancelled) {
@@ -335,11 +348,13 @@ export function createChecks(
           continue;
         }
         const started = performance.now();
+        let spawnFailed = false;
         try {
           result.status = "running";
           publish();
           child = spawn(result.command, {
             cwd: worktree,
+            env: { ...process.env, PATH: knownPath },
             shell: true,
             detached: process.platform !== "win32",
             stdio: ["ignore", "pipe", "pipe"],
@@ -362,7 +377,10 @@ export function createChecks(
           child.stdout?.setEncoding("utf8").on("data", output);
           child.stderr?.setEncoding("utf8").on("data", output);
           const code = await new Promise<number | null>((resolve, reject) => {
-            child?.once("error", reject);
+            child?.once("error", (error) => {
+              spawnFailed = !child?.pid;
+              reject(error);
+            });
             child?.once("close", resolve);
           });
           if (outputError) throw outputError;
@@ -376,11 +394,33 @@ export function createChecks(
                 );
               continue;
             }
+            const first = result.command.trim().match(/^[^\s;&|<>]+/)?.[0];
+            const lines = result.outputExcerpt.replace(/\r?\n$/, "").split(/\r?\n/);
+            const escaped = first?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            if (
+              code === 127 &&
+              result.outputLength === result.outputExcerpt.length &&
+              first &&
+              escaped &&
+              lines.length === 1 &&
+              new RegExp(
+                `^(?:(?:[^:]+):\\s*(?:(?:line )?\\d+:\\s*)?)?(?:${escaped}: command not found|${escaped}: not found|command not found: ${escaped})$`,
+              ).test(lines[0])
+            ) {
+              result.status = "not-run";
+              result.notRun = "command-missing";
+              result.missingCommand = first;
+              continue;
+            }
             if (code !== 0) throw new Error(`Command exited with status ${code ?? "signal"}.`);
           }
           result.status = cancelled ? "cancelled" : "passed";
         } catch (error) {
           result.status = cancelled ? "cancelled" : "failed";
+          if (!cancelled && spawnFailed) {
+            result.status = "not-run";
+            result.notRun = "command-missing";
+          }
           result.outputExcerpt =
             `${result.outputExcerpt}\n${error instanceof Error ? error.message : String(error)}`.slice(
               -excerptLimit,

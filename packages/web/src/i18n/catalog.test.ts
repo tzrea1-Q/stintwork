@@ -34,6 +34,7 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "review.checks.commandMissing": [["pnpm"]],
   "review.checks.linePassed": [[2, 5]],
   "review.checks.lineCancelled": [[3]],
   "review.checks.lineFailed": [[1]],

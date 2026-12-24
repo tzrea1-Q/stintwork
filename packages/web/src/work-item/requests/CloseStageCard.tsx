@@ -814,15 +814,20 @@ export function CloseStageCard({
     checks.some((check) => check?.status === "pending" || check?.status === "running");
   const staleChecks =
     !!item.headCommit && checks.some((check) => check && evidenceStale(item, check.commit));
-  const checkMessage = checking
-    ? labels.checksRunning
-    : checks.some((check) => check?.status === "cancelled")
-      ? labels.checksInterrupted
-      : checks.some((check) => check?.status === "failed")
-        ? labels.checksFailed
-        : !checks.length || checks.includes(undefined)
-          ? labels.checksMissing
-          : undefined;
+  const missingCheck = checks.find((check) => check?.notRun === "command-missing");
+  const checkMessage = missingCheck
+    ? missingCheck.missingCommand
+      ? t.review.checks.commandMissing(missingCheck.missingCommand)
+      : t.review.checks.checkStartFailed
+    : checking
+      ? labels.checksRunning
+      : checks.some((check) => check?.status === "cancelled")
+        ? labels.checksInterrupted
+        : checks.some((check) => check?.status === "failed")
+          ? labels.checksFailed
+          : !checks.length || checks.includes(undefined)
+            ? labels.checksMissing
+            : undefined;
   // Missing results also fail freshness. Only ask for a new review if the report itself is stale.
   const unmetConditions = pending.filter(({ id }) => {
     if (id === "findings" && reportMissing) return false;
@@ -1511,6 +1516,7 @@ export function CloseStageCard({
                   )}
                   {!(
                     !canApproveFailed &&
+                    !missingCheck &&
                     !checking &&
                     (condition.label.code === "gate.checksFailedNames" ||
                       condition.label.code === "gate.checksFailedTests")

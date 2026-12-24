@@ -667,6 +667,9 @@ export const zhCN: Catalog = {
       linePassed: (passed: number, total: number) => `${passed}/${total} 项通过`,
       lineCancelled: (count: number) => `${count} 项已取消`,
       lineNotRun: (count: number) => `${count} 项未运行`,
+      checkStartFailed: "这项检查无法启动，原因见输出。",
+      commandMissing: (command: string) =>
+        `无法运行：找不到 ${command}。请先安装，再重新运行检查。`,
       notRunReason: "检查运行期间代码发生了变化。",
       lineFailed: (count: number) => `${count} 项失败`,
       lineRunning: (done: number, total: number, name: string) =>

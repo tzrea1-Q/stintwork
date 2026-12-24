@@ -8,7 +8,7 @@ import { checksLine, openChecksLine } from "./support/checks-line";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const) {
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 768, 390]) {
     test(`checks before live output ${language} ${width}`, async ({ page }, info) => {
       const t = language === "en" ? en : zhCN;
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -37,6 +37,12 @@ for (const language of ["en", "zh-CN"] as const) {
         durationMs: 1000,
         outputExcerpt: `Failure ${i + 1}`,
       }));
+      item.checks[0] = {
+        ...item.checks[0],
+        status: "not-run",
+        notRun: "command-missing",
+        missingCommand: "pnpm",
+      };
       item.latestCheckExecution = {
         id: "checks",
         workItem: item.slug,
@@ -91,6 +97,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await page.screenshot({ path: info.outputPath("collapsed.png") });
       const list = await openChecksLine(conversation, t.review.checks.latest);
       await expect(list.locator(":scope > li")).toHaveCount(5);
+      await expect(list).toContainText(t.review.checks.commandMissing("pnpm"));
       await page.screenshot({ path: info.outputPath("opened.png") });
     });
     test(`checks after ended stint ${language} ${width}`, async ({ page }) => {

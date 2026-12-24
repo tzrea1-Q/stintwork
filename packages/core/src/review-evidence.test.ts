@@ -397,4 +397,7 @@ test("a check that did not run prevents failed check approval", () => {
     outputExcerpt: "",
   });
   expect(failedChecksForApproval(work)).toEqual([]);
+  work.checks[1].notRun = "command-missing";
+  work.checks[1].missingCommand = "pnpm";
+  expect(failedChecksForApproval(work)).toEqual([]);
 });

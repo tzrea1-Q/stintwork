@@ -254,8 +254,9 @@ export function CheckRows({
         const stale = !history && result && evidenceStale(item, result.commit);
         const failed = status === "failed";
         const passing = status === "passed" && (history || configured) && !stale;
+        const showExcerpt = failed || result?.notRun === "command-missing";
         const excerpt =
-          failed &&
+          showExcerpt &&
           result &&
           Array.from(excerptText(result, t).trimEnd().split("\n").slice(-4).join("\n"))
             .slice(-320)
@@ -304,7 +305,14 @@ export function CheckRows({
               )}
             </div>
             {result?.notRun === "worktree-changed" && <p>{copy.notRunReason}</p>}
-            {failed &&
+            {result?.notRun === "command-missing" && (
+              <p>
+                {result.missingCommand
+                  ? copy.commandMissing(result.missingCommand)
+                  : copy.checkStartFailed}
+              </p>
+            )}
+            {showExcerpt &&
               (excerpt ? (
                 <div className="rounded-md bg-blocked-soft p-2 text-xs">
                   <p className="text-blocked-foreground">{copy.excerpt}</p>

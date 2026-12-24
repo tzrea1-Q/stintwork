@@ -667,6 +667,9 @@ export const en = {
       linePassed: (passed: number, total: number) => `${passed} of ${total} passed`,
       lineCancelled: (count: number) => `${count} cancelled`,
       lineNotRun: (count: number) => `${count} not run`,
+      checkStartFailed: "Could not start this check. See its output for the reason.",
+      commandMissing: (command: string) =>
+        `Could not run: ${command} was not found. Install it, then run the checks again.`,
       notRunReason: "The code changed while the checks were running.",
       lineFailed: (count: number) => `${count} failed`,
       lineRunning: (done: number, total: number, name: string) =>
