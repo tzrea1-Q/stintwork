@@ -21,4 +21,5 @@ The two questions were also unnecessary. ADRs 0033 and 0042 had changed on main 
 - [ ] After a merge-conflict fix, a project memory change that is identical to the merged main is not a memory proposal. A resolution that differs from both sides still is.
 - [ ] When checks stop because the worktree changed, the checks that did not run are shown as not run, not as failed.
 - [ ] When the re-review cannot start because the checkpoint moved, the gate card offers "Review the current commit" as its primary action. One click starts it.
+- [ ] "Start Review stint" and every other stage start stand in the request card or start card. No action button stands below the message box in the conversation.
 - [ ] Server tests cover a decision recorded during checks and a memory file brought in by a merge. A browser spec covers the card in both languages.
