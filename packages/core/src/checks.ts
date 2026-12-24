@@ -6,7 +6,8 @@ export type CheckResult = CheckCommand & {
   executionId?: string;
   outputLength?: number;
   status: CheckStatus;
-  notRun?: "worktree-changed";
+  notRun?: "worktree-changed" | "command-missing";
+  missingCommand?: string;
   commit: string;
   durationMs: number;
   outputExcerpt: string;
@@ -54,7 +55,10 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
         ["pending", "running", "passed", "failed", "cancelled", "not-run"].includes(
           result.status,
         ) &&
-        (result.notRun === undefined || result.notRun === "worktree-changed") &&
+        (result.notRun === undefined ||
+          result.notRun === "worktree-changed" ||
+          result.notRun === "command-missing") &&
+        (result.missingCommand === undefined || typeof result.missingCommand === "string") &&
         result.commit === execution.commit &&
         (result.executionId === undefined || result.executionId === execution.id) &&
         (result.outputLength === undefined ||

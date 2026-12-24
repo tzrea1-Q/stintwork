@@ -116,6 +116,7 @@ test("Overview attributes a committed risk to its stint and leaves unknown risks
   const item = project.workItems[0];
   const risk = { path: ".env.fixture", reasons: ["likely-secret" as const], blob: "b".repeat(40) };
   item.riskyPaths = [risk];
+  item.riskyPathCommits = { [risk.path]: "a".repeat(40) };
   item.headCommit = "c".repeat(40);
   item.stints[0].worktree = { path: "/ticket", branch: "stintwork-tickets/first/01-test" };
   item.stints[0].ticketMerge = { state: "verified", before: "base", commit: "merge" };

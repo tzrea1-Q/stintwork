@@ -373,11 +373,12 @@ export function addShipRoutes(
                 : undefined;
             if (
               !approvedCommit ||
-              approvalReopenState(
-                item.stages,
-                workflows[item.workflow].stages,
-                reviewStage?.id ?? "review",
-              ) !== "current" ||
+              (reviewStage &&
+                approvalReopenState(
+                  item.stages,
+                  workflows[item.workflow].stages,
+                  reviewStage.id,
+                ) !== "current") ||
               evidenceStale(
                 {
                   slug,

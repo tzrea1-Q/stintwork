@@ -1347,3 +1347,10 @@ test.each(["duplicate", "different work item"])(
     expect(result.current.snapshot).toEqual(snapshot);
   },
 );
+
+test("snapshot accepts a recovered ticket tracker", async () => {
+  const { readSnapshot } = await import("./useProjectSnapshot");
+  const recovered = structuredClone(snapshot) as ProjectSnapshot;
+  recovered.workItems[0].sequence = { state: "paused", reason: "tracker-recovered" };
+  expect(readSnapshot(recovered).workItems[0].sequence).toEqual(recovered.workItems[0].sequence);
+});

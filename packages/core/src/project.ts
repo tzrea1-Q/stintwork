@@ -146,6 +146,7 @@ export type ProjectSnapshot = {
     evidenceChangedPaths?: Record<string, string[] | null>;
     reviewEvidenceError?: string;
     riskyPaths?: RiskyPath[];
+    riskyPathCommits?: Record<string, string | null>;
     github?: {
       repository: string;
       repositoryId: string;

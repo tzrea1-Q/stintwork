@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { fileURLToPath } from "node:url";
+import { loginPath } from "./login-path.js";
 import { startProject } from "../../cli/src/start-project.js";
 
 const root = process.argv[2];
 if (!root) throw new Error("Project path is required.");
-const starting = startProject(root, fileURLToPath(new URL("./web/", import.meta.url)));
+const starting = startProject(root, fileURLToPath(new URL("./web/", import.meta.url)), {
+  refreshPath: () => loginPath(process.env),
+});
 process.once("disconnect", () => {
   void starting
     .then((project) => project.close())

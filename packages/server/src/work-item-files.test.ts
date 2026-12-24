@@ -727,6 +727,32 @@ test("asynchronously seeded discovery and Review evidence match synchronous rebu
     const rebuilt = indexProject(fresh.files, { name: "Fixture" });
     createReviewEvidenceReader(root, checks)(fresh, rebuilt);
     expect(seeded).toEqual(rebuilt);
+    const again = await traceGit(root, () => {
+      const project = read([]);
+      evidence(project, indexProject(project.files, { name: "Fixture" }));
+    });
+    expect(again.filter((call) => call.argv.includes("log"))).toEqual([]);
+    await write(worktree.path, ".env.secret", "changed");
+    execFileSync("git", ["add", ".env.secret"], { cwd: worktree.path });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=tests@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "Change risk",
+      ],
+      { cwd: worktree.path },
+    );
+    const changed = await traceGit(root, () => {
+      const project = read([]);
+      evidence(project, indexProject(project.files, { name: "Fixture" }));
+    });
+    expect(changed.some((call) => call.argv.includes("log"))).toBe(true);
   } finally {
     await checks.stop();
   }

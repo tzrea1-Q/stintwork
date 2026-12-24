@@ -25,6 +25,24 @@ import { SystemEvent } from "./timeline/SystemEvent";
 import { ticketNumber } from "./requests/TicketScopeChoice";
 import type { DrawerState } from "./useDrawerState";
 
+export function canRetryTicket(state: DrawerState, ticketNumber: number | null): boolean {
+  const { item, workflows } = state;
+  if (
+    ticketNumber === null ||
+    !item.stage ||
+    item.nextStart?.state === "starting" ||
+    item.nextStart?.state === "uncertain"
+  )
+    return false;
+  const history = stageHistory(item, workflows);
+  if (history.some((stint) => stint.ticketMerge?.state === "blocked")) return false;
+  if (activeStints(item).length >= ticketStintLimit) return false;
+  const scope = item.nextStart?.targetStage === item.stage ? item.nextStart.scope : undefined;
+  return eligibleTickets(ticketsForSelection(item, item.stage, workflows), scope).some(
+    (ticket) => ticket.number === ticketNumber,
+  );
+}
+
 export function TicketProgress({ state: { item, t, stage, workflows } }: { state: DrawerState }) {
   const scope = item.nextStart?.targetStage === item.stage ? item.nextStart?.scope : undefined;
   const history = stageHistory(item, workflows);
@@ -51,7 +69,6 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
   const verified = tickets.filter(
     (ticket) => ticket.resolved && latest.get(ticket.number)?.ticketMerge?.state === "verified",
   ).length;
-  const eligible = eligibleTickets(tickets, scope);
   const pending = attempts.filter((s) => s.ticketMerge?.state === "pending").length;
   const blocked = attempts.find((s) => s.ticketMerge?.state === "blocked");
   function status(ticket: Ticket): [Status, string] {
@@ -133,12 +150,10 @@ export function TicketProgress({ state: { item, t, stage, workflows } }: { state
                         stint={failure}
                         t={t}
                         disabled={
-                          !!blocked ||
-                          running.length >= ticketStintLimit ||
-                          dependencies.length > 0 ||
-                          !eligible.includes(ticket) ||
-                          item.nextStart?.state === "starting" ||
-                          item.nextStart?.state === "uncertain"
+                          !canRetryTicket(
+                            { item, t, stage, workflows } as DrawerState,
+                            ticket.number,
+                          )
                         }
                       />
                     )}

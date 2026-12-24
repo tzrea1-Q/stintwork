@@ -552,7 +552,8 @@ function StageVisit({
           {current &&
             stage?.column === "implement" &&
             state.item.sequence?.state !== "paused" &&
-            state.item.sequence?.state !== "waiting" && <RecordedTicketScope state={state} />}
+            (state.item.sequence?.state !== "waiting" ||
+              !!state.item.additionalActiveStints?.length) && <RecordedTicketScope state={state} />}
         </div>
         {history}
       </>

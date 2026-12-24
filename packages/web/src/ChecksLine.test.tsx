@@ -145,3 +145,53 @@ test.each(["en", "zh-CN"] as const)("shows not run counts and reasons in %s", (l
   );
   localStorage.removeItem(languageStorageKey);
 });
+
+test.each(["en", "zh-CN"] as const)("shows a missing command in %s", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  const item = recoverySnapshot().workItems[0];
+  const missing = {
+    ...result("lint", "pending"),
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    missingCommand: "pnpm",
+  };
+  render(
+    <LanguageProvider>
+      <ChecksLine item={item} execution={{ ...execution, results: [missing] }} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByRole("button")).toHaveTextContent(
+    language === "en" ? "1 not run" : "1 项未运行",
+  );
+  fireEvent.click(screen.getByRole("button"));
+  expect(screen.getByRole("list")).toHaveTextContent(
+    language === "en"
+      ? "Could not run: pnpm was not found. Install it, then run the checks again."
+      : "无法运行：找不到 pnpm。请先安装，再重新运行检查。",
+  );
+  localStorage.removeItem(languageStorageKey);
+});
+
+test.each(["en", "zh-CN"] as const)("shows a start failure without a command in %s", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  const item = recoverySnapshot().workItems[0];
+  const missing = {
+    ...result("lint", "pending"),
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    outputExcerpt: "shell unavailable",
+  };
+  render(
+    <LanguageProvider>
+      <ChecksLine item={item} execution={{ ...execution, results: [missing] }} />
+    </LanguageProvider>,
+  );
+  fireEvent.click(screen.getByRole("button"));
+  expect(screen.getByRole("list")).toHaveTextContent(
+    language === "en"
+      ? "Could not start this check. See its output for the reason."
+      : "这项检查无法启动，原因见输出。",
+  );
+  expect(screen.getByRole("list")).toHaveTextContent("shell unavailable");
+  localStorage.removeItem(languageStorageKey);
+});

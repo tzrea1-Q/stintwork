@@ -41,6 +41,7 @@ export type StartIntent = {
   ticket?: number;
   scope?: TicketScope;
   resolvedBeforeImplement?: number[];
+  ticketTrackerPaused?: true;
   agent: string;
   settings: {
     permissionLevel: PermissionLevel;

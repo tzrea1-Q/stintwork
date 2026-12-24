@@ -558,3 +558,69 @@ test("resume by id continues after a review record commit", async () => {
   expect(resumed.results.map((result) => result.status)).toEqual(["passed", "passed"]);
   expect(resumed.commit).toBe(first.commit);
 });
+
+test("missing commands are distinguished from scripts exiting 127 and PATH is refreshed", async () => {
+  const missing = "stintwork_missing_command_51";
+  const commands = [
+    missing,
+    "sh -c 'echo started; exit 127'",
+    "sh -c 'echo started; stintwork_other_missing_51'",
+  ];
+  const config = `checks:\n${commands.map((command, i) => `  - name: check${i}\n    command: ${JSON.stringify(command)}\n`).join("")}`;
+  const { root, worktree } = await fixture(config);
+  const bin = join(root, "tools");
+  let refreshes = 0;
+  const runner = createChecks(
+    root,
+    () => {},
+    () => {},
+    async () => {
+      refreshes++;
+      return `${bin}:${process.env.PATH}`;
+    },
+  );
+  const first = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(first.results.map((r) => r.status)).toEqual(["not-run", "failed", "failed"]);
+  expect(first.results[0]).toMatchObject({ notRun: "command-missing", missingCommand: missing });
+  expect(first.results[1].outputExcerpt).toContain("started");
+  expect(first.results[2].outputExcerpt).toContain("started");
+  expect(runner.history().at(-1)?.results[0].notRun).toBe("command-missing");
+  await mkdir(bin);
+  await writeFile(join(bin, missing), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const second = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(refreshes).toBe(1);
+  expect(second.results[0].status).toBe("passed");
+  const third = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(third.results[0].status).toBe("passed");
+  expect(refreshes).toBe(1);
+  const otherTree = (await ensureWorktree(root, "second")).path;
+  const other = runner.start("second", otherTree);
+  await runner.wait("second");
+  expect(other.results[0].status).toBe("passed");
+  expect(refreshes).toBe(1);
+});
+
+test("a failed PATH refresh keeps the known PATH and runs checks", async () => {
+  const { root, worktree } = await fixture(
+    "checks:\n  - name: missing\n    command: stintwork_missing_command_51\n",
+  );
+  let refreshes = 0;
+  const runner = createChecks(
+    root,
+    () => {},
+    () => {},
+    async () => {
+      refreshes++;
+      throw new Error("refresh failed");
+    },
+  );
+  runner.start("first", worktree);
+  await runner.wait("first");
+  const second = runner.start("first", worktree);
+  await runner.wait("first");
+  expect(refreshes).toBe(1);
+  expect(second.results[0].notRun).toBe("command-missing");
+});

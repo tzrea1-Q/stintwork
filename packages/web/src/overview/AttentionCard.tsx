@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { sourceLabel } from "../source-label";
 import { kinds } from "../attention-kinds";
 import { Button } from "../ui/Button";
 import { Card, CardContent, CardHeader, CardTitle, Eyebrow } from "../ui/Card";
@@ -39,7 +40,14 @@ export function AttentionCard({ data, snapshot, t, language, onNeedsYou }: CardP
               const workTitle = workItem?.title;
               const source =
                 item.ticket != null && item.stintId
-                  ? `${t.stints.briefTicket(item.ticket, !!workItem?.github)} · ${t.conversation.closeStage.stintLabel(item.stintId)}`
+                  ? sourceLabel(
+                      t,
+                      item.ticket,
+                      item.stintId,
+                      !!workItem?.github,
+                      !!workItem?.stints.find((stint) => stint.id === item.stintId)?.cause
+                        ?.ticketResolution,
+                    )
                   : undefined;
               const rowTitle =
                 workTitle && !title.includes(workTitle) ? `${title} · ${workTitle}` : title;

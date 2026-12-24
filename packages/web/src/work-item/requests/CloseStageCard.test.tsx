@@ -2740,3 +2740,96 @@ test.each([
   );
   localStorage.removeItem("stintwork.language");
 });
+
+test.each([en, zhCN])("explains a missing check command at the Review gate", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "checks",
+          ready: false,
+          label: { text: "Checks have not passed", code: "gate.checksMissing" },
+          action: { text: "Run checks", code: "gate.runChecks" },
+        },
+      ],
+    }),
+  );
+  const check = {
+    name: "test",
+    command: "pnpm test",
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    missingCommand: "pnpm",
+    commit: "a".repeat(40),
+    durationMs: 0,
+    outputExcerpt: "",
+  };
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [check],
+            checkCommands: [{ name: check.name, command: check.command }],
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText(t.review.checks.commandMissing("pnpm"))).toBeVisible();
+});
+
+test.each([en, zhCN])("explains a check start failure at the Review gate", async (t) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        {
+          id: "checks",
+          ready: false,
+          label: { text: "Checks have not passed", code: "gate.checksMissing" },
+          action: { text: "Run checks", code: "gate.runChecks" },
+        },
+      ],
+    }),
+  );
+  const check = {
+    name: "test",
+    command: "test",
+    status: "not-run" as const,
+    notRun: "command-missing" as const,
+    commit: "a".repeat(40),
+    durationMs: 0,
+    outputExcerpt: "shell unavailable",
+  };
+  render(
+    <CloseStageCard
+      state={
+        {
+          ...state,
+          t,
+          item: {
+            ...state.item,
+            stage: "review",
+            activeStint: null,
+            checks: [check],
+            checkCommands: [{ name: check.name, command: check.command }],
+          },
+        } as DrawerState
+      }
+      onJump={() => {}}
+    />,
+  );
+  expect(await screen.findByText(t.review.checks.checkStartFailed)).toBeVisible();
+});

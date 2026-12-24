@@ -627,3 +627,23 @@ test("handoff answers repair the local ignore file before appending local data",
   expect(await readFile(join(root, ".stintwork/local/.gitignore"), "utf8")).toBe("*\n");
   expect(git(root, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
+
+test("a later branch edit removes the stint attribution of a risky file", async () => {
+  const { project } = await fixture([
+    { type: "write", path: ".env", content: "API_TOKEN=dummy\n" },
+    { type: "commit", message: "Add risky file" },
+  ]);
+  const stint = await startWorkItem(project);
+  await writeFile(join(stint.worktree.path, ".env"), "API_TOKEN=changed\n");
+  git(stint.worktree.path, "add", ".env");
+  git(stint.worktree.path, "commit", "-m", "Change risky file");
+  await checks(project);
+  await expect
+    .poll(async () => {
+      const snapshot: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+      return snapshot.attentionItems.find(
+        (entry) => entry.kind === "checkpoint-warning" && entry.workItem === "first",
+      )?.stintId;
+    })
+    .toBe("branch:first");
+});

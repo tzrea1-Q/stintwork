@@ -60,6 +60,7 @@ function buildProjectSnapshot(
         evidenceChangedPaths: cached.evidenceChangedPaths,
         reviewEvidenceError: cached.reviewEvidenceError,
         riskyPaths: cached.riskyPaths,
+        riskyPathCommits: cached.riskyPathCommits,
       });
   }
   projectGithubGates(snapshot, project.root ?? process.cwd(), project);

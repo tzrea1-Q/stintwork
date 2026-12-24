@@ -245,6 +245,11 @@ export const coreTextEnglish = {
     ({ slug, detail }) =>
       `Ticket recovery blocked for ${slug}: ${detail}. Check the recorded worktrees and logs before restarting Stintwork.`,
   ),
+  "server.ticketRecoveryKnown": template(
+    { slug: "string", reason: "string", detail: "string", arg0: "string", arg1: "string" },
+    ({ slug, detail }) =>
+      `Ticket recovery blocked for ${slug}: ${detail}. Check the recorded worktrees and logs before restarting Stintwork.`,
+  ),
   "server.ticketMergeFailed": template(
     { detail: "string" },
     ({ detail }) => `Cannot verify ticket merge: ${detail}`,

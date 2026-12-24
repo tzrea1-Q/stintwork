@@ -168,6 +168,7 @@ import {
   verifyStintWorktree,
 } from "./stint-history.js";
 import { readImplementGate } from "./implement-gate.js";
+import { TicketRoundError } from "./ticket-round-error.js";
 import { inspectTicketRound, recoveredCheckpoint } from "./ticket-recovery.js";
 import { ticketConflictRecovery } from "./ticket-conflict.js";
 import { addStintPermissionRoute } from "./stint-permissions.js";
@@ -1558,7 +1559,7 @@ export function addStintRoutes(
   // A reserved ticket can lose eligibility before there is even a brief.
   // Record the attempt so the next intent can move on without losing the pause.
   async function recordIneligibleTicket(intent: StartIntent, response: Response) {
-    const ticket = parallelTicket(intent);
+    const ticket = !githubWorkItem(intent.workItem) ? intent.ticket : undefined;
     const id = intent.attempts.at(-1)?.id;
     if (!ticket || !id || response.status !== 409) return false;
     const { reasonMessage } = (await response.json()) as { reasonMessage?: unknown };
@@ -1699,7 +1700,7 @@ export function addStintRoutes(
       return;
     try {
       const prior = readStartIntent(root, slug);
-      if (!prior || !parallelTicket(prior)) return;
+      if (!prior || !parallelTicket(prior) || prior.ticketTrackerPaused) return;
       // Replace a failed launch only once its own log can explain the pause.
       // Uncertain ownership and pending source confirmation keep their intent.
       if (prior.state !== "started" && prior.state !== "superseded") {
@@ -1721,13 +1722,17 @@ export function addStintRoutes(
       const snapshot = resolveProjectSnapshot(project, githubSource?.getSnapshot, indexed);
       snapshot.warnings.push(...project.warnings);
       const item = snapshot.workItems.find((entry) => entry.slug === slug);
+      if (item && trackerUnavailable(item, snapshot, true)) {
+        writeStartIntent(root, { ...prior, ticketTrackerPaused: true });
+        refresh();
+        return;
+      }
       if (
         !item ||
         !project.worktreePaths.has(slug) ||
         item.github ||
         item.merged ||
         item.stage !== prior.targetStage ||
-        trackerUnavailable(item, snapshot, true) ||
         conflictState(project.worktreePaths.get(slug))
       )
         return;
@@ -2057,19 +2062,29 @@ export function addStintRoutes(
             snapshot.workflows[item.workflow]?.stages.find((s) => s.id === item.stage)?.column !==
               "implement"
           ) {
-            if (unfinished) throw new Error("The recorded Implement stage is no longer current");
+            if (unfinished)
+              throw new TicketRoundError(
+                "implement-stage-changed",
+                "The recorded Implement stage is no longer current",
+              );
             return;
           }
           const release = claimOwner(slug, true);
           try {
             const path = project.worktreePaths.get(slug);
             if (!path || indexed.warnings.length || trackerUnavailable(item, snapshot, true))
-              throw new Error("Cannot verify the work item worktree, ticket files or stint logs");
+              throw new TicketRoundError(
+                "unverifiable-recovery-data",
+                "Cannot verify the work item worktree, ticket files or stint logs",
+              );
             if (
               new Set(history.map((s) => s.id)).size !== history.length ||
               history.some((s) => s.ticket && readStint(stintFiles, s.id)?.workItem !== slug)
             )
-              throw new Error("A ticket stint ID is duplicated or does not match its log");
+              throw new TicketRoundError(
+                "invalid-stint-ids",
+                "A ticket stint ID is duplicated or does not match its log",
+              );
             if (
               peers.some((s) => s.recoveryBlocked) ||
               history.some(
@@ -2078,7 +2093,10 @@ export function addStintRoutes(
                   (!active.has(s.id) || s.stage !== item.stage || !active.get(s.id)?.localTicket),
               )
             )
-              throw new Error("Cannot establish exclusive ownership of every ticket stint");
+              throw new TicketRoundError(
+                "unconfirmed-stint-ownership",
+                "Cannot establish exclusive ownership of every ticket stint",
+              );
             const current = new Set(stageHistory(item, snapshot.workflows).map((s) => s.id));
             if (
               history.some(
@@ -2087,7 +2105,10 @@ export function addStintRoutes(
                   (s.status === "running" || (s.ticketMerge && s.ticketMerge.state !== "verified")),
               )
             )
-              throw new Error("Unfinished ticket outside the current Implement stage");
+              throw new TicketRoundError(
+                "unfinished-outside-stage",
+                "Unfinished ticket outside the current Implement stage",
+              );
             const recorded = readStartIntent(root, slug);
             const intent =
               recorded?.stintId &&
@@ -2095,7 +2116,10 @@ export function addStintRoutes(
                 ? undefined
                 : recorded;
             if (intent?.scope && (!intent.ticket || !approvalCurrent(intent)))
-              throw new Error("The ticket authorization is no longer current");
+              throw new TicketRoundError(
+                "authorization-stale",
+                "The ticket authorization is no longer current",
+              );
             const next = await inspectTicketRound(
               root,
               path,
@@ -2119,10 +2143,21 @@ export function addStintRoutes(
             path: `.scratch/${slug}/issues/`,
             ...coreTextFields(
               "message",
-              coreText({
-                code: "server.ticketRecoveryBlocked",
-                params: { slug, detail: String(error) },
-              }),
+              error instanceof TicketRoundError
+                ? coreText({
+                    code: "server.ticketRecoveryKnown",
+                    params: {
+                      slug,
+                      reason: error.reason,
+                      detail: error.message,
+                      arg0: error.args[0] ?? "",
+                      arg1: error.args[1] ?? "",
+                    },
+                  })
+                : coreText({
+                    code: "server.ticketRecoveryBlocked",
+                    params: { slug, detail: String(error) },
+                  }),
             ),
           });
         })
@@ -4110,8 +4145,10 @@ export function addStintRoutes(
           },
         });
       if (recovery) verifyRecoveryWorktree(started.stint);
-      else if (isolatedTicket)
+      else if (isolatedTicket) {
+        verifyStintWorktree(root, started.stint);
         checkTicketStart(workItem, ticket, started.stint.stage, state.briefBlockers);
+      }
       if (resolution) await prepareResolution();
       const restored = stintSettings(
         readStint(stintFiles, id)?.events ?? [],

@@ -62,6 +62,13 @@ export function itemSequence(
     } as const;
   const intent = item.nextStart?.targetStage === item.stage ? item.nextStart : undefined;
   const unavailable = trackerUnavailable(item, snapshot, history.length > 0);
+  if (
+    intent?.ticketTrackerPaused &&
+    !unavailable &&
+    !item.activeStint &&
+    !item.additionalActiveStints?.length
+  )
+    return { state: "paused", reason: "tracker-recovered" } as const;
   if (!item.tickets.length && !history.length && !intent?.ticket && !unavailable) return;
   // A peer still at work must not hide a start or stint that needs a decision.
   if (

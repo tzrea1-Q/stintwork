@@ -696,6 +696,9 @@ export const en = {
       linePassed: (passed: number, total: number) => `${passed} of ${total} passed`,
       lineCancelled: (count: number) => `${count} cancelled`,
       lineNotRun: (count: number) => `${count} not run`,
+      checkStartFailed: "Could not start this check. See its output for the reason.",
+      commandMissing: (command: string) =>
+        `Could not run: ${command} was not found. Install it, then run the checks again.`,
       notRunReason: "The code changed while the checks were running.",
       lineFailed: (count: number) => `${count} failed`,
       lineRunning: (done: number, total: number, name: string) =>
@@ -1026,15 +1029,21 @@ export const en = {
       continueTicket: (number: string) => `Continue ticket ${number}`,
       roundDone: (round: number) => `Round ${round} done`,
       ticketDone: (ticket: string) => `Ticket ${ticket} done`,
+      acceptTicket: (ticket: string) => `Accept and resolve ticket ${ticket}`,
+      acceptReply: (ticket: string) =>
+        `I accept the result. Please record my acceptance in ticket ${ticket}, resolve it, and finish with a handoff.`,
       waitingTitle: "Waiting for your reply",
       withFix: (reason: string) =>
         `${reason} Fix the tickets' status or dependencies, then resume.`,
       resume: "Resume",
-      waiting: (ticket: string) => `Ticket ${ticket} is waiting. Reply to continue this stint.`,
+      waiting: (ticket: string) =>
+        `Ticket ${ticket} is not resolved yet. Reply below to continue this stint.`,
       ended: (ticket: string) => `Ticket ${ticket} ended without approval.`,
       failed: (ticket: string) => `Ticket ${ticket} failed.`,
       startFailed: (ticket: string) => `Ticket ${ticket} could not start.`,
       unavailable: "Cannot read tickets.",
+      trackerRecovered:
+        "The ticket files could not be read, so the sequence stopped. They can be read again. Continue when you are ready.",
       blocked: (ticket: string, blockers: string) =>
         `Ticket ${ticket} is blocked by ticket ${blockers}.`,
       join: (first: string, second: string) => `${first} and ${second}`,

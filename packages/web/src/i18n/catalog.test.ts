@@ -23,6 +23,24 @@ test("parallel ticket warnings translate the instructions and preserve the diagn
   }
 });
 
+test("known ticket recovery reasons use the selected language", () => {
+  const message = coreText({
+    code: "server.ticketRecoveryKnown",
+    params: {
+      slug: "first",
+      reason: "unconfirmed-recorded-merge",
+      detail: "Cannot confirm the recorded merge of ticket 7 in /work",
+      arg0: "7",
+      arg1: "/work",
+    },
+  });
+  expect(renderCoreText(message, message.text, en)).toContain("recorded merge of ticket 7");
+  const translated = renderCoreText(message, message.text, zhCN);
+  expect(translated).toContain("工单 7");
+  expect(translated).toContain("/work");
+  expect(translated).not.toContain("Cannot confirm");
+});
+
 const unchanged = new Set([
   "Stintwork",
   "Claude Code",
@@ -34,6 +52,7 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "review.checks.commandMissing": [["pnpm"]],
   "review.checks.linePassed": [[2, 5]],
   "review.checks.lineCancelled": [[3]],
   "review.checks.lineFailed": [[1]],
@@ -145,6 +164,8 @@ const samples: Record<string, unknown[][]> = {
   "conversation.sequence.mergeConflict": [["02"]],
   "conversation.sequence.mergeBlocked": [["02"]],
   "conversation.sequence.waiting": [["01"]],
+  "conversation.sequence.acceptTicket": [["12"]],
+  "conversation.sequence.acceptReply": [["12"]],
   "conversation.sequence.continueAll": [[3]],
   "conversation.sequence.continueRound": [["01, 03"]],
   "conversation.sequence.continueTicket": [["01"]],
@@ -371,6 +392,17 @@ const samples: Record<string, unknown[][]> = {
   "coreText.server.reviewDiffFailed": [[{ detail: "git 原文" }]],
   "coreText.server.checkpointCompareFailed": [[{ detail: "git 原文" }]],
   "coreText.server.ticketRecoveryBlocked": [[{ slug: "example", detail: "Error: 原文" }]],
+  "coreText.server.ticketRecoveryKnown": [
+    [
+      {
+        slug: "example",
+        reason: "missing-authorized-ticket",
+        detail: "Missing authorized ticket",
+        arg0: "",
+        arg1: "",
+      },
+    ],
+  ],
   "coreText.server.ticketMergeFailed": [[{ detail: "Error: 原文" }]],
   "coreText.server.ticketStartFailed": [[{ detail: "Error: 原文" }]],
   "coreText.server.recoveryFailed": [[{ detail: "Error: 原文" }]],

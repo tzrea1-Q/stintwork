@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { TicketRoundError } from "./ticket-round-error.js";
 import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -24,8 +25,28 @@ function git(cwd: string, ...args: string[]) {
   }).trim();
 }
 
+function verifyRecoveryTicket(root: string, stint: Stint) {
+  try {
+    return verifyStintWorktree(root, stint);
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === "The logged worktree is not on this project's work item branch.")
+        throw new TicketRoundError("wrong-worktree-branch", error.message);
+      const prefix = "Cannot verify ownership of ticket worktree ";
+      if (error.message.startsWith(prefix))
+        throw new TicketRoundError(
+          "unverifiable-worktree-ownership",
+          error.message,
+          error.message.slice(prefix.length),
+        );
+    }
+    throw error;
+  }
+}
+
 function ancestor(path: string, commit: string, head: string) {
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error("Invalid recorded commit");
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit))
+    throw new TicketRoundError("invalid-commit", "Invalid recorded commit");
   try {
     git(path, "merge-base", "--is-ancestor", commit, head);
   } catch (error) {
@@ -58,13 +79,21 @@ export function recoveredCheckpoint(
     commits !== git(path, "rev-parse", "HEAD") ||
     !git(path, "show", "-s", "--format=%s", "HEAD").startsWith(prefix)
   )
-    throw new Error(`Ambiguous checkpoint for stint ${stint.id}`);
+    throw new TicketRoundError(
+      "ambiguous-checkpoint",
+      `Ambiguous checkpoint for stint ${stint.id}`,
+      String(stint.id),
+    );
   const resolution = stint.cause?.ticketResolution ?? stint.retryConflict;
   if (
     resolution &&
     git(path, "show", "-s", "--format=%P", "HEAD") !== `${stint.baseCommit} ${resolution.tip}`
   )
-    throw new Error(`Unexpected merge parents for stint ${stint.id}`);
+    throw new TicketRoundError(
+      "merge-parent-mismatch",
+      `Unexpected merge parents for stint ${stint.id}`,
+      String(stint.id),
+    );
   return commits;
 }
 
@@ -75,11 +104,14 @@ function verifyAuthorization(
   path: string,
 ) {
   const { scope, ticket, state } = intent;
-  if (!ticket) throw new Error("Missing authorized ticket");
+  if (!ticket) throw new TicketRoundError("missing-authorized-ticket", "Missing authorized ticket");
   const members =
     scope?.kind === "round" ? scope.tickets : scope?.kind === "ticket" ? [scope.ticket] : [ticket];
   if (!members.includes(ticket) || members.some((n) => !tickets.has(n)))
-    throw new Error("The recorded scope does not match the work item's tickets");
+    throw new TicketRoundError(
+      "scope-mismatch",
+      "The recorded scope does not match the work item's tickets",
+    );
   const attempt = intent.attempts.at(-1);
   const id = intent.stintId ?? attempt?.id;
   const started = history.find((s) => s.id === id);
@@ -98,21 +130,38 @@ function verifyAuthorization(
           started.cause.commit !== intent.cause.commit ||
           started.agent !== intent.agent))
     )
-      throw new Error(`Cannot match ticket ${ticket} to authorized stint ${id}`);
+      throw new TicketRoundError(
+        "ticket-stint-mismatch",
+        `Cannot match ticket ${ticket} to authorized stint ${id}`,
+        String(ticket),
+        String(id),
+      );
   }
   if (started?.ticketScope && !isDeepStrictEqual(started.ticketScope, scope))
-    throw new Error(`Ticket scope changed since stint ${id} started`);
+    throw new TicketRoundError(
+      "scope-changed",
+      `Ticket scope changed since stint ${id} started`,
+      String(id),
+    );
   if ((state === "starting" || state === "uncertain") && !started) {
     if (!attempt || attempt.marker !== `stintwork-${attempt.id}`)
-      throw new Error("Unverifiable start reservation");
+      throw new TicketRoundError("unverifiable-reservation", "Unverifiable start reservation");
     const tree = ticketWorktree(path, intent.workItem, ticket, attempt.id);
     if (systemProcesses.read().some((row) => row.command.includes(`stintwork-${attempt.id}`)))
-      throw new Error(`Cannot rule out an existing writer for ticket ${ticket}`);
+      throw new TicketRoundError(
+        "ticket-writer-unknown",
+        `Cannot rule out an existing writer for ticket ${ticket}`,
+        String(ticket),
+      );
     if (
       lstatSync(tree.path, { throwIfNoEntry: false }) ||
       git(path, "for-each-ref", "--format=%(refname)", `refs/heads/${tree.branch}`)
     )
-      throw new Error(`Reserved branch ${tree.branch} has no matching stint log`);
+      throw new TicketRoundError(
+        "missing-reservation-log",
+        `Reserved branch ${tree.branch} has no matching stint log`,
+        String(tree.branch),
+      );
   }
 }
 
@@ -126,11 +175,12 @@ export async function inspectTicketRound(
   intent: StartIntent | undefined,
 ) {
   const slug = item.slug;
-  if (!item.stage) throw new Error("Missing Implement stage");
+  if (!item.stage) throw new TicketRoundError("missing-implement-stage", "Missing Implement stage");
   const head = await assertBranch(path, `stintwork/${slug}`);
   const tickets = new Set(item.tickets.map((t) => t.number));
   if (intent?.ticket) verifyAuthorization(intent, history, tickets, path);
-  else if (history.some((s) => s.ticketScope)) throw new Error("Missing ticket authorization");
+  else if (history.some((s) => s.ticketScope))
+    throw new TicketRoundError("missing-authorization", "Missing ticket authorization");
   const open = history.filter((s) => s.status === "running");
   const reserved =
     intent?.ticket &&
@@ -141,7 +191,10 @@ export async function inspectTicketRound(
     (reserved && open.some((s) => s.ticket === intent.ticket)) ||
     new Set(open.map((s) => s.ticket)).size !== open.length
   )
-    throw new Error("Overlapping or excess ticket reservations");
+    throw new TicketRoundError(
+      "overlapping-reservations",
+      "Overlapping or excess ticket reservations",
+    );
   const attempts = ticketAttempts(history, item.stage);
   const next = outstandingMerge(history, slug);
   const conflict = next?.ticketMerge?.state === "blocked" ? next.ticketMerge.conflict : undefined;
@@ -151,7 +204,11 @@ export async function inspectTicketRound(
     (!attempt || attempt.state === "waiting") &&
     history.some((s) => s.cause?.ticketResolution?.stintId === next.id)
   )
-    throw new Error(`A resolution stint already exists for ticket ${next.ticket}`);
+    throw new TicketRoundError(
+      "conflict-stint-exists",
+      `A resolution stint already exists for ticket ${next.ticket}`,
+      String(next.ticket),
+    );
   if (attempt && attempt.state !== "waiting") {
     const child = history.find((s) => s.id === attempt.id);
     if (
@@ -159,29 +216,60 @@ export async function inspectTicketRound(
       attempt.state === "running" &&
       systemProcesses.read().some((row) => row.command.includes(`stintwork-${attempt.id}`))
     )
-      throw new Error(`Cannot rule out a live resolution writer for ${attempt.id}`);
+      throw new TicketRoundError(
+        "conflict-writer-unknown",
+        `Cannot rule out a live resolution writer for ${attempt.id}`,
+        String(attempt.id),
+      );
     if (
       child &&
       (child.cause?.ticketResolution?.stintId !== next?.id ||
         child.cause.ticketResolution.tip !== conflict?.tip ||
         child.ticket !== next?.ticket)
     )
-      throw new Error(`Conflict attempt ${attempt.id} names another merge`);
+      throw new TicketRoundError(
+        "conflict-merge-mismatch",
+        `Conflict attempt ${attempt.id} names another merge`,
+        String(attempt.id),
+      );
   }
   for (const stint of open) {
     if (!stint.ticket || !tickets.has(stint.ticket))
-      throw new Error(`Missing ticket for stint ${stint.id}`);
+      throw new TicketRoundError(
+        "missing-stint-ticket",
+        `Missing ticket for stint ${stint.id}`,
+        String(stint.id),
+      );
     if (stint.ticketScope && !isDeepStrictEqual(stint.ticketScope, intent?.scope))
-      throw new Error(`Ticket scope changed since stint ${stint.id} started`);
+      throw new TicketRoundError(
+        "scope-changed",
+        `Ticket scope changed since stint ${stint.id} started`,
+        String(stint.id),
+      );
     if (!stint.cause?.ticketResolution && attempts.get(stint.ticket)?.id !== stint.id)
-      throw new Error(`Stint ${stint.id} is not the latest attempt for ticket ${stint.ticket}`);
-    const tree = verifyStintWorktree(root, stint);
+      throw new TicketRoundError(
+        "outdated-attempt",
+        `Stint ${stint.id} is not the latest attempt for ticket ${stint.ticket}`,
+        String(stint.id),
+        String(stint.ticket),
+      );
+    const tree = verifyRecoveryTicket(root, stint);
     if (!ancestor(path, stint.baseCommit, head))
-      throw new Error(`Ticket ${stint.ticket} base is missing from ${path}`);
+      throw new TicketRoundError(
+        "base-not-in-branch",
+        `Ticket ${stint.ticket} base is missing from ${path}`,
+        String(stint.ticket),
+        String(path),
+      );
     const finalizing = stint.recovery?.progress?.phase === "finalization";
     const checkpoint = recoveredCheckpoint(stint);
     if (checkpoint && !finalizing)
-      throw new Error(`Stint ${stint.id} already checkpointed at ${checkpoint}`);
+      throw new TicketRoundError(
+        "checkpoint-exists",
+        `Stint ${stint.id} already checkpointed at ${checkpoint}`,
+        String(stint.id),
+        String(checkpoint),
+      );
     if (stint.cause?.ticketResolution) {
       if (
         attempt?.state !== "running" ||
@@ -192,7 +280,11 @@ export async function inspectTicketRound(
         (!checkpoint &&
           (head !== stint.baseCommit || conflictState(path)?.mainCommit !== conflict?.tip))
       )
-        throw new Error(`Cannot verify the open merge for resolution stint ${stint.id}`);
+        throw new TicketRoundError(
+          "unverifiable-conflict-merge",
+          `Cannot verify the open merge for resolution stint ${stint.id}`,
+          String(stint.id),
+        );
     } else {
       const merge = conflictState(tree);
       if (
@@ -201,7 +293,11 @@ export async function inspectTicketRound(
           (merge.mainCommit !== stint.retryConflict?.tip ||
             git(tree, "rev-parse", "HEAD") !== stint.baseCommit))
       )
-        throw new Error(`Cannot verify isolated ticket worktree ${tree}`);
+        throw new TicketRoundError(
+          "unverifiable-isolated-worktree",
+          `Cannot verify isolated ticket worktree ${tree}`,
+          String(tree),
+        );
     }
   }
   for (const [number, stint] of attempts) {
@@ -214,7 +310,12 @@ export async function inspectTicketRound(
       !ancestor(path, result.commit, head) ||
       !resolvedInWorktree(path, slug, number)
     )
-      throw new Error(`Cannot confirm the recorded merge of ticket ${number} in ${path}`);
+      throw new TicketRoundError(
+        "unconfirmed-recorded-merge",
+        `Cannot confirm the recorded merge of ticket ${number} in ${path}`,
+        String(number),
+        String(path),
+      );
   }
   for (const stint of history) {
     const result = stint.ticketMerge;
@@ -229,19 +330,36 @@ export async function inspectTicketRound(
       open.some((s) => !s.cause?.ticketResolution && s.ticket === stint.ticket) ||
       (result.state === "blocked" && next !== stint)
     )
-      throw new Error(`Ambiguous pending merge for stint ${stint.id}`);
+      throw new TicketRoundError(
+        "ambiguous-pending-merge",
+        `Ambiguous pending merge for stint ${stint.id}`,
+        String(stint.id),
+      );
     if (result.state === "blocked") continue;
     if (result.before && (next !== stint || !ancestor(path, result.before, head)))
-      throw new Error(`Cannot verify the original work item branch for ticket ${stint.ticket}`);
+      throw new TicketRoundError(
+        "unverifiable-original-branch",
+        `Cannot verify the original work item branch for ticket ${stint.ticket}`,
+        String(stint.ticket),
+      );
     if (ancestor(path, stint.checkpointCommit, head)) {
       if (next !== stint || !resolvedInWorktree(path, slug, stint.ticket))
-        throw new Error(`Cannot confirm landing order or resolution for ticket ${stint.ticket}`);
+        throw new TicketRoundError(
+          "unconfirmed-merge-order",
+          `Cannot confirm landing order or resolution for ticket ${stint.ticket}`,
+          String(stint.ticket),
+        );
       continue;
     }
-    const tree = verifyStintWorktree(root, stint);
+    const tree = verifyRecoveryTicket(root, stint);
     await assertBranch(tree, stint.worktree.branch, stint.checkpointCommit);
     if (!ancestor(path, stint.baseCommit, head) || !resolvedInWorktree(tree, slug, stint.ticket))
-      throw new Error(`Cannot verify checkpoint for ticket ${stint.ticket} in ${tree}`);
+      throw new TicketRoundError(
+        "unverifiable-checkpoint",
+        `Cannot verify checkpoint for ticket ${stint.ticket} in ${tree}`,
+        String(stint.ticket),
+        String(tree),
+      );
   }
   return next;
 }

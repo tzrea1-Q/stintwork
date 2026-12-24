@@ -159,7 +159,13 @@ export function deriveAttentionItems(
                   item.stints.flatMap(
                     (stint) =>
                       stint.checkpointWarnings?.flatMap((warning) => {
-                        if (warning.excluded || warning.path !== risk.path) return [];
+                        if (
+                          warning.excluded ||
+                          warning.path !== risk.path ||
+                          !item.riskyPathCommits?.[risk.path] ||
+                          !warning.commits.includes(item.riskyPathCommits[risk.path]!)
+                        )
+                          return [];
                         if (warning.commits.length) {
                           const landed =
                             !isTicketWorktree(stint.worktree) ||

@@ -115,6 +115,7 @@ export function createProjectServer(
   repoRoot: string,
   webRoot = fileURLToPath(new URL("../../web/dist/", import.meta.url)),
   options: StintServerOptions & {
+    refreshPath?: () => Promise<string | undefined>;
     githubViewerIntervalMs?: number;
     githubViewerTtlMs?: number;
     githubViewerRefreshLeadMs?: number;
@@ -144,6 +145,7 @@ export function createProjectServer(
       }
     },
     () => refresh(),
+    options.refreshPath,
   );
   const readReviewEvidence = createReviewEvidenceReader(root, checks);
   let hasPermissionBinding = (_stintId: string, _requestId: string, _attemptId?: string) => false;

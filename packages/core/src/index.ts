@@ -265,3 +265,5 @@ export {
   type WorkflowIndex,
   type WorkflowStage,
 } from "./workflows.js";
+
+export type { TicketRoundReason } from "./ticket-round-reason.js";

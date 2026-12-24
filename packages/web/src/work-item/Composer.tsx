@@ -39,7 +39,9 @@ export function Composer({
   attention = false,
   recoveryBlocked = false,
   onOptimisticReply,
+  acceptRef,
 }: {
+  acceptRef?: React.MutableRefObject<((text: string) => void) | undefined>;
   stint: Stint;
   agent: string;
   agents?: readonly AgentProfile[];
@@ -163,6 +165,7 @@ export function Composer({
     }
   }
   const sending = useRef(false);
+  const suggestedKey = useRef<{ text: string; id: string }>();
   const declined = useRef<string>();
   const key = useRef(saved.current);
   const permissions = pendingStintPermissions(stint);
@@ -274,16 +277,17 @@ export function Composer({
       setPending(false);
     }
   }
-  async function act(action: "replies" | "finish") {
+  async function act(action: "replies" | "finish", special?: string) {
     if (
       sending.current ||
       stopPhaseRef.current === "landed" ||
       closed ||
+      (special && (!stint.waiting || permission || pendingStintQuestions(stint).length > 0)) ||
       (action === "finish" && (reason || permission)) ||
-      (action === "replies" && !text.trim())
+      (action === "replies" && !(special ?? text).trim())
     )
       return;
-    if (action === "replies" && editing) {
+    if (action === "replies" && editing && !special) {
       await changeQueued(editing.id, text);
       return;
     }
@@ -307,26 +311,33 @@ export function Composer({
       }
       declined.current = redirectKey;
     }
-    if (action === "replies" && key.current?.text !== text)
+    if (action === "replies" && !special && key.current?.text !== text)
       key.current = { text, id: crypto.randomUUID() };
-    if (action === "replies") {
+    if (action === "replies" && !special) {
       try {
         sessionStorage.setItem(storageKey, JSON.stringify(key.current));
       } catch {
         /* Storage may be unavailable. */
       }
     }
+    if (special && suggestedKey.current?.text !== special)
+      suggestedKey.current = { text: special, id: crypto.randomUUID() };
     const reply =
-      action === "replies" && key.current ? { ...key.current, stintId: stint.id } : undefined;
+      action === "replies"
+        ? {
+            ...(special ? suggestedKey.current! : key.current!),
+            stintId: stint.id,
+          }
+        : undefined;
     if (reply) {
-      setText("");
+      if (!special) setText("");
       onOptimisticReply?.(reply);
     }
     let accepted = false;
     try {
       const response =
-        action === "replies" && key.current
-          ? await postReply(stint, key.current)
+        action === "replies" && reply
+          ? await postReply(stint, { id: reply.id, text: reply.text })
           : await fetch(`/api/stints/${encodeURIComponent(stint.id)}/${action}`, {
               method: "POST",
             });
@@ -353,7 +364,8 @@ export function Composer({
         return;
       }
       accepted = true;
-      if (action === "replies") {
+      if (special) suggestedKey.current = undefined;
+      if (action === "replies" && !special) {
         setText("");
         key.current = undefined;
         saved.current = undefined;
@@ -369,13 +381,17 @@ export function Composer({
     } finally {
       if (reply && !accepted) {
         onOptimisticReply?.(reply, true);
-        setText(reply.text);
+        if (!special) setText(reply.text);
       }
       if (action === "finish" && !accepted) setFinishing(false);
       sending.current = false;
       setPending(false);
     }
   }
+  if (acceptRef)
+    acceptRef.current = (value) => {
+      void act("replies", value);
+    };
   return (
     <>
       {queuedReplies.length > 0 && mode !== "finish" && (

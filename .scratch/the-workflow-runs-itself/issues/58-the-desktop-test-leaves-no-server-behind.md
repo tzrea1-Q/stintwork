@@ -1,6 +1,6 @@
 # 58 — The desktop test leaves no server behind
 
-Status: needs-triage
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -9,12 +9,14 @@ Blocked by: none
 
 ## Acceptance criteria
 
-- [ ] After the test ends, whether it passes, fails or is interrupted, no process that it started is running.
+- [x] After the test ends, whether it passes, fails or is interrupted, no process that it started is running.
 - [x] The test does not use the default port of the developer's app.
-- [ ] The test fails if a process that it started is still alive at the end.
+- [x] The test fails if a process that it started is still alive at the end.
 
 ## Implementation note
 
 ADR 0027 assigns project-server lifetime to the desktop app. The app now opens an IPC channel to each server, and the server closes when that channel disconnects. The e2e server records its PID and uses a test-only preferred port.
 
-The orphan and process-failure criteria require an Electron run and a `ps`-enabled environment to verify. The sandbox blocks both. Run `pnpm desktop:build`, `node --test packages/desktop/e2e/processes.test.mjs`, and `pnpm desktop:e2e` on the supported macOS host.
+## Comments
+
+- Verified on macOS on 2026-12-24: `processes.test.mjs` passed 2 of 2 (a leftover process fails the test, and a stopped run leaves none), and `desktop:build`, `desktop:check` and `desktop:e2e` passed. No Stintwork server was running afterwards.
