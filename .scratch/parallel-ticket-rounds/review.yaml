@@ -131,6 +131,12 @@ decisions:
     reason: Accepted when approving Review
     by: tzrea1-Q
     at: 2026-12-24T03:47:14.165Z
+  - id: memory-proposal:["ca8cae50-8971-4b87-acbb-d58db617a62c","docs/adr/0033-advance-the-workflow-between-developer-gates.md"]
+    status: accepted
+    reason: ""
+    kind: memory-proposal
+    by: tzrea1-Q
+    at: 2026-12-24T03:55:02.366Z
 developerNotes:
   - id: review:11ba5488-b2cc-4fe5-954e-4171a7d3ee30
     at: 2026-12-22T08:20:28.537Z
