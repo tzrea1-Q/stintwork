@@ -209,7 +209,9 @@ for (const language of ["en", "zh-CN"] as const)
         });
         await open.focus();
         await page.keyboard.press("Enter");
-        await expect(area.getByText(t.conversation.closeStage.checksFailed)).toBeVisible();
+        await expect(
+          area.getByText(t.conversation.closeStage.failedCheckSummary(1, "Tests")),
+        ).toBeVisible();
         await expect(
           area.getByRole("button", {
             name: t.conversation.closeStage.title(t.workflows.feature.stages.ship),

@@ -76,6 +76,7 @@ export {
   type CheckLiveMessage,
   type CheckResult,
   type CheckStatus,
+  failureLine,
   isCheckExecution,
   latestCheckResults,
   type WorkItemChecks,

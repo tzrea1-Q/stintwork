@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LanguageProvider } from "../../i18n/language";
 import { ReviewOutcome } from "./ReviewOutcome";
 import { en } from "../../i18n/en";
+import { zhCN } from "../../i18n/zh-CN";
 
 const finding = {
   id: "one",
@@ -24,14 +25,14 @@ test.each([
   [
     "en",
     "Follow-ups · 1",
-    "Earlier findings · 1 fixed, 0 not fixed",
-    "3 automatic fixes were made in a row. These findings remain, so the decision is yours.",
+    "Earlier findings · 1 fixed",
+    "Three fixes in a row left 0 findings. Fix them once more, or accept them.",
   ],
   [
     "zh-CN",
     "后续事项 · 1 条",
-    "此前的发现 · 1 条已修复，0 条未修复",
-    "已连续自动修复 3 次，仍有这些发现，由你决定下一步。",
+    "此前的发现 · 1 条已修复",
+    "已连续自动修复 3 次，仍有 0 条发现，由你决定：再修一次，或接受它们。",
   ],
 ])("shows results and allows selecting follow-ups in %s", (language, followUp, earlier, limit) => {
   localStorage.setItem("stintwork.language", language);
@@ -49,7 +50,7 @@ test.each([
       />
     </LanguageProvider>,
   );
-  expect(screen.getByText(limit)).toBeVisible();
+  expect(screen.getByText((text) => text.includes(limit))).toBeVisible();
   fireEvent.click(screen.getByText(followUp));
   fireEvent.click(screen.getByRole("checkbox", { name: finding.title }));
   expect(select).toHaveBeenCalledWith("one", true);
@@ -60,10 +61,10 @@ test.each([
 test.each([
   [
     "en",
-    "The review found 1 finding.",
-    "The fix resolved 1 of 1 finding. The re-review found 2 new ones.",
+    "The review found 1 problem.",
+    "The fix resolved 1 finding, and 1 is open after the re-review.",
   ],
-  ["zh-CN", "审查发现了 1 条问题。", "修复解决了 1 条发现中的 1 条，再审查又发现 2 条新的。"],
+  ["zh-CN", "审查发现了 1 条问题。", "修复解决了 1 条发现，再审查后还有 1 条。"],
 ])("describes the review and fix in %s", (language, first, fixed) => {
   localStorage.setItem("stintwork.language", language);
   const props = {
@@ -87,4 +88,116 @@ test.each([
     </LanguageProvider>,
   );
   expect(screen.getByText(fixed)).toBeVisible();
+});
+
+test.each([
+  [
+    "en",
+    "The review found 1 problem. Send it back to Codex.",
+    "Three fixes in a row left 1 finding. Fix it once more, or accept it.",
+    "Nothing is open. You can approve and move to Ship.",
+  ],
+  [
+    "zh-CN",
+    "审查发现了 1 条问题。建议全部退回给 Codex 修复。",
+    "已连续自动修复 3 次，仍有 1 条发现，由你决定：再修一次，或接受它们。",
+    "没有未处理的问题，可以批准并进入交付。",
+  ],
+])("summary and recommendation in %s", (language, found, limit, empty) => {
+  localStorage.setItem("stintwork.language", language);
+  const labels = language === "en" ? en : zhCN;
+  const props = {
+    open: [finding],
+    followUps: [],
+    earlier: [],
+    limited: false,
+    selected: [],
+    onSelect: vi.fn(),
+    recommendation: labels.review.findings.sendRecommendation("Codex", 1),
+  };
+  const view = render(
+    <LanguageProvider>
+      <ReviewOutcome {...props} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(found)).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <ReviewOutcome {...props} limited />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(limit)).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <ReviewOutcome
+        {...props}
+        open={[]}
+        recommendation={labels.review.findings.recommendApprove}
+      />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(empty)).toBeVisible();
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("plural review, checks, and current-commit recommendations in %s", (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const props = {
+    open: [finding, { ...finding, id: "two" }],
+    followUps: [],
+    earlier: [],
+    limited: false,
+    selected: [],
+    onSelect: vi.fn(),
+  };
+  const separator = language === "en" ? " " : "";
+  const view = render(
+    <LanguageProvider>
+      <ReviewOutcome {...props} recommendation={t.review.findings.sendRecommendation("Codex", 2)} />
+    </LanguageProvider>,
+  );
+  expect(
+    screen.getByText(
+      `${t.review.findings.reviewFound(2)}${separator}${t.review.findings.sendRecommendation("Codex", 2)}`,
+    ),
+  ).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <ReviewOutcome {...props} open={[]} recommendation={t.review.findings.recommendChecks} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(t.review.findings.recommendChecks)).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <ReviewOutcome {...props} open={[]} recommendation={t.review.findings.recommendReview} />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(t.review.findings.recommendReview)).toBeVisible();
+  view.rerender(
+    <LanguageProvider>
+      <ReviewOutcome {...props} limited />
+    </LanguageProvider>,
+  );
+  expect(screen.getByText(t.review.findings.limitCount(2))).toBeVisible();
+});
+
+test.each([
+  [
+    en,
+    "2 checks failed: Test, Lint. Run the checks again first.",
+    "The checks have not run yet. Run them first.",
+    "Checks also failed: Test.",
+  ],
+  [
+    zhCN,
+    "2 项检查未通过：Test, Lint。建议先重新运行检查。",
+    "检查还没有运行。请先运行检查。",
+    "另有检查未通过：Test。",
+  ],
+])("check summaries use the requested wording", (t, failed, notRun, also) => {
+  expect(t.conversation.closeStage.failedCheckSummary(2, "Test, Lint")).toBe(failed);
+  expect(t.conversation.closeStage.checksNotRunSummary).toBe(notRun);
+  expect(t.conversation.closeStage.checksAlsoFailed("Test")).toBe(also);
 });

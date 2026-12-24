@@ -605,9 +605,17 @@ export const zhCN: Catalog = {
       fixOnlyLabel: "只修复这一条",
       sendAll: (count: number, agent: string) => `全部退回给 ${agent} 修复（${count} 条）`,
       sendSelected: (count: number, agent: string) => `退回 ${count} 条给 ${agent} 修复`,
+      selectedCount: (selected: number, total: number) => `已选 ${selected} / ${total}`,
+      limitCount: (count: number) =>
+        `已连续自动修复 3 次，仍有 ${count} 条发现，由你决定：再修一次，或接受它们。`,
+      sendRecommendation: (agent: string, _count: number) => `建议全部退回给 ${agent} 修复。`,
       selectAll: "全选",
       selectNone: "全不选",
       acceptSelected: "接受选中项…",
+      acceptCount: (count: number) => `接受 ${count} 条发现`,
+      approvalWarning: (findings: number, risks: number) =>
+        `全部批准会接受${[findings ? `这 ${findings} 条未处理的发现` : "", risks ? `${risks} 个风险文件` : ""].filter(Boolean).join("和")}。`,
+      noteForCodex: "给 Codex 的备注",
       addNote: "添加备注",
       selectReason: "请至少选择一条发现再退回。",
       findingDetails: (title: string) => `查看详情：${title}`,
@@ -615,9 +623,11 @@ export const zhCN: Catalog = {
       followUpsDescription:
         "这些较小的发现首次出现在修复之后。它们会随批准一起记录，不会阻止批准。",
       earlier: (fixed: number, notFixed: number) =>
-        `此前的发现 · ${fixed} 条已修复，${notFixed} 条未修复`,
+        `此前的发现 · ${[fixed ? `${fixed} 条已修复` : "", notFixed ? `${notFixed} 条未修复` : ""].filter(Boolean).join("，")}`,
       fixed: "已修复",
       notFixed: "未修复",
+      fixOpen: (fixed: number, open: number) =>
+        `修复解决了 ${fixed} 条发现，再审查后还有 ${open} 条。`,
       reviewFound: (count: number) => `审查发现了 ${count} 条问题。`,
       fixResult: (fixed: number, total: number, added: number) =>
         `修复解决了 ${total} 条发现中的 ${fixed} 条，再审查又发现 ${added} 条新的。`,
@@ -625,8 +635,9 @@ export const zhCN: Catalog = {
       recommendFix: "修复这些发现。",
       recommendReview: "审查当前提交。",
       recommendChecks: "重新运行检查。",
-      recommendApprove: "批准。",
+      recommendApprove: "没有未处理的问题，可以批准并进入交付。",
       runAgain: "重新运行检查",
+      runChecks: "运行检查",
       resolve: "标记为已解决",
       accept: "接受并说明理由",
       reopen: "重新打开",
@@ -1129,6 +1140,10 @@ export const zhCN: Catalog = {
       acceptsRemaining: (findings: number, risks: number) =>
         `将接受 ${[findings ? `${findings} 条未处理的审查发现` : "", risks ? `${risks} 个风险路径` : ""].filter(Boolean).join("和 ")}`,
       reviewChanged: "审查内容已更改。请查看更新后的列表并再次批准。",
+      failedCheckSummary: (count: number, names: string) =>
+        `${count} 项检查未通过：${names}。建议先重新运行检查。`,
+      checksNotRunSummary: "检查还没有运行。请先运行检查。",
+      checksAlsoFailed: (names: string) => `另有检查未通过：${names}。`,
       checksRunning: "检查正在进行，请等待结果。",
       staleChecks: "检查结果已过期，请在当前提交上重新运行检查。",
       staleReview: "审查结果已过期，请在当前提交上重新开始审查。",
@@ -1144,6 +1159,20 @@ export const zhCN: Catalog = {
       approveFailedConfirm: "在检查未通过时批准",
       approveFailedDescription: "记录检查未通过时仍批准的原因。",
       failedReason: "原因",
+      failedTitle: "检查未通过，仍要批准吗？",
+      failedSummary: (failed: number, total: number, names: string) =>
+        `${total} 项检查中有 ${failed} 项未通过：${names}。`,
+      notRunCount: (count: number) => `${count} 项检查未运行。请重新运行检查。`,
+      failedWhy: "为什么可以批准？",
+      failedReasons: ["失败与这次改动无关", "我用其他方式验证过", "已知问题，以后修复", "其他原因"],
+      failedDetails: "详细说明（可选）",
+      failedOtherDetails: "请写下原因",
+      failedEffect: (count: number) =>
+        count
+          ? `批准会接受 ${count} 条未处理的发现，并把这个原因和批准记录在一起。`
+          : "批准会把这个原因和批准记录在一起。",
+      approveAnyway: "仍然批准",
+      approvingAnyway: "正在记录批准…",
       metConditions: (count: number) => `已满足 ${count} 项条件`,
       reviewEvidence: "审查证据",
       checksMissing: "检查尚未运行。",

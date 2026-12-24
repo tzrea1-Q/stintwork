@@ -130,9 +130,7 @@ for (const language of ["en", "zh-CN"] as const)
       });
       await expect(approve).toBeEnabled();
       await expect(approve).toHaveCSS("opacity", "1");
-      await expect(
-        requests.getByText(t.conversation.closeStage.acceptsRemaining(11, 0)),
-      ).toBeVisible();
+      await expect(requests.getByText(t.review.findings.approvalWarning(11, 0))).toBeVisible();
       await page.screenshot({ path: info.outputPath("review-eleven-before-approval.png") });
       await approve.click();
       await expect.poll(() => posts.length).toBe(1);
@@ -142,13 +140,110 @@ for (const language of ["en", "zh-CN"] as const)
       await expect(approve).toHaveCount(0);
       await expect(requests.getByRole("region", { name: t.review.ship.label })).toBeVisible();
     });
-
+for (const language of ["en", "zh-CN"] as const)
+  test(`latest checks follow progress, cancellation, rerun and refresh in ${language}`, async ({
+    page,
+  }) => {
+    const t = language === "en" ? en : zhCN;
+    const copy = t.review.checks;
+    await stubLanguagePreference(page, language);
+    const { snapshot } = largeRequestFixture();
+    const item = snapshot.workItems[0];
+    const commit = "a".repeat(40);
+    const command = { name: "Test 原文", command: "node test.js" };
+    item.workflow = "feature";
+    item.stage = "review";
+    item.column = "review";
+    item.headCommit = commit;
+    item.activeStint = null;
+    item.stints = [];
+    item.checks = [];
+    item.checkCommands = [];
+    snapshot.attentionItems = [];
+    let socket: WebSocketRoute | undefined;
+    await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
+    await page.routeWebSocket("**/api/live", (connection) => {
+      socket = connection;
+      connection.send(JSON.stringify(snapshot));
+    });
+    await page.route("**/checks/output?*", (route) => route.fulfill({ status: 404 }));
+    await page.route("**/api/work-items/*/close-stage", (route) =>
+      route.fulfill({
+        json: {
+          stage: "review",
+          nextStage: "ship",
+          blockers: [],
+          canClose: false,
+          proposals: [],
+          unresolved: null,
+          requirements: [],
+        },
+      }),
+    );
+    await page.goto(`/?view=pipeline&item=${item.slug}`);
+    const conversation = page.getByRole("region", { name: t.conversation.title });
+    const list = conversation.getByRole("list", { name: copy.latest });
+    await expect(checksLine(conversation)).toHaveCount(0);
+    await expect.poll(() => !!socket).toBe(true);
+    item.checkCommands = [command];
+    socket?.send(JSON.stringify(snapshot));
+    await expect(checksLine(conversation)).toHaveCount(0);
+    const startedAt = "2026-10-26T11:00:00Z";
+    for (const status of ["pending", "running", "cancelled", "passed"] as const) {
+      const id = (status === "passed" ? "d" : "c").repeat(36);
+      const outputExcerpt =
+        status === "pending" ? "" : status === "passed" ? "second run" : "first run";
+      item.checks = [
+        {
+          ...command,
+          executionId: id,
+          status,
+          commit,
+          outputExcerpt,
+          durationMs: 0,
+          outputLength: outputExcerpt.length,
+        },
+      ];
+      const endedAt = status === "passed" || status === "cancelled" ? "2026-10-26T11:00:01Z" : null;
+      const execution = {
+        id,
+        workItem: item.slug,
+        commit,
+        startedAt,
+        endedAt,
+        results: item.checks,
+      };
+      item.latestCheckExecution = execution;
+      item.checkExecution = endedAt ? null : execution;
+      socket?.send(JSON.stringify({ type: "checks", execution }));
+      if (status === "pending") await openChecksLine(conversation, copy.latest);
+      await expect(list.getByText(copy.statuses[status], { exact: true })).toBeVisible();
+      if (status === "running") {
+        await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
+        await expect(list.getByRole("log")).toContainText("first run");
+      }
+    }
+    await expect(checksLine(conversation)).toContainText(copy.linePassed(1, 1));
+    await expect(list).not.toContainText("first run");
+    item.headCommit = "b".repeat(40);
+    item.evidenceChangedPaths = { [commit]: ["src/changed.ts"] };
+    socket?.send(JSON.stringify(snapshot));
+    await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
+    await page.reload();
+    await openChecksLine(conversation, copy.latest);
+    await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
+    await expect(checksLine(conversation)).toContainText(copy.lineOutdated);
+    await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
+    await expect(list.getByRole("log")).toContainText(copy.unavailable);
+    await expect(list.getByRole("log")).toContainText("second run");
+    await expect(list).not.toContainText("first run");
+  });
 for (const language of ["en", "zh-CN"] as const)
   for (const width of [1440, 1024, 768, 390])
     for (const scheme of width === 1440 || width === 390
       ? (["light", "dark"] as const)
       : (["light"] as const))
-      for (const scenario of ["findings", "stale", "failed-checks"] as const)
+      for (const scenario of ["findings", "stale"] as const)
         test(`Review blockers ${scenario} ${language} ${width} ${scheme}`, async ({
           page,
         }, info) => {
@@ -296,7 +391,10 @@ for (const language of ["en", "zh-CN"] as const)
               },
             }),
           );
-          const calls: { path: string; body: Record<string, unknown> }[] = [];
+          const calls: {
+            path: string;
+            body: Record<string, unknown>;
+          }[] = [];
           await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
           await page.routeWebSocket("**/api/live", (socket) =>
             socket.send(JSON.stringify(snapshot)),
@@ -371,41 +469,6 @@ for (const language of ["en", "zh-CN"] as const)
             name: t.review.checks.commandOutput("Test"),
           });
           await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-          if (scenario === "failed-checks") {
-            await page.screenshot({ path: info.outputPath("check-excerpt.png") });
-            await disclosure.focus();
-            await page.keyboard.press("Enter");
-            await expect(checks.getByText("test 原文")).toBeVisible();
-            const log = checks.getByRole("log", { name: t.review.checks.output("Test") });
-            await expect(log).toContainText(t.review.checks.fullOutput("Test"));
-            const code = log.getByRole("region");
-            expect(await code.textContent()).toBe(output);
-            await code.focus();
-            // Let Chrome finish horizontal keyboard scrolling before switching axes.
-            await code.evaluate((el) => {
-              el.addEventListener(
-                "scrollend",
-                () => {
-                  el.dataset.scrolled = "true";
-                },
-                { once: true },
-              );
-            });
-            await page.keyboard.press("ArrowRight");
-            await expect(code).toHaveAttribute("data-scrolled", "true");
-            expect(await code.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-            await page.keyboard.press("PageDown");
-            await expect.poll(() => code.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-            await code.evaluate((el) => el.scrollTo(0, 0));
-            await log.scrollIntoViewIfNeeded();
-            await expect(code).toBeInViewport();
-            await assertLayout(page);
-            await page.screenshot({ path: info.outputPath("check-output.png") });
-            await disclosure.focus();
-            await page.keyboard.press("Space");
-            await expect(disclosure).toBeFocused();
-            await expect(log).toBeHidden();
-          }
           const requests = page.getByRole("region", { name: t.conversation.requests });
           if (scenario === "findings") {
             const needsYou = page.locator("#needs-you-trigger");
@@ -429,23 +492,16 @@ for (const language of ["en", "zh-CN"] as const)
             name:
               scenario === "findings"
                 ? t.conversation.closeStage.approveAll(t.workflows.feature.stages.ship)
-                : scenario === "failed-checks"
-                  ? t.conversation.closeStage.approveFailed
-                  : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
+                : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
           if (scenario === "stale") await expect(approve).toBeDisabled();
           else await expect(approve).toBeEnabled();
-          await expect(
-            requests.getByText(
-              t.conversation.closeStage.approvalBlocked(
-                scenario === "failed-checks"
-                  ? t.coreText["gate.checksFailedNames"]({ names: "Test" })
-                  : scenario === "findings"
-                    ? `${t.coreText["gate.findingsUndecided"]({ count: "2" })}, ${t.coreText["gate.checksFailedNames"]({ names: "Test" })}`
-                    : `${t.coreText["gate.checksFailedNames"]({ names: "Test" })}, ${t.coreText["gate.evidenceStale"]}`,
-              ),
-            ),
-          ).toBeVisible();
+          if (scenario === "findings")
+            await expect(
+              requests.getByText(t.conversation.closeStage.checksAlsoFailed("Test"), {
+                exact: false,
+              }),
+            ).toBeVisible();
           await requests
             .getByRole("button", {
               name: t.conversation.closeStage.ready(t.workflows.feature.stages.review),
@@ -455,9 +511,7 @@ for (const language of ["en", "zh-CN"] as const)
             name:
               scenario === "findings"
                 ? t.conversation.closeStage.approveAll(t.workflows.feature.stages.ship)
-                : scenario === "failed-checks"
-                  ? t.conversation.closeStage.approveFailed
-                  : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
+                : t.conversation.closeStage.title(t.workflows.feature.stages.ship),
           });
           await assertLayout(page);
           if (scenario === "findings" && width === 1440) {
@@ -470,49 +524,8 @@ for (const language of ["en", "zh-CN"] as const)
                 .getByText("Needs a decision."),
             ).toBeHidden();
           }
-          if (scenario === "failed-checks")
-            await expect(
-              card.getByRole("button", { name: t.review.findings.runAgain }),
-            ).toBeVisible();
           await page.screenshot({ path: info.outputPath(`review-${scenario}.png`) });
-          if (scenario === "failed-checks") {
-            await expect(card.getByText(t.conversation.closeStage.failedWarning)).toBeVisible();
-            const trigger = card.getByRole("button", {
-              name: t.conversation.closeStage.approveFailed,
-            });
-            await trigger.focus();
-            await page.keyboard.press("Enter");
-            const dialog = page.getByRole("dialog");
-            await expect(
-              dialog.getByRole("heading", { name: t.conversation.closeStage.approveFailedConfirm }),
-            ).toBeVisible();
-            await page.keyboard.press("Escape");
-            await expect(dialog).toBeHidden();
-            await expect(trigger).toBeFocused();
-            await trigger.click();
-            await dialog.getByRole("button", { name: t.review.findings.cancel }).click();
-            await expect(dialog).toBeHidden();
-            await trigger.click();
-            await expect(
-              dialog.getByRole("button", { name: t.conversation.closeStage.approveFailedConfirm }),
-            ).toBeDisabled();
-            await dialog
-              .getByRole("textbox", { name: t.conversation.closeStage.failedReason })
-              .fill("Known failure");
-            await expect(
-              dialog.getByRole("list", { name: t.conversation.event.failedChecks }),
-            ).toHaveText(`Test · ${commit}`);
-            await expect(dialog).toHaveCSS("opacity", "1");
-            await assertLayout(page);
-            await page.screenshot({ path: info.outputPath("failed-check-reason.png") });
-            await dialog
-              .getByRole("button", { name: t.conversation.closeStage.approveFailedConfirm })
-              .focus();
-            await page.keyboard.press("Enter");
-            await expect
-              .poll(() => calls.find((entry) => entry.path === "close")?.body.failedChecksReason)
-              .toBe("Known failure");
-          } else if (scenario === "findings") {
+          if (scenario === "findings") {
             await expect(
               card.getByText(t.conversation.closeStage.checksFailed, { exact: true }),
             ).toHaveCount(0);
@@ -521,9 +534,14 @@ for (const language of ["en", "zh-CN"] as const)
             ).toHaveCount(0);
             await expect(card).toContainText("First finding");
             await expect(conversation.getByText("First finding", { exact: true })).toHaveCount(1);
-            const open = card.getByRole("button", { name: t.stints.openReview });
+            const open = page.getByRole("button", {
+              name: width === 390 ? t.stints.moreActions : t.stints.openReview,
+              exact: true,
+            });
             await open.focus();
             await page.keyboard.press("Enter");
+            if (width === 390)
+              await page.getByRole("menuitem", { name: t.stints.openReview }).click();
             await expect(page.getByRole("button", { name: t.review.diff.close })).toBeFocused();
             await page.keyboard.press("Escape");
             await expect(open).toBeFocused();
@@ -544,8 +562,8 @@ for (const language of ["en", "zh-CN"] as const)
               .toEqual(["review:1"]);
             await expect(acceptance).toBeHidden();
             await expect(first).toHaveCount(0);
-            const remaining = t.coreText["gate.findingsUndecided"]({ count: "1" });
-            await expect(card.getByText(remaining, { exact: true })).toBeVisible();
+            const remaining = t.review.findings.reviewFound(1);
+            await expect(card.getByText(remaining, { exact: false })).toBeVisible();
             await page.reload();
             await expect(card).toContainText(remaining);
             await expect(
@@ -574,102 +592,3 @@ for (const language of ["en", "zh-CN"] as const)
             ).toHaveCount(0);
           }
         });
-
-for (const language of ["en", "zh-CN"] as const)
-  test(`latest checks follow progress, cancellation, rerun and refresh in ${language}`, async ({
-    page,
-  }) => {
-    const t = language === "en" ? en : zhCN;
-    const copy = t.review.checks;
-    await stubLanguagePreference(page, language);
-    const { snapshot } = largeRequestFixture();
-    const item = snapshot.workItems[0];
-    const commit = "a".repeat(40);
-    const command = { name: "Test 原文", command: "node test.js" };
-    item.workflow = "feature";
-    item.stage = "review";
-    item.column = "review";
-    item.headCommit = commit;
-    item.activeStint = null;
-    item.stints = [];
-    item.checks = [];
-    item.checkCommands = [];
-    snapshot.attentionItems = [];
-    let socket: WebSocketRoute | undefined;
-    await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
-    await page.routeWebSocket("**/api/live", (connection) => {
-      socket = connection;
-      connection.send(JSON.stringify(snapshot));
-    });
-    await page.route("**/checks/output?*", (route) => route.fulfill({ status: 404 }));
-    await page.route("**/api/work-items/*/close-stage", (route) =>
-      route.fulfill({
-        json: {
-          stage: "review",
-          nextStage: "ship",
-          blockers: [],
-          canClose: false,
-          proposals: [],
-          unresolved: null,
-          requirements: [],
-        },
-      }),
-    );
-    await page.goto(`/?view=pipeline&item=${item.slug}`);
-    const conversation = page.getByRole("region", { name: t.conversation.title });
-    const list = conversation.getByRole("list", { name: copy.latest });
-    await expect(checksLine(conversation)).toHaveCount(0);
-    await expect.poll(() => !!socket).toBe(true);
-    item.checkCommands = [command];
-    socket?.send(JSON.stringify(snapshot));
-    await expect(checksLine(conversation)).toHaveCount(0);
-    const startedAt = "2026-10-26T11:00:00Z";
-    for (const status of ["pending", "running", "cancelled", "passed"] as const) {
-      const id = (status === "passed" ? "d" : "c").repeat(36);
-      const outputExcerpt =
-        status === "pending" ? "" : status === "passed" ? "second run" : "first run";
-      item.checks = [
-        {
-          ...command,
-          executionId: id,
-          status,
-          commit,
-          outputExcerpt,
-          durationMs: 0,
-          outputLength: outputExcerpt.length,
-        },
-      ];
-      const endedAt = status === "passed" || status === "cancelled" ? "2026-10-26T11:00:01Z" : null;
-      const execution = {
-        id,
-        workItem: item.slug,
-        commit,
-        startedAt,
-        endedAt,
-        results: item.checks,
-      };
-      item.latestCheckExecution = execution;
-      item.checkExecution = endedAt ? null : execution;
-      socket?.send(JSON.stringify({ type: "checks", execution }));
-      if (status === "pending") await openChecksLine(conversation, copy.latest);
-      await expect(list.getByText(copy.statuses[status], { exact: true })).toBeVisible();
-      if (status === "running") {
-        await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
-        await expect(list.getByRole("log")).toContainText("first run");
-      }
-    }
-    await expect(checksLine(conversation)).toContainText(copy.linePassed(1, 1));
-    await expect(list).not.toContainText("first run");
-    item.headCommit = "b".repeat(40);
-    item.evidenceChangedPaths = { [commit]: ["src/changed.ts"] };
-    socket?.send(JSON.stringify(snapshot));
-    await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
-    await page.reload();
-    await openChecksLine(conversation, copy.latest);
-    await expect(list.getByText(copy.stale, { exact: true })).toBeVisible();
-    await expect(checksLine(conversation)).toContainText(copy.lineOutdated);
-    await list.getByRole("button", { name: copy.commandOutput(command.name) }).click();
-    await expect(list.getByRole("log")).toContainText(copy.unavailable);
-    await expect(list.getByRole("log")).toContainText("second run");
-    await expect(list).not.toContainText("first run");
-  });

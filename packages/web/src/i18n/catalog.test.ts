@@ -52,6 +52,11 @@ const unchanged = new Set([
   "简体中文",
 ]);
 const samples: Record<string, unknown[][]> = {
+  "conversation.closeStage.failedCheckSummary": [[2, "Test, Lint"]],
+  "conversation.closeStage.checksAlsoFailed": [["Test"]],
+  "conversation.closeStage.failedSummary": [[1, 5, "test"]],
+  "conversation.closeStage.notRunCount": [[4]],
+  "conversation.closeStage.failedEffect": [[0], [2]],
   "review.checks.commandMissing": [["pnpm"]],
   "review.checks.linePassed": [[2, 5]],
   "review.checks.lineCancelled": [[3]],
@@ -77,8 +82,21 @@ const samples: Record<string, unknown[][]> = {
   "review.findings.findingDetails": [["Finding"]],
   "review.findings.sendAll": [[7, "Codex"]],
   "review.findings.sendSelected": [[2, "Codex"]],
+  "review.findings.acceptCount": [[1], [3]],
+  "review.findings.approvalWarning": [
+    [1, 0],
+    [0, 1],
+    [2, 2],
+  ],
+  "review.findings.selectedCount": [[1, 2]],
+  "review.findings.limitCount": [[1], [2]],
+  "review.findings.sendRecommendation": [
+    ["Codex", 1],
+    ["Codex", 2],
+  ],
   "review.findings.followUps": [[3]],
   "review.findings.earlier": [[3, 1]],
+  "review.findings.fixOpen": [[1, 5]],
   "review.findings.reviewFound": [[5]],
   "review.findings.fixResult": [[3, 4, 1]],
   "review.checks.exited": [["7"]],

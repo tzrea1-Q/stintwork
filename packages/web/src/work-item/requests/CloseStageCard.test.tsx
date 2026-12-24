@@ -73,7 +73,14 @@ test.each([
     <LanguageProvider>
       <CloseStageCard
         state={
-          { ...state, item, t, workflows: builtInWorkflows, agents: [] } as unknown as DrawerState
+          {
+            ...state,
+            item,
+            t,
+            workflows: builtInWorkflows,
+            agents: [],
+            showStageAction: true,
+          } as unknown as DrawerState
         }
         openRequest
         onJump={() => {}}
@@ -82,13 +89,15 @@ test.each([
   );
   const all = await screen.findByRole("button", { name: t.review.findings.sendAll(2, "Codex") });
   expect(all).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: t.review.findings.selectNone }));
+  expect(document.querySelector("[data-request-actions] .brief-action")).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: t.stints.reviewFindings }));
   expect(
     screen.getByRole("button", { name: t.review.findings.sendSelected(0, "Codex") }),
   ).toBeDisabled();
   await user.click(screen.getByRole("checkbox", { name: "one" }));
   await user.click(screen.getByRole("button", { name: t.review.findings.addNote }));
-  await user.type(screen.getByRole("textbox", { name: t.review.findings.addNote }), "Note");
+  expect(screen.getByRole("textbox", { name: t.review.findings.noteForCodex })).toHaveFocus();
+  await user.type(screen.getByRole("textbox", { name: t.review.findings.noteForCodex }), "Note");
   await user.click(
     screen.getByRole("button", { name: t.review.findings.sendSelected(1, "Codex") }),
   );
@@ -244,7 +253,7 @@ test.each([en, zhCN])(
     const label = t.conversation.closeStage.approveAll(t === en ? "Ship" : "交付");
     const button = await screen.findByRole("button", { name: label });
     await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.getByText(t.conversation.closeStage.acceptsRemaining(2, 1))).toBeVisible();
+    expect(screen.getByText(t.review.findings.approvalWarning(2, 1))).toBeVisible();
     await userEvent.click(button);
     const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
     expect(JSON.parse(String(call?.[1]?.body)).acceptRemaining).toEqual({
@@ -365,13 +374,16 @@ test("bulk approval with failed checks asks for a reason and names the acceptanc
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("Accepts 1 open finding")).toBeVisible();
+  expect(within(dialog).getByText(en.conversation.closeStage.failedEffect(1))).toBeVisible();
+  await userEvent.click(
+    within(dialog).getByRole("radio", { name: en.conversation.closeStage.failedReasons[3] }),
+  );
   await userEvent.type(
-    within(dialog).getByLabelText(en.conversation.closeStage.failedReason),
+    within(dialog).getByLabelText(en.conversation.closeStage.failedOtherDetails),
     "Known failure",
   );
   await userEvent.click(
-    within(dialog).getByRole("button", { name: en.conversation.closeStage.approveFailedConfirm }),
+    within(dialog).getByRole("button", { name: en.conversation.closeStage.approveAnyway }),
   );
   const call = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
   expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
@@ -483,7 +495,9 @@ test("failed-check approval requires a reason and sends it with close-stage", as
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Approve with failed checks…" }));
   const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: "Approve with failed checks" })).toBeVisible();
+  expect(
+    within(dialog).getByRole("heading", { name: en.conversation.closeStage.failedTitle }),
+  ).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
@@ -493,14 +507,17 @@ test("failed-check approval requires a reason and sends it with close-stage", as
   expect(screen.getByRole("button", { name: "Approve with failed checks…" })).toHaveFocus();
   await user.click(screen.getByRole("button", { name: "Approve with failed checks…" }));
   const reopened = screen.getByRole("dialog");
-  const confirm = within(reopened).getByRole("button", { name: "Approve with failed checks" });
+  const confirm = within(reopened).getByRole("button", {
+    name: en.conversation.closeStage.approveAnyway,
+  });
   expect(confirm).toBeDisabled();
-  expect(within(reopened).getByRole("list", { name: "Checks failed" })).toHaveTextContent(
-    "Test · abc1234",
+  expect(within(reopened).getByText("Test")).toBeVisible();
+  await user.click(
+    within(reopened).getByRole("radio", { name: en.conversation.closeStage.failedReasons[3] }),
   );
-  const reason = within(reopened).getByRole("textbox", { name: "Reason" });
-  await user.type(reason, "  ");
-  expect(confirm).toBeDisabled();
+  const reason = within(reopened).getByRole("textbox", {
+    name: en.conversation.closeStage.failedOtherDetails,
+  });
   await user.type(reason, "Known failure");
   await user.click(confirm);
   await waitFor(() =>
@@ -509,7 +526,7 @@ test("failed-check approval requires a reason and sends it with close-stage", as
         ([url, options]) =>
           String(url).endsWith("/close-stage") &&
           options?.method === "POST" &&
-          JSON.parse(String(options.body)).failedChecksReason === "  Known failure",
+          JSON.parse(String(options.body)).failedChecksReason === "Known failure",
       ),
     ).toBe(true),
   );
@@ -624,10 +641,16 @@ test("decides and sends back individual findings from the Review gate card", asy
   const first = (await screen.findByRole("checkbox", { name: "first" })).closest(
     "article",
   ) as HTMLElement;
-  expect(screen.getByRole("button", { name: "Send all 2 back to Claude" })).toBeEnabled();
+  const primary = screen.getByRole("button", { name: "Send all 2 back to Claude" });
+  expect(primary).toBeEnabled();
+  const card = first.closest("[data-gate-card]") as HTMLElement;
+  const scroll = first.closest(".overflow-y-auto") as HTMLElement;
+  expect(scroll).toHaveClass("min-h-0", "flex-1", "overscroll-contain");
+  expect(card.querySelectorAll(".overflow-y-auto")).toHaveLength(1);
+  expect(scroll).not.toContainElement(primary);
   expect(within(first).getByText("src/a.ts:1")).toBeVisible();
   expect(within(first).getByText("major")).toBeVisible();
-  expect(within(first).getByText("Details")).not.toBeVisible();
+  expect(within(first).queryByText("Details")).not.toBeInTheDocument();
   await user.click(screen.getByRole("checkbox", { name: "second" }));
   await user.click(screen.getByRole("button", { name: "Accept selected…" }));
   const acceptance = screen.getByRole("dialog");
@@ -648,7 +671,7 @@ test("decides and sends back individual findings from the Review gate card", asy
   await user.click(screen.getByRole("checkbox", { name: "second" }));
   await user.click(screen.getByRole("button", { name: "Add a note" }));
   await user.type(
-    screen.getByRole("textbox", { name: "Add a note" }),
+    screen.getByRole("textbox", { name: "Note for Codex" }),
     "Please preserve compatibility",
   );
   await user.click(screen.getByRole("button", { name: /Send 1 back/ }));
@@ -700,7 +723,7 @@ test("collapsed Review shows the checks blocker and runs checks before approval"
   const approve = screen.getByRole("button", { name: "Approve and move to Ship" });
   expect(approve).toBeDisabled();
   expect(await screen.findByText(en.conversation.closeStage.checksMissing)).toBeVisible();
-  const run = screen.getByRole("button", { name: "Run the checks again" });
+  const run = screen.getByRole("button", { name: "Run checks" });
   run.focus();
   await userEvent.setup().keyboard("{Enter}");
   await waitFor(() => expect(approve).toBeEnabled());
@@ -924,9 +947,7 @@ test("Review checks can be run from the evidence row", async () => {
       onJump={() => {}}
     />,
   );
-  await userEvent
-    .setup()
-    .click(await screen.findByRole("button", { name: "Run the checks again" }));
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Run checks" }));
   expect(screen.queryByText("Run all configured checks")).not.toBeInTheDocument();
   expect(
     fetcher.mock.calls.some(
@@ -1060,7 +1081,7 @@ test("Review evidence actions support keyboard checks and target risky paths", a
     />,
   );
   const user = userEvent.setup();
-  const checks = await screen.findByRole("button", { name: "Run the checks again" });
+  const checks = await screen.findByRole("button", { name: "Run checks" });
   checks.focus();
   await user.keyboard("{Enter}");
   await waitFor(() =>
@@ -2485,9 +2506,13 @@ test.each([en, zhCN])(
     expect(screen.queryByRole("checkbox", { name: proposal.path })).toBeNull();
     expect(override()).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: labels.confirm }));
-    expect(screen.getByText(labels.failedWarning)).toBeVisible();
+    expect(screen.queryByText(labels.failedWarning)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: labels.approveFailed }));
-    await user.type(screen.getByRole("textbox", { name: labels.failedReason }), "Original reason");
+    await user.click(screen.getByRole("radio", { name: labels.failedReasons[3] }));
+    await user.type(
+      screen.getByRole("textbox", { name: labels.failedOtherDetails }),
+      "Original reason",
+    );
     view.rerender(
       card({
         ...review,
@@ -2652,7 +2677,7 @@ test.each([
       <CloseStageCard {...props} />
     </LanguageProvider>,
   );
-  expect(await screen.findByText(t.review.findings.fixLimit)).toBeVisible();
+  expect(await screen.findByText(t.review.findings.limitCount(1))).toBeVisible();
   expect(
     screen.getByRole("button", { name: t.review.findings.sendSelected(1, "Codex") }),
   ).toBeEnabled();
@@ -2832,4 +2857,253 @@ test.each([en, zhCN])("explains a check start failure at the Review gate", async
     />,
   );
   expect(await screen.findByText(t.review.checks.checkStartFailed)).toBeVisible();
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("accepts a follow-up-only selection in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const major = {
+    id: "major",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: "Major",
+    body: "Details",
+  };
+  const follow = { ...major, id: "follow", severity: "minor", title: "Follow-up" };
+  const base = {
+    id: "r",
+    stage: "review",
+    status: "finished",
+    startedAt: "2026-01-01T00:00:00Z",
+    checkpointCommit: "x",
+    findings: { commit: "x", findings: [major] },
+  };
+  const fix = {
+    ...base,
+    id: "f",
+    kind: "fix",
+    startedAt: "2026-01-01T00:02:00Z",
+    findings: undefined,
+    findingIds: ["major"],
+    cause: {
+      stage: "review",
+      commit: "x",
+      automaticFix: { reviewStintId: "r", reportCommit: "x", reportDigest: "a".repeat(64) },
+    },
+  };
+  const review = {
+    ...base,
+    id: "r2",
+    startedAt: "2026-01-01T00:03:00Z",
+    cause: { stage: "review", commit: "x", reReview: { fixStintId: "f" } },
+    findings: {
+      commit: "x",
+      findings: [follow],
+      earlier: [{ id: "major", status: "fixed", note: "Fixed" }],
+    },
+  };
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, options) =>
+      options?.method === "POST"
+        ? response({ decisions: [] })
+        : response({ blockers: [], proposals: [], unresolved: null, requirements: [] }),
+    );
+  const item = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    activeStint: null,
+    headCommit: "x",
+    stages: {},
+    reviewDecisions: [],
+    stints: [review, fix, base],
+  };
+  render(
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          { ...state, item, t, workflows: builtInWorkflows, agents: [] } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: t.review.findings.followUps(1) }));
+  await user.click(screen.getByRole("checkbox", { name: "Follow-up" }));
+  await user.click(screen.getByRole("button", { name: t.review.findings.acceptSelected }));
+  const dialog = screen.getByRole("dialog");
+  expect(
+    within(dialog).getByRole("heading", { name: t.review.findings.acceptCount(1) }),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("listitem")).toHaveTextContent("Follow-up");
+  await user.type(within(dialog).getByRole("textbox"), "Reason");
+  await user.click(within(dialog).getByRole("button", { name: t.review.findings.save }));
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining("findings/decision"),
+    expect.objectContaining({
+      body: JSON.stringify({ ids: ["follow"], status: "accepted", reason: "Reason" }),
+    }),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("labels checks for the current commit in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    response({
+      blockers: [],
+      proposals: [],
+      unresolved: null,
+      requirements: [
+        { id: "checks", ready: false, label: { text: "Checks" }, action: { text: "Run" } },
+      ],
+    }),
+  );
+  const item = { ...state.item, stage: "review", activeStint: null, headCommit: "abc", checks: [] };
+  const make = (value: typeof item) => (
+    <LanguageProvider>
+      <CloseStageCard
+        state={{ ...state, item: value, t } as unknown as DrawerState}
+        onJump={() => {}}
+      />
+    </LanguageProvider>
+  );
+  const view = render(make(item));
+  expect(await screen.findByRole("button", { name: t.review.findings.runChecks })).toBeVisible();
+  view.rerender(
+    make({ ...item, checks: [{ name: "Test", status: "failed", commit: "abc" }] as never[] }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: t.review.findings.runAgain })).toBeVisible(),
+  );
+  localStorage.removeItem("stintwork.language");
+});
+
+test.each([
+  ["en", en],
+  ["zh-CN", zhCN],
+] as const)("Review check summaries in %s", async (language, t) => {
+  localStorage.setItem("stintwork.language", language);
+  const requirement = {
+    id: "checks",
+    ready: false,
+    label: { text: "Checks", code: "gate.checksMissing" },
+    action: { text: "Run checks" },
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    response({ blockers: [], proposals: [], unresolved: null, requirements: [requirement] }),
+  );
+  const baseCheck = { command: "test", commit: "abc", durationMs: 1, outputExcerpt: "" };
+  const baseItem = {
+    ...state.item,
+    workflow: "feature",
+    stage: "review",
+    stages: {},
+    activeStint: null,
+    headCommit: "abc",
+    reviewDecisions: [],
+    stints: [
+      {
+        id: "review",
+        stage: "review",
+        status: "finished",
+        findings: { commit: "abc", findings: [] },
+      },
+    ],
+  };
+  const renderState = (
+    checks: unknown[],
+    commands: { name: string; command: string }[],
+    extra: object = {},
+  ) => (
+    <LanguageProvider>
+      <CloseStageCard
+        state={
+          {
+            ...state,
+            t,
+            item: { ...baseItem, checks, checkCommands: commands, ...extra },
+            workflows: builtInWorkflows,
+            agents: [],
+          } as unknown as DrawerState
+        }
+        openRequest
+        onJump={() => {}}
+      />
+    </LanguageProvider>
+  );
+  const commands = [
+    { name: "Test", command: "test" },
+    { name: "Lint", command: "test" },
+  ];
+  const view = render(
+    renderState(
+      commands.map(({ name }) => ({ ...baseCheck, name, status: "failed" })),
+      commands,
+    ),
+  );
+  expect(
+    await screen.findByText(t.conversation.closeStage.failedCheckSummary(2, "Test, Lint")),
+  ).toBeVisible();
+  view.rerender(renderState([], commands));
+  expect(await screen.findByText(t.conversation.closeStage.checksNotRunSummary)).toBeVisible();
+  view.rerender(renderState([{ ...baseCheck, name: "Test", status: "running" }], [commands[0]]));
+  expect(await screen.findByText(t.conversation.closeStage.checksRunning)).toBeVisible();
+  view.rerender(
+    renderState(
+      [
+        {
+          ...baseCheck,
+          name: "Test",
+          status: "not-run",
+          notRun: "command-missing",
+          missingCommand: "pnpm",
+        },
+      ],
+      [commands[0]],
+    ),
+  );
+  expect(await screen.findByText(t.review.checks.commandMissing("pnpm"))).toBeVisible();
+  view.rerender(
+    renderState(
+      [{ ...baseCheck, name: "Test", status: "not-run", notRun: "command-missing" }],
+      [commands[0]],
+    ),
+  );
+  expect(await screen.findByText(t.review.checks.checkStartFailed)).toBeVisible();
+  const finding = {
+    id: "f",
+    axis: "Spec",
+    severity: "major",
+    path: "src/a",
+    line: 1,
+    title: "Finding",
+    body: "Details",
+  };
+  view.rerender(
+    renderState([{ ...baseCheck, name: "Test", status: "failed" }], [commands[0]], {
+      stints: [
+        {
+          id: "review",
+          stage: "review",
+          status: "finished",
+          findings: { commit: "abc", findings: [finding] },
+        },
+      ],
+    }),
+  );
+  expect(
+    await screen.findByText(t.conversation.closeStage.checksAlsoFailed("Test"), { exact: false }),
+  ).toBeVisible();
+  localStorage.removeItem("stintwork.language");
 });

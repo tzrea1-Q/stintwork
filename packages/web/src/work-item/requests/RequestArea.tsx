@@ -612,7 +612,11 @@ ${eventError(current.stint.errorMessage, current.stint.error, t)}`}
         {closeRequest && (
           <div
             hidden={current !== closeRequest}
-            className="shrink-0 [&>[data-slot=composer-banner-attachment]]:mb-0"
+            className={
+              current === closeRequest && state.stage?.gate === "evidence"
+                ? "flex min-h-0 flex-1 flex-col [&>[data-slot=composer-banner-attachment]]:mb-0"
+                : "shrink-0 [&>[data-slot=composer-banner-attachment]]:mb-0"
+            }
           >
             <CloseStageCard
               key={closeRequest.id}

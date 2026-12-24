@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { FindingRow } from "./FindingChoices";
 import type { ReviewFinding } from "@stintwork/core";
 import { useLanguage } from "../../i18n/language";
-import { Checkbox } from "../../ui/Checkbox";
 import { Badge } from "../../ui/Badge";
-import { findingTone } from "../../ReviewFindings";
 
 type Earlier = { finding: ReviewFinding; status: "fixed" | "not-fixed"; note: string };
 export function ReviewOutcome({
@@ -13,7 +14,12 @@ export function ReviewOutcome({
   limited,
   selected,
   onSelect,
-  newCount,
+  children,
+  recommendation,
+  checksAlsoFailed,
+  locked = false,
+  references,
+  part = "all",
 }: {
   open: ReviewFinding[];
   followUps: ReviewFinding[];
@@ -21,59 +27,95 @@ export function ReviewOutcome({
   limited: boolean;
   selected: string[];
   onSelect: (id: string, checked: boolean) => void;
-  newCount: number;
+  children?: ReactNode;
+  newCount?: number;
+  recommendation?: string;
+  checksAlsoFailed?: string;
+  locked?: boolean;
+  references?: Map<string, string>;
+  part?: "all" | "summary" | "details";
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const labels = t.review.findings;
+  const [followUpsOpen, setFollowUpsOpen] = useState(false);
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const fixed = earlier.filter((entry) => entry.status === "fixed").length;
   return (
-    <div className="space-y-2 wrap-anywhere">
-      <p>
-        {limited
-          ? labels.fixLimit
-          : earlier.length
-            ? labels.fixResult(fixed, earlier.length, newCount)
-            : labels.reviewFound(open.length + followUps.length)}
-      </p>
-      {!!followUps.length && (
-        <details>
-          <summary>{labels.followUps(followUps.length)}</summary>
-          <p>{labels.followUpsDescription}</p>
-          {followUps.map((finding) => (
-            <div
-              key={finding.id}
-              className="flex min-w-0 flex-wrap gap-2 border-t border-border py-2"
-            >
-              <Checkbox
-                aria-label={finding.title}
-                checked={selected.includes(finding.id)}
-                onChange={(event) => onSelect(finding.id, event.target.checked)}
-              />
-              <Badge variant={findingTone[finding.severity].badge}>
-                {labels.severities[finding.severity]}
-              </Badge>
-              <strong>{finding.title}</strong>
-              <code className="w-full break-all">
-                {finding.path}:{finding.line}
-              </code>
-              <details className="w-full">
-                <summary>{finding.title}</summary>
-                <p>{finding.body}</p>
-              </details>
-            </div>
-          ))}
-        </details>
+    <div className="w-full min-w-0 space-y-2 wrap-anywhere">
+      {part !== "details" && (
+        <p className="shrink-0 text-sm text-foreground">
+          {earlier.length
+            ? labels.fixOpen(fixed, open.length)
+            : !limited && open.length
+              ? labels.reviewFound(open.length)
+              : null}
+          {limited &&
+            `${earlier.length && language === "en" ? " " : ""}${labels.limitCount(open.length)}`}
+          {!limited &&
+            recommendation &&
+            `${(open.length || earlier.length) && language === "en" ? " " : ""}${recommendation}`}
+          {checksAlsoFailed && `${language === "en" ? " " : ""}${checksAlsoFailed}`}
+        </p>
       )}
-      {!!earlier.length && (
-        <details>
-          <summary>{labels.earlier(fixed, earlier.length - fixed)}</summary>
-          {earlier.map(({ finding, status, note }) => (
-            <p key={finding.id}>
-              <strong>{finding.title}</strong> ·{" "}
-              {status === "fixed" ? labels.fixed : labels.notFixed} · {note}
-            </p>
-          ))}
-        </details>
+      {part !== "summary" && (
+        <div>
+          {children}
+          {!!followUps.length && (
+            <div>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-2 text-sm"
+                aria-expanded={followUpsOpen}
+                onClick={() => setFollowUpsOpen(!followUpsOpen)}
+              >
+                {labels.followUps(followUps.length)}
+                <ChevronDown className="size-4" />
+              </button>
+              {followUpsOpen && (
+                <div>
+                  {followUps.map((finding) => (
+                    <FindingRow
+                      key={finding.id}
+                      finding={finding}
+                      reference={references?.get(finding.id) ?? finding.id}
+                      checked={selected.includes(finding.id)}
+                      locked={locked}
+                      onChange={(checked) => onSelect(finding.id, checked)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {!!earlier.length && (
+            <div>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-2 text-sm"
+                aria-expanded={earlierOpen}
+                onClick={() => setEarlierOpen(!earlierOpen)}
+              >
+                {labels.earlier(fixed, earlier.length - fixed)}
+                <ChevronDown className="size-4" />
+              </button>
+              {earlierOpen && (
+                <div>
+                  {earlier.map(({ finding, status, note }) => (
+                    <div key={finding.id} className="border-t border-border py-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-sm font-medium">{finding.title}</span>
+                        <Badge variant={status === "fixed" ? "success" : "warning"}>
+                          {status === "fixed" ? labels.fixed : labels.notFixed}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{note}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

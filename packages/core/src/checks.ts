@@ -30,6 +30,19 @@ export type WorkItemChecks = {
   checkExecution: CheckExecution | null;
 };
 
+export function failureLine(result: CheckResult): string | undefined {
+  const lines = (result.outputExcerpt ?? "")
+    // ANSI escape sequences are control characters by definition.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal styling
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^Command exited with status\b/.test(line));
+  return (
+    lines.find((line) => /^(?:FAIL\b|✗|×|●|not ok\b)|Error:|error TS/.test(line)) ?? lines.at(-1)
+  )?.slice(0, 200);
+}
+
 export function isCheckExecution(value: unknown): value is CheckExecution {
   if (!value || typeof value !== "object") return false;
   const execution = value as CheckExecution;

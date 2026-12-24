@@ -8,8 +8,10 @@ import { largeRequestFixture } from "./requests.fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 for (const language of ["en", "zh-CN"] as const)
-  for (const width of [1440, 390])
-    for (const scheme of width === 1440 ? (["light", "dark"] as const) : (["light"] as const))
+  for (const width of [1440, 1024, 768, 390])
+    for (const scheme of width === 1440 || width === 390
+      ? (["light", "dark"] as const)
+      : (["light"] as const))
       for (const scenario of ["open", "follow-ups", "limit"] as const)
         test(`review findings ${scenario} ${language} ${width} ${scheme}`, async ({
           page,
@@ -134,13 +136,62 @@ for (const language of ["en", "zh-CN"] as const)
           await page.goto(`/?view=pipeline&item=${item.slug}`);
           const card = page.locator("[data-gate-card]");
           await expect(card).toBeVisible();
+          const primary = card.locator("button.bg-primary");
+          const approve = card.getByRole("button", { name: /Ship|交付/ }).last();
+          for (const button of [primary, approve]) {
+            await expect(button).toBeInViewport({ ratio: 1 });
+          }
+          expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+          await expect(card.locator("details:not(.list-none)")).toHaveCount(0);
+          const rows = card.locator("section[aria-label] article");
+          const visibleRows = await rows.evaluateAll(
+            (elements) =>
+              elements.filter((element) => {
+                const row = element.getBoundingClientRect();
+                const scroll = element.closest(".overflow-y-auto")?.getBoundingClientRect();
+                return (
+                  scroll &&
+                  row.top >= scroll.top &&
+                  row.bottom <= scroll.bottom &&
+                  row.top >= 0 &&
+                  row.bottom <= window.innerHeight
+                );
+              }).length,
+          );
+          if (scenario !== "follow-ups")
+            expect(visibleRows).toBeGreaterThanOrEqual(width === 390 ? 2 : 4);
+          const footer = card.locator("[data-request-actions]");
+          await expect(footer).toBeInViewport({ ratio: 1 });
+          if (width === 1440) {
+            const primaryBox = await card
+              .locator("[data-request-actions] button.bg-primary")
+              .boundingBox();
+            const footerBox = await footer.boundingBox();
+            expect(primaryBox).not.toBeNull();
+            expect(footerBox).not.toBeNull();
+            expect(
+              Math.abs(primaryBox!.x + primaryBox!.width - footerBox!.x - footerBox!.width),
+            ).toBeLessThanOrEqual(1);
+          }
           await assertLayout(page);
           await page.screenshot({ path: info.outputPath(`review-${scenario}.png`) });
           if (scenario === "limit")
-            await expect(card.getByText(t.review.findings.fixLimit)).toBeVisible();
-          if (scenario === "follow-ups")
+            await expect(card.getByText(t.review.findings.limitCount(7))).toBeVisible();
+          if (scenario === "follow-ups") {
             await expect(card.getByText(t.review.findings.followUps(1))).toBeVisible();
+            await expect(
+              card.getByText(t.review.findings.fixOpen(1, 6), { exact: false }),
+            ).toBeVisible();
+          }
           if (scenario === "open") {
+            await card
+              .getByRole("button", { name: t.review.findings.findingDetails(findings[0].title) })
+              .click();
+            await card.getByRole("button", { name: t.review.findings.addNote }).click();
+            await expect(
+              card.getByRole("textbox", { name: t.review.findings.noteForCodex }),
+            ).toBeFocused();
+            await page.screenshot({ path: info.outputPath("finding-and-note-open.png") });
             await card.getByRole("checkbox", { name: findings[0].title }).uncheck();
             await card
               .getByRole("button", { name: t.review.findings.sendSelected(6, "Codex") })

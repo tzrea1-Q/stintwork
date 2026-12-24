@@ -604,9 +604,18 @@ export const en = {
       fixOnlyLabel: "Fix only this one",
       sendAll: (count: number, agent: string) => `Send all ${count} back to ${agent}`,
       sendSelected: (count: number, agent: string) => `Send ${count} back to ${agent}`,
+      selectedCount: (selected: number, total: number) => `Selected ${selected} / ${total}`,
+      limitCount: (count: number) =>
+        `Three fixes in a row left ${count} ${count === 1 ? "finding" : "findings"}. Fix ${count === 1 ? "it" : "them"} once more, or accept ${count === 1 ? "it" : "them"}.`,
+      sendRecommendation: (agent: string, count: number) =>
+        `Send ${count === 1 ? "it" : "them"} back to ${agent}.`,
       selectAll: "Select all",
       selectNone: "Select none",
       acceptSelected: "Accept selected…",
+      acceptCount: (count: number) => `Accept ${count} ${count === 1 ? "finding" : "findings"}`,
+      approvalWarning: (findings: number, risks: number) =>
+        `Approving everything accepts ${[findings ? `these ${findings} open ${findings === 1 ? "finding" : "findings"}` : "", risks ? `${risks} risky ${risks === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" and ")}.`,
+      noteForCodex: "Note for Codex",
       addNote: "Add a note",
       selectReason: "Select at least one finding to send back.",
       findingDetails: (title: string) => `Show details for ${title}`,
@@ -614,11 +623,13 @@ export const en = {
       followUpsDescription:
         "Smaller findings that first appeared after a fix. They are recorded with the approval and do not hold it up.",
       earlier: (fixed: number, notFixed: number) =>
-        `Earlier findings · ${fixed} fixed, ${notFixed} not fixed`,
+        `Earlier findings · ${[fixed ? `${fixed} fixed` : "", notFixed ? `${notFixed} not fixed` : ""].filter(Boolean).join(", ")}`,
       fixed: "Fixed",
       notFixed: "Not fixed",
+      fixOpen: (fixed: number, open: number) =>
+        `The fix resolved ${fixed} ${fixed === 1 ? "finding" : "findings"}, and ${open} ${open === 1 ? "is" : "are"} open after the re-review.`,
       reviewFound: (count: number) =>
-        `The review found ${count} ${count === 1 ? "finding" : "findings"}.`,
+        `The review found ${count} ${count === 1 ? "problem" : "problems"}.`,
       fixResult: (fixed: number, total: number, added: number) =>
         `The fix resolved ${fixed} of ${total} ${total === 1 ? "finding" : "findings"}. The re-review found ${added} new ${added === 1 ? "one" : "ones"}.`,
       fixLimit:
@@ -626,8 +637,9 @@ export const en = {
       recommendFix: "Fix the findings.",
       recommendReview: "Review the current commit.",
       recommendChecks: "Run the checks again.",
-      recommendApprove: "Approve.",
+      recommendApprove: "Nothing is open. You can approve and move to Ship.",
       runAgain: "Run the checks again",
+      runChecks: "Run checks",
       resolve: "Resolve",
       accept: "Accept with reason",
       reopen: "Reopen",
@@ -1158,6 +1170,10 @@ export const en = {
       acceptsRemaining: (findings: number, risks: number) =>
         `Accepts ${[findings ? `${findings} open ${findings === 1 ? "finding" : "findings"}` : "", risks ? `${risks} risky ${risks === 1 ? "path" : "paths"}` : ""].filter(Boolean).join(" and ")}`,
       reviewChanged: "Review changed. Check the updated list and approve again.",
+      failedCheckSummary: (count: number, names: string) =>
+        `${count} ${count === 1 ? "check" : "checks"} failed: ${names}. Run the checks again first.`,
+      checksNotRunSummary: "The checks have not run yet. Run them first.",
+      checksAlsoFailed: (names: string) => `Checks also failed: ${names}.`,
       checksRunning: "Checks are in progress. Wait for the results.",
       staleChecks: "Checks are out of date. Run them again on the current commit.",
       staleReview: "The review is out of date. Start a new Review on the current commit.",
@@ -1173,6 +1189,26 @@ export const en = {
       approveFailedConfirm: "Approve with failed checks",
       approveFailedDescription: "Record why you are approving despite the failed checks.",
       failedReason: "Reason",
+      failedTitle: "Approve although checks failed?",
+      failedSummary: (failed: number, total: number, names: string) =>
+        `${failed} of ${total} checks failed: ${names}.`,
+      notRunCount: (count: number) =>
+        `${count} ${count === 1 ? "check did" : "checks did"} not run. Run the checks again.`,
+      failedWhy: "Why is that all right?",
+      failedReasons: [
+        "The failure has nothing to do with this work",
+        "I verified it another way",
+        "Known problem, to be fixed later",
+        "Another reason",
+      ],
+      failedDetails: "Details (optional)",
+      failedOtherDetails: "Write the reason",
+      failedEffect: (count: number) =>
+        count
+          ? `Approving accepts ${count} open ${count === 1 ? "finding" : "findings"} and keeps this reason with the approval.`
+          : "Approving keeps this reason with the approval.",
+      approveAnyway: "Approve anyway",
+      approvingAnyway: "Recording approval…",
       metConditions: (count: number) => `${count} ${count === 1 ? "condition" : "conditions"} met`,
       reviewEvidence: "Review evidence",
       checksMissing: "Checks have not run.",

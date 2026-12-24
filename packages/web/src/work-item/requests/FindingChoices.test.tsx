@@ -43,9 +43,9 @@ function Example() {
 }
 afterEach(() => localStorage.clear());
 test.each([
-  ["en", "Select none", "Select all", "Add a note", "Accept selected…"],
-  ["zh-CN", "全不选", "全选", "添加备注", "接受选中项…"],
-])("selection, note and bulk acceptance in %s", (language, none, all, note, accept) => {
+  ["en", "Review findings", "Add a note", "Accept selected…"],
+  ["zh-CN", "审查发现", "添加备注", "接受选中项…"],
+])("selection, note and bulk acceptance in %s", (language, header, note, accept) => {
   localStorage.setItem("stintwork.language", language);
   render(
     <LanguageProvider>
@@ -53,12 +53,17 @@ test.each([
     </LanguageProvider>,
   );
   expect(screen.getByRole("checkbox", { name: "first" })).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: none }));
+  fireEvent.click(screen.getByRole("checkbox", { name: header }));
   expect(screen.getByRole("button", { name: accept })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: all }));
+  fireEvent.click(screen.getByRole("checkbox", { name: header }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "first" }));
+  expect(screen.getByRole("checkbox", { name: header })).toHaveProperty("indeterminate", true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "first" }));
+  expect(screen.getByRole("checkbox", { name: header })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: accept }));
   expect(screen.getByText(/first, second/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: note }));
+  expect(screen.getByRole("textbox", { name: note })).toHaveFocus();
   fireEvent.change(screen.getByRole("textbox", { name: note }), {
     target: { value: "Please fix" },
   });
