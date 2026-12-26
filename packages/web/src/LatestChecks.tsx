@@ -4,10 +4,11 @@ import {
   type CheckExecution,
   type CheckResult,
   evidenceStale,
+  failureExcerpt,
   type ProjectSnapshot,
 } from "@stintwork/core";
-import { useEffect, useState } from "react";
 import { CheckCircle2, CircleAlert, CircleMinus, LoaderCircle } from "lucide-react";
+import { useEffect, useState } from "react";
 import { type Catalog, en } from "./i18n/en";
 import { useLanguage } from "./i18n/language";
 import { shortHash } from "./short-id";
@@ -67,13 +68,20 @@ export function ChecksLine({
     (a, b) => Number(b.status === "failed") - Number(a.status === "failed"),
   );
   const summary = running
-    ? copy.lineRunning(done, results.length, current?.name ?? "")
+    ? current?.retry?.status === "running"
+      ? copy.lineRetrying(done, results.length, current.name)
+      : copy.lineRunning(done, results.length, current?.name ?? "")
     : failed.length
       ? copy.lineFailed(failed.length)
       : passed === results.length
         ? copy.linePassed(passed, results.length)
         : `${copy.linePassed(passed, results.length)}${results.length - passed - notRun ? ` · ${copy.lineCancelled(results.length - passed - notRun)}` : ""}`;
-  const displaySummary = summary + (!running && notRun ? ` · ${copy.lineNotRun(notRun)}` : "");
+  const retryCount = results.filter((result) => result.retry?.status === "passed").length;
+  const retryNote = retryCount ? copy.linePassedOnRetry(retryCount) : "";
+  const displaySummary =
+    summary +
+    (!running && notRun ? ` · ${copy.lineNotRun(notRun)}` : "") +
+    (retryNote ? ` · ${retryNote}` : "");
   const suffix = ` · ${shortHash(execution.commit)} · ${formatDuration(duration, t)}${stale ? ` · ${copy.lineOutdated}` : ""}`;
   const fullLine = `${copy.line} · ${displaySummary}${failed.length && !running ? ` · ${names}` : ""}${suffix}`;
   return (
@@ -95,7 +103,7 @@ export function ChecksLine({
               <CircleMinus aria-hidden="true" className="size-icon-sm" />
             )}
           </span>
-          <span className="shrink-0">
+          <span className="min-w-0 truncate">
             {copy.line} ·{" "}
             <span className={failed.length && !running ? "text-destructive" : undefined}>
               {displaySummary}
@@ -124,7 +132,8 @@ export function ChecksLine({
 
 // The server appends its diagnostic as the last line. Never translate command output.
 function excerptText(result: CheckResult, t: Catalog) {
-  const { outputExcerpt, status } = result;
+  const { status } = result;
+  const outputExcerpt = result.outputExcerpt ?? "";
   if (status !== "failed" && status !== "cancelled") return outputExcerpt;
   const copy = t.review.checks;
   const start = outputExcerpt.lastIndexOf("\n") + 1;
@@ -142,16 +151,29 @@ function excerptText(result: CheckResult, t: Catalog) {
   return original + (exit[1] === "signal" ? copy.signal : copy.exited(exit[1]));
 }
 
-function CheckOutput({ slug, result }: { slug: string; result: CheckResult }) {
+export function CheckOutput({
+  slug,
+  result,
+  attempt,
+}: {
+  slug: string;
+  result: CheckResult;
+  attempt?: "first" | "retry";
+}) {
   const { t } = useLanguage();
   const copy = t.review.checks;
-  const { executionId, name, commit, status, outputExcerpt, outputLength } = result;
+  const { executionId, name, commit, status } = result;
+  const selected = attempt === "retry" && result.retry ? result.retry : result;
+  const { outputLength } = selected;
+  const outputExcerpt = selected.outputExcerpt ?? "";
   const [output, setOutput] = useState<string | null>();
-  const live = status === "running" || status === "pending";
+  const live =
+    (status === "running" || status === "pending") && !(attempt === "first" && result.retry);
   useEffect(() => {
     if (!executionId || live) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ name, commit, execution: executionId });
+    if (attempt) query.set("attempt", attempt);
     void fetch(`/api/work-items/${encodeURIComponent(slug)}/checks/output?${query}`, {
       cache: "no-store",
       signal: controller.signal,
@@ -164,13 +186,13 @@ function CheckOutput({ slug, result }: { slug: string; result: CheckResult }) {
         if (!controller.signal.aborted) setOutput(null);
       });
     return () => controller.abort();
-  }, [slug, executionId, live, name, commit]);
+  }, [slug, executionId, live, name, commit, attempt]);
 
   if (live && !outputExcerpt) return <p>{copy.noOutput}</p>;
   if (output === "" && outputLength === 0 && status !== "cancelled")
     return <p>{copy.emptyOutput}</p>;
   if (!live && executionId && output === undefined) return <p>{copy.loadingOutput}</p>;
-  const text = output || excerptText(result, t);
+  const text = output || excerptText({ ...result, ...selected }, t);
   let label = copy.unavailable;
   if (live) label = copy.excerpt;
   else if (output) {
@@ -226,7 +248,11 @@ export function LatestChecks({ item }: { item: Item }) {
   );
   return item.merged ? (
     <SystemEvent
-      label={total > 0 ? `${copy.whenShipped} · ${progress}` : copy.whenShipped}
+      label={
+        total > 0
+          ? `${copy.whenShipped} · ${progress}${rows.some(({ result }) => result?.retry?.status === "passed") ? ` · ${copy.passedOnRetry}` : ""}`
+          : copy.whenShipped
+      }
       warning={passedCount !== total}
     >
       {content}
@@ -258,7 +284,16 @@ export function CheckRows({
         const excerpt =
           showExcerpt &&
           result &&
-          Array.from(excerptText(result, t).trimEnd().split("\n").slice(-4).join("\n"))
+          Array.from(
+            (result.retry?.status === "failed"
+              ? excerptText({ ...result, ...result.retry }, t)
+              : excerptText(result, t)
+            )
+              .trimEnd()
+              .split("\n")
+              .slice(-4)
+              .join("\n"),
+          )
             .slice(-320)
             .join("");
         return (
@@ -281,6 +316,17 @@ export function CheckRows({
               >
                 {copy.statuses[status]}
               </Badge>
+              {result?.retry && (
+                <span className="text-xs text-muted-foreground">
+                  {result.retry.status === "passed"
+                    ? copy.passedOnRetry
+                    : result.retry.status === "running"
+                      ? copy.retrying
+                      : result.retry.status === "failed"
+                        ? copy.retryFailed
+                        : null}
+                </span>
+              )}
               {result && (
                 <>
                   {!history && !item.merged && (
@@ -323,7 +369,30 @@ export function CheckRows({
               ))}
             <AnimatedDisclosure label={copy.commandOutput(command.name)} className="text-xs">
               <code className="block whitespace-pre-wrap py-1">{command.command}</code>
-              {result && <CheckOutput key={status} slug={item.slug} result={result} />}
+              {result?.retry
+                ? (result.retry.status === "failed"
+                    ? (["retry", "first"] as const)
+                    : (["first", "retry"] as const)
+                  ).map((attempt) => (
+                    <div key={attempt}>
+                      <p>
+                        {attempt === "first" ? copy.firstRun : copy.retry} ·{" "}
+                        {formatDuration(
+                          attempt === "first"
+                            ? result.retry!.firstDurationMs
+                            : result.retry!.durationMs,
+                          t,
+                        )}
+                      </p>
+                      {attempt === "retry" && (
+                        <code className="block whitespace-pre-wrap py-1">
+                          {result.retry!.command}
+                        </code>
+                      )}
+                      <CheckOutput slug={item.slug} result={result} attempt={attempt} />
+                    </div>
+                  ))
+                : result && <CheckOutput key={status} slug={item.slug} result={result} />}
             </AnimatedDisclosure>
           </li>
         );

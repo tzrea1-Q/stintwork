@@ -132,3 +132,54 @@ test("latest evidence replaces a name without losing other checks or hiding stal
   ])
     expect(isCheckExecution(invalid)).toBe(false);
 });
+
+test("retry configuration is validated and default scripts are discovered", () => {
+  expect(
+    readProjectConfig("checks:\n  - name: Test\n    command: test\n    retryCommand: test-failed\n")
+      .checks?.[0].retryCommand,
+  ).toBe("test-failed");
+  for (const retry of ['""', "42", "null"])
+    expect(() =>
+      readProjectConfig(`checks:\n  - name: Test\n    command: test\n    retryCommand: ${retry}\n`),
+    ).toThrow();
+  expect(
+    defaultCheckCommands('{"scripts":{"test":"test", "test:failed":"retry"}}', "pnpm"),
+  ).toEqual([{ name: "test", command: "pnpm run test", retryCommand: "pnpm run test:failed" }]);
+});
+
+test("execution validation rejects malformed retry records", () => {
+  const execution = {
+    id: "12345678-1234-1234-1234-123456789abc",
+    workItem: "first",
+    commit: "a".repeat(40),
+    startedAt: "2026-10-10T00:00:00Z",
+    endedAt: null,
+    results: [
+      {
+        name: "test",
+        command: "test",
+        commit: "a".repeat(40),
+        status: "passed",
+        durationMs: 1,
+        outputExcerpt: "",
+        retry: {
+          command: "retry",
+          status: "passed",
+          durationMs: 2,
+          firstDurationMs: 1,
+          outputExcerpt: "",
+          outputLength: 0,
+        },
+      },
+    ],
+  };
+  expect(isCheckExecution(execution)).toBe(true);
+  expect(
+    isCheckExecution({
+      ...execution,
+      results: [
+        { ...execution.results[0], retry: { ...execution.results[0].retry, durationMs: -1 } },
+      ],
+    }),
+  ).toBe(false);
+});

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { failureExcerpt } from "./checks.js";
 import { type CoreText, coreText } from "./core-text.js";
 import type { ProjectSnapshot } from "./project.js";
 
@@ -136,7 +137,7 @@ export function reviewGateConditions(
   const failedCount =
     failedChecks.length === 1
       ? /(?:\btests:?\s+(\d+)\s+failed\b|\b(\d+)\s+failing tests?\b)/i.exec(
-          failedChecks[0]?.outputExcerpt ?? "",
+          failedChecks[0] ? failureExcerpt(failedChecks[0]) : "",
         )
       : null;
   const reviewReady = stageReason === null && report?.findings != null;

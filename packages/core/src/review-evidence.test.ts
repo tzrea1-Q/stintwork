@@ -235,6 +235,17 @@ test("unmet Review conditions describe undecided findings and failed checks", ()
   expect(gateReadiness(workItem).conditions.find(({ id }) => id === "checks")?.label.text).toBe(
     "Checks failed: Test (12 failing tests)",
   );
+  workItem.checks[0].retry = {
+    command: "retry",
+    status: "failed",
+    durationMs: 1,
+    firstDurationMs: 1,
+    outputExcerpt: "Tests  2 failed",
+    outputLength: 15,
+  };
+  expect(gateReadiness(workItem).conditions.find(({ id }) => id === "checks")?.label.text).toBe(
+    "Checks failed: Test (2 failing tests)",
+  );
 });
 
 test("other unmet Review conditions name what is missing", () => {
@@ -400,4 +411,18 @@ test("a check that did not run prevents failed check approval", () => {
   work.checks[1].notRun = "command-missing";
   work.checks[1].missingCommand = "pnpm";
   expect(failedChecksForApproval(work)).toEqual([]);
+});
+
+test("a pass on retry satisfies the Review check without an approval reason", () => {
+  const current = item();
+  current.checks[0].retry = {
+    command: "test:failed",
+    status: "passed",
+    durationMs: 2,
+    firstDurationMs: 1,
+    outputExcerpt: "passed",
+    outputLength: 6,
+  };
+  expect(gateReadiness(current).conditions.find(({ id }) => id === "checks")?.ready).toBe(true);
+  expect(failedChecksForApproval(current)).toEqual([]);
 });

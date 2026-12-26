@@ -715,6 +715,14 @@ export const en = {
       lineFailed: (count: number) => `${count} failed`,
       lineRunning: (done: number, total: number, name: string) =>
         `${done} of ${total}${name ? ` · running ${name}` : ""}`,
+      lineRetrying: (done: number, total: number, name: string) =>
+        `${done} of ${total} · retrying ${name}`,
+      linePassedOnRetry: (count: number) => `${count} passed on retry`,
+      passedOnRetry: "passed on retry",
+      retrying: "retrying",
+      retryFailed: "retry failed too",
+      firstRun: "First run",
+      retry: "Retry",
       lineOutdated: "outdated",
       whenShipped: "Checks when shipped",
       stale: "Stale",
