@@ -63,7 +63,7 @@ import { createProjectServer, createNodeRepoFiles } from "./index.js";
 import { recoverInterruptedStints } from "./stint-history.js";
 import * as historyModule from "./stint-history.js";
 import { writeCloseProgress } from "./close-stage-progress.js";
-import { setRestoreHold } from "./next-start.js";
+import { setRestoreHold, writeWorkItemPermission } from "./next-start.js";
 
 import { PassThrough, Writable } from "node:stream";
 import {
@@ -1651,6 +1651,36 @@ test("recovery restores applied and pending composer settings from the stint log
   const catalog = await (await server.app.request("/api/agents/models")).json();
   expect(catalog.agents.codex.options[0].currentValue).toBe("default");
   await server.stop();
+});
+
+test("recovery uses the work item permission changed while the stint was suspended", async () => {
+  const { root, project, registered, selected, logged } = await savedRecovery("work");
+  writeWorkItemPermission(root, "first", "autonomous");
+  registered.verifyRecovery = async () => selected;
+  let captured: Parameters<typeof registered.launch>[0] | undefined;
+  let finish!: (result: AgentStintResult) => void;
+  registered.launch = (options) => {
+    captured = options;
+    return {
+      ready: Promise.resolve(),
+      done: new Promise((resolve) => {
+        finish = resolve;
+      }),
+      cancel: async () => finish({ stopReason: "cancelled" }),
+    };
+  };
+  const server = project({ agentRegistry: createAgentRegistry([registered]) });
+  try {
+    await server.app.request("/api/health");
+    await expect.poll(() => captured).toBeDefined();
+    expect(captured).toMatchObject({
+      permissionLevel: "ask",
+      pendingSettings: { permissionLevel: "autonomous" },
+    });
+    expect(await readFile(logged.path, "utf8")).toContain('"value":"autonomous"');
+  } finally {
+    await server.stop();
+  }
 });
 
 test("recovery delivers edited queued replies and excludes withdrawals", async () => {

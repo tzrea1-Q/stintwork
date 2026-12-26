@@ -31,6 +31,7 @@ import {
 import { addGithubGateRoutes, verifyGithubGateIdentity } from "./github-gates.js";
 import { parse, stringify } from "yaml";
 import { createDetailPublisher, readGithubTickets } from "./github-tickets.js";
+import { writeWorkItemPermission } from "./next-start.js";
 
 const roots: string[] = [];
 const oldPath = process.env.PATH;
@@ -919,6 +920,17 @@ test("stale tickets approval refuses and current approval starts", async () => {
   const current = await setup({}, "implement", true);
   const response = await current.start();
   expect(response.status, await response.clone().text()).toBe(201);
+});
+
+test("a GitHub ticket starts with the work item's saved permission", async () => {
+  const fixture = await setup({}, "implement", true);
+  writeWorkItemPermission(fixture.root, "github-1", "autonomous");
+  const response = await fixture.start();
+  expect(response.status, await response.clone().text()).toBe(201);
+  const { stint } = await response.json();
+  expect(stint.brief.permissionLevel).toBe("autonomous");
+  fixture.finish();
+  await expect.poll(() => fixture.stints.isActive("github-1"), { timeout: 10000 }).toBe(false);
 });
 
 test.each(["clarify", "spec"])("reopening %s invalidates the tickets approval", async (stage) => {

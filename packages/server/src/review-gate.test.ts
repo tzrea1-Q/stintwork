@@ -387,6 +387,9 @@ test("an initial Review with findings starts one automatic fix with the implemen
 
 test("an automatic fix runs checks and one re-review before waiting at the gate", async () => {
   const { project } = await fixture([findingReply, "No findings"]);
+  expect(
+    (await post(project, `${endpoint}/permission-level`, { permissionLevel: "autonomous" })).status,
+  ).toBe(200);
   const response = await post(project, "/api/stints", { workItem: "first", conversational: true });
   expect(response.status).toBe(201);
   await expect
@@ -404,6 +407,10 @@ test("an automatic fix runs checks and one re-review before waiting at the gate"
   const snapshot = await item(project);
   const fix = snapshot.stints.find((entry) => entry.kind === "fix");
   const rereview = latestReviewStint(snapshot.stints, "review");
+  for (const stint of [fix, rereview]) {
+    const detail = await (await project.app.request(`/api/stints/${stint?.id}`)).json();
+    expect(detail.stint.brief.permissionLevel).toBe("autonomous");
+  }
   expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
   expect(snapshot.checks).toContainEqual(
     expect.objectContaining({ status: "passed", commit: fix?.checkpointCommit }),
