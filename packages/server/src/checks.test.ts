@@ -181,6 +181,10 @@ test("configured shell commands replace defaults; failures and bounded excerpts 
   const text = await output.text();
   expect(text).toContain("x".repeat(10000));
   expect(text).toContain("failure");
+  const legacyFirst = await tracked.project.app.request(
+    `${endpoint}/output?name=Fail&commit=${evidence.checks[0].commit}&attempt=first`,
+  );
+  expect(await legacyFirst.text()).toBe(text);
   expect(
     (
       await tracked.project.app.request(
@@ -546,6 +550,18 @@ test("resume by id continues after a review record commit", async () => {
   expect(first.results[1].status).toBe("cancelled");
   first.results[1].status = "not-run";
   first.results[1].notRun = "worktree-changed";
+  first.results[1].retry = {
+    command: "old retry",
+    status: "cancelled",
+    durationMs: 4,
+    firstDurationMs: 3,
+    outputExcerpt: "old retry output",
+    outputLength: 16,
+  };
+  appendFileSync(
+    join(root, ".stintwork/local/checks", `${first.id}.jsonl`),
+    `${JSON.stringify({ type: "output", name: "Second", text: "old retry output", attempt: "retry" })}\n`,
+  );
   appendFileSync(
     join(root, ".stintwork/local/checks", `${first.id}.jsonl`),
     `${JSON.stringify(first)}\n`,
@@ -557,6 +573,8 @@ test("resume by id continues after a review record commit", async () => {
   await runner.wait("first");
   expect(resumed.results.map((result) => result.status)).toEqual(["passed", "passed"]);
   expect(resumed.commit).toBe(first.commit);
+  expect(resumed.results[1].retry).toBeUndefined();
+  expect(runner.output("first", "Second", first.commit, first.id, "retry")).toBe("");
 });
 
 test("missing commands are distinguished from scripts exiting 127 and PATH is refreshed", async () => {
@@ -623,4 +641,161 @@ test("a failed PATH refresh keeps the known PATH and runs checks", async () => {
   await runner.wait("first");
   expect(refreshes).toBe(1);
   expect(second.results[0].notRun).toBe("command-missing");
+});
+
+test("failed checks retry once and retain separate outputs", async () => {
+  const { tracked } = await fixture(`checks:
+  - name: Test
+    command: node -e "console.log('first'); process.exit(1)"
+    retryCommand: node -e "console.log('second')"
+  - name: Missing
+    command: node -e "process.exit(1)"
+    retryCommand: nonexistent_stintwork_retry_command
+`);
+  const execution = await start(tracked.project);
+  const evidence = await finished(tracked.project);
+  expect(evidence.checks[0]).toMatchObject({
+    status: "passed",
+    retry: {
+      status: "passed",
+      firstDurationMs: expect.any(Number),
+      durationMs: expect.any(Number),
+    },
+  });
+  expect(evidence.checks[1]).toMatchObject({ status: "failed", retry: { status: "failed" } });
+  const url = `${endpoint}/output?name=Test&commit=${execution.commit}&execution=${execution.id}`;
+  expect(await (await tracked.project.app.request(`${url}&attempt=first`)).text()).toContain(
+    "first",
+  );
+  expect(await (await tracked.project.app.request(`${url}&attempt=retry`)).text()).toContain(
+    "second",
+  );
+  expect(await (await tracked.project.app.request(`${url}&attempt=retry`)).text()).not.toContain(
+    "first",
+  );
+});
+
+test("cancelling a retry records cancellation and stops the process", async () => {
+  const { tracked } = await fixture(`checks:
+  - name: Test
+    command: node -e "process.exit(1)"
+    retryCommand: node -e "console.log('retry started'); setTimeout(() => {}, 30000)"
+`);
+  await start(tracked.project);
+  await expect
+    .poll(async () => (await state(tracked.project)).checks[0]?.retry?.outputExcerpt)
+    .toContain("retry started");
+  expect((await state(tracked.project)).checks[0]).toMatchObject({
+    status: "running",
+    retry: { status: "running" },
+  });
+  await tracked.project.app.request(`${endpoint}/cancel`, { method: "POST" });
+  expect((await finished(tracked.project)).checks[0]).toMatchObject({
+    status: "cancelled",
+    retry: { status: "cancelled" },
+  });
+});
+
+test("a retry that changes code cannot pass", async () => {
+  const { tracked } = await fixture(`checks:
+  - name: Test
+    command: node -e "process.exit(1)"
+    retryCommand: node -e "require('node:fs').writeFileSync('changed.txt','changed')"
+`);
+  await start(tracked.project);
+  expect((await finished(tracked.project)).checks[0]).toMatchObject({
+    status: "cancelled",
+    retry: { status: "cancelled" },
+  });
+});
+
+test("restart recovers an interrupted retry as cancelled", async () => {
+  const { root, tracked, create } = await fixture(`checks:
+  - name: Test
+    command: node -e "process.exit(1)"
+    retryCommand: node -e "console.log('retry started'); setInterval(() => {}, 1000)"
+`);
+  const execution = await start(tracked.project);
+  await expect
+    .poll(async () => (await state(tracked.project)).checks[0]?.retry?.outputExcerpt)
+    .toContain("retry started");
+  const running = (await state(tracked.project)).checkExecution;
+  await tracked.project.stop();
+  await appendFile(
+    join(root, ".stintwork/local/checks", `${execution.id}.jsonl`),
+    `${JSON.stringify(running)}\n`,
+  );
+  tracked.project = create();
+  expect((await state(tracked.project)).checks[0]).toMatchObject({
+    status: "cancelled",
+    retry: { status: "cancelled" },
+  });
+});
+
+test("a retry failure stays failed and executes only once", async () => {
+  const { tracked, worktree } = await fixture(`checks:
+  - name: Test
+    command: node -e "console.log('first failure'); process.exit(1)"
+    retryCommand: node -e "require('node:fs').appendFileSync('order.txt','retry\\n'); console.log('retry failure'); process.exit(2)"
+`);
+  const execution = await start(tracked.project);
+  const result = (await finished(tracked.project)).checks[0];
+  expect(result).toMatchObject({
+    status: "failed",
+    retry: { status: "failed", outputExcerpt: expect.stringContaining("retry failure") },
+  });
+  expect(await readFile(join(worktree, "order.txt"), "utf8")).toBe("retry\n");
+  const url = `${endpoint}/output?name=Test&commit=${execution.commit}&execution=${execution.id}`;
+  expect(await (await tracked.project.app.request(`${url}&attempt=first`)).text()).toContain(
+    "first failure",
+  );
+  expect(await (await tracked.project.app.request(`${url}&attempt=retry`)).text()).toContain(
+    "retry failure",
+  );
+});
+
+test("a missing first command never runs its retry", async () => {
+  const { tracked, worktree } = await fixture(`checks:
+  - name: Test
+    command: nonexistent_stintwork_first_command
+    retryCommand: node -e "require('node:fs').writeFileSync('order.txt','retry')"
+`);
+  await start(tracked.project);
+  expect((await finished(tracked.project)).checks[0]).toMatchObject({
+    status: "not-run",
+    notRun: "command-missing",
+  });
+  await expect(readFile(join(worktree, "order.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("a changed commit during the first command prevents a retry", async () => {
+  const { tracked, worktree } = await fixture(`checks:
+  - name: Test
+    command: echo changed > changed.txt && git add changed.txt && git commit -qm moved && false
+    retryCommand: node -e "require('node:fs').writeFileSync('order.txt','retry')"
+`);
+  await start(tracked.project);
+  const result = (await finished(tracked.project)).checks[0];
+  expect(result.status).toBe("cancelled");
+  expect(result.retry).toBeUndefined();
+  await expect(readFile(join(worktree, "order.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("the default test failed script is used as the retry command", async () => {
+  const { root, worktree, tracked } = await fixture();
+  const packageText = JSON.stringify({
+    scripts: {
+      test: 'node -e "process.exit(1)"',
+      "test:failed": "node -e \"console.log('retry script')\"",
+    },
+  });
+  await write(root, "package.json", packageText);
+  await write(worktree, "package.json", packageText);
+  git(worktree, "add", "package.json");
+  git(worktree, "commit", "-qm", "Retry script");
+  await start(tracked.project);
+  expect((await finished(tracked.project)).checks[0]).toMatchObject({
+    status: "passed",
+    retry: { status: "passed", outputExcerpt: expect.stringContaining("retry script") },
+  });
 });

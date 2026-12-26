@@ -3,6 +3,14 @@ import type { CheckCommand } from "./project-config.js";
 
 export type CheckStatus = "pending" | "running" | "passed" | "failed" | "cancelled" | "not-run";
 export type CheckResult = CheckCommand & {
+  retry?: {
+    command: string;
+    status: "running" | "passed" | "failed" | "cancelled";
+    durationMs: number;
+    firstDurationMs: number;
+    outputExcerpt: string;
+    outputLength: number;
+  };
   executionId?: string;
   outputLength?: number;
   status: CheckStatus;
@@ -30,8 +38,12 @@ export type WorkItemChecks = {
   checkExecution: CheckExecution | null;
 };
 
+export function failureExcerpt(result: CheckResult): string {
+  return result.retry?.status === "failed" ? result.retry.outputExcerpt : result.outputExcerpt;
+}
+
 export function failureLine(result: CheckResult): string | undefined {
-  const lines = (result.outputExcerpt ?? "")
+  const lines = (failureExcerpt(result) ?? "")
     // ANSI escape sequences are control characters by definition.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal styling
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
@@ -63,6 +75,23 @@ export function isCheckExecution(value: unknown): value is CheckExecution {
     execution.results.every(
       (result) =>
         result &&
+        (result.retryCommand === undefined ||
+          (typeof result.retryCommand === "string" &&
+            !!result.retryCommand.trim() &&
+            !result.retryCommand.includes("\0"))) &&
+        (result.retry === undefined ||
+          (result.retry !== null &&
+            typeof result.retry === "object" &&
+            typeof result.retry.command === "string" &&
+            !!result.retry.command.trim() &&
+            ["running", "passed", "failed", "cancelled"].includes(result.retry.status) &&
+            Number.isFinite(result.retry.durationMs) &&
+            result.retry.durationMs >= 0 &&
+            Number.isFinite(result.retry.firstDurationMs) &&
+            result.retry.firstDurationMs >= 0 &&
+            typeof result.retry.outputExcerpt === "string" &&
+            Number.isSafeInteger(result.retry.outputLength) &&
+            result.retry.outputLength >= 0)) &&
         typeof result.name === "string" &&
         typeof result.command === "string" &&
         ["pending", "running", "passed", "failed", "cancelled", "not-run"].includes(

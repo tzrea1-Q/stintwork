@@ -144,9 +144,16 @@ permissionLevel: edit-freely
 checks:
   - name: test
     command: npm test
+    retryCommand: npm run test:failed
 ```
 
 Use commands appropriate to your project. An explicit `checks` list replaces the defaults. Commit configuration changes before checking the work item. Checks execute in its worktree and require committed changes and no active stint.
+
+A configured check can include an optional `retryCommand` in `.stintwork/config`.
+After the check fails, Stintwork runs that command once on unchanged code. Use a
+command that runs only the failed tests. With default checks, a package script
+named `<check>:failed` supplies the retry command (for example `test:failed`).
+The result retains both outputs and records when a retry passes.
 
 The Review gate lists every condition:
 

@@ -2685,3 +2685,54 @@ test("a memory decision during fix checks keeps re-review moving", async () => {
     .toBe(2);
   expect((await item(project)).checks?.[0].status).toBe("passed");
 });
+
+test("automatic review accepts checks that pass on retry without a failure reason", async () => {
+  const { project } = await fixture(
+    [findingReply, "No findings"],
+    [],
+    false,
+    false,
+    [],
+    [],
+    "codex",
+    handoff,
+    `checks:
+  - name: Test
+    command: node -e "console.log('first failure'); process.exit(1)"
+    retryCommand: node -e "console.log('retry passed')"
+`,
+  );
+  expect(
+    (await post(project, "/api/stints", { workItem: "first", conversational: true })).status,
+  ).toBe(201);
+  await expect
+    .poll(async () => (await item(project)).reviewRound?.phase, { timeout: 20000 })
+    .toBe("waiting");
+  const snapshot = await item(project);
+  expect(
+    snapshot.stints.filter((entry) => entry.kind !== "fix" && entry.status === "finished"),
+  ).toHaveLength(2);
+  expect(snapshot.checks).toContainEqual(
+    expect.objectContaining({
+      status: "passed",
+      retry: expect.objectContaining({ status: "passed" }),
+    }),
+  );
+  const fix = snapshot.stints.find((entry) => entry.kind === "fix");
+  expect(fix).toBeDefined();
+  expect(snapshot.checks).toContainEqual(
+    expect.objectContaining({
+      commit: fix?.checkpointCommit,
+      retry: expect.objectContaining({ status: "passed" }),
+    }),
+  );
+  expect(latestReviewStint(snapshot.stints, "review")?.findings?.commit).toBe(
+    fix?.checkpointCommit,
+  );
+  expect(gateReadiness(snapshot).conditions).toContainEqual(
+    expect.objectContaining({ id: "checks", ready: true }),
+  );
+  const response = await post(project, `${endpoint}/gates/review/approve`);
+  expect(response.status).toBe(200);
+  expect((await item(project)).stages.review.approved).not.toHaveProperty("failedChecks");
+});

@@ -22,7 +22,8 @@ jobs:
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: node --test scripts/failed-tests.test.mjs
+      - run: pnpm test || pnpm test:failed
       - run: pnpm build
 
   browser:

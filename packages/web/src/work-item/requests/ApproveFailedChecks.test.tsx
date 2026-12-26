@@ -15,6 +15,7 @@ for (const [language, t] of [
     const user = userEvent.setup();
     render(
       <ApproveFailedChecks
+        slug="first"
         open
         onOpenChange={() => {}}
         checks={[
@@ -61,6 +62,7 @@ for (const [language, t] of [
     const approve = vi.fn();
     render(
       <ApproveFailedChecks
+        slug="first"
         open
         onOpenChange={() => {}}
         checks={[]}
@@ -83,6 +85,7 @@ for (const [language, t] of [
   });
   test(`${language} resets reason and details when reopened`, async () => {
     const props = {
+      slug: "first",
       open: true,
       onOpenChange: vi.fn(),
       checks: [],
@@ -110,6 +113,7 @@ for (const [language, t] of [
   test(`${language} shows progress, errors and retry`, async () => {
     const run = vi.fn();
     const props = {
+      slug: "first",
       open: true,
       onOpenChange: vi.fn(),
       checks: [],
@@ -140,3 +144,58 @@ for (const [language, t] of [
     expect(run).toHaveBeenCalledOnce();
   });
 }
+
+test("failed retry opens both complete outputs, retry first", async () => {
+  const fetchOutput = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    return new Response(url.includes("attempt=retry") ? "complete retry" : "complete first");
+  });
+  try {
+    render(
+      <ApproveFailedChecks
+        slug="first"
+        open
+        onOpenChange={() => {}}
+        checks={[
+          {
+            name: "test",
+            command: "test",
+            status: "failed",
+            commit: "abc",
+            executionId: "id",
+            durationMs: 2,
+            outputExcerpt: "first",
+            outputLength: 14,
+            retry: {
+              command: "retry",
+              status: "failed",
+              durationMs: 1,
+              firstDurationMs: 2,
+              outputExcerpt: "retry",
+              outputLength: 14,
+            },
+          },
+        ]}
+        total={1}
+        findings={0}
+        busy={false}
+        error=""
+        t={en}
+        onApprove={() => {}}
+        onRun={() => {}}
+      />,
+    );
+    expect(screen.getByText(/retry · retry failed too/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /test/ }));
+    expect(await screen.findByText("complete retry")).toBeVisible();
+    expect(await screen.findByText("complete first")).toBeVisible();
+    expect(
+      screen
+        .getByText("complete retry")
+        .compareDocumentPosition(screen.getByText("complete first")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  } finally {
+    fetchOutput.mockRestore();
+  }
+});

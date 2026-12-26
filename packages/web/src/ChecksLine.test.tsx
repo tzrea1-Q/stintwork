@@ -195,3 +195,98 @@ test.each(["en", "zh-CN"] as const)("shows a start failure without a command in 
   expect(screen.getByRole("list")).toHaveTextContent("shell unavailable");
   localStorage.removeItem(languageStorageKey);
 });
+
+test.each(["en", "zh-CN"] as const)(
+  "shows retry result and preserves pass counts in %s",
+  (language) => {
+    localStorage.setItem(languageStorageKey, language);
+    const item = recoverySnapshot().workItems[0];
+    item.headCommit = commit;
+    const retry = {
+      command: "retry",
+      status: "passed" as const,
+      durationMs: 30,
+      firstDurationMs: 100,
+      outputExcerpt: "retry output",
+      outputLength: 12,
+    };
+    render(
+      <LanguageProvider>
+        <ChecksLine
+          item={item}
+          execution={{ ...execution, results: [{ ...result("test", "passed"), retry }] }}
+        />
+      </LanguageProvider>,
+    );
+    const line = screen.getByRole("button", {
+      name: language === "en" ? /1 of 1 passed.*passed on retry/ : /1\/1 项通过.*重跑后通过/,
+    });
+    fireEvent.click(line);
+    expect(
+      screen.getByRole("list", { name: language === "en" ? "Latest checks" : "最新检查" }),
+    ).toHaveTextContent(language === "en" ? "passed on retry" : "重跑后通过");
+  },
+);
+
+test.each(["en", "zh-CN"] as const)("shows retrying and a second failure in %s", (language) => {
+  localStorage.setItem(languageStorageKey, language);
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = commit;
+  const retry = {
+    command: "retry",
+    status: "running" as const,
+    durationMs: 0,
+    firstDurationMs: 100,
+    outputExcerpt: "",
+    outputLength: 0,
+  };
+  const view = (status: "running" | "failed") => (
+    <LanguageProvider>
+      <ChecksLine
+        item={item}
+        execution={{
+          ...execution,
+          endedAt: status === "running" ? null : execution.endedAt,
+          results: [{ ...result("test", status), retry: { ...retry, status } }],
+        }}
+      />
+    </LanguageProvider>
+  );
+  const { rerender } = render(view("running"));
+  expect(screen.getByRole("button")).toHaveTextContent(language === "en" ? "retrying" : "正在重跑");
+  rerender(view("failed"));
+  expect(screen.getByRole("button")).not.toHaveTextContent(
+    language === "en" ? "retry failed too" : "重跑也失败了",
+  );
+  fireEvent.click(screen.getByRole("button"));
+  expect(screen.getByRole("list")).toHaveTextContent(
+    language === "en" ? "retry failed too" : "重跑也失败了",
+  );
+});
+
+test("translates the retry diagnostic and shows its command", () => {
+  localStorage.setItem(languageStorageKey, "zh-CN");
+  const item = recoverySnapshot().workItems[0];
+  item.headCommit = commit;
+  const retried = {
+    ...result("Test", "failed"),
+    retry: {
+      command: "retry-only-tests",
+      status: "failed" as const,
+      durationMs: 10,
+      firstDurationMs: 10,
+      outputExcerpt: "retry failure\nCommand exited with status 2.",
+      outputLength: 43,
+    },
+  };
+  render(
+    <LanguageProvider>
+      <ChecksLine item={item} execution={{ ...execution, results: [retried] }} />
+    </LanguageProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /检查/ }));
+  expect(screen.getByRole("list")).toHaveTextContent("命令退出，状态码为 2。");
+  fireEvent.click(screen.getByRole("button", { name: /命令及输出/ }));
+  expect(screen.getByRole("list")).toHaveTextContent("retry-only-tests");
+  localStorage.removeItem(languageStorageKey);
+});

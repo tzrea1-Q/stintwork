@@ -63,6 +63,8 @@ const samples: Record<string, unknown[][]> = {
   "review.checks.lineFailed": [[1]],
   "review.checks.lineNotRun": [[1]],
   "review.checks.lineRunning": [[2, 5, "test"]],
+  "review.checks.lineRetrying": [[2, 5, "test"]],
+  "review.checks.linePassedOnRetry": [[1]],
   "review.ship.conflictRemainingCount": [[2]],
   "review.ship.resolveConflicts": [["Codex"]],
   "review.ship.conflictExplanation": [["main"]],

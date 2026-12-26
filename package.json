@@ -28,7 +28,7 @@
   },
   "scripts": {
     "stintwork": "node --import tsx --conditions=development packages/cli/src/bin.ts",
-    "test": "vitest run",
+    "test": "node scripts/run-tests.mjs",
     "test:e2e": "pnpm --dir packages/web test:e2e",
     "typecheck": "tsc --noEmit && pnpm -r typecheck",
     "licence:check": "node scripts/check-licence-headers.mjs",
@@ -41,7 +41,8 @@
     "test:acp-contract": "node spikes/acp-probe/contract-selftest.mjs",
     "desktop:build": "node packages/desktop/scripts/build-app.mjs",
     "desktop:check": "node packages/desktop/scripts/check-app.mjs",
-    "desktop:e2e": "node packages/desktop/e2e/desktop.e2e.mjs"
+    "desktop:e2e": "node packages/desktop/e2e/desktop.e2e.mjs",
+    "test:failed": "node scripts/rerun-failed-tests.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.7.0",

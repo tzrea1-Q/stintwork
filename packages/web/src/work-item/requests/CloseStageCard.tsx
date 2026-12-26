@@ -1643,6 +1643,7 @@ export function CloseStageCard({
         )}
         {exceptionFor && (
           <ApproveFailedChecks
+            slug={item.slug}
             open={exceptionFor === refreshKey || closing || !!error}
             onOpenChange={(open) => {
               if (!open) setExceptionFor(undefined);
@@ -1763,6 +1764,23 @@ export function CloseStageCard({
           </pre>
         )}
         {recovery && error && <p role="alert">{error}</p>}
+        {isReview &&
+          checks.some(
+            (check) => check?.retry?.status === "passed" || check?.retry?.status === "running",
+          ) && (
+            <p className="ps-9 pt-2 text-xs text-muted-foreground sm:ps-8">
+              {checks
+                .filter(
+                  (check) =>
+                    check?.retry?.status === "passed" || check?.retry?.status === "running",
+                )
+                .map(
+                  (check) =>
+                    `${check?.name} ${check?.retry?.status === "running" ? t.review.checks.retrying : t.review.checks.passedOnRetry}`,
+                )
+                .join(" · ")}
+            </p>
+          )}
         {!recovery && (!!unmetConditions.length || (detailsVisible && !!metConditions.length)) && (
           <div aria-live="polite" className="space-y-1 ps-9 pt-2 wrap-anywhere sm:ps-8">
             {isReview && detailsVisible && reviewConditions.length > 0 && (

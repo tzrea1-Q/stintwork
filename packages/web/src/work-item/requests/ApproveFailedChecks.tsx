@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { failureLine, type CheckResult } from "@stintwork/core";
+import { type CheckResult, failureLine } from "@stintwork/core";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { CheckOutput } from "../../LatestChecks";
 import { Button } from "../../ui/Button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import type { DrawerState } from "../useDrawerState";
@@ -10,6 +11,7 @@ export function ApproveFailedChecks({
   open,
   onOpenChange,
   checks,
+  slug,
   total,
   findings,
   busy,
@@ -21,6 +23,7 @@ export function ApproveFailedChecks({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   checks: CheckResult[];
+  slug: string;
   total: number;
   findings: number;
   busy: boolean;
@@ -86,13 +89,23 @@ export function ApproveFailedChecks({
                     <strong className="text-sm font-medium">{check.name}</strong>
                     <span className="block font-mono text-xs text-muted-foreground">
                       {failureLine(check)}
+                      {check.retry?.status === "failed" && ` · ${t.review.checks.retryFailed}`}
                     </span>
                   </span>
                   <ChevronDown className="size-4 shrink-0 group-open:rotate-180" />
                 </summary>
-                <pre className="mx-3 mb-2 overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-destructive/10 p-2 text-xs">
-                  {check.outputExcerpt}
-                </pre>
+                {check.retry ? (
+                  <div className="mx-3 mb-2 text-xs">
+                    <p>{t.review.checks.retry}</p>
+                    <CheckOutput slug={slug} result={check} attempt="retry" />
+                    <p>{t.review.checks.firstRun}</p>
+                    <CheckOutput slug={slug} result={check} attempt="first" />
+                  </div>
+                ) : (
+                  <div className="mx-3 mb-2 text-xs">
+                    <CheckOutput slug={slug} result={check} />
+                  </div>
+                )}
               </details>
             </li>
           ))}

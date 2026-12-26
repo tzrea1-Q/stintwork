@@ -6,7 +6,7 @@ import {
   type PermissionLevel,
 } from "./permission-levels.js";
 
-export type CheckCommand = { name: string; command: string };
+export type CheckCommand = { name: string; command: string; retryCommand?: string };
 export type ProjectConfig = { permissionLevel: PermissionLevel; checks?: CheckCommand[] };
 
 export function readProjectConfig(text?: string): ProjectConfig {
@@ -30,7 +30,11 @@ export function readProjectConfig(text?: string): ProjectConfig {
         typeof check.command === "string" &&
         !!check.command.trim() &&
         !check.name.includes("\0") &&
-        !check.command.includes("\0"),
+        !check.command.includes("\0") &&
+        (!("retryCommand" in check) ||
+          (typeof check.retryCommand === "string" &&
+            !!check.retryCommand.trim() &&
+            !check.retryCommand.includes("\0"))),
     )
   )
     throw new Error("Checks must be a list of named commands.");
@@ -38,7 +42,11 @@ export function readProjectConfig(text?: string): ProjectConfig {
     throw new Error("Check names must be unique.");
   return {
     permissionLevel,
-    checks: config.checks.map(({ name, command }: CheckCommand) => ({ name, command })),
+    checks: config.checks.map(({ name, command, retryCommand }: CheckCommand) => ({
+      name,
+      command,
+      ...(retryCommand === undefined ? {} : { retryCommand }),
+    })),
   };
 }
 
@@ -47,5 +55,11 @@ export function defaultCheckCommands(packageText?: string, manager = "npm"): Che
   const scripts = JSON.parse(packageText)?.scripts;
   return ["test", "lint", "typecheck", "build", "format:check"]
     .filter((name) => typeof scripts?.[name] === "string" && !!scripts[name].trim())
-    .map((name) => ({ name, command: `${manager} run ${name}` }));
+    .map((name) => ({
+      name,
+      command: `${manager} run ${name}`,
+      ...(typeof scripts[`${name}:failed`] === "string" && scripts[`${name}:failed`].trim()
+        ? { retryCommand: `${manager} run ${name}:failed` }
+        : {}),
+    }));
 }

@@ -714,6 +714,14 @@ export const zhCN: Catalog = {
       lineFailed: (count: number) => `${count} 项失败`,
       lineRunning: (done: number, total: number, name: string) =>
         `已完成 ${done}/${total} 项${name ? ` · 正在运行 ${name}` : ""}`,
+      lineRetrying: (done: number, total: number, name: string) =>
+        `已完成 ${done}/${total} 项 · 正在重跑 ${name}`,
+      linePassedOnRetry: (count: number) => `${count} 项重跑后通过`,
+      passedOnRetry: "重跑后通过",
+      retrying: "正在重跑",
+      retryFailed: "重跑也失败了",
+      firstRun: "首次运行",
+      retry: "重跑",
       lineOutdated: "已过期",
       whenShipped: "交付时的检查",
       stale: "已过期",

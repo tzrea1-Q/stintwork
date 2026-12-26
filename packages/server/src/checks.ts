@@ -8,6 +8,7 @@ import type { ProjectSnapshot } from "@stintwork/core";
 import {
   type CheckExecution,
   type CheckLiveMessage,
+  type CheckStatus,
   CoreTextError,
   coreText,
   coreTextWire,
@@ -154,7 +155,7 @@ export function createChecks(
     });
     return { ...latest, reviewChecks };
   }
-  function output(slug: string, name: string, commit: string, id?: string) {
+  function output(slug: string, name: string, commit: string, id?: string, attempt?: string) {
     const matches = history().filter(
       (entry) =>
         (id === undefined || entry.id === id) &&
@@ -186,7 +187,13 @@ export function createChecks(
         "text" in entry &&
         typeof entry.text === "string"
       )
-        chunks.push(entry.text);
+        if (
+          attempt === undefined ||
+          (attempt === "retry"
+            ? "attempt" in entry && entry.attempt === "retry"
+            : !("attempt" in entry) || entry.attempt !== "retry")
+        )
+          chunks.push(entry.text);
     }
     return chunks.join("");
   }
@@ -197,6 +204,7 @@ export function createChecks(
       for (const result of execution.results)
         if (["pending", "running"].includes(result.status)) {
           result.status = "cancelled";
+          if (result.retry?.status === "running") result.retry.status = "cancelled";
           result.outputExcerpt =
             `${result.outputExcerpt}\nChecks interrupted by a project server restart.`.slice(
               -excerptLimit,
@@ -283,6 +291,7 @@ export function createChecks(
           result.status === "not-run"
         ) {
           result.status = "pending";
+          delete result.retry;
           delete result.notRun;
           delete result.missingCommand;
           result.durationMs = 0;
@@ -347,90 +356,126 @@ export function createChecks(
           publish();
           continue;
         }
-        const started = performance.now();
-        let spawnFailed = false;
-        try {
-          result.status = "running";
-          publish();
-          child = spawn(result.command, {
-            cwd: worktree,
-            env: { ...process.env, PATH: knownPath },
-            shell: true,
-            detached: process.platform !== "win32",
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          let outputError: unknown;
-          const output = (text: string) => {
-            result.outputLength = (result.outputLength ?? 0) + text.length;
-            result.outputExcerpt = (result.outputExcerpt + text).slice(-excerptLimit);
-            try {
-              appendFileSync(
-                path,
-                `${JSON.stringify({ type: "output", name: result.name, text })}\n`,
-              );
-              publish(false);
-            } catch (error) {
-              outputError = error;
-              cancel();
-            }
-          };
-          child.stdout?.setEncoding("utf8").on("data", output);
-          child.stderr?.setEncoding("utf8").on("data", output);
-          const code = await new Promise<number | null>((resolve, reject) => {
-            child?.once("error", (error) => {
-              spawnFailed = !child?.pid;
-              reject(error);
+        const runCommand = async (command: string, retry: boolean) => {
+          const started = performance.now();
+          forceKilled = false;
+          let spawnFailed = false;
+          try {
+            result.status = "running";
+            publish();
+            child = spawn(command, {
+              cwd: worktree,
+              env: { ...process.env, PATH: knownPath },
+              shell: true,
+              detached: process.platform !== "win32",
+              stdio: ["ignore", "pipe", "pipe"],
             });
-            child?.once("close", resolve);
-          });
-          if (outputError) throw outputError;
-          if (!cancelled) {
-            if (!unchanged()) {
-              changed = true;
-              result.status = "cancelled";
-              result.outputExcerpt =
-                `${result.outputExcerpt}\n${new CoreTextError({ code: "checks.worktreeChanged" }).message}`.slice(
-                  -excerptLimit,
+            let outputError: unknown;
+            const output = (text: string) => {
+              const target = retry ? result.retry! : result;
+              target.outputLength = (target.outputLength ?? 0) + text.length;
+              target.outputExcerpt = (target.outputExcerpt + text).slice(-excerptLimit);
+              try {
+                appendFileSync(
+                  path,
+                  `${JSON.stringify({ type: "output", name: result.name, text, ...(retry ? { attempt: "retry" } : {}) })}\n`,
                 );
-              continue;
+                publish(false);
+              } catch (error) {
+                outputError = error;
+                cancel();
+              }
+            };
+            child.stdout?.setEncoding("utf8").on("data", output);
+            child.stderr?.setEncoding("utf8").on("data", output);
+            const code = await new Promise<number | null>((resolve, reject) => {
+              child?.once("error", (error) => {
+                spawnFailed = !child?.pid;
+                reject(error);
+              });
+              child?.once("close", resolve);
+            });
+            if (outputError) throw outputError;
+            if (!cancelled) {
+              if (!unchanged()) {
+                changed = true;
+                result.status = "cancelled";
+                const target = retry ? result.retry! : result;
+                target.outputExcerpt =
+                  `${target.outputExcerpt}\n${new CoreTextError({ code: "checks.worktreeChanged" }).message}`.slice(
+                    -excerptLimit,
+                  );
+                return;
+              }
+              const first = command.trim().match(/^[^\s;&|<>]+/)?.[0];
+              const lines = result.outputExcerpt.replace(/\r?\n$/, "").split(/\r?\n/);
+              const escaped = first?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              if (
+                !retry &&
+                code === 127 &&
+                result.outputLength === result.outputExcerpt.length &&
+                first &&
+                escaped &&
+                lines.length === 1 &&
+                new RegExp(
+                  `^(?:(?:[^:]+):\\s*(?:(?:line )?\\d+:\\s*)?)?(?:${escaped}: command not found|${escaped}: not found|command not found: ${escaped})$`,
+                ).test(lines[0])
+              ) {
+                result.status = "not-run";
+                result.notRun = "command-missing";
+                result.missingCommand = first;
+                return;
+              }
+              if (code !== 0) throw new Error(`Command exited with status ${code ?? "signal"}.`);
             }
-            const first = result.command.trim().match(/^[^\s;&|<>]+/)?.[0];
-            const lines = result.outputExcerpt.replace(/\r?\n$/, "").split(/\r?\n/);
-            const escaped = first?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            if (
-              code === 127 &&
-              result.outputLength === result.outputExcerpt.length &&
-              first &&
-              escaped &&
-              lines.length === 1 &&
-              new RegExp(
-                `^(?:(?:[^:]+):\\s*(?:(?:line )?\\d+:\\s*)?)?(?:${escaped}: command not found|${escaped}: not found|command not found: ${escaped})$`,
-              ).test(lines[0])
-            ) {
+            result.status = cancelled ? "cancelled" : "passed";
+          } catch (error) {
+            result.status = cancelled ? "cancelled" : "failed";
+            if (!cancelled && spawnFailed && !retry) {
               result.status = "not-run";
               result.notRun = "command-missing";
-              result.missingCommand = first;
-              continue;
             }
-            if (code !== 0) throw new Error(`Command exited with status ${code ?? "signal"}.`);
+            const target = retry ? result.retry! : result;
+            target.outputExcerpt =
+              `${target.outputExcerpt}\n${error instanceof Error ? error.message : String(error)}`.slice(
+                -excerptLimit,
+              );
+          } finally {
+            if (cancelled) kill("SIGKILL");
+            clearTimeout(killTimer);
+            killTimer = undefined;
+            child = undefined;
+            if (retry) result.retry!.durationMs = Math.round(performance.now() - started);
+            else result.durationMs = Math.round(performance.now() - started);
+            if (retry)
+              result.retry!.status =
+                result.status === "passed"
+                  ? "passed"
+                  : result.status === "cancelled"
+                    ? "cancelled"
+                    : "failed";
+            publish();
           }
-          result.status = cancelled ? "cancelled" : "passed";
-        } catch (error) {
-          result.status = cancelled ? "cancelled" : "failed";
-          if (!cancelled && spawnFailed) {
-            result.status = "not-run";
-            result.notRun = "command-missing";
+        };
+        await runCommand(result.command, false);
+        if ((result.status as CheckStatus) === "failed" && result.retryCommand && !cancelled) {
+          if (!unchanged()) {
+            changed = true;
+            result.status = "cancelled";
+            publish();
+            continue;
           }
-          result.outputExcerpt =
-            `${result.outputExcerpt}\n${error instanceof Error ? error.message : String(error)}`.slice(
-              -excerptLimit,
-            );
-        } finally {
-          if (cancelled) kill("SIGKILL");
-          clearTimeout(killTimer);
-          killTimer = undefined;
-          child = undefined;
-          result.durationMs = Math.round(performance.now() - started);
+          result.retry = {
+            command: result.retryCommand,
+            status: "running",
+            durationMs: 0,
+            firstDurationMs: result.durationMs,
+            outputExcerpt: "",
+            outputLength: 0,
+          };
+          result.status = "running";
+          publish();
+          await runCommand(result.retryCommand, true);
           publish();
         }
       }
@@ -553,7 +598,13 @@ export function addCheckRoutes(
     if (!name || !commit || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(commit))
       return context.text("Invalid check", 400);
     try {
-      const text = checks.output(slug, name, commit, context.req.query("execution"));
+      const text = checks.output(
+        slug,
+        name,
+        commit,
+        context.req.query("execution"),
+        context.req.query("attempt"),
+      );
       if (text === undefined) return context.text("Check output not found", 404);
       context.header("X-Content-Type-Options", "nosniff");
       return context.text(text);
