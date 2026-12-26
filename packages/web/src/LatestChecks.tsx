@@ -4,7 +4,6 @@ import {
   type CheckExecution,
   type CheckResult,
   evidenceStale,
-  failureExcerpt,
   type ProjectSnapshot,
 } from "@stintwork/core";
 import { CheckCircle2, CircleAlert, CircleMinus, LoaderCircle } from "lucide-react";
@@ -103,7 +102,11 @@ export function ChecksLine({
               <CircleMinus aria-hidden="true" className="size-icon-sm" />
             )}
           </span>
-          <span className="min-w-0 truncate">
+          <span
+            className={failed.length && !running ? "shrink-0" : "min-w-0 truncate"}
+            data-truncate
+            title={fullLine}
+          >
             {copy.line} ·{" "}
             <span className={failed.length && !running ? "text-destructive" : undefined}>
               {displaySummary}
