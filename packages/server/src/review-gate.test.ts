@@ -180,9 +180,13 @@ afterEach(async () => {
   }
 });
 
-test.each(["fix-dispatch", "re-review-write"] as const)(
-  "restart without a client reconciles %s after Review completion",
-  async (boundary) => {
+test.each([
+  ["fix-dispatch", false],
+  ["re-review-write", false],
+  ["re-review-write", true],
+] as const)(
+  "restart without a client reconciles %s after Review completion (restore: %s)",
+  async (boundary, restore) => {
     const { project, restart, root } = await fixture(
       [findingReply, "No findings"],
       [],
@@ -222,6 +226,20 @@ test.each(["fix-dispatch", "re-review-write"] as const)(
       )
       .toBe(true);
     spy.mockRestore();
+    if (restore) {
+      await project.stop();
+      git(root, "worktree", "remove", `${root}-worktrees/first`);
+      const missing = await restart();
+      expect((await item(missing)).missingWorktree?.ownCommits).toBeGreaterThan(0);
+      expect((await post(missing, `${endpoint}/restore-worktree`, {})).status).toBe(200);
+      const held = await restart();
+      await held.start();
+      const snapshot = await item(held);
+      expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
+      expect(snapshot.stints.filter((entry) => entry.kind !== "fix")).toHaveLength(1);
+      expect(snapshot.nextStart?.cause.reReview).toBeUndefined();
+      return;
+    }
     const server = await restart();
     await server.start();
     const intentPath = join(root, ".stintwork/local/next-start/first.json");
@@ -369,6 +387,9 @@ test("an initial Review with findings starts one automatic fix with the implemen
 
 test("an automatic fix runs checks and one re-review before waiting at the gate", async () => {
   const { project } = await fixture([findingReply, "No findings"]);
+  expect(
+    (await post(project, `${endpoint}/permission-level`, { permissionLevel: "autonomous" })).status,
+  ).toBe(200);
   const response = await post(project, "/api/stints", { workItem: "first", conversational: true });
   expect(response.status).toBe(201);
   await expect
@@ -386,6 +407,10 @@ test("an automatic fix runs checks and one re-review before waiting at the gate"
   const snapshot = await item(project);
   const fix = snapshot.stints.find((entry) => entry.kind === "fix");
   const rereview = latestReviewStint(snapshot.stints, "review");
+  for (const stint of [fix, rereview]) {
+    const detail = await (await project.app.request(`/api/stints/${stint?.id}`)).json();
+    expect(detail.stint.brief.permissionLevel).toBe("autonomous");
+  }
   expect(snapshot.stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
   expect(snapshot.checks).toContainEqual(
     expect.objectContaining({ status: "passed", commit: fix?.checkpointCommit }),
@@ -1845,6 +1870,54 @@ test("recovery starts a close-pending fix only after its review decision is comm
   expect((await item(server)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
   server = await restart();
   expect((await item(server)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(1);
+});
+
+test("a committed automatic fix stays paused after its worktree is restored and the server restarts", async () => {
+  const { root, project, restart } = await fixture();
+  const review = await stint(project);
+  const id = review.findings?.findings?.[0].id;
+  if (!id) throw new Error("Expected finding");
+  const noteId = "review:restore-test";
+  const base = git(review.worktree.path, "rev-parse", "HEAD");
+  let text = recordReviewDecision(undefined, {
+    id,
+    kind: "finding",
+    status: "sent-back",
+    reason: "",
+    by: "Developer",
+    at: "2026-10-10T10:00:00Z",
+  });
+  text = recordReviewDeveloperNote(text, {
+    id: noteId,
+    source: "review",
+    at: "2026-10-10T10:00:00Z",
+    text: "Fix the finding.",
+  });
+  await write(review.worktree.path, ".scratch/first/review.yaml", text);
+  git(review.worktree.path, "add", ".scratch/first/review.yaml");
+  git(review.worktree.path, "commit", "-m", "Record send-back");
+  writeStartIntent(root, {
+    workItem: "first",
+    cause: { stage: "review", commit: base, reviewNote: noteId },
+    targetStage: "review",
+    kind: "fix",
+    findingIds: [id],
+    agent: "codex",
+    settings: { permissionLevel: "edit-freely" },
+    startId: "restore-test",
+    state: "close-pending",
+    attempts: [],
+  });
+  await project.stop();
+  git(root, "worktree", "remove", review.worktree.path);
+  let server = await restart();
+  expect((await item(server)).missingWorktree?.ownCommits).toBeGreaterThan(0);
+  const restored = await post(server, `${endpoint}/restore-worktree`, {});
+  expect(restored.status).toBe(200);
+  expect((await (await server.app.request(`${endpoint}/next-start`)).json()).state).toBe("failed");
+  server = await restart();
+  expect((await item(server)).stints.filter((entry) => entry.kind === "fix")).toHaveLength(0);
+  expect((await (await server.app.request(`${endpoint}/next-start`)).json()).state).toBe("failed");
 });
 
 test.each(["queued", "stop"] as const)(

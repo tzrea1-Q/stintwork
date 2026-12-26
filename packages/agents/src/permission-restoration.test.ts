@@ -55,6 +55,8 @@ function fixture(
   optionMetadata = false,
   restored = [saved],
   findingsRepairFirstRawReply?: string,
+  pendingLevel?: "autonomous",
+  fresh = false,
 ) {
   const input = new PassThrough();
   const stdin = failWrite
@@ -114,7 +116,18 @@ function fixture(
           throw new Error("Unexpected authentication");
         },
         async newSession() {
-          throw new Error("Must load the saved session");
+          if (!fresh) throw new Error("Must load the saved session");
+          if (point === "load") await ask();
+          return {
+            sessionId: "same",
+            modes: {
+              currentModeId: "acceptEdits",
+              availableModes: [
+                { id: "acceptEdits", name: "Edits" },
+                { id: "bypassPermissions", name: "Autonomous" },
+              ],
+            },
+          };
         },
         async loadSession() {
           if (point === "load") await ask();
@@ -167,16 +180,21 @@ function fixture(
   )({
     agent: "claude",
     cwd: "/tmp",
-    prompt: "",
+    prompt: fresh ? "Begin" : "",
     permissionLevel: "edit-freely",
-    resume: {
-      sessionId: "same",
-      progress: {
-        phase,
-        ...(findingsRepairFirstRawReply === undefined ? {} : { findingsRepairFirstRawReply }),
-      },
-      permissions: restored,
-    },
+    ...(pendingLevel ? { pendingSettings: { permissionLevel: pendingLevel } } : {}),
+    ...(!fresh
+      ? {
+          resume: {
+            sessionId: "same",
+            progress: {
+              phase,
+              ...(findingsRepairFirstRawReply === undefined ? {} : { findingsRepairFirstRawReply }),
+            },
+            permissions: restored,
+          },
+        }
+      : {}),
     ...(phase !== "work" ? { afterTurnTimeoutMs: 1000 } : {}),
     ...(phase === "findings" ? { afterTurnRequests: [findingsRequest] } : {}),
     onPermission(request) {
@@ -202,6 +220,39 @@ function fixture(
     asks: () => asks,
   };
 }
+
+test("a pending level controls permissions during session load", async () => {
+  const f = fixture("load", toolCall, false, false, "work", false, [], undefined, "autonomous");
+  await expect(f.received.promise).resolves.toMatchObject({ outcome: { optionId: "yes" } });
+  await f.prompted.promise;
+  f.finish.resolve();
+  await f.stint.done;
+  expect(f.events).toContainEqual(
+    expect.objectContaining({ type: "permission_request", automatic: true }),
+  );
+});
+
+test("a pending launch level controls permissions while the session opens", async () => {
+  const f = fixture(
+    "load",
+    toolCall,
+    false,
+    false,
+    "work",
+    false,
+    [],
+    undefined,
+    "autonomous",
+    true,
+  );
+  await expect(f.received.promise).resolves.toMatchObject({ outcome: { optionId: "yes" } });
+  await f.prompted.promise;
+  f.finish.resolve();
+  await f.stint.done;
+  expect(f.events).toContainEqual(
+    expect.objectContaining({ type: "permission_request", automatic: true }),
+  );
+});
 
 test.each(["yes", "no"])(
   "a manual permission during load waits for fresh %s consent before continuation and records transport proof",

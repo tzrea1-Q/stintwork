@@ -2,7 +2,7 @@
 import { CoreTextError } from "@stintwork/core";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 function git(root: string, args: string[]) {
@@ -15,6 +15,23 @@ function git(root: string, args: string[]) {
   });
 }
 const execute = promisify(execFile);
+export function worktreeExists(path: string): boolean {
+  try {
+    if (!lstatSync(path).isDirectory() || lstatSync(dirname(path)).isSymbolicLink()) return false;
+    const dotGit = join(path, ".git");
+    const stat = lstatSync(dotGit);
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
+    const link = readFileSync(dotGit, "utf8").trim();
+    if (!link.startsWith("gitdir: ")) return false;
+    const registration = resolve(path, link.slice(8));
+    return (
+      realpathSync(readFileSync(join(registration, "gitdir"), "utf8").trim()) ===
+      realpathSync(dotGit)
+    );
+  } catch {
+    return false;
+  }
+}
 async function gitAsync(root: string, args: string[]) {
   return (
     await execute("git", args, {
@@ -24,6 +41,29 @@ async function gitAsync(root: string, args: string[]) {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     })
   ).stdout;
+}
+
+/** Compare two inspected commit IDs without resolving moving refs a second time. */
+function comparisonArgs(branchTip: string, mainHead: string): string[] {
+  const commitId = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i;
+  if (!commitId.test(branchTip) || !commitId.test(mainHead))
+    throw new CoreTextError({ code: "git.invalidBase" });
+  return ["rev-list", "--left-right", "--count", `${mainHead}...${branchTip}`];
+}
+
+function comparisonResult(output: string) {
+  const counts = output.trim().split(/\s+/).map(Number);
+  if (counts.length !== 2 || counts.some((count) => !Number.isSafeInteger(count) || count < 0))
+    throw new Error("Invalid Git branch comparison result.");
+  return { behind: counts[0], ownCommits: counts[1] };
+}
+
+export function compareWorkItemBranchSync(root: string, branchTip: string, mainHead: string) {
+  return comparisonResult(git(root, comparisonArgs(branchTip, mainHead)));
+}
+
+export async function compareWorkItemBranch(root: string, branchTip: string, mainHead: string) {
+  return comparisonResult(await gitAsync(root, comparisonArgs(branchTip, mainHead)));
 }
 
 function parseWorktrees(repoRoot: string, commonDirectory: string, records: string) {
@@ -44,7 +84,7 @@ function parseWorktrees(repoRoot: string, commonDirectory: string, records: stri
       slug &&
       /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug) &&
       path === join(parent, slug) &&
-      lstatSync(path, { throwIfNoEntry: false })?.isDirectory()
+      worktreeExists(path)
     )
       worktrees.set(slug, { path, branch: `stintwork/${slug}` });
   }

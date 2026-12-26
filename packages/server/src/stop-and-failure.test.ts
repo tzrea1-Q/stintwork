@@ -461,3 +461,29 @@ test("declining a permission is agent-initiated cancellation and remains finishe
     stopReason: "cancelled",
   });
 });
+
+test("a running stint remains visible and can be stopped after its worktree is deleted", async () => {
+  const { root, project } = await fixture([permission]);
+  const stint = await start(project);
+  await waitForEvent(root, stint.id, "permission_request");
+  const worktree = join(dirname(root), "project-worktrees", "first");
+  git(worktree, "commit", "--allow-empty", "-m", "Own work");
+  await rm(worktree, { recursive: true });
+  const current: ProjectSnapshot = await (await project.app.request("/api/project")).json();
+  expect(current.workItems[0].missingWorktree).toBeTruthy();
+  expect(current.workItems[0].activeStint).toBeTruthy();
+  const response = await project.app.request(`/api/stints/${stint.id}/stop`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(response.status).not.toBe(409);
+  await ended(project, stint.id);
+  await expect
+    .poll(
+      async () =>
+        ((await (await project.app.request("/api/project")).json()) as ProjectSnapshot).workItems[0]
+          .missingWorktree?.ownCommits,
+    )
+    .toBe(1);
+});

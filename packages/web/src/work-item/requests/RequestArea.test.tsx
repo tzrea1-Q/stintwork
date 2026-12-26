@@ -1415,3 +1415,22 @@ test("running review banner sits in an auto-pushed container without a minimum-h
   view.unmount();
   window.history.replaceState(null, "", "/");
 });
+
+test("restoring a missing worktree replaces the card and focuses the request area", async () => {
+  const user = userEvent.setup();
+  const snapshot = recoverySnapshot();
+  snapshot.workItems[0].missingWorktree = { ownCommits: 2, behind: 0 };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  window.history.replaceState(null, "", "/?view=pipeline&item=recovery");
+  const view = render(<Board snapshot={snapshot} />);
+  const restore = screen.getByRole("button", { name: "Restore worktree" });
+  await user.click(restore);
+  const updated = structuredClone(snapshot);
+  delete updated.workItems[0].missingWorktree;
+  view.rerender(<Board snapshot={updated} />);
+  expect(screen.queryByRole("button", { name: "Restore worktree" })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("region", { name: "Requests" })).toHaveFocus());
+  view.unmount();
+  fetcher.mockRestore();
+  window.history.replaceState(null, "", "/");
+});

@@ -10,10 +10,15 @@ import { verifyRecordedAgent } from "../../agents/src/adapter-cache.js";
 import { activeStints, type ProjectSnapshot } from "@stintwork/core";
 import { expect, test } from "vitest";
 import { createProjectServer } from "./index.js";
+import { hasRestoreHold } from "./next-start.js";
 
-test.each(["blocked", "tracker-unavailable"] as const)(
-  "an evaluated %s pause stays paused after tracker repair and restart",
-  async (scenario) => {
+test.each([
+  ["blocked", false],
+  ["tracker-unavailable", false],
+  ["blocked", true],
+] as const)(
+  "an evaluated %s pause resumes after tracker repair (restore: %s)",
+  async (scenario, restore) => {
     const root = await mkdtemp(join(tmpdir(), "ticket-paused-restart-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
     let server: ReturnType<typeof createProjectServer> | undefined;
@@ -129,14 +134,28 @@ test.each(["blocked", "tracker-unavailable"] as const)(
       expect(launches).toBe(1);
       expect(snapshot.stints).toHaveLength(1);
       await server.stop();
+      if (restore) {
+        const tree = `${root}-worktrees/first`;
+        execFileSync("git", ["add", "."], { cwd: tree });
+        execFileSync("git", ["commit", "-qm", "repair tracker"], { cwd: tree });
+        git("worktree", "remove", tree);
+      }
       server = createProjectServer(root, join(root, "web"), options);
       await server.start();
+      if (restore) {
+        expect((await post(server, "/api/work-items/first/restore-worktree")).status).toBe(200);
+        expect(hasRestoreHold(root, "first")).toBe(true);
+        const refused = await post(server, "/api/work-items/first/gates/invalid/approve");
+        expect(refused.status).toBeGreaterThanOrEqual(400);
+        expect(hasRestoreHold(root, "first")).toBe(true);
+      }
       expect(
         (await (await server.app.request("/api/project")).json()).workItems[0].sequence,
       ).toMatchObject({ state: "paused", reason: "no-eligible", selection: "ready" });
       expect(launches).toBe(1);
       const resumed = await post(server, "/api/work-items/first/sequence/resume");
       expect(resumed.status, await resumed.clone().text()).toBe(202);
+      expect(hasRestoreHold(root, "first")).toBe(false);
       const resumedServer = server;
       await expect
         .poll(
@@ -162,115 +181,149 @@ test.each(["blocked", "tracker-unavailable"] as const)(
   },
 );
 
-test("restart without a client continues an unattended ticket whose next intent was not written", async () => {
-  const root = await mkdtemp(join(tmpdir(), "ticket-finish-restart-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  let server: ReturnType<typeof createProjectServer> | undefined;
-  try {
-    git("init", "-q");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.invalid");
-    for (const [path, content] of Object.entries({
-      "web/index.html": "Test",
-      ".scratch/first/workflow.yaml": "workflow: feature\nstage: implement\n",
-      ".scratch/first/spec.md": "# First\n",
-      ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none\n",
-      ".scratch/first/issues/02-second.md": "# Second\nStatus: ready-for-agent\nBlocked by: 01\n",
-    })) {
-      await mkdir(dirname(join(root, path)), { recursive: true });
-      await writeFile(join(root, path), content);
-    }
-    git("add", ".");
-    git("commit", "-qm", "fixture");
-    let launches = 0;
-    const agent = {
-      ...fakeAgentProfiles.codex,
-      launch: (...args: Parameters<ReturnType<typeof createFakeAgentLauncher>>) => {
-        const work =
-          ++launches === 1
-            ? [
-                {
-                  type: "write" as const,
-                  path: ".scratch/first/issues/01-first.md",
-                  content: "# First\nStatus: resolved\nBlocked by: none\n",
-                },
-              ]
-            : [];
-        return createFakeAgentLauncher(work, [
-          {
-            type: "message",
-            text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
-          },
-        ])(...args);
-      },
-    };
-    const options = { agentRegistry: createAgentRegistry([agent]) };
-    server = createProjectServer(root, join(root, "web"), options);
-    const response = await server.app.request("/api/stints", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ workItem: "first", ticket: 1, agent: "codex", conversational: true }),
-    });
-    expect(response.status).toBe(201);
-    const first = (await response.json()).stint;
-    const intentDir = join(root, ".stintwork/local/next-start");
-    await writeFile(intentDir, "block intent write");
-    const log = join(root, `.stintwork/local/stints/${first.id}.jsonl`);
-    await expect
-      .poll(async () => (await readFile(log, "utf8")).includes('"type":"ended"'), {
-        timeout: 10000,
-      })
-      .toBe(true);
-    await server.stop();
-    const entries = (await readFile(log, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    const ended = entries.filter((entry) => entry.type === "ended");
-    expect(ended).toHaveLength(1);
-    expect(ended[0]).toMatchObject({ status: "finished", checkpointCommit: expect.any(String) });
-    await rm(intentDir);
-    server = createProjectServer(root, join(root, "web"), options);
-    await server.start();
-    const intentPath = join(intentDir, "first.json");
-    await expect
-      .poll(
-        async () => {
-          try {
-            return JSON.parse(await readFile(intentPath, "utf8")).state;
-          } catch {
-            return null;
-          }
+test.each([false, true])(
+  "restart handles an unattended ticket with no next intent (restore: %s)",
+  async (restore) => {
+    const root = await mkdtemp(join(tmpdir(), "ticket-finish-restart-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    let server: ReturnType<typeof createProjectServer> | undefined;
+    try {
+      git("init", "-q");
+      git("config", "user.name", "Test");
+      git("config", "user.email", "test@example.invalid");
+      for (const [path, content] of Object.entries({
+        "web/index.html": "Test",
+        ".scratch/first/workflow.yaml": "workflow: feature\nstage: implement\n",
+        ".scratch/first/spec.md": "# First\n",
+        ".scratch/first/issues/01-first.md": "# First\nStatus: ready-for-agent\nBlocked by: none\n",
+        ".scratch/first/issues/02-second.md": "# Second\nStatus: ready-for-agent\nBlocked by: 01\n",
+      })) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), content);
+      }
+      git("add", ".");
+      git("commit", "-qm", "fixture");
+      let launches = 0;
+      const agent = {
+        ...fakeAgentProfiles.codex,
+        launch: (...args: Parameters<ReturnType<typeof createFakeAgentLauncher>>) => {
+          const work =
+            ++launches === 1
+              ? [
+                  {
+                    type: "write" as const,
+                    path: ".scratch/first/issues/01-first.md",
+                    content: "# First\nStatus: resolved\nBlocked by: none\n",
+                  },
+                ]
+              : [];
+          return createFakeAgentLauncher(work, [
+            {
+              type: "message",
+              text: "## Where I stopped\nDone\n## Unresolved\nNone\n## Suggested next\nContinue",
+            },
+          ])(...args);
         },
-        { timeout: 10000 },
-      )
-      .toBe("started");
-    const intent = JSON.parse(await readFile(intentPath, "utf8"));
-    expect(intent).toMatchObject({
-      ticket: 2,
-      cause: { stage: "implement", ticket: 1, commit: ended[0].checkpointCommit },
-    });
-    expect(
-      (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
-        name.endsWith(".jsonl"),
-      ),
-    ).toHaveLength(2);
-    expect(launches).toBe(2);
-    await server.stop();
-    server = createProjectServer(root, join(root, "web"), options);
-    await server.start();
-    expect(
-      (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
-        name.endsWith(".jsonl"),
-      ),
-    ).toHaveLength(2);
-  } finally {
-    await server?.stop();
-    await rm(root, { recursive: true, force: true });
-    await rm(`${root}-worktrees`, { recursive: true, force: true });
-  }
-});
+      };
+      const options = { agentRegistry: createAgentRegistry([agent]) };
+      server = createProjectServer(root, join(root, "web"), options);
+      const response = await server.app.request("/api/stints", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          workItem: "first",
+          ticket: 1,
+          agent: "codex",
+          conversational: true,
+        }),
+      });
+      expect(response.status).toBe(201);
+      const first = (await response.json()).stint;
+      const intentDir = join(root, ".stintwork/local/next-start");
+      await writeFile(intentDir, "block intent write");
+      const log = join(root, `.stintwork/local/stints/${first.id}.jsonl`);
+      await expect
+        .poll(async () => (await readFile(log, "utf8")).includes('"type":"ended"'), {
+          timeout: 10000,
+        })
+        .toBe(true);
+      await server.stop();
+      const entries = (await readFile(log, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const ended = entries.filter((entry) => entry.type === "ended");
+      expect(ended).toHaveLength(1);
+      expect(ended[0]).toMatchObject({ status: "finished", checkpointCommit: expect.any(String) });
+      await rm(intentDir);
+      if (restore) {
+        const worktree = `${root}-worktrees/first`;
+        git("worktree", "remove", worktree);
+        server = createProjectServer(root, join(root, "web"), options);
+        const missing = await (await server.app.request("/api/project")).json();
+        expect(missing.workItems[0].missingWorktree?.ownCommits).toBeGreaterThan(0);
+        const restored = await server.app.request("/api/work-items/first/restore-worktree", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+        expect(restored.status).toBe(200);
+        await server.stop();
+        server = createProjectServer(root, join(root, "web"), options);
+        await server.app.request("/api/project");
+        expect(launches).toBe(1);
+        expect(
+          (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
+            name.endsWith(".jsonl"),
+          ),
+        ).toHaveLength(1);
+        expect(
+          await (await server.app.request("/api/work-items/first/next-start")).json(),
+        ).toBeNull();
+        return;
+      }
+      server = createProjectServer(root, join(root, "web"), options);
+      await server.start();
+      const intentPath = join(intentDir, "first.json");
+      await expect
+        .poll(
+          async () => {
+            try {
+              return JSON.parse(await readFile(intentPath, "utf8")).state;
+            } catch {
+              return null;
+            }
+          },
+          { timeout: 10000 },
+        )
+        .toBe("started");
+      const intent = JSON.parse(await readFile(intentPath, "utf8"));
+      expect(intent).toMatchObject({
+        ticket: 2,
+        cause: { stage: "implement", ticket: 1, commit: ended[0].checkpointCommit },
+      });
+      expect(
+        (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
+          name.endsWith(".jsonl"),
+        ),
+      ).toHaveLength(2);
+      expect(launches).toBe(2);
+      await server.stop();
+      server = createProjectServer(root, join(root, "web"), options);
+      await server.start();
+      expect(
+        (await readdir(join(root, ".stintwork/local/stints"))).filter((name) =>
+          name.endsWith(".jsonl"),
+        ),
+      ).toHaveLength(2);
+    } finally {
+      await server?.stop();
+      await rm(root, { recursive: true, force: true });
+      await rm(`${root}-worktrees`, { recursive: true, force: true });
+    }
+  },
+);
 
 test.each(["hand-started", "restart"])(
   "%s resolved ticket finishes and starts the next eligible ticket",

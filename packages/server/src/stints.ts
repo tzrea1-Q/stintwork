@@ -143,6 +143,7 @@ import {
 import { createModelCatalog } from "./model-catalog.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import {
+  hasRestoreHold,
   readStartIntent,
   readWorkItemPermission,
   removeStartIntent,
@@ -547,6 +548,45 @@ export function addStintRoutes(
     throw new Error("Recovery setup timeout must be a non-negative number of milliseconds.");
   // Actions address a stint. Workflow guards still reserve the entire work item.
   const active = new Map<string, ActiveStint>();
+  function setWorkItemPermission(slug: string, level: PermissionLevel) {
+    writeWorkItemPermission(root, slug, level);
+    let failure: unknown;
+    for (const state of active.values()) {
+      if (
+        state.workItem !== slug ||
+        state.ending ||
+        state.finishing ||
+        state.suspending ||
+        state.stopRequested ||
+        !state.handle?.queueSetting ||
+        !state.appendConversation
+      )
+        continue;
+      try {
+        const stint = readStint(stintFiles, state.id);
+        if (!stint) continue;
+        const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
+        if ((settings.pending.permissionLevel ?? settings.applied.permissionLevel) === level)
+          continue;
+        const cancel =
+          settings.pending.permissionLevel !== undefined &&
+          level === settings.applied.permissionLevel;
+        state.appendConversation({
+          type: "other",
+          kind: cancel ? "settings_cancelled" : "settings_requested",
+          update: {
+            setting: "permissionLevel",
+            value: level,
+            requestedAt: new Date().toISOString(),
+          },
+        });
+        state.handle.queueSetting("permissionLevel", cancel ? undefined : level);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (failure) throw failure;
+  }
   const activeFor = (slug: string) => [...active.values()].find((state) => state.workItem === slug);
   const blockedRounds = new Set<string>();
   const recoveringRounds = new Map<string, Promise<void>>();
@@ -698,6 +738,7 @@ export function addStintRoutes(
       progress = readCloseProgress(root, slug);
       if (
         progress &&
+        !readProjectFiles.missingWorktree?.(slug) &&
         !closingStages.has(slug) &&
         (progress.stage !== item.stage ||
           staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages))
@@ -1037,6 +1078,8 @@ export function addStintRoutes(
     replace?: StartIntent | null,
     preparation?: unknown,
   ) {
+    if (readProjectFiles.missingWorktree?.(intent.workItem))
+      throw new Error("Worktree restoration required");
     const member = parallelTicket(intent);
     if (!availablePlace(intent.workItem, member) || startingIntents.has(intent.workItem))
       throw new Error("A stint is already active");
@@ -1693,6 +1736,8 @@ export function addStintRoutes(
   function fillTicketPlaces(slug: string) {
     if (
       closing ||
+      hasRestoreHold(root, slug) ||
+      readProjectFiles.missingWorktree?.(slug) ||
       startingIntents.has(slug) ||
       recoveringRounds.has(slug) ||
       blockedRounds.has(slug)
@@ -1851,7 +1896,13 @@ export function addStintRoutes(
   }
   async function continueTicketSequence(workItem: string, trackerReady = true) {
     await startingIntents.get(workItem);
-    if (closing || hasActive(workItem)) return;
+    if (
+      closing ||
+      hasActive(workItem) ||
+      hasRestoreHold(root, workItem) ||
+      readProjectFiles.missingWorktree?.(workItem)
+    )
+      return;
     const project = readProjectFiles();
     const indexed = indexStints(project.files);
     if (indexed.warnings.length) return;
@@ -1959,6 +2010,8 @@ export function addStintRoutes(
   function recoverUnrecordedReReview(fix: Stint, history: Stint[]) {
     if (
       !checks ||
+      hasRestoreHold(root, fix.workItem) ||
+      readProjectFiles.missingWorktree?.(fix.workItem) ||
       hasActive(fix.workItem) ||
       fix.kind !== "fix" ||
       fix.status !== "finished" ||
@@ -2041,6 +2094,8 @@ export function addStintRoutes(
     }
     for (const slug of slugs) {
       if (githubWorkItem(slug)) continue;
+      if (hasRestoreHold(root, slug)) continue;
+      if (readProjectFiles.missingWorktree?.(slug)) continue;
       const peers = [...active.values()].filter((s) => s.workItem === slug);
       const check = Promise.all(peers.map((s) => s.cleanupChecked))
         .then(async () => {
@@ -2171,6 +2226,8 @@ export function addStintRoutes(
       if (!path.endsWith(".json")) continue;
       const slug = path.slice(".stintwork/local/next-start/".length, -5);
       if (blockedRounds.has(slug) || closing) continue;
+      if (hasRestoreHold(root, slug)) continue;
+      if (readProjectFiles.missingWorktree?.(slug)) continue;
       try {
         let intent = readStartIntent(root, slug);
         const recordedState = intent?.state;
@@ -2255,7 +2312,8 @@ export function addStintRoutes(
     const indexed = indexStints(readProjectFiles().files);
     if (!indexed.warnings.length) {
       for (const workItem of new Set(indexed.stints.map((stint) => stint.workItem))) {
-        if (blockedRounds.has(workItem)) continue;
+        if (blockedRounds.has(workItem) || hasRestoreHold(root, workItem)) continue;
+        if (readProjectFiles.missingWorktree?.(workItem)) continue;
         fillTicketPlaces(workItem);
         const latest = indexed.stints.find((stint) => stint.workItem === workItem);
         if (latest) {
@@ -4134,6 +4192,23 @@ export function addStintRoutes(
         executable.identity !== readExecutableIdentity(executable.path)?.identity
       )
         throw new CoreTextError({ code: "agent.cliChanged" });
+      if (recovery) verifyRecoveryWorktree(started.stint);
+      else if (isolatedTicket) {
+        verifyStintWorktree(root, started.stint);
+        checkTicketStart(workItem, ticket, started.stint.stage, state.briefBlockers);
+      }
+      if (resolution) await prepareResolution();
+      const launchPermission =
+        recovery?.launch?.permissionLevel ??
+        readWorkItemPermission(root, workItem) ??
+        brief.permissionLevel ??
+        "edit-freely";
+      if (!recovery && launchPermission !== (brief.permissionLevel ?? "edit-freely"))
+        state.appendConversation?.({
+          type: "other",
+          kind: "settings_applied",
+          update: { setting: "permissionLevel", value: launchPermission },
+        });
       if (preparedAgent && !recovery)
         recordRecovery({
           kind: "launch",
@@ -4147,19 +4222,29 @@ export function addStintRoutes(
             cacheKey: preparedAgent.cacheKey,
             lockDigest: preparedAgent.lockDigest,
             host: adapterHost(),
-            permissionLevel: brief.permissionLevel ?? "edit-freely",
+            permissionLevel: launchPermission,
           },
         });
-      if (recovery) verifyRecoveryWorktree(started.stint);
-      else if (isolatedTicket) {
-        verifyStintWorktree(root, started.stint);
-        checkTicketStart(workItem, ticket, started.stint.stage, state.briefBlockers);
+      let restored = stintSettings(readStint(stintFiles, id)?.events ?? [], launchPermission);
+      const chosenPermission = recovery && readWorkItemPermission(root, workItem);
+      if (
+        chosenPermission &&
+        chosenPermission !== (restored.pending.permissionLevel ?? restored.applied.permissionLevel)
+      ) {
+        state.appendConversation?.({
+          type: "other",
+          kind:
+            chosenPermission === restored.applied.permissionLevel
+              ? "settings_cancelled"
+              : "settings_requested",
+          update: {
+            setting: "permissionLevel",
+            value: chosenPermission,
+            requestedAt: new Date().toISOString(),
+          },
+        });
+        restored = stintSettings(readStint(stintFiles, id)?.events ?? [], launchPermission);
       }
-      if (resolution) await prepareResolution();
-      const restored = stintSettings(
-        readStint(stintFiles, id)?.events ?? [],
-        recovery?.launch?.permissionLevel ?? brief.permissionLevel ?? "edit-freely",
-      );
       let firstConfigAdvertisement = !recovery;
       state.handle = (recovery ? agent.launch : (options.launchAgent ?? agent.launch))({
         agent: agent.id,
@@ -4559,14 +4644,18 @@ export function addStintRoutes(
       githubSource?.getSnapshot,
     ).workItems.find((entry) => entry.slug === slug);
     if (!item) return context.json({ code: "work-item-not-found" }, 404);
-    if (item.merged || item.activeStint || hasActive(slug) || startingIntents.has(slug))
-      return context.json({ code: "start-in-progress" }, 409);
+    if (item.merged) return context.json({ code: "start-in-progress" }, 409);
+    if (item.activeStint || hasActive(slug) || startingIntents.has(slug)) {
+      setWorkItemPermission(slug, body.permissionLevel);
+      refresh();
+      return context.json({ permissionLevel: body.permissionLevel });
+    }
     const release = reserveStintWorkItem(prepareLogs(root, "stint-owners").directory, slug);
     try {
       const intent = readStartIntent(root, slug);
       if (intent && ["ready", "starting", "uncertain"].includes(intent.state))
         return context.json({ code: "start-in-progress" }, 409);
-      writeWorkItemPermission(root, slug, body.permissionLevel);
+      setWorkItemPermission(slug, body.permissionLevel);
       if (intent && ["blocked", "failed", "close-pending"].includes(intent.state))
         writeStartIntent(root, {
           ...intent,
@@ -4627,6 +4716,11 @@ export function addStintRoutes(
       !settingOption(stintConfigOptions(stint.events), body.setting)
     )
       return context.json({ code: "invalid-settings" }, 400);
+    if (body.setting === "permissionLevel" && isPermissionLevel(body.value)) {
+      setWorkItemPermission(stint.workItem, body.value);
+      refresh();
+      return context.json({ stintId: id }, 202);
+    }
     const settings = stintSettings(stint.events, stint.brief.permissionLevel ?? "edit-freely");
     const current =
       settings.applied[body.setting] ??
@@ -4634,8 +4728,6 @@ export function addStintRoutes(
         ? undefined
         : settingOption(stintConfigOptions(stint.events), body.setting)?.currentValue);
     const cancel = settings.pending[body.setting] !== undefined && body.value === current;
-    if (body.setting === "permissionLevel" && isPermissionLevel(body.value))
-      writeWorkItemPermission(root, stint.workItem, body.value);
     state.appendConversation({
       type: "other",
       kind: cancel ? "settings_cancelled" : "settings_requested",
@@ -5033,6 +5125,7 @@ export function addStintRoutes(
     if (closing)
       return context.json(coreTextWire({ reason: coreText({ code: "server.stopping" }) }), 503);
     const slug = body.workItem;
+    const permissionAtStart = readWorkItemPermission(root, slug);
     const resolution = cause?.ticketResolution;
     const mergeProject = readProjectFiles();
     const pending = outstandingMerge(indexStints(mergeProject.files).stints, slug);
@@ -5822,9 +5915,10 @@ export function addStintRoutes(
           if (
             !cause &&
             explicitSettings.has("permissionLevel") &&
-            isPermissionLevel(body.permissionLevel)
+            isPermissionLevel(body.permissionLevel) &&
+            readWorkItemPermission(root, workItem.slug) === permissionAtStart
           )
-            writeWorkItemPermission(root, workItem.slug, body.permissionLevel);
+            setWorkItemPermission(workItem.slug, body.permissionLevel);
           if (!cause) {
             const previous = readStartIntent(root, workItem.slug);
             if (
@@ -6346,6 +6440,23 @@ export function addStintRoutes(
       if (recoveringRounds.has(stint.workItem)) await recoveringRounds.get(stint.workItem);
       if (closing || state.suspending || state.recoveryBlocked || blockedRounds.has(stint.workItem))
         return;
+      if (
+        hasRestoreHold(root, stint.workItem) ||
+        readProjectFiles.missingWorktree?.(stint.workItem)
+      ) {
+        state.recoveryBlocked = true;
+        const clear = warning("Recovery is paused after worktree restoration.");
+        state.retryRecovery = async () => {
+          if (closing) throw new Error("Server is stopping.");
+          if (typeof clear === "function") clear();
+          state.recoveryBlocked = false;
+          await new Promise<void>((resolve) => {
+            state.preparation = startRecovery(resolve);
+          });
+        };
+        refresh();
+        return;
+      }
       if (
         !state.stopRequested &&
         !recovery.stopRequestedAt &&

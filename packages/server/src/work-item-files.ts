@@ -3,11 +3,12 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { composeWorkItemFiles, type RepoFiles, type Warning } from "@stintwork/core";
 import {
   listWorkItemWorktrees,
   listWorkItemWorktreesAsync,
+  worktreeExists,
   workItemBaseCommit,
   workItemBaseCommitAsync,
   workItemFilesDiverged,
@@ -15,6 +16,7 @@ import {
 } from "@stintwork/git";
 import { createNodeRepoFiles, projectPaths } from "./repo-files.js";
 import { headIdentity } from "./git-identity.js";
+import { createMissingWorktreeBranches } from "./missing-worktree-branches.js";
 import {
   attributesPath,
   configEnvironment,
@@ -135,17 +137,6 @@ function divergenceIdentity(
   }
 }
 
-function worktreeExists(path: string) {
-  try {
-    return (
-      lstatSync(path, { throwIfNoEntry: false })?.isDirectory() &&
-      !lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()
-    );
-  } catch {
-    return false;
-  }
-}
-
 function gitMetadataVersion(discovery: ReturnType<typeof listWorkItemWorktrees>) {
   const roots = [discovery.registryPath, ...discovery.gitPaths];
   const paths = [...roots];
@@ -176,6 +167,7 @@ export function createProjectFiles(
 ) {
   const overlayCaches = new Map<string, ReturnType<typeof createNodeRepoFiles>>();
   const overlayHeads = new Map<string, string>();
+  const missingBranches = createMissingWorktreeBranches(root);
   function invalidate(paths?: readonly string[]) {
     if ("invalidate" in main && typeof main.invalidate === "function") main.invalidate(paths);
     for (const files of overlayCaches.values()) files.invalidate(paths);
@@ -273,8 +265,12 @@ export function createProjectFiles(
     if (!config || gitMetadataVersion(next) !== before) return;
     applyDiscovery(next, config, before);
     const worktree = next.worktrees.get(slug);
+    if (!worktree) {
+      await missingBranches.seed(slug);
+      return;
+    }
     const environment = getEnvironment();
-    if (!worktree || !environment) return;
+    if (!environment) return;
     const base = await workItemBaseCommitAsync(root, slug);
     const key = divergenceIdentity(root, slug, base, environment);
     if (!key) return;
@@ -473,7 +469,19 @@ export function createProjectFiles(
       warnings,
     };
   };
-  return Object.assign(read, { metadataChanged, invalidate, seed });
+  return Object.assign(read, {
+    metadataChanged,
+    invalidate,
+    seed,
+    missingBranch: missingBranches.read,
+    missingWorktree(slug: string) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug)) return;
+      const path = join(dirname(root), `${basename(root)}-worktrees`, slug);
+      if (worktreeExists(path)) return;
+      const comparison = missingBranches.read(slug);
+      if (comparison && comparison.ownCommits > 0) return comparison;
+    },
+  });
 }
 
 export type ProjectFilesReader = ((
@@ -481,4 +489,6 @@ export type ProjectFilesReader = ((
 ) => ReturnType<ReturnType<typeof createProjectFiles>>) & {
   metadataChanged(): boolean | "unknown";
   seed?(slug: string): Promise<void>;
+  missingWorktree?(slug: string): { ownCommits: number; behind: number } | undefined;
+  missingBranch?(slug: string): { ownCommits: number; behind: number } | undefined;
 };

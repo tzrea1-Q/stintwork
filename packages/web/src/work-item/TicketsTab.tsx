@@ -127,6 +127,7 @@ export function TicketsTab({ state }: { state: DrawerState }) {
                     <Markdown>{selected.body}</Markdown>
                     <FilePath path={selected.path} />
                     {!item.merged &&
+                      !item.missingWorktree &&
                       !selected.resolved &&
                       !selected.blocked &&
                       selected !== nextTicket && (

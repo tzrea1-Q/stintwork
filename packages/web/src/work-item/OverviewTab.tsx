@@ -130,13 +130,15 @@ export function OverviewTab({ state }: { state: DrawerState }) {
             {t.stints.noStage}
           </p>
         ) : null}
-        <ShipActions
-          mainBranch={state.mainBranch}
-          item={item}
-          workflows={workflows}
-          onPausePolling={setShipPaused}
-        />
-        {!item.merged && (
+        {!item.missingWorktree && (
+          <ShipActions
+            mainBranch={state.mainBranch}
+            item={item}
+            workflows={workflows}
+            onPausePolling={setShipPaused}
+          />
+        )}
+        {!item.merged && !item.missingWorktree && (
           <GateView
             key={item.github ? item.slug : `${item.slug}:${item.stage}`}
             item={item}

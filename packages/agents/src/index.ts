@@ -312,7 +312,10 @@ export function createAgentLauncher(
     const writes = new Set<Promise<void>>();
 
     let appliedPermissionLevel = permissionLevel;
-    let policy = permissionPolicy(profile, permissionLevel);
+    let policy = permissionPolicy(
+      profile,
+      (pendingSettings.permissionLevel ?? permissionLevel) as PermissionLevel,
+    );
     const recheckPermissions = new Set<() => void>();
     const queuedSettings: StintSettings = { ...pendingSettings };
     let configOptions: NonNullable<
@@ -803,8 +806,9 @@ export function createAgentLauncher(
           acpId = resume ? resume.sessionId : (opened as { sessionId: string }).sessionId;
           // Synchronous persistence is part of opening the session, before even mode setup.
           onSession?.(acpId);
-          if (policy.mode !== null) {
-            const mode = policy.mode;
+          const initialMode = permissionPolicy(profile, appliedPermissionLevel).mode;
+          if (initialMode !== null) {
+            const mode = initialMode;
             const option =
               configOptions.find((entry) => entry.category === "mode" && entry.type === "select") ??
               configOptions.find((entry) => entry.id === "mode" && entry.type === "select");

@@ -676,6 +676,56 @@ test("a deferred reservation leaves a durable pause and starts the next authoriz
   }
 });
 
+test.each([false, true])(
+  "a round with free places after restart (restore: %s)",
+  async (restore) => {
+    const f = await fixture([1, 3, 4]);
+    try {
+      await f.authorize({ kind: "ticket", ticket: 1 });
+      await expect.poll(async () => (await f.open())[0]?.waiting).toBe(true);
+      const [first] = await f.open();
+      await f.restart(async () => {
+        const intent = required(readStartIntent(f.root, "first"));
+        const log = join(f.root, ".stintwork/local/stints", `${first.id}.jsonl`);
+        const entries = (await readFile(log, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const started = entries.find((entry) => entry.type === "started");
+        if (!started) throw new Error("Missing started entry");
+        command(f.root, "worktree", "remove", first.worktree.path);
+        command(f.root, "branch", "-d", first.worktree.branch);
+        await writeFile(join(f.tree, issue(1)), content(1, "deferred"));
+        command(f.tree, "commit", "-qam", "Defer first ticket");
+        const scope = { kind: "round" as const, round: 1, tickets: [1, 3] };
+        const cause = { ...intent.cause, commit: f.head() };
+        started.stint.cause = cause;
+        started.stint.ticketScope = scope;
+        await writeFile(
+          log,
+          `${JSON.stringify(started)}\n${JSON.stringify({ type: "ended", at: new Date().toISOString(), status: "preparation-failed" })}\n`,
+        );
+        writeStartIntent(f.root, { ...intent, cause, scope, state: "started", stintId: first.id });
+        if (restore) command(f.root, "worktree", "remove", f.tree);
+      });
+      if (restore) {
+        expect((await f.item()).missingWorktree?.ownCommits).toBeGreaterThan(0);
+        expect((await f.post("/api/work-items/first/restore-worktree", {})).status).toBe(200);
+        await f.restart();
+        expect((await f.item()).stints).toHaveLength(1);
+        expect((await f.item()).nextStart?.state).toBe("started");
+        expect(await f.open()).toHaveLength(0);
+        return;
+      }
+      await expect
+        .poll(async () => (await f.open()).filter((s) => s.waiting).map((s) => s.ticket))
+        .toEqual([3]);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test("an ineligible single-ticket reservation records a failed start and allows another authorization", async () => {
   const f = await fixture([1, 3]);
   try {

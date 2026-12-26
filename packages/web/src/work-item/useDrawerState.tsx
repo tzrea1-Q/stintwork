@@ -280,8 +280,11 @@ export function useDrawerState({
     openTickets.every((ticket) => ticket.blocked);
 
   const showStageAction =
-    !!item.stage && !item.merged && (!item.tickets.length || stage?.column !== "implement");
-  const canStart = !githubReadOnly && !item.activeStint && !item.merged;
+    !item.missingWorktree &&
+    !!item.stage &&
+    !item.merged &&
+    (!item.tickets.length || stage?.column !== "implement");
+  const canStart = !item.missingWorktree && !githubReadOnly && !item.activeStint && !item.merged;
   const candidateTicket =
     !showStageAction && canStart
       ? item.tickets.find((ticket) => briefAvailability(item, ticket, workflows) === null)
@@ -306,13 +309,15 @@ export function useDrawerState({
   const gate = gateReadiness(item, workflows);
   const gateAction = useGateAction(item, workflows);
   const approvePrimary =
+    !item.missingWorktree &&
     !!gate.nextStage &&
     gate.ready &&
     stage?.column !== "review" &&
     !githubReadOnly &&
     !item.activeStint &&
     (!item.github || !!(item.github.reviewDigest && item.github.reviewHead));
-  const reviewPrimary = stage?.column === "review" && !item.activeStint && !!item.worktreePath;
+  const reviewPrimary =
+    !item.missingWorktree && stage?.column === "review" && !item.activeStint && !!item.worktreePath;
   const startPrimary = !approvePrimary && !reviewPrimary && !item.activeStint;
 
   const hasTickets = workflow.stages.some(({ gate }) => gate === "tickets");
@@ -393,7 +398,7 @@ export function useDrawerState({
     githubRetryAt,
     pendingPermissions,
     attentionItems,
-    attentionCount: attentionItems.length,
+    attentionCount: item.missingWorktree ? 0 : attentionItems.length,
     onOpenNeedsYou,
     full,
     onFullChange,

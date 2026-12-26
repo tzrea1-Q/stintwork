@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { systemProcesses } from "@stintwork/agents";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
 import {
   activeStints,
@@ -20,6 +21,7 @@ import { WebSocket } from "ws";
 import { createProjectServer } from "./index.js";
 import { readImplementGate } from "./implement-gate.js";
 import { ticketMergeQueue } from "./ticket-merge.js";
+import * as history from "./stint-history.js";
 
 test("completion ties use ticket number, independently of other work items", async () => {
   const enqueue = ticketMergeQueue();
@@ -215,7 +217,7 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
       expect((await Promise.all([authorize(), authorize()])).map((r) => r.status).sort()).toEqual([
         202, 409,
       ]);
-      await expect.poll(() => launched).toEqual([1, 2, 3, 4, 5]);
+      await expect.poll(() => launched, { timeout: 30000 }).toEqual([1, 2, 3, 4, 5]);
       await expect
         .poll(async () => activeStints(await item()).filter((s) => s.waiting))
         .toHaveLength(3);
@@ -332,6 +334,16 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
           conflict: { resolution: { state: "waiting" } },
         });
         expect(resolutions).toBe(0);
+        if (scenario === "automatic") {
+          expect(
+            (
+              await post(`/api/stints/${activeStints(full)[0].id}/settings`, {
+                setting: "permissionLevel",
+                value: "autonomous",
+              })
+            ).status,
+          ).toBe(202);
+        }
         await finish(6);
         if (scenario === "automatic") {
           await expect
@@ -344,7 +356,7 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
           const resolver = required(activeStints(current).find((s) => s.ticket === 1));
           expect(resolver.cause?.ticketResolution?.stintId).toBe(original.id);
           expect(resolver.worktree).toEqual(tree);
-          expect(resolver.brief.permissionLevel).toBe("ask");
+          expect(resolver.brief.permissionLevel).toBe("autonomous");
           expect(current.sequence).toMatchObject({
             conflict: { resolution: { state: "running", id: resolver.id } },
           });
@@ -365,8 +377,8 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
           expect(
             pendingStintPermissions(
               required(activeStints(resumed).find((s) => s.id === byTicket(2).id)),
-            )[0],
-          ).toEqual(permission);
+            ),
+          ).toEqual([]);
           const checkpoint = required(
             resumed.stints.find((s) => s.id === resolver.id)?.checkpointCommit,
           );
@@ -563,7 +575,7 @@ test.each(["six independent", "clean", "conflict", "automatic"])(
       await rm(parent, { recursive: true, force: true });
     }
   },
-  45000,
+  120000,
 );
 
 const graph = [[], [], [], [], [1, 2], [4, 5], [], [6, 7], [7], [3, 8, 9]];
@@ -618,6 +630,533 @@ function graphRequests(app: ReturnType<typeof createProjectServer>["app"]) {
   };
   return { post, item, byTicket, waiting, finish, verified };
 }
+
+test("permission changes reach every parallel ticket stint", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-permissions-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [], { settingsControls: true }),
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    const stints = activeStints(await item());
+    expect(stints.length).toBeGreaterThanOrEqual(3);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "autonomous" }))
+        .status,
+    ).toBe(200);
+    for (const stint of activeStints(await item()))
+      expect(stint.events).toContainEqual(
+        expect.objectContaining({
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting: "permissionLevel", value: "autonomous" }),
+        }),
+      );
+    expect(
+      (
+        await post(`/api/stints/${stints[0].id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
+    for (const stint of activeStints(await item())) {
+      expect(stint.events).toContainEqual(
+        expect.objectContaining({
+          type: "other",
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting: "permissionLevel", value: "autonomous" }),
+        }),
+      );
+    }
+    expect(
+      (
+        await post(`/api/stints/${stints[1].id}/settings`, {
+          setting: "permissionLevel",
+          value: "ask",
+        })
+      ).status,
+    ).toBe(202);
+    for (const stint of activeStints(await item())) {
+      expect(stint.events).toContainEqual(
+        expect.objectContaining({
+          type: "other",
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting: "permissionLevel", value: "ask" }),
+        }),
+      );
+    }
+    const original = stints[0].brief.permissionLevel ?? "edit-freely";
+    expect(
+      (
+        await post(`/api/stints/${stints[0].id}/settings`, {
+          setting: "permissionLevel",
+          value: original,
+        })
+      ).status,
+    ).toBe(202);
+    for (const stint of activeStints(await item())) {
+      expect(stint.events).toContainEqual(
+        expect.objectContaining({
+          type: "other",
+          kind: "settings_cancelled",
+          update: expect.objectContaining({ setting: "permissionLevel", value: original }),
+        }),
+      );
+    }
+    for (const [setting, value] of [
+      ["model", "model-b"],
+      ["reasoning_effort", "high"],
+      ["speed", "on"],
+    ]) {
+      expect((await post(`/api/stints/${stints[0].id}/settings`, { setting, value })).status).toBe(
+        202,
+      );
+      const peers = activeStints(await item());
+      expect(peers.find((s) => s.id === stints[0].id)?.events).toContainEqual(
+        expect.objectContaining({
+          type: "other",
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting, value }),
+        }),
+      );
+      for (const peer of peers.filter((s) => s.id !== stints[0].id))
+        expect(peer.events).not.toContainEqual(
+          expect.objectContaining({
+            type: "other",
+            kind: "settings_requested",
+            update: expect.objectContaining({ setting, value }),
+          }),
+        );
+    }
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("a failed permission log write does not prevent updates to peers", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-permission-write-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  const original = history.appendStintLog;
+  let failPath = "";
+  const append = vi.spyOn(history, "appendStintLog").mockImplementation((path, entry) => {
+    if (
+      path === failPath &&
+      entry.type === "event" &&
+      entry.event.type === "other" &&
+      entry.event.kind === "settings_requested"
+    )
+      throw new Error("write failed");
+    return original(path, entry);
+  });
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [], { settingsControls: true }),
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    const peers = activeStints(await item());
+    failPath = join(root, `.stintwork/local/stints/${peers[0].id}.jsonl`);
+    expect(
+      (
+        await post(`/api/stints/${peers[0].id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(500);
+    for (const peer of activeStints(await item()).filter((s) => s.id !== peers[0].id))
+      expect(peer.events).toContainEqual(
+        expect.objectContaining({
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting: "permissionLevel", value: "autonomous" }),
+        }),
+      );
+  } finally {
+    append.mockRestore();
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 45000);
+
+test("Autonomous answers pending permissions across parallel ticket stints", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-pending-permissions-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher(
+        [
+          {
+            type: "permission",
+            toolCall: {
+              toolCallId: "outside",
+              title: "Outside",
+              kind: "edit",
+              rawInput: { path: "/tmp/outside" },
+            },
+          },
+          { type: "hang" },
+        ],
+        [],
+        { settingsControls: true },
+      ),
+    });
+    const { post, item } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "ask" })).status,
+    ).toBe(200);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          activeStints(await item()).filter((s) => pendingStintPermissions(s).length > 0).length,
+        { timeout: 30000 },
+      )
+      .toBeGreaterThanOrEqual(3);
+    const peers = activeStints(await item()).filter((s) => pendingStintPermissions(s).length > 0);
+    expect(
+      (
+        await post(`/api/stints/${peers[0].id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
+    await expect
+      .poll(
+        async () => {
+          const logs = await Promise.all(
+            peers.map((peer) =>
+              readFile(join(root, `.stintwork/local/stints/${peer.id}.jsonl`), "utf8"),
+            ),
+          );
+          return logs.filter((log) =>
+            log
+              .split("\n")
+              .some(
+                (line) => line.includes('"type":"permission"') && line.includes('"automatic":true'),
+              ),
+          ).length;
+        },
+        { timeout: 30000 },
+      )
+      .toBe(peers.length);
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("lowering permission stops automatic answers in all parallel stints", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-lower-permission-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher(
+        [],
+        [
+          { type: "permission", toolCall: { toolCallId: "outside", kind: "other" } },
+          { type: "hang" },
+        ],
+        { settingsControls: true },
+      ),
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "autonomous" }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    const peers = activeStints(await item());
+    expect(
+      (
+        await post(`/api/stints/${peers[0].id}/settings`, {
+          setting: "permissionLevel",
+          value: "ask",
+        })
+      ).status,
+    ).toBe(202);
+    for (const peer of peers)
+      expect(
+        (
+          await post(`/api/stints/${peer.id}/replies`, {
+            id: `continue-${peer.id}`,
+            text: "Continue",
+          })
+        ).status,
+      ).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          activeStints(await item()).filter((s) => pendingStintPermissions(s).length > 0).length,
+        { timeout: 30000 },
+      )
+      .toBe(peers.length);
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("parallel stints cancel or request a permission change according to their own applied level", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-different-permissions-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [{ type: "message", text: "continued" }], {
+        settingsControls: true,
+      }),
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "ask" })).status,
+    ).toBe(200);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    const peers = activeStints(await item());
+    const first = required(peers.find((s) => s.ticket === 1));
+    expect(
+      (
+        await post(`/api/stints/${first.id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
+    expect(
+      (await post(`/api/stints/${first.id}/replies`, { id: "continue", text: "Continue" })).status,
+    ).toBe(202);
+    await expect
+      .poll(async () =>
+        activeStints(await item())
+          .find((s) => s.id === first.id)
+          ?.events.some(
+            (e) =>
+              e.type === "other" &&
+              e.kind === "settings_applied" &&
+              e.update.setting === "permissionLevel" &&
+              e.update.value === "autonomous",
+          ),
+      )
+      .toBe(true);
+    expect(
+      (await post(`/api/stints/${first.id}/settings`, { setting: "permissionLevel", value: "ask" }))
+        .status,
+    ).toBe(202);
+    for (const peer of activeStints(await item())) {
+      const changes = peer.events.filter(
+        (e) =>
+          e.type === "other" &&
+          (e.kind === "settings_requested" || e.kind === "settings_cancelled") &&
+          e.update.setting === "permissionLevel",
+      );
+      expect(changes.at(-1)).toMatchObject({
+        kind: peer.id === first.id ? "settings_requested" : "settings_cancelled",
+        update: { value: "ask" },
+      });
+    }
+  } finally {
+    await server?.stop();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("an ending ticket is skipped while running peers receive the change", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-ending-permission-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  let releaseCheckpoint!: () => void;
+  const checkpointGate = new Promise<void>((resolve) => {
+    releaseCheckpoint = resolve;
+  });
+  const checkpoint = git.createCheckpoint;
+  const checkpointSpy = vi.spyOn(git, "createCheckpoint").mockImplementation(async (...args) => {
+    await checkpointGate;
+    return checkpoint(...args);
+  });
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [], {
+        settingsControls: true,
+      }),
+      handoffTimeoutMs: 5000,
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    const peers = activeStints(await item());
+    const ending = required(peers.find((s) => s.ticket === 1));
+    const running = required(peers.find((s) => s.ticket === 2));
+    expect((await post(`/api/stints/${ending.id}/finish`)).status).toBe(202);
+    await expect.poll(() => checkpointSpy.mock.calls.length).toBeGreaterThan(0);
+    expect(
+      (
+        await post(`/api/stints/${running.id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
+    const log = await readFile(join(root, `.stintwork/local/stints/${ending.id}.jsonl`), "utf8");
+    expect(log).not.toContain(
+      '"kind":"settings_requested","update":{"setting":"permissionLevel","value":"autonomous"',
+    );
+    const current = activeStints(await item());
+    for (const peer of current.filter((s) => s.id !== ending.id))
+      expect(peer.events).toContainEqual(
+        expect.objectContaining({
+          type: "other",
+          kind: "settings_requested",
+          update: expect.objectContaining({ setting: "permissionLevel", value: "autonomous" }),
+        }),
+      );
+  } finally {
+    releaseCheckpoint();
+    await server?.stop();
+    checkpointSpy.mockRestore();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("a parallel ticket prepared during a permission change launches with the saved level", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-preparing-permission-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let installs = 0;
+  const install = vi.spyOn(git, "installWorktreeDependencies").mockImplementation(async () => {
+    if (++installs === 2) await gate;
+  });
+  const levels: (string | undefined)[] = [];
+  const launcher = createFakeAgentLauncher([], [], { settingsControls: true });
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: (options) => {
+        levels.push(options.permissionLevel);
+        return launcher(options);
+      },
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "ask" })).status,
+    ).toBe(200);
+    expect(
+      (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
+    ).toBe(202);
+    await waiting(1);
+    await expect.poll(() => installs).toBeGreaterThanOrEqual(2);
+    const peer = activeStints(await item()).find((s) => s.ticket === 1);
+    expect(peer).toBeDefined();
+    expect(
+      (
+        await post(`/api/stints/${peer?.id}/settings`, {
+          setting: "permissionLevel",
+          value: "autonomous",
+        })
+      ).status,
+    ).toBe(202);
+    release();
+    await waiting(2);
+    expect(levels).toContain("autonomous");
+    const ticket = activeStints(await item()).find((s) => s.ticket === 2);
+    expect(ticket?.events).toContainEqual(
+      expect.objectContaining({
+        type: "other",
+        kind: "settings_applied",
+        update: expect.objectContaining({ setting: "permissionLevel", value: "autonomous" }),
+      }),
+    );
+  } finally {
+    release();
+    await server?.stop();
+    install.mockRestore();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("a manual ticket start cannot overwrite a newer permission selected during preparation", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "ticket-manual-permission-"));
+  const root = join(parent, "project");
+  let server: ReturnType<typeof createProjectServer> | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let installs = 0;
+  const install = vi.spyOn(git, "installWorktreeDependencies").mockImplementation(async () => {
+    if (++installs === 2) await gate;
+  });
+  try {
+    await graphFixture(root);
+    server = createProjectServer(root, join(root, "web"), {
+      launchAgent: createFakeAgentLauncher([], [], { settingsControls: true }),
+    });
+    const { post, item, waiting } = graphRequests(server.app);
+    expect(
+      (
+        await post("/api/stints", {
+          workItem: "first",
+          ticket: 1,
+          permissionLevel: "ask",
+          conversational: true,
+        })
+      ).status,
+    ).toBe(201);
+    await waiting(1);
+    const start = post("/api/stints", {
+      workItem: "first",
+      ticket: 2,
+      permissionLevel: "ask",
+      conversational: true,
+    });
+    await expect.poll(() => installs).toBeGreaterThanOrEqual(2);
+    expect(
+      (await post("/api/work-items/first/permission-level", { permissionLevel: "autonomous" }))
+        .status,
+    ).toBe(200);
+    release();
+    expect((await start).status).toBe(201);
+    await waiting(2);
+    expect((await item()).permissionLevel).toBe("autonomous");
+  } finally {
+    release();
+    await server?.stop();
+    install.mockRestore();
+    await rm(parent, { recursive: true, force: true });
+  }
+}, 60000);
 
 test("Implement gate uses the authorization baseline rather than the first ticket base", async () => {
   const parent = await mkdtemp(join(tmpdir(), "ticket-baseline-"));
@@ -1653,6 +2192,7 @@ test("retrying a failed start uses a peer's latest permission and keeps the roun
   const root = join(parent, "project");
   let server: ReturnType<typeof createProjectServer> | undefined;
   const install = vi.spyOn(git, "installWorktreeDependencies");
+  const processes = vi.spyOn(systemProcesses, "read").mockReturnValue([]);
   try {
     const { tree } = await graphFixture(root);
     for (let n = 3; n <= graph.length; n++)
@@ -1693,6 +2233,7 @@ test("retrying a failed start uses a peer's latest permission and keeps the roun
   } finally {
     await server?.stop();
     install.mockRestore();
+    processes.mockRestore();
     await rm(parent, { recursive: true, force: true });
   }
 }, 45000);

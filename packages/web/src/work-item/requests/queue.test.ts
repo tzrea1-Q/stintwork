@@ -797,3 +797,16 @@ test("a ticket sequence waiting for its agent asks for a reply, never for approv
   item.sequence = { state: "waiting", ticket: 1 };
   expect(kinds()).toEqual(["reply"]);
 });
+
+test("missing worktrees suppress stale requests and attention", () => {
+  const snapshot = recoverySnapshot(recoveryStint("resumed"));
+  const item = snapshot.workItems[0];
+  item.missingWorktree = { ownCommits: 1, behind: 0 };
+  expect(developerRequests(item, snapshot.workflows, snapshot.attentionItems)).toEqual([]);
+  expect(additionalRequests(snapshot).filter((entry) => entry.workItem.slug === item.slug)).toEqual(
+    [],
+  );
+  expect(
+    conversationAttentionItems(snapshot).filter((entry) => entry.workItem === item.slug),
+  ).toEqual([]);
+});
