@@ -2,7 +2,6 @@
 import { useRef, useState } from "react";
 import { CoreTextError, readResponseJson, useErrorText } from "../../i18n/language";
 import { Button } from "../../ui/Button";
-import { ComposerBanner } from "../ComposerBanner";
 import type { DrawerState } from "../useDrawerState";
 
 export function RestoreWorktreeCard({ state }: { state: Pick<DrawerState, "item" | "t"> }) {
@@ -36,22 +35,39 @@ export function RestoreWorktreeCard({ state }: { state: Pick<DrawerState, "item"
   }
   return (
     <section aria-label={t.conversation.requests} data-request-section className="mt-auto">
-      <ComposerBanner.Root detached density="spacious">
-        <div className="flex flex-col items-start gap-2 p-3 [overflow-wrap:anywhere]">
-          <p>{t.conversation.missingWorktree.description}</p>
-          <p className="text-sm text-muted-foreground">
+      <div
+        data-restore-worktree
+        className="flex min-w-0 flex-col gap-3 rounded-xl border border-input bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <p className="text-sm font-medium text-foreground">
+            {t.conversation.missingWorktree.description}
+          </p>
+          <p className="text-xs text-muted-foreground">
             {t.conversation.missingWorktree.details(
               `stintwork/${item.slug}`,
               missing.ownCommits,
               missing.behind,
             )}
           </p>
-          {error && <p role="alert">{error}</p>}
-          <Button ref={button} type="button" disabled={busy} onClick={() => void restore()}>
-            {busy ? t.conversation.missingWorktree.busy : t.conversation.missingWorktree.action}
-          </Button>
+          {error && (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {error}
+            </p>
+          )}
         </div>
-      </ComposerBanner.Root>
+        <Button
+          ref={button}
+          type="button"
+          size="sm"
+          variant="primary"
+          className="shrink-0"
+          disabled={busy}
+          onClick={() => void restore()}
+        >
+          {busy ? t.conversation.missingWorktree.busy : t.conversation.missingWorktree.action}
+        </Button>
+      </div>
     </section>
   );
 }

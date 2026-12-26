@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { summarizeStint } from "@stintwork/core";
+
 import { expect, test } from "@playwright/test";
+import { summarizeStint, updateActiveStints } from "@stintwork/core";
 import { en } from "../src/i18n/en";
 import { ticketStintFixture } from "../src/ticket-stint-fixture";
 import { stubLanguagePreference } from "./support/language-preference";
 
 test("permission remains selected when a parallel ticket finishes", async ({ page }) => {
-  const { snapshot, item, permission, question } = ticketStintFixture();
+  const { snapshot, item, permission, question, plan, busy } = ticketStintFixture();
+  const running = [permission, question, plan, busy];
   let update = () => {};
   await stubLanguagePreference(page, "en");
   await page.route("**/api/project", (route) => route.fulfill({ json: snapshot }));
@@ -16,7 +18,7 @@ test("permission remains selected when a parallel ticket finishes", async ({ pag
       setting: "permissionLevel",
       value: "autonomous",
     });
-    for (const stint of [permission, question]) {
+    for (const stint of running) {
       stint.events.push({
         type: "other",
         kind: "settings_requested",
@@ -24,14 +26,11 @@ test("permission remains selected when a parallel ticket finishes", async ({ pag
       });
     }
     item.permissionLevel = "autonomous";
-    item.activeStint = { ...permission };
-    item.stints = item.stints.map((stint) =>
-      stint.id === permission.id
-        ? summarizeStint(permission)
-        : stint.id === question.id
-          ? summarizeStint(question)
-          : stint,
-    );
+    for (const stint of running) Object.assign(item, updateActiveStints(item, stint));
+    item.stints = item.stints.map((summary) => {
+      const stint = running.find(({ id }) => id === summary.id);
+      return stint ? summarizeStint(stint) : summary;
+    });
     await route.fulfill({ status: 202, json: {} });
     update();
   });
@@ -54,11 +53,11 @@ test("permission remains selected when a parallel ticket finishes", async ({ pag
   await expect(control).toContainText(en.stints.permissionLevels.autonomous);
   permission.status = "finished";
   permission.endedAt = "2026-10-26T11:00:00Z";
-  item.activeStint = { ...question };
+  Object.assign(item, updateActiveStints(item, permission));
   item.stints = item.stints.map((stint) =>
     stint.id === permission.id ? summarizeStint(permission) : stint,
   );
   update();
-  await expect(page.locator("[data-ticket-target]")).toContainText(en.stints.briefTicket(2));
+  await expect(page.locator("[data-ticket-target]")).toContainText(en.stints.briefTicket(4));
   await expect(control).toContainText(en.stints.permissionLevels.autonomous);
 });

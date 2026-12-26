@@ -920,12 +920,12 @@ export const zhCN: Catalog = {
   },
   conversation: {
     missingWorktree: {
-      description: "工作树已丢失，工作安全保存在分支上。",
+      description: "工作树不在了，内容仍保存在分支上。",
       details: (branch, own, behind) =>
-        `${branch} · 自有 ${own} 个提交${behind ? ` · 落后主分支 ${behind} 个提交` : ""}`,
+        `${branch} · ${own} 个自己的提交${behind ? ` · 落后 main ${behind} 个提交` : ""}`,
       action: "恢复工作树",
       busy: "正在恢复工作树…",
-      board: "工作树丢失",
+      board: "工作树不在了",
     },
     next: "下一步",
     event: {

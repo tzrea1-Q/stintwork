@@ -52,7 +52,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await page.screenshot({ path: info.outputPath("restore-refusal.png") });
         await page.keyboard.press("Enter");
         await expect(action).toHaveCount(0);
-        await expect(page.getByRole("region", { name: t.conversation.requests })).toBeVisible();
+        await expect(page.locator("[data-start-card] button")).toBeFocused();
         await assertLayout(page);
         await page.screenshot({ path: info.outputPath("restored.png") });
       });

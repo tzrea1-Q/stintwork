@@ -9,8 +9,8 @@ import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
 import { nextStartPreventsManualStart } from "./next-start";
 import { developerRequests } from "./requests/queue";
-import { RestoreWorktreeCard } from "./requests/RestoreWorktreeCard";
 import { RequestArea } from "./requests/RequestArea";
+import { RestoreWorktreeCard } from "./requests/RestoreWorktreeCard";
 import type { DrawerState } from "./useDrawerState";
 export function showStartCard({
   conversation,
@@ -63,7 +63,11 @@ export function Footer({
   const wasMissing = useRef(!!item.missingWorktree);
   useEffect(() => {
     if (wasMissing.current && !item.missingWorktree && conversation) {
-      document.querySelector<HTMLElement>("[data-request-section]")?.focus({ preventScroll: true });
+      // The request section is empty when the next step is to start a stint.
+      const next =
+        document.querySelector<HTMLElement>("[data-start-card] button:enabled") ??
+        document.querySelector<HTMLElement>("[data-request-section]");
+      next?.focus({ preventScroll: true });
     }
     wasMissing.current = !!item.missingWorktree;
   }, [item.missingWorktree, conversation]);
