@@ -64,7 +64,7 @@ export function developerRequests(
   workflows: WorkflowDefinitions,
   attentionItems: readonly AttentionItem[] = [],
 ): DeveloperRequest[] {
-  if (item.merged) return [];
+  if (item.merged || item.missingWorktree) return [];
   const active = item.activeStint;
   const running = activeStints(item).sort(
     (a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id),
@@ -307,6 +307,7 @@ export function developerRequests(
 
 export function additionalRequests(snapshot: ProjectSnapshot) {
   return snapshot.workItems.flatMap((workItem) => {
+    if (workItem.missingWorktree) return [];
     const active = workItem.activeStint;
     const workflow = snapshot.workflows[workItem.workflow];
     const position = workflow?.stages.findIndex((stage) => stage.id === workItem.stage) ?? -1;
@@ -354,6 +355,9 @@ export function conversationAttentionItems(snapshot: ProjectSnapshot) {
   );
   return snapshot.attentionItems.filter(
     (item) =>
+      !snapshot.workItems.some(
+        (workItem) => workItem.slug === item.workItem && workItem.missingWorktree,
+      ) &&
       !(
         item.workItem &&
         closeItems.has(item.workItem) &&

@@ -923,6 +923,14 @@ export const en = {
     latest: "Jump to latest",
   },
   conversation: {
+    missingWorktree: {
+      description: "The worktree is gone. Your work is safe on its branch.",
+      details: (branch: string, own: number, behind: number) =>
+        `${branch} · ${own} ${own === 1 ? "commit" : "commits"} of its own${behind ? ` · ${behind} ${behind === 1 ? "commit" : "commits"} behind main` : ""}`,
+      action: "Restore worktree",
+      busy: "Restoring worktree…",
+      board: "Worktree missing",
+    },
     next: "Next",
     event: {
       retryConflict: "Resolving a conflict with work that has merged since:",

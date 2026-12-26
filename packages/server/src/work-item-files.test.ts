@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as core from "@stintwork/core";
+import * as git from "@stintwork/git";
 import { createFakeAgentLauncher, type FakeAgentStep } from "@stintwork/agents/testing";
 import {
   indexProject,
@@ -22,6 +24,7 @@ import { createChecks } from "./checks.js";
 import { createReviewEvidenceReader } from "./review-evidence.js";
 import { projectPaths } from "./repo-files.js";
 import { createProjectFiles } from "./work-item-files.js";
+import { hasRestoreHold } from "./next-start.js";
 
 const specPath = ".scratch/first/spec.md";
 const ticketPath = ".scratch/first/issues/01-first.md";
@@ -1093,5 +1096,319 @@ test("known config inputs need only one Git config read for discovery and seed",
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("a recreated registered directory is missing and restoration refuses its occupied path", async () => {
+  const { root, project, worktree } = await fixture([], true);
+  if (!worktree) throw new Error("Expected worktree");
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Tests",
+      "-c",
+      "user.email=tests@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Own",
+    ],
+    { cwd: worktree.path },
+  );
+  await rm(worktree.path, { recursive: true });
+  await mkdir(worktree.path);
+  await writeFile(join(worktree.path, ".git"), "not a worktree");
+  expect(listWorkItemWorktrees(root).worktrees.has("first")).toBe(false);
+  await expect
+    .poll(
+      async () =>
+        (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree
+          ?.ownCommits,
+    )
+    .toBe(1);
+  const response = await project.app.request("/api/work-items/first/restore-worktree", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(response.status).toBe(409);
+  expect(JSON.stringify(await response.json())).toContain("git.worktreePathOccupied");
+});
+
+test.each(["removed", "deleted"])(
+  "restores branch-only Clarify approval after the worktree is %s",
+  async (kind) => {
+    const { root, project, worktree } = await fixture([], true);
+    if (!worktree) throw new Error("Expected worktree");
+    const base = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: worktree.path,
+      encoding: "utf8",
+    }).trim();
+    await write(
+      worktree.path,
+      ".scratch/first/workflow.yaml",
+      `workflow: feature\nstage: spec\nstages:\n  clarify:\n    approved: { by: Developer, at: '2026-12-03T00:00:00Z', commit: '${base}' }\n`,
+    );
+    await createCheckpoint(worktree.path, {
+      id: "approval",
+      workItem: "first",
+      ticket: null,
+      status: "finished",
+    });
+    if (kind === "removed")
+      execFileSync("git", ["worktree", "remove", worktree.path], { cwd: root });
+    else await rm(worktree.path, { recursive: true });
+    const before = (await snapshot(project)).workItems.find((item) => item.slug === "first");
+    expect(before?.missingWorktree?.ownCommits).toBeGreaterThan(0);
+    const restored = await project.app.request("/api/work-items/first/restore-worktree", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(restored.status).toBe(200);
+    const after = (await snapshot(project)).workItems.find((item) => item.slug === "first");
+    expect(after?.stage).toBe("spec");
+    expect(after?.stages.clarify.approved).toBeTruthy();
+    expect(hasRestoreHold(root, "first")).toBe(true);
+    const started = await project.app.request("/api/stints", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workItem: "first", agent: "codex" }),
+    });
+    expect(started.status).toBe(201);
+    expect(hasRestoreHold(root, "first")).toBe(false);
+  },
+);
+
+test("handoff answers for a stint are refused while its worktree is missing", async () => {
+  const { root, tracked } = await fixture();
+  let project = tracked.project;
+  const stint = await start(project);
+  const tree = await ensureWorktree(root, "first");
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Tests",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "branch",
+    ],
+    { cwd: tree.path },
+  );
+  execFileSync("git", ["worktree", "remove", tree.path], { cwd: root });
+  expect(
+    (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree,
+  ).toBeTruthy();
+  await project.stop();
+  project = createProjectServer(root, join(root, "web"));
+  tracked.project = project;
+  await expect
+    .poll(
+      async () =>
+        (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree,
+    )
+    .toBeTruthy();
+  const response = await project.app.request(`/api/stints/${stint.id}/handoff-answer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    reasonMessage: { code: "git.worktreeRestoreRequired" },
+  });
+});
+
+test("refresh and start remain guarded while restoration is in progress", async () => {
+  const { root, project, worktree } = await fixture([], true);
+  if (!worktree) throw new Error("Expected worktree");
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Tests",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "branch",
+    ],
+    { cwd: worktree.path },
+  );
+  execFileSync("git", ["worktree", "remove", worktree.path], { cwd: root });
+  expect(
+    (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree,
+  ).toBeTruthy();
+  const original = git.restoreWorktree;
+  let release!: () => void;
+  let ready!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const spy = vi.spyOn(git, "restoreWorktree").mockImplementation(async (...args) => {
+    const result = await original(...args);
+    ready();
+    await paused;
+    return result;
+  });
+  const restore = project.app.request("/api/work-items/first/restore-worktree", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  try {
+    await entered;
+    expect(
+      (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree,
+    ).toBeTruthy();
+    const response = await project.app.request("/api/stints", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workItem: "first", agent: "codex" }),
+    });
+    expect(response.status).toBe(409);
+  } finally {
+    release();
+    await restore;
+    spy.mockRestore();
+  }
+});
+
+test.each(["removed", "deleted"])(
+  "starting an ancestor branch after its worktree is %s updates its base to main",
+  async (kind) => {
+    const { root, project, worktree } = await fixture([], true);
+    if (!worktree) throw new Error("Expected worktree");
+    if (kind === "removed")
+      execFileSync("git", ["worktree", "remove", worktree.path], { cwd: root });
+    else await rm(worktree.path, { recursive: true });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Advance main",
+      ],
+      { cwd: root },
+    );
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const head = git("rev-parse", "HEAD");
+    expect(
+      (await snapshot(project)).workItems.find((item) => item.slug === "first")?.missingWorktree,
+    ).toBeUndefined();
+    await start(project);
+    expect(git("config", "branch.stintwork/first.stintwork-base")).toBe(head);
+    expect(git("merge-base", "--is-ancestor", head, "stintwork/first")).toBe("");
+  },
+);
+
+test.each(["occupied", "other", "locked", "symlinked parent"])(
+  "restore route refuses %s without changing the branch, files or registrations",
+  async (kind) => {
+    const { root, project, worktree } = await fixture([], true);
+    if (!worktree) throw new Error("Expected worktree");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Own",
+      ],
+      { cwd: worktree.path },
+    );
+    if (kind === "locked") {
+      git("worktree", "lock", worktree.path);
+      await rm(worktree.path, { recursive: true });
+    } else {
+      git("worktree", "remove", worktree.path);
+      if (kind === "occupied") {
+        await mkdir(worktree.path);
+        await write(worktree.path, "keep", "keep");
+      } else if (kind === "other") {
+        git("worktree", "add", join(dirname(root), "other"), worktree.branch);
+      } else {
+        const parent = dirname(worktree.path);
+        await rename(parent, `${parent}-saved`);
+        await symlink(`${parent}-saved`, parent);
+      }
+    }
+    const before = git("worktree", "list", "--porcelain");
+    const tip = git("rev-parse", worktree.branch);
+    const intentPath = ".stintwork/local/next-start/first.json";
+    const intentText = `${JSON.stringify(
+      {
+        workItem: "first",
+        cause: { stage: "clarify", commit: tip },
+        targetStage: "spec",
+        agent: "codex",
+        settings: { permissionLevel: "ask" },
+        startId: "start-1",
+        state: "ready",
+        attempts: [],
+      },
+      null,
+      2,
+    )}\n`;
+    await write(root, intentPath, intentText);
+    const response = await project.app.request("/api/work-items/first/restore-worktree", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(409);
+    const code =
+      kind === "locked"
+        ? "git.worktreeLocked"
+        : kind === "other"
+          ? "git.worktreeCheckedOut"
+          : "git.worktreePathOccupied";
+    expect(await response.json()).toMatchObject({ reasonMessage: { code } });
+    expect(git("rev-parse", worktree.branch)).toBe(tip);
+    expect(git("worktree", "list", "--porcelain")).toBe(before);
+    expect(await readFile(join(root, intentPath), "utf8")).toBe(intentText);
+    if (kind === "occupied")
+      expect(await readFile(join(worktree.path, "keep"), "utf8")).toBe("keep");
+  },
+);
+
+test("a write for an existing worktree does not index stint logs or start Git", async () => {
+  const { root, project } = await fixture([], true);
+  await project.start();
+  const index = vi.spyOn(core, "indexStints");
+  try {
+    const trace = await traceGit(root, async () => {
+      const response = await project.app.request("/api/work-items/first/permission-level", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(response.status).toBe(400);
+    });
+    expect(index).not.toHaveBeenCalled();
+    expect(trace).toEqual([]);
+  } finally {
+    index.mockRestore();
   }
 });

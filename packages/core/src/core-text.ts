@@ -510,6 +510,26 @@ export const coreTextEnglish = {
   "git.invalidBase": "Invalid base commit.",
   "git.worktreeMissing": "The work item's worktree is missing or is on a different branch.",
   "git.worktreeSymlink": "Worktree directory must not be a symlink.",
+  "git.worktreeRestoreRequired": template(
+    { path: "string" },
+    ({ path }) => `Restore the worktree before continuing: ${path}`,
+  ),
+  "git.worktreePathOccupied": template(
+    { path: "string" },
+    ({ path }) => `The worktree path is occupied: ${path}`,
+  ),
+  "git.worktreeLocked": template(
+    { path: "string" },
+    ({ path }) => `The worktree registration is locked: ${path}`,
+  ),
+  "git.worktreeCheckedOut": template(
+    { path: "string" },
+    ({ path }) => `The branch is checked out in another worktree: ${path}`,
+  ),
+  "git.worktreeBranchMissing": template(
+    { path: "string" },
+    ({ path }) => `The worktree branch no longer exists: ${path}`,
+  ),
   "git.reviewFiles": "Review and project memory paths must be regular files in real directories.",
   "git.worktreeBranch": "The worktree is not on the work item's branch.",
   "git.memoryPath": "Invalid project memory path.",

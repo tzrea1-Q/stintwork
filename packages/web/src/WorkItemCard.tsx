@@ -281,7 +281,12 @@ export const WorkItemCard = forwardRef<
             </span>
           </Button>
         </h3>
-        {status && (
+        {item.missingWorktree && (
+          <p className="mb-3 text-xs text-muted-foreground">
+            {t.conversation.missingWorktree.board}
+          </p>
+        )}
+        {!item.missingWorktree && status && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {running && recovery && (requestStatus || kindCount > 1) && (
               <span role="status">

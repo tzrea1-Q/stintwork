@@ -63,6 +63,7 @@ import { createProjectServer, createNodeRepoFiles } from "./index.js";
 import { recoverInterruptedStints } from "./stint-history.js";
 import * as historyModule from "./stint-history.js";
 import { writeCloseProgress } from "./close-stage-progress.js";
+import { setRestoreHold } from "./next-start.js";
 
 import { PassThrough, Writable } from "node:stream";
 import {
@@ -400,6 +401,31 @@ test("initializing another server and repeated API reads do not interrupt a stin
   expect(await readFile(path, "utf8")).toBe(before);
   await first.stop();
   expect(indexStints(createNodeRepoFiles(root)).stints[0].status).toBe("interrupted");
+});
+
+test("restart does not resume an interrupted stint while its restored work item is paused", async () => {
+  const { root, project } = await fixture();
+  const unfinished = await log(root, "paused-recovery", "2026-10-09T10:00:00Z");
+  setRestoreHold(root, "first");
+  const server = project();
+  await expect
+    .poll(async () => {
+      const snapshot: ProjectSnapshot = await (await server.app.request("/api/project")).json();
+      return snapshot.warnings.some((warning) =>
+        warning.message.includes("Recovery is paused after worktree restoration"),
+      );
+    })
+    .toBe(true);
+  expect(await readFile(unfinished.path, "utf8")).toBe(unfinished.text);
+  const retry = await server.app.request("/api/stints/paused-recovery/recovery/retry", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(retry.status).toBe(202);
+  await expect
+    .poll(() => indexStints(createNodeRepoFiles(root)).stints[0].status)
+    .toBe("interrupted");
 });
 
 test("recovery preserves a torn final line and checkpoints edits without losing earlier events", async () => {

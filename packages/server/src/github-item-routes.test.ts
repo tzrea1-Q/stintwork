@@ -44,6 +44,107 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const workflowPath = ".stintwork/github/example/project/1/workflow.yaml";
+
+test("a GitHub work item with a missing worktree can be restored through the server", async () => {
+  const { root, worktree, git, gh, registry } = await fixture();
+  git(worktree, "commit", "--allow-empty", "-qm", "branch work");
+  git(root, "worktree", "remove", worktree);
+  git(root, "remote", "add", "origin", "https://github.com/Example/Project.git");
+  mkdirSync(join(root, "web"));
+  writeFileSync(join(root, "web/index.html"), "<!doctype html>");
+  const connection = (nodes: unknown[]) => ({
+    nodes,
+    pageInfo: { hasNextPage: false, endCursor: null },
+  });
+  const url = "https://github.com/Example/Project/issues/1";
+  await gh.script({
+    "auth status": {},
+    "api user": { stdout: { id: 101, login: "101" } },
+    "api repos/Example/Project": {
+      stdout: {
+        node_id: "R_1",
+        full_name: "Example/Project",
+        html_url: "https://github.com/Example/Project",
+      },
+    },
+    "api graphql": {
+      stdout: {
+        data: {
+          repository: {
+            id: "R_1",
+            nameWithOwner: "Example/Project",
+            issues: connection([
+              {
+                id: "I_1",
+                number: 1,
+                title: "Parent",
+                url,
+                parent: null,
+                labels: connection([{ name: "stintwork:work-item" }]),
+                subIssues: { ...connection([]), totalCount: 0 },
+              },
+            ]),
+          },
+          rateLimit: { cost: 1, remaining: 4999, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      },
+    },
+    "api repos/Example/Project/issues/1": {
+      stdout: {
+        node_id: "I_1",
+        number: 1,
+        title: "Parent",
+        body: "Spec",
+        html_url: url,
+        repository_url: "https://api.github.com/repos/Example/Project",
+        state: "open",
+        state_reason: null,
+        labels: [],
+        comments: 0,
+        sub_issues_summary: { total: 0 },
+      },
+    },
+    "api repos/Example/Project/issues/1/sub_issues?per_page=100&page=1": { stdout: [] },
+    "api repos/Example/Project/issues/1/comments?per_page=100&page=1": { stdout: [] },
+  });
+  const { createProjectServer } = await import("./index.js");
+  const server = createProjectServer(root, join(root, "web"), { agentRegistry: registry });
+  try {
+    const before = await (await server.app.request("/api/project")).json();
+    expect(
+      before.workItems.find((item: { slug: string }) => item.slug === "github-1")?.missingWorktree
+        ?.ownCommits,
+    ).toBe(1);
+    for (const path of [
+      "/api/github/items/1/gates/approve",
+      "/api/work-items/github-1/checks",
+      "/api/stints",
+    ]) {
+      const denied = await server.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workItem: "github-1" }),
+      });
+      expect(denied.status).toBe(409);
+      expect(await denied.json()).toMatchObject({
+        reasonMessage: { code: "git.worktreeRestoreRequired" },
+      });
+    }
+    const response = await server.app.request("/api/work-items/github-1/restore-worktree", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    const after = await (await server.app.request("/api/project")).json();
+    expect(
+      after.workItems.find((item: { slug: string }) => item.slug === "github-1")?.missingWorktree,
+    ).toBeUndefined();
+  } finally {
+    await server.stop();
+  }
+});
+
 async function fixture(shipOnly = false) {
   const root = mkdtempSync(join(tmpdir(), "github-item-routes-"));
   roots.push(root, `${root}-worktrees`);

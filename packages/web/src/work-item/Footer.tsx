@@ -2,12 +2,14 @@
 
 import { stageAgent } from "@stintwork/core";
 import { m } from "motion/react";
+import { useEffect, useRef } from "react";
 import { agentName } from "../agent-name";
 import { StageBriefPreview, TicketBriefPreview, useBriefPreviewStarting } from "../BriefPreview";
 import { stageName } from "../i18n/workflow-names";
 import { Button } from "../ui/Button";
 import { nextStartPreventsManualStart } from "./next-start";
 import { developerRequests } from "./requests/queue";
+import { RestoreWorktreeCard } from "./requests/RestoreWorktreeCard";
 import { RequestArea } from "./requests/RequestArea";
 import type { DrawerState } from "./useDrawerState";
 export function showStartCard({
@@ -58,6 +60,13 @@ export function Footer({
     startPrimary,
   } = state;
   const starting = useBriefPreviewStarting();
+  const wasMissing = useRef(!!item.missingWorktree);
+  useEffect(() => {
+    if (wasMissing.current && !item.missingWorktree && conversation) {
+      document.querySelector<HTMLElement>("[data-request-section]")?.focus({ preventScroll: true });
+    }
+    wasMissing.current = !!item.missingWorktree;
+  }, [item.missingWorktree, conversation]);
   if (conversation && item.merged) return null;
   const requests = conversation ? developerRequests(item, workflows, state.attentionItems) : [];
   const restart = requests.some(({ kind }) => kind === "restart");
@@ -69,6 +78,7 @@ export function Footer({
     conversation && (requests.length > 0 || nextPending || item.sequence?.state === "waiting");
   const composer = conversation && (!starting || item.hasCloseStageProgress);
   const stageAction =
+    !item.missingWorktree &&
     showStageAction &&
     !item.conflictMerge &&
     !restart &&
@@ -81,7 +91,7 @@ export function Footer({
   const startCard = showStartCard({
     conversation,
     active: !!item.activeStint,
-    start: !item.conflictMerge && !!(stageAction || nextTicket),
+    start: !item.missingWorktree && !item.conflictMerge && !!(stageAction || nextTicket),
     requests: !!requestsPending,
     starting,
     message: !!(gateAction.message || gateAction.error),
@@ -229,8 +239,14 @@ export function Footer({
               </div>
             );
           })()}
-        {composer && <RequestArea state={state} onOptimisticReply={onOptimisticReply} />}
+        {composer &&
+          (item.missingWorktree ? (
+            <RestoreWorktreeCard state={state} />
+          ) : (
+            <RequestArea state={state} onOptimisticReply={onOptimisticReply} />
+          ))}
         {!conversation &&
+          !item.missingWorktree &&
           !startCard &&
           !nextWorking &&
           ((stageAction && item.sequence?.state !== "paused") ||

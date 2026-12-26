@@ -919,6 +919,14 @@ export const zhCN: Catalog = {
     latest: "跳转到最新内容",
   },
   conversation: {
+    missingWorktree: {
+      description: "工作树已丢失，工作安全保存在分支上。",
+      details: (branch, own, behind) =>
+        `${branch} · 自有 ${own} 个提交${behind ? ` · 落后主分支 ${behind} 个提交` : ""}`,
+      action: "恢复工作树",
+      busy: "正在恢复工作树…",
+      board: "工作树丢失",
+    },
     next: "下一步",
     event: {
       retryConflict: "正在解决与此后已合并工作的冲突：",
@@ -2159,6 +2167,11 @@ export const zhCN: Catalog = {
     "git.invalidBase": "基础提交无效。",
     "git.worktreeMissing": "工作项的工作树缺失或位于其他分支。",
     "git.worktreeSymlink": "工作树目录不能是符号链接。",
+    "git.worktreeRestoreRequired": ({ path }) => `请先恢复工作树：${path}`,
+    "git.worktreePathOccupied": ({ path }) => `工作树路径已被占用：${path}`,
+    "git.worktreeLocked": ({ path }) => `工作树登记已锁定：${path}`,
+    "git.worktreeCheckedOut": ({ path }) => `分支已在其他工作树中检出：${path}`,
+    "git.worktreeBranchMissing": ({ path }) => `工作树分支已不存在：${path}`,
     "git.reviewFiles": "审查和项目记忆路径必须是真实目录中的普通文件。",
     "git.worktreeBranch": "工作树不在工作项的分支上。",
     "git.memoryPath": "项目记忆路径无效。",

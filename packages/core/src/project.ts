@@ -130,6 +130,7 @@ export type ProjectSnapshot = {
     hasCloseStageProgress?: boolean;
     recoveryCleanupBlocked?: boolean;
     worktreePath?: string;
+    missingWorktree?: { ownCommits: number; behind: number };
     conflictResolutionAgent?: string;
     conflictMerge?: { mainBranch: string; mainCommit: string; unresolved: string[] };
     reviewDecisions?: ReviewDecision[];

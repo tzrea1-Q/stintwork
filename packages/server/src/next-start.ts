@@ -79,9 +79,10 @@ function pathFor(
   slug: string,
   create: boolean,
   name = "next-start",
+  ignore = true,
 ): string | undefined {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(slug)) throw new Error("Invalid work item");
-  if (create) ensureLocalIgnore(root);
+  if (create && ignore) ensureLocalIgnore(root);
   let directory = root;
   for (const part of [".stintwork", "local", name]) {
     directory = join(directory, part);
@@ -248,10 +249,70 @@ export function writeStartIntent(root: string, intent: StartIntent): void {
   }
 }
 
+/** Prevent automatic reconciliation before the worktree becomes visible again. */
+export function pauseStartForWorktreeRestore(root: string, slug: string): () => void {
+  const intent = readStartIntent(root, slug);
+  const path = pathFor(root, slug, false);
+  if (!intent || !path) return () => {};
+  const original = readFileSync(path);
+  if (["ready", "starting", "uncertain", "close-pending"].includes(intent.state))
+    writeStartIntent(root, {
+      ...intent,
+      state: "failed",
+      lastFailure: { code: "start-failed" },
+    });
+  else if (["started", "superseded"].includes(intent.state))
+    writeStartIntent(root, { ...intent, ticketTrackerPaused: true });
+  else return () => {};
+  return () => {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.isSymbolicLink()) throw new Error("Invalid intent file");
+    const temporary = `${path}-${randomUUID()}`;
+    try {
+      writeFileSync(temporary, original, { flag: "wx", mode: 0o600 });
+      renameSync(temporary, path);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  };
+}
+
 export function removeStartIntent(root: string, slug: string): void {
   const path = pathFor(root, slug, false);
   if (!path) return;
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.isSymbolicLink())) throw new Error("Invalid intent file");
   rmSync(path, { force: true });
+}
+
+function restoreHoldPath(root: string, slug: string, create: boolean): string | undefined {
+  const path = pathFor(root, slug, create, "next-start", false);
+  return path?.replace(/\.json$/, ".restore-hold");
+}
+
+export function hasRestoreHold(root: string, slug: string): boolean {
+  const path = restoreHoldPath(root, slug, false);
+  if (!path) return false;
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Invalid restore hold");
+  return true;
+}
+
+export function setRestoreHold(root: string, slug: string): boolean {
+  if (hasRestoreHold(root, slug)) return false;
+  const path = restoreHoldPath(root, slug, true);
+  if (!path) throw new Error("Missing restore hold path");
+  writeFileSync(path, "restore\n", { flag: "wx", mode: 0o600 });
+  return true;
+}
+
+export function finalizeRestoreHold(root: string): void {
+  ensureLocalIgnore(root);
+}
+
+export function removeRestoreHold(root: string, slug: string): void {
+  if (!hasRestoreHold(root, slug)) return;
+  const path = restoreHoldPath(root, slug, false);
+  if (path) rmSync(path);
 }

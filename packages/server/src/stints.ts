@@ -143,6 +143,7 @@ import {
 import { createModelCatalog } from "./model-catalog.js";
 import { nextStageChoice } from "./next-stage-choice.js";
 import {
+  hasRestoreHold,
   readStartIntent,
   readWorkItemPermission,
   removeStartIntent,
@@ -698,6 +699,7 @@ export function addStintRoutes(
       progress = readCloseProgress(root, slug);
       if (
         progress &&
+        !readProjectFiles.missingWorktree?.(slug) &&
         !closingStages.has(slug) &&
         (progress.stage !== item.stage ||
           staleCloseProgress(progress, item, snapshot.workflows[item.workflow].stages))
@@ -1037,6 +1039,8 @@ export function addStintRoutes(
     replace?: StartIntent | null,
     preparation?: unknown,
   ) {
+    if (readProjectFiles.missingWorktree?.(intent.workItem))
+      throw new Error("Worktree restoration required");
     const member = parallelTicket(intent);
     if (!availablePlace(intent.workItem, member) || startingIntents.has(intent.workItem))
       throw new Error("A stint is already active");
@@ -1693,6 +1697,8 @@ export function addStintRoutes(
   function fillTicketPlaces(slug: string) {
     if (
       closing ||
+      hasRestoreHold(root, slug) ||
+      readProjectFiles.missingWorktree?.(slug) ||
       startingIntents.has(slug) ||
       recoveringRounds.has(slug) ||
       blockedRounds.has(slug)
@@ -1851,7 +1857,13 @@ export function addStintRoutes(
   }
   async function continueTicketSequence(workItem: string, trackerReady = true) {
     await startingIntents.get(workItem);
-    if (closing || hasActive(workItem)) return;
+    if (
+      closing ||
+      hasActive(workItem) ||
+      hasRestoreHold(root, workItem) ||
+      readProjectFiles.missingWorktree?.(workItem)
+    )
+      return;
     const project = readProjectFiles();
     const indexed = indexStints(project.files);
     if (indexed.warnings.length) return;
@@ -1959,6 +1971,8 @@ export function addStintRoutes(
   function recoverUnrecordedReReview(fix: Stint, history: Stint[]) {
     if (
       !checks ||
+      hasRestoreHold(root, fix.workItem) ||
+      readProjectFiles.missingWorktree?.(fix.workItem) ||
       hasActive(fix.workItem) ||
       fix.kind !== "fix" ||
       fix.status !== "finished" ||
@@ -2041,6 +2055,8 @@ export function addStintRoutes(
     }
     for (const slug of slugs) {
       if (githubWorkItem(slug)) continue;
+      if (hasRestoreHold(root, slug)) continue;
+      if (readProjectFiles.missingWorktree?.(slug)) continue;
       const peers = [...active.values()].filter((s) => s.workItem === slug);
       const check = Promise.all(peers.map((s) => s.cleanupChecked))
         .then(async () => {
@@ -2171,6 +2187,8 @@ export function addStintRoutes(
       if (!path.endsWith(".json")) continue;
       const slug = path.slice(".stintwork/local/next-start/".length, -5);
       if (blockedRounds.has(slug) || closing) continue;
+      if (hasRestoreHold(root, slug)) continue;
+      if (readProjectFiles.missingWorktree?.(slug)) continue;
       try {
         let intent = readStartIntent(root, slug);
         const recordedState = intent?.state;
@@ -2255,7 +2273,8 @@ export function addStintRoutes(
     const indexed = indexStints(readProjectFiles().files);
     if (!indexed.warnings.length) {
       for (const workItem of new Set(indexed.stints.map((stint) => stint.workItem))) {
-        if (blockedRounds.has(workItem)) continue;
+        if (blockedRounds.has(workItem) || hasRestoreHold(root, workItem)) continue;
+        if (readProjectFiles.missingWorktree?.(workItem)) continue;
         fillTicketPlaces(workItem);
         const latest = indexed.stints.find((stint) => stint.workItem === workItem);
         if (latest) {
@@ -6346,6 +6365,23 @@ export function addStintRoutes(
       if (recoveringRounds.has(stint.workItem)) await recoveringRounds.get(stint.workItem);
       if (closing || state.suspending || state.recoveryBlocked || blockedRounds.has(stint.workItem))
         return;
+      if (
+        hasRestoreHold(root, stint.workItem) ||
+        readProjectFiles.missingWorktree?.(stint.workItem)
+      ) {
+        state.recoveryBlocked = true;
+        const clear = warning("Recovery is paused after worktree restoration.");
+        state.retryRecovery = async () => {
+          if (closing) throw new Error("Server is stopping.");
+          if (typeof clear === "function") clear();
+          state.recoveryBlocked = false;
+          await new Promise<void>((resolve) => {
+            state.preparation = startRecovery(resolve);
+          });
+        };
+        refresh();
+        return;
+      }
       if (
         !state.stopRequested &&
         !recovery.stopRequestedAt &&

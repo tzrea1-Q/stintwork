@@ -16,6 +16,7 @@ import {
   coreTextFields,
   coreTextWire,
   deriveAttentionItems,
+  errorText,
   type Health,
   indexProject,
   indexStints,
@@ -26,7 +27,7 @@ import {
   summarizeStint,
   type Warning,
 } from "@stintwork/core";
-import { readConflictMergeSync } from "@stintwork/git";
+import { readConflictMergeSync, restoreWorktree, worktreePath } from "@stintwork/git";
 import { type FSWatcher, watch } from "chokidar";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
@@ -66,7 +67,16 @@ import {
 } from "./github-tickets.js";
 import { addHandoffAnswerRoute } from "./handoff-answers.js";
 import { nextStageChoice } from "./next-stage-choice.js";
-import { readStartIntent, readWorkItemPermission } from "./next-start.js";
+import {
+  readStartIntent,
+  hasRestoreHold,
+  readWorkItemPermission,
+  removeStartIntent,
+  pauseStartForWorktreeRestore,
+  setRestoreHold,
+  removeRestoreHold,
+  finalizeRestoreHold,
+} from "./next-start.js";
 import { chosenModelAgent, nextStartSettings } from "./next-start-settings.js";
 import { addProjectLanguageRoute } from "./project-language.js";
 import { addProjectPermissionRoute } from "./project-permissions.js";
@@ -101,6 +111,13 @@ const localSafetyRoutes = [
   /^\/api\/stints\/[^/]+\/permissions\/[^/]+$/,
   /^\/api\/stints\/[^/]+\/questions\/[^/]+$/,
   /^\/api\/work-items\/[^/]+\/checks\/cancel$/,
+];
+
+const restoreHoldActions = [
+  /^\/api\/stints$/,
+  /^\/api\/stints\/[^/]+\/(ticket-merge\/(verify|retry)|recovery\/retry)$/,
+  /^\/api\/work-items\/[^/]+\/(next-start\/retry|sequence\/resume|close-stage|review-current|gates\/[^/]+\/approve|findings\/(decision|send-back)|risky-paths\/accept|conflict-merge\/(continue|discard))$/,
+  /^\/api\/github\/items\/\d+\/gates\/approve$/,
 ];
 
 export function metadataRefreshDue(
@@ -152,6 +169,8 @@ export function createProjectServer(
   let hasQuestionBinding = (_stintId: string, _requestId: string) => false;
   let isClosingStage = (_slug: string) => false;
   let gateWriteActive = (_slug: string) => false;
+  const restoring = new Map<string, Promise<void>>();
+  const restoringComparisons = new Map<string, { ownCommits: number; behind: number }>();
   let watchedPaths = new Set<string>();
   let scannedScopes = new Set<string>();
   let directoryVersions = new Map<string, string>();
@@ -457,6 +476,12 @@ export function createProjectServer(
       },
       indexedStints,
     );
+    for (const item of snapshot.workItems) {
+      if (item.merged) continue;
+      const comparison =
+        restoringComparisons.get(item.slug) ?? readProjectFiles.missingWorktree?.(item.slug);
+      if (comparison) item.missingWorktree = comparison;
+    }
     snapshot.hasGithubRemote = readGithubRemote();
     snapshot.setup.checks = planSetup(project.files, github).checks;
     try {
@@ -489,6 +514,7 @@ export function createProjectServer(
       stintHistory.get(stint.workItem)?.set(stint.id, stint);
     }
     for (const item of snapshot.workItems) {
+      if (item.missingWorktree) continue;
       try {
         item.nextStart = readStartIntent(root, item.slug);
         item.permissionLevel =
@@ -538,6 +564,7 @@ export function createProjectServer(
     readReviewEvidence(project, snapshot);
     snapshot.warnings.push(...project.warnings);
     for (const item of snapshot.workItems) {
+      if (item.missingWorktree) continue;
       const stages = snapshot.workflows[item.workflow].stages;
       const shipIndex = stages.findIndex(
         (stage) => stage.id === item.stage && stage.gate === "merge",
@@ -587,7 +614,11 @@ export function createProjectServer(
       }
     }
     snapshot.attentionItems = snapshot.attentionItems.filter(
-      (item) => item.kind !== "gate-ready" || !gateWriteActive(item.workItem),
+      (item) =>
+        !snapshot.workItems.some(
+          (workItem) => workItem.slug === item.workItem && workItem.missingWorktree,
+        ) &&
+        (item.kind !== "gate-ready" || !gateWriteActive(item.workItem)),
     );
     function projectActive(stint: Stint) {
       return projectStintQuestions(
@@ -1043,7 +1074,11 @@ export function createProjectServer(
       ["permission", "permission_request", "permission_delivery"].includes(entry.event.type)
     )
       snapshot.attentionItems = deriveAttentionItems(snapshot).filter(
-        (entry) => entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem),
+        (entry) =>
+          !snapshot.workItems.some(
+            (item) => item.slug === entry.workItem && item.missingWorktree,
+          ) &&
+          (entry.kind !== "gate-ready" || !gateWriteActive(entry.workItem)),
       );
     return true;
   }
@@ -1498,6 +1533,54 @@ export function createProjectServer(
     await next();
   });
   app.use("/api/*", async (context, next) => {
+    if (!["POST", "PATCH", "DELETE"].includes(context.req.method)) return next();
+    const path = new URL(context.req.url).pathname;
+    if (localSafetyRoutes.some((route) => route.test(path)) || path.endsWith("/restore-worktree"))
+      return next();
+    const itemPath = /^\/api\/work-items\/([^/]+)\//.exec(path)?.[1];
+    const githubNumber = /^\/api\/github\/items\/(\d+)\//.exec(path)?.[1];
+    const stintId = /^\/api\/stints\/([^/]+)\//.exec(path)?.[1];
+    let slug = itemPath ?? (githubNumber ? `github-${githubNumber}` : undefined);
+    if (stintId)
+      slug = snapshot.workItems.find((item) =>
+        item.stints.some((entry) => entry.id === stintId),
+      )?.slug;
+    if (path === "/api/stints") {
+      const body = await context.req.raw
+        .clone()
+        .json()
+        .catch(() => undefined);
+      if (body && typeof body.workItem === "string") slug = body.workItem;
+    }
+    if (slug && snapshot.workItems.some((item) => item.slug === slug && !item.merged)) {
+      const comparison = readProjectFiles.missingWorktree?.(slug);
+      if (comparison || restoring.has(slug))
+        return context.json(
+          coreTextWire({
+            reason: coreText({
+              code: "git.worktreeRestoreRequired",
+              params: { path: await worktreePath(root, slug) },
+            }),
+          }),
+          409,
+        );
+    }
+    const held =
+      !!slug &&
+      context.req.method === "POST" &&
+      restoreHoldActions.some((route) => route.test(path)) &&
+      hasRestoreHold(root, slug);
+    if (held && slug) removeRestoreHold(root, slug);
+    try {
+      await next();
+    } catch (error) {
+      if (held && slug) setRestoreHold(root, slug);
+      throw error;
+    }
+    if (held && slug && (context.res.status < 200 || context.res.status >= 300))
+      setRestoreHold(root, slug);
+  });
+  app.use("/api/*", async (context, next) => {
     const path = new URL(context.req.url).pathname;
     if (
       githubRateLimitCoolingDown(github) &&
@@ -1548,6 +1631,7 @@ export function createProjectServer(
   app.get("/api/health", (context) => context.json(coreTextWire(health)));
   app.get("/api/project", async (context) => {
     context.header("Cache-Control", "no-store");
+    if (readProjectFiles.metadataChanged() === true) refresh();
     if (viewerRefreshDue()) void checkGithubViewer();
     const result = publicSnapshot(await verifyOfflineViewer());
     return context.json(coreTextWire(result));
@@ -1907,6 +1991,86 @@ export function createProjectServer(
   hasCleanupBlock = (slug) => stopStints.hasCleanupBlock(slug);
   isClosingStage = (slug) => stopStints.isClosingStage(slug);
   gateWriteActive = (slug) => stopStints.workflowWrites.has(slug) || checks.isActive(slug);
+  app.post("/api/work-items/:slug/restore-worktree", async (context) => {
+    const origin = context.req.header("origin");
+    if (origin && origin !== new URL(context.req.url).origin)
+      return context.json(
+        coreTextWire({ reason: coreText({ code: "server.originMismatch" }) }),
+        403,
+      );
+    if (
+      context.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+    )
+      return context.json(coreTextWire({ reason: coreText({ code: "server.jsonGate" }) }), 400);
+    try {
+      const body: unknown = await context.req.json();
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+    } catch {
+      return context.json(coreTextWire({ reason: coreText({ code: "server.invalidJson" }) }), 400);
+    }
+    const slug = context.req.param("slug");
+    const pending = restoring.get(slug);
+    if (pending) {
+      try {
+        await pending;
+        return context.json({ ok: true });
+      } catch (error) {
+        return context.json(coreTextWire({ reason: errorText(error) }), 409);
+      }
+    }
+    const item = snapshot.workItems.find((entry) => entry.slug === slug);
+    if (!item)
+      return context.json(
+        coreTextWire({ reason: coreText({ code: "server.workItemNotFound" }) }),
+        404,
+      );
+    if (item.merged)
+      return context.json(coreTextWire({ reason: coreText({ code: "workItem.shipped" }) }), 409);
+    if (stopStints.isActive(slug) || gateWriteActive(slug))
+      return context.json(coreTextWire({ reason: coreText({ code: "gate.activeWrite" }) }), 409);
+    stopStints.workflowWrites.add(slug);
+    const task = (async () => {
+      const comparison = readProjectFiles.missingWorktree?.(slug);
+      const wasMissing = !!comparison;
+      if (comparison) restoringComparisons.set(slug, comparison);
+      let createdHold = false;
+      let rollbackIntent = () => {};
+      try {
+        if (wasMissing) {
+          createdHold = setRestoreHold(root, slug);
+          rollbackIntent = pauseStartForWorktreeRestore(root, slug);
+        }
+        await restoreWorktree(root, slug);
+      } catch (error) {
+        restoringComparisons.delete(slug);
+        rollbackIntent();
+        if (createdHold) removeRestoreHold(root, slug);
+        throw error;
+      }
+      if (wasMissing) finalizeRestoreHold(root);
+      restoringComparisons.delete(slug);
+      stopStints.workflowWrites.delete(slug);
+      refresh(undefined, true);
+      if (wasMissing) {
+        const intent = readStartIntent(root, slug);
+        const restored = snapshot.workItems.find((entry) => entry.slug === slug);
+        if (intent && restored && intent.targetStage !== restored.stage) {
+          removeStartIntent(root, slug);
+          refresh(undefined, true);
+        }
+      }
+    })();
+    restoring.set(slug, task);
+    try {
+      await task;
+      return context.json({ ok: true });
+    } catch (error) {
+      return context.json(coreTextWire({ reason: errorText(error) }), 409);
+    } finally {
+      restoring.delete(slug);
+      stopStints.workflowWrites.delete(slug);
+    }
+  });
   addHandoffAnswerRoute(
     app,
     root,

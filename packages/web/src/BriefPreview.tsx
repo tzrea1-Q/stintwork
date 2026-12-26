@@ -198,6 +198,7 @@ export function TicketBriefPreview({
   workflows?: WorkflowDefinitions;
   conversational?: boolean;
 }) {
+  if (item.missingWorktree) return null;
   return (
     <StintBriefAction
       key={`${item.slug}:${item.stage}:${ticket.number}`}
@@ -226,6 +227,7 @@ export function StageBriefPreview({
   conversational?: boolean;
   agents?: AgentProfile[];
 }) {
+  if (item.missingWorktree) return null;
   return (
     <StintBriefAction
       key={`${item.slug}:${item.stage}`}
