@@ -1,6 +1,6 @@
 # 63 — A permission change covers the whole work item
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 
 ## What to build
@@ -32,11 +32,19 @@ Model, reasoning effort and speed stay per stint.
 
 ## Acceptance criteria
 
-- [ ] With parallel stints running, choosing a level in one changes all of them: each log records the change, the composer of each shows it, and waiting permission requests in the others are answered when the new level allows it. Questions still go to the developer.
-- [ ] Lowering the level stops automatic answers in every running stint at once.
-- [ ] A stint that is being prepared during the change starts with the new level. No automatic start writes an older level back.
-- [ ] After a server restart in the middle of a turn, the last chosen level decides Stintwork's own answers immediately.
-- [ ] A stint that is ending, or whose agent is not ready yet, does not make the change fail for the others or lose it.
-- [ ] Changing back to the level a stint already runs with cancels that stint's pending change, as today, while the other stints get the change they need.
-- [ ] Changing the model, reasoning effort or speed affects one stint only.
-- [ ] Server tests cover these with at least three parallel stints. A browser spec chooses Autonomous in one parallel ticket, lets it finish, and sees Autonomous in the ticket shown next.
+- [x] With parallel stints running, choosing a level in one changes all of them: each log records the change, the composer of each shows it, and waiting permission requests in the others are answered when the new level allows it. Questions still go to the developer.
+- [x] Lowering the level stops automatic answers in every running stint at once.
+- [x] A stint that is being prepared during the change starts with the new level. No automatic start writes an older level back.
+- [x] After a server restart in the middle of a turn, the last chosen level decides Stintwork's own answers immediately.
+- [x] A stint that is ending, or whose agent is not ready yet, does not make the change fail for the others or lose it.
+- [x] Changing back to the level a stint already runs with cancels that stint's pending change, as today, while the other stints get the change they need.
+- [x] Changing the model, reasoning effort or speed affects one stint only.
+- [x] Server tests cover these with at least three parallel stints. A browser spec chooses Autonomous in one parallel ticket, lets it finish, and sees Autonomous in the ticket shown next.
+
+## Comments
+
+Codex implemented this; Claude reviewed and verified it on 2026-12-25.
+- One function saves the level and gives it to every running stint. A stint already at that level records nothing. A stint being prepared reads the saved level right before launch.
+- After a restart, a level that was chosen but not yet applied decides the automatic answers at once.
+- The idle composer's route also works while stints run; before, it answered 409.
+- `ticket-round.test.ts` covers changes in both directions with parallel stints, and `parallel-permission.spec.ts` covers the ticket shown next. Some older cases of `ticket-round.test.ts` exceed their 10 s polls when the machine is busy; run alternately with the old code, six times each, both passed every time in the same time.
