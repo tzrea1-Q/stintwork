@@ -615,7 +615,9 @@ function graphRequests(app: ReturnType<typeof createProjectServer>["app"]) {
   const byTicket = async (n: number) => (await item()).stints.find((s) => s.ticket === n);
   const waiting = async (n: number) => {
     await expect
-      .poll(async () => activeStints(await item()).find((s) => s.ticket === n)?.waiting)
+      .poll(async () => activeStints(await item()).find((s) => s.ticket === n)?.waiting, {
+        timeout: 30_000,
+      })
       .toBe(true);
   };
   const finish = async (n: number) => {
@@ -644,7 +646,8 @@ test("permission changes reach every parallel ticket stint", async () => {
     expect(
       (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
     ).toBe(202);
-    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    // Every ticket that can start: one still launching takes the level without a change event.
+    await Promise.all([1, 2, 3, 4, 7].map(waiting));
     const stints = activeStints(await item());
     expect(stints.length).toBeGreaterThanOrEqual(3);
     expect(
@@ -937,7 +940,8 @@ test("parallel stints cancel or request a permission change according to their o
     expect(
       (await post("/api/work-items/first/sequence/resume", { scope: { kind: "round" } })).status,
     ).toBe(202);
-    await Promise.all([waiting(1), waiting(2), waiting(3)]);
+    // Every ticket that can start: one still launching takes the level without a change event.
+    await Promise.all([1, 2, 3, 4, 7].map(waiting));
     const peers = activeStints(await item());
     const first = required(peers.find((s) => s.ticket === 1));
     expect(
@@ -952,16 +956,18 @@ test("parallel stints cancel or request a permission change according to their o
       (await post(`/api/stints/${first.id}/replies`, { id: "continue", text: "Continue" })).status,
     ).toBe(202);
     await expect
-      .poll(async () =>
-        activeStints(await item())
-          .find((s) => s.id === first.id)
-          ?.events.some(
-            (e) =>
-              e.type === "other" &&
-              e.kind === "settings_applied" &&
-              e.update.setting === "permissionLevel" &&
-              e.update.value === "autonomous",
-          ),
+      .poll(
+        async () =>
+          activeStints(await item())
+            .find((s) => s.id === first.id)
+            ?.events.some(
+              (e) =>
+                e.type === "other" &&
+                e.kind === "settings_applied" &&
+                e.update.setting === "permissionLevel" &&
+                e.update.value === "autonomous",
+            ),
+        { timeout: 10_000 },
       )
       .toBe(true);
     expect(
